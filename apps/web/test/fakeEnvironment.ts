@@ -539,14 +539,17 @@ const handlers: Record<string, (input: never) => unknown> = {
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
 };
 
+let observeRpc: ((method: string) => void) | undefined;
+
 // Unanswered calls stay pending, like a server that has not replied yet.
 const client = new Proxy(handlers, {
-  get: (target, method: string) =>
-    target[method] ??
-    (() => {
-      const rpc = WsRpcGroup.requests.get(method);
-      return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
-    }),
+  get: (target, method: string) => (input: never) => {
+    observeRpc?.(method);
+    const handler = target[method];
+    if (handler) return handler(input);
+    const rpc = WsRpcGroup.requests.get(method);
+    return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
+  },
 });
 
 const session: EnvironmentConnectionLease["session"] = {
@@ -591,6 +594,8 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly evidence?: boolean;
+    readonly observeRpc?: (method: string) => void;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
     readonly rewindToReply?: boolean;
@@ -604,6 +609,7 @@ export function installFakeEnvironment(
   },
 ): Disposable {
   threads = fixtures;
+  observeRpc = options?.observeRpc;
   vcsStatusSnapshot = options?.vcsStatus;
   baseServerConfig = {
     ...makeServerConfig(options?.providers ?? [CODEX_PROVIDER]),
@@ -612,13 +618,19 @@ export function installFakeEnvironment(
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
   };
-  if (options?.threadStop || options?.rewindToReply || options?.messageBookmarks) {
+  if (
+    options?.threadStop ||
+    options?.rewindToReply ||
+    options?.messageBookmarks ||
+    options?.evidence
+  ) {
     baseServerConfig = {
       ...baseServerConfig,
       environment: {
         ...baseServerConfig.environment,
         capabilities: {
           ...baseServerConfig.environment.capabilities,
+          ...(options.evidence ? { evidence: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
@@ -660,6 +672,7 @@ export function installFakeEnvironment(
   return {
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
+      observeRpc = undefined;
       threads = [];
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];

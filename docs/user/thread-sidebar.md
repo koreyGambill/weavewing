@@ -685,3 +685,10 @@ A snoozed thread keeps working and stays hidden until its wake time, even while
 its agent wakes itself for background work. It comes back early for an approval,
 a new question, a failed run, or a message or answer you send. You can snooze an existing
 question and answer when the thread wakes; the question stays unanswered.
+
+## Work map
+
+Open **Work map** under **Everywhere** in the side panel to see changes by stage and
+what is holding them up. The headline names the dependency with the most total
+time across blocked changes. A stage marked **inferred** comes from thread
+activity. Unreachable environments show when they were last seen, when known.

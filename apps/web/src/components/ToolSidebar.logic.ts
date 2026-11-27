@@ -5,7 +5,14 @@ import * as Schema from "effect/Schema";
 const THREAD_VIEW_IDS = ["checklist", "artifacts", "links", "activity", "details"] as const;
 
 /** The views that span threads, in the picker's order. */
-const GLOBAL_VIEW_IDS = ["inbox", "evidence", "automations", "calendar", "status"] as const;
+const GLOBAL_VIEW_IDS = [
+  "inbox",
+  "evidence",
+  "automations",
+  "calendar",
+  "status",
+  "work-map",
+] as const;
 
 export type ThreadViewId = (typeof THREAD_VIEW_IDS)[number];
 export type GlobalViewId = (typeof GLOBAL_VIEW_IDS)[number];
@@ -27,6 +34,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   inbox: "Inbox",
   calendar: "Calendar",
   status: "Status",
+  "work-map": "Work map",
 };
 
 function isViewId(value: string): value is ViewId {
@@ -66,7 +74,7 @@ const PersistedSideArea = Schema.Struct({
 /** The tools sidebar's stored shape before it became the side area. */
 const LegacyToolSidebar = Schema.Struct({
   visible: Schema.Boolean,
-  activeTool: Schema.NullOr(Schema.Literals(["calendar", "status"])),
+  activeTool: Schema.NullOr(Schema.Literals(["calendar", "status", "work-map"])),
   width: Schema.Finite,
 });
 

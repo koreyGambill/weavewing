@@ -17,6 +17,7 @@ import { StatusAlertCount, StatusView } from "./StatusView";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { EvidenceView } from "../components/evidence/EvidenceView";
 import { GlobalViewBody } from "./GlobalViewBody";
+import { WorkMapView } from "./WorkMapView";
 import { VIEW_ICONS } from "./viewIcons";
 import { ThreadViewBody } from "./ThreadViewBody";
 import { ArtifactsCount, ChecklistCount, LinksCount } from "./threadViewCounts";
@@ -163,6 +164,24 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
         GlobalViewBody,
         { title: VIEW_TITLES.evidence },
         createElement(EvidenceView, { threadRef: target.threadRef }),
+      ),
+  },
+  "work-map": {
+    id: "work-map",
+    title: VIEW_TITLES["work-map"],
+    icon: VIEW_ICONS["work-map"],
+    about: "See where changes are in flight and what they are waiting on.",
+    scope: "global",
+    hosts: ["panel", "tile"],
+    minWidthPx: 280,
+    render: ({ target, width }) =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES["work-map"] },
+        createElement(WorkMapView, {
+          selection: JSON.stringify(target.threadRef),
+          width,
+        }),
       ),
   },
   automations: {

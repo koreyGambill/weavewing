@@ -36,6 +36,7 @@ describe("side area", () => {
       "automations",
       "calendar",
       "status",
+      "work-map",
     ]);
   });
 

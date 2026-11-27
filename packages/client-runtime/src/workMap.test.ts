@@ -129,9 +129,19 @@ const resource = (map: Map, key: string) => map.resources.find((entry) => entry.
 // Yesterday at its worst: nine implementers under one lead, a landing steward, a lost Mac link.
 const worstThreads: ReadonlyArray<WorkMapThread> = [
   thread({ id: "release-lead", waitsOnThreads: true, updatedMin: 2 }),
-  implementer("finished-a", { status: "completed", completedMin: 300, updatedMin: 290 }),
+  implementer("finished-a", {
+    status: "completed",
+    startedMin: 320,
+    completedMin: 300,
+    updatedMin: 290,
+  }),
   reviewer("review-a", "finished-a", { status: "completed", completedMin: 282, updatedMin: 282 }),
-  implementer("finished-b", { status: "completed", completedMin: 240, updatedMin: 228 }),
+  implementer("finished-b", {
+    status: "completed",
+    startedMin: 260,
+    completedMin: 240,
+    updatedMin: 228,
+  }),
   reviewer("review-b", "finished-b", { status: "completed", completedMin: 228, updatedMin: 228 }),
   implementer("building", { status: "running", startedMin: 20 }),
   implementer("fixing", { status: "running", startedMin: 10 }),
@@ -219,30 +229,28 @@ describe("deriveWorkMap on yesterday's worst moment, from today's inputs", () =>
         lane(worst, "release-lead").items.map((entry) => [entry.title, entry.stage]),
       ),
     ).toEqual({
-      "finished-a": "in_review",
-      "finished-b": "in_review",
+      "finished-a": "unknown",
+      "finished-b": "unknown",
       building: "implementing",
       fixing: "fixing",
       reviewing: "in_review",
-      "silent-suite": "implementing",
-      asking: "implementing",
+      "silent-suite": "unknown",
+      asking: "unknown",
       queued: "briefed",
-      "on-mac": "implementing",
+      "on-mac": "unknown",
     });
     expect(item(worst, "finished-a").stageSource).toBe("inferred");
   });
 
   it("leaves two reviewed changes with their lead, stalled, because no one declared them ready", () => {
     expect(item(worst, "finished-a")).toMatchObject({
-      stage: "in_review",
+      stage: "unknown",
       state: "stalled",
       waitsOn: null,
       blocked: false,
-      reason: "reviewed 4.7 h ago",
     });
     expect(item(worst, "finished-b")).toMatchObject({
       state: "stalled",
-      reason: "reviewed 3.8 h ago",
     });
   });
 
@@ -263,15 +271,15 @@ describe("deriveWorkMap on yesterday's worst moment, from today's inputs", () =>
     expect(worst.resources.some((entry) => entry.kind === "test_slots")).toBe(false);
   });
 
-  it("counts eighteen live items on the user and ranks threads by the changes they hold", () => {
+  it("counts eighteen live items on the user and sorts the newest wait first", () => {
     expect(resource(worst, "you")).toMatchObject({ openItems: 18, blocked: 2 });
-    expect(worst.waitingOnYou.map((entry) => [entry.title, entry.count, entry.holds])).toEqual([
-      ["asking", 3, 1],
-      ["docs-lead", 7, 1],
-      ["chat-e", 4, 0],
-      ["chat-d", 4, 0],
+    expect(worst.waitingOnYou.map((entry) => [entry.title, entry.count])).toEqual([
+      ["docs-lead", 7],
+      ["asking", 3],
+      ["chat-d", 4],
+      ["chat-e", 4],
     ]);
-    expect(worst.waitingOnYou[0]!.key).toBe("env-pc:asking");
+    expect(worst.waitingOnYou[0]!.key).toBe("env-pc:docs-lead");
   });
 
   it("shows work on an environment with no live connection as unknown, last seen", () => {
@@ -290,7 +298,7 @@ describe("deriveWorkMap on yesterday's worst moment, from today's inputs", () =>
   it("names the user as the bottleneck, the only resource the data shows blocking", () => {
     expect(worst.bottleneck?.resource).toBe("you");
     expect(worst.headline).toBe(
-      "You are the bottleneck: 18 items wait on you, holding 2 changes for 0.6 h. Mac is unreachable, last seen 2.3 h ago.",
+      "You are the bottleneck: 18 items wait on you, holding 2 changes for 0.6 h.",
     );
   });
 
@@ -300,9 +308,9 @@ describe("deriveWorkMap on yesterday's worst moment, from today's inputs", () =>
     );
     expect(worst.stageCounts).toMatchObject({
       briefed: 1,
-      implementing: 6,
+      implementing: 1,
       fixing: 1,
-      in_review: 3,
+      in_review: 1,
       ready_to_land: 0,
     });
   });
@@ -326,7 +334,7 @@ describe("deriveWorkMap on yesterday's worst moment, with the inputs later steps
     // More items wait on the user than on landing, but for fewer hours.
     expect(resource(worst, "you").openItems).toBeGreaterThan(resource(worst, "landing").blocked);
     expect(worst.headline).toBe(
-      "Landing is the bottleneck: 2 finished changes have waited 8.5 h, the oldest 4.7 h. Mac is unreachable, last seen 2.3 h ago.",
+      "Landing is the bottleneck: 2 finished changes have waited 8.5 h, the oldest 4.7 h.",
     );
     expect(worst.blocked.map((entry) => entry.title).slice(0, 2)).toEqual([
       "finished-a",
@@ -396,9 +404,9 @@ describe("deriveWorkMap on a healthy day", () => {
     );
   });
 
-  it("keeps a recently reviewed change in review, waiting on its lead rather than a reviewer", () => {
+  it("keeps a recently reviewed change waiting with an unknown stage once its review ends", () => {
     expect(item(map, "recent")).toMatchObject({
-      stage: "in_review",
+      stage: "unknown",
       state: "waiting",
       waitsOn: null,
       blocked: false,
@@ -408,7 +416,7 @@ describe("deriveWorkMap on a healthy day", () => {
   it("names no bottleneck and says what is in flight", () => {
     expect(map.bottleneck).toBeNull();
     expect(map.blocked).toEqual([]);
-    expect(map.headline).toBe("Nothing is blocked: 4 changes in flight.");
+    expect(map.headline).toBe("Nothing is blocked: 3 changes in flight.");
   });
 });
 
@@ -503,7 +511,7 @@ describe("deriveWorkMap edge cases", () => {
     expect(map.bottleneck).toBeNull();
   });
 
-  it("keeps a change in review while its reviewer waits, and ignores a quiet monitor", () => {
+  it("keeps a change at an unknown stage while its reviewer waits, and ignores a quiet monitor", () => {
     const map = deriveWorkMap({
       now: NOW,
       environments: pcOnly,
@@ -518,11 +526,11 @@ describe("deriveWorkMap edge cases", () => {
       ],
       taskOutputAt: new Map([["env-pc:watcher:ci-watch", ago(60)]]),
     });
-    expect(item(map, "change")).toMatchObject({ stage: "in_review", state: "waiting" });
+    expect(item(map, "change")).toMatchObject({ stage: "unknown", state: "waiting" });
     expect(item(map, "watcher").state).not.toBe("blocked");
   });
 
-  it("awaits review for a finished change no reviewer has finished after", () => {
+  it("leaves stage and dependency unknown for a finished change with a stale review", () => {
     const map = deriveWorkMap({
       now: NOW,
       environments: pcOnly,
@@ -532,7 +540,7 @@ describe("deriveWorkMap edge cases", () => {
         reviewer("old-review", "change", { status: "completed", completedMin: 40 }),
       ],
     });
-    expect(item(map, "change")).toMatchObject({ stage: "in_review", waitsOn: "reviewers" });
+    expect(item(map, "change")).toMatchObject({ stage: "unknown", waitsOn: null });
   });
 
   it("shows a lead-recorded landing as its own batch and leaves its children as they were", () => {
@@ -554,7 +562,7 @@ describe("deriveWorkMap edge cases", () => {
         }),
       ],
     });
-    expect(item(map, "change").stage).toBe("in_review");
+    expect(item(map, "change").stage).toBe("unknown");
     expect(item(map, "batch")).toMatchObject({ stage: "landed", reason: "landed 2 changes" });
   });
 
@@ -581,7 +589,7 @@ describe("deriveWorkMap edge cases", () => {
     expect(map.waitingOnYou).toEqual([]);
     expect(resource(map, "you").openItems).toBe(0);
     // The Mac's finished review cannot make the change ready while the Mac is unreachable.
-    expect(item(map, "change")).toMatchObject({ stage: "in_review", state: "waiting" });
+    expect(item(map, "change")).toMatchObject({ stage: "unknown", state: "waiting" });
   });
 
   it("keeps same-named branches in different projects, and a reviewer of another branch, apart", () => {
@@ -602,7 +610,7 @@ describe("deriveWorkMap edge cases", () => {
     ).toEqual(["cli-fix", "stray-review", "web-fix"]);
   });
 
-  it("credits only the thread whose question blocks a change, not one with QA on it", () => {
+  it("counts questions and QA but only blocks on questions", () => {
     const map = deriveWorkMap({
       now: NOW,
       environments: pcOnly,
@@ -612,9 +620,9 @@ describe("deriveWorkMap edge cases", () => {
         reviewer("review", "change", { status: "completed", completedMin: 30, qa: 1 }),
       ],
     });
-    expect(map.waitingOnYou.map((entry) => [entry.title, entry.holds])).toEqual([
+    expect(map.waitingOnYou.map((entry) => [entry.title, entry.count])).toEqual([
       ["change", 1],
-      ["review", 0],
+      ["review", 1],
     ]);
   });
 
@@ -631,7 +639,7 @@ describe("deriveWorkMap edge cases", () => {
     expect(map.waitingOnYou.map((entry) => [entry.title, entry.count])).toEqual([["answered", 2]]);
   });
 
-  it("credits no hold to a cached question on an unreachable reviewer of a blocked change", () => {
+  it("excludes a cached question on an unreachable reviewer of a blocked change", () => {
     const map = deriveWorkMap({
       now: NOW,
       environments,
@@ -650,7 +658,7 @@ describe("deriveWorkMap edge cases", () => {
         }),
       ],
     });
-    expect(map.waitingOnYou.map((entry) => [entry.title, entry.holds])).toEqual([["change", 1]]);
+    expect(map.waitingOnYou.map((entry) => [entry.title, entry.count])).toEqual([["change", 1]]);
   });
 
   it("does not call a top-level thread's unawaited command silent", () => {
@@ -693,6 +701,47 @@ describe("deriveWorkMap edge cases", () => {
       ],
     });
     expect(lane(map, "release-lead").items).toHaveLength(2);
+  });
+
+  it("shows landing evidence whose recorder has no shell", () => {
+    const map = deriveWorkMap({
+      now: NOW,
+      environments: pcOnly,
+      threads: [],
+      landings: [landing({ id: "land-unlisted", threadId: "unlisted", landedMin: 1, pending: 1 })],
+    });
+    expect(item(map, "land-unlisted")).toMatchObject({
+      stage: "your_qa",
+      threads: [{ environmentId: PC, threadId: ThreadId.make("unlisted") }],
+    });
+  });
+
+  it("keeps a new run in flight after its thread recorded an earlier landing", () => {
+    const map = deriveWorkMap({
+      now: NOW,
+      environments: pcOnly,
+      threads: [thread({ id: "reused", branch: "reused", status: "running", startedMin: 1 })],
+      landings: [landing({ id: "land-earlier", threadId: "reused", landedMin: 10, pending: 0 })],
+    });
+    expect(item(map, "reused").state).toBe("working");
+    expect(item(map, "land-earlier").stage).toBe("landed");
+  });
+
+  it("leaves a lead waiting if a pending child's shell is missing", () => {
+    const map = deriveWorkMap({
+      now: NOW,
+      environments: pcOnly,
+      threads: [
+        thread({
+          id: "release-lead",
+          branch: "lead-branch",
+          waitsOnThreads: true,
+          childTasks: ["missing-child"],
+          updatedMin: 50,
+        }),
+      ],
+    });
+    expect(lane(map, "release-lead").state).toBe("waiting");
   });
 
   it("treats an environment the caller did not list as unknown", () => {

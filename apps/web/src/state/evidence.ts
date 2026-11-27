@@ -43,6 +43,14 @@ export const evidenceList = createEnvironmentRpcQueryAtomFamily(connectionAtomRu
   idleTtlMs: 0,
   refreshTrigger,
 });
+// The map reads one page without opening the evidence change stream.
+export const createEvidenceListSnapshot = () =>
+  createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "evidence:list-snapshot",
+    tag: WS_METHODS.evidenceList,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+  });
 export const evidenceGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "evidence:get",
   tag: WS_METHODS.evidenceGet,
