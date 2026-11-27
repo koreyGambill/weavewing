@@ -6,6 +6,7 @@ import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmar
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { viewPagePaletteDefinitions } from "../views/viewPage.logic";
+import { VIEW_ICONS } from "../views/viewIcons";
 import { VIEW_DEFINITIONS } from "../views/viewRegistry";
 import { useInboxEnvironments } from "../state/inbox";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
@@ -2101,6 +2102,18 @@ function OpenCommandPaletteDialog(props: {
     icon: <ClipboardCheckIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       useThreadContextSidebarStore.getState().show("evidence");
+    },
+  });
+
+  const WorkMapIcon = VIEW_ICONS["work-map"];
+  actionItems.push({
+    kind: "action",
+    value: "action:work-map",
+    title: "Open Work map",
+    searchTerms: ["work map", "blocked", "waiting", "bottleneck"],
+    icon: <WorkMapIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      useThreadContextSidebarStore.getState().show("work-map");
     },
   });
 

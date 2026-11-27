@@ -95,7 +95,7 @@ The thread's five views open in the side panel on the right:
 - **Details**: workspace, branch, scripts and automations, then its environments, then
   context and token use with file reads.
 
-Inbox, Evidence, Automations, Calendar and Status span threads and open in the same
+Inbox, Evidence, Automations, Calendar, Status and Work map span threads and open in the same
 panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -690,5 +690,12 @@ question and answer when the thread wakes; the question stays unanswered.
 
 Open **Work map** under **Everywhere** in the side panel to see changes by stage and
 what is holding them up. The headline names the dependency with the most total
-time across blocked changes. A stage marked **inferred** comes from thread
-activity. Unreachable environments show when they were last seen, when known.
+time across visible blocked changes. A change appears when the shared thread list
+shows implementation or active review work, an unsettled standalone thread with a run on
+a branch other than main or master, or a recorded landing.
+
+Finished delegates may be missing from the shared thread list. The map refreshes
+landing evidence when the shared thread list changes and shows **At least** when a
+count comes from an incomplete list. It can see items waiting for your response.
+Main health, machine load, landing readiness and batch status are unavailable.
+An unreachable environment shows the latest thread update when available.

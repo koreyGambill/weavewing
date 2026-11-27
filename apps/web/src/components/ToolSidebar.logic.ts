@@ -74,7 +74,7 @@ const PersistedSideArea = Schema.Struct({
 /** The tools sidebar's stored shape before it became the side area. */
 const LegacyToolSidebar = Schema.Struct({
   visible: Schema.Boolean,
-  activeTool: Schema.NullOr(Schema.Literals(["calendar", "status", "work-map"])),
+  activeTool: Schema.NullOr(Schema.Literals(["calendar", "status"])),
   width: Schema.Finite,
 });
 

@@ -34,6 +34,8 @@ export const WORK_MAP_STAGES: ReadonlyArray<WorkMapStage> = [
 
 export type WorkMapItemState =
   | "working"
+  | "queued"
+  | "unconfirmed"
   /** Waiting within the stage's normal time. */
   | "waiting"
   | "blocked"
@@ -98,6 +100,7 @@ export type WorkMapThread = Pick<
   | "waitingCounts"
   | "pendingBackgroundTasks"
   | "updatedAt"
+  | "settledAt"
   | "archivedAt"
   | "deletedAt"
 >;
@@ -107,6 +110,7 @@ export interface WorkMapEnvironment {
   readonly label: string;
   /** The client holds a live connection, so its threads are current. */
   readonly connected: boolean;
+  readonly evidenceComplete?: boolean;
   /** When the environment last reported; the newest thread update stands in when absent. */
   readonly lastSeenAt?: string | null;
   /** Machine load. No surface reports it to the client yet. */
@@ -167,6 +171,7 @@ export interface WorkMapItem {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly branch: string | null;
+  readonly projectId: string | null;
   readonly threads: ReadonlyArray<WorkMapThreadRef>;
   readonly stage: WorkMapStage;
   /** Inferred stages are labeled so until a lead declares them. */
@@ -213,9 +218,10 @@ export interface WorkMapWaitingThread {
   readonly key: string;
   readonly ref: WorkMapThreadRef;
   readonly title: string;
+  readonly projectId: string;
+  readonly branch: string | null;
   readonly count: number;
   readonly sinceMs: number;
-  /** Changes this thread's open items hold up. */
 }
 
 export interface WorkMapDarkWork {
@@ -281,7 +287,7 @@ const isRunning = (thread: WorkMapThread) => {
   const status = thread.runtime?.status;
   return (
     thread.blockedOnThreadWait !== true &&
-    (status === "preparing" || status === "queued" || status === "starting" || status === "running")
+    (status === "preparing" || status === "starting" || status === "running")
   );
 };
 
@@ -331,7 +337,7 @@ function silentSinceMs(thread: WorkMapThread, input: WorkMapInput): number | nul
   return silent.length === 0 ? null : Math.min(...silent);
 }
 
-function formatWorkMapDuration(ms: number): string {
+export function formatWorkMapDuration(ms: number): string {
   const minutes = Math.max(0, Math.round(ms / MINUTE));
   if (minutes < 1) return "under 1 m";
   if (minutes < 90) return `${minutes} m`;
@@ -378,6 +384,7 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
   const threads = input.threads.filter(
     (thread) => thread.archivedAt === null && thread.deletedAt === null && !thread.lineage.sideChat,
   );
+  const active = threads.filter((thread) => thread.settledAt == null);
   const byKey = new Map(threads.map((thread) => [threadKey(refOf(thread)), thread]));
 
   const rootKey = (thread: WorkMapThread): string => {
@@ -397,7 +404,8 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
   const laneFor = (key: string, fallback: WorkMapThread): LaneDraft => {
     let lane = lanes.get(key);
     if (lane === undefined) {
-      const lead = byKey.get(key) ?? null;
+      const storedLead = byKey.get(key);
+      const lead = storedLead?.settledAt == null ? (storedLead ?? null) : null;
       const leadRef =
         lead !== null
           ? refOf(lead)
@@ -435,7 +443,7 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
     return change;
   };
 
-  for (const thread of threads) {
+  for (const thread of active) {
     const key = rootKey(thread);
     if (key === threadKey(refOf(thread))) {
       laneFor(key, thread);
@@ -449,17 +457,25 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
   for (const lane of lanes.values()) {
     for (const reviewer of lane.children.filter((child) => child.delegateRole === "review")) {
       const match = lane.changes.find((change) => sameChange(change, reviewer));
-      (match ?? changeFor(lane, reviewer)).reviewers.push(reviewer);
+      if (match) match.reviewers.push(reviewer);
+      else if (isRunning(reviewer)) changeFor(lane, reviewer).reviewers.push(reviewer);
     }
-    // A lead with no implementation children that works on a branch is its own change.
-    if (lane.changes.length === 0 && lane.lead !== null && lane.lead.branch !== null) {
+    if (
+      lane.changes.length === 0 &&
+      lane.children.length === 0 &&
+      lane.lead?.branch != null &&
+      !["main", "master"].includes(lane.lead.branch) &&
+      hasRun(lane.lead) &&
+      !lane.lead.blockedOnThreadWait &&
+      !lane.lead.pendingBackgroundTasks.some((task) => task.kind === "subagent")
+    ) {
       changeFor(lane, lane.lead).implementers.push(lane.lead);
     }
   }
 
   for (const landing of input.landings ?? []) {
     const landedMs = parse(landing.landedAt) ?? 0;
-    if (input.now - landedMs > LANDED_WINDOW_MS && landing.qa.pending === 0) continue;
+
     const recorder = threadKey({
       environmentId: landing.environmentId,
       threadId: landing.threadId,
@@ -479,17 +495,30 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
           } satisfies LaneDraft))
         : laneFor(rootKey(recordedBy), recordedBy);
     lanes.set(lane.key, lane);
-    const match = lane.changes.find(
-      (change) =>
-        change.landing === null &&
-        [...change.implementers, ...change.reviewers].every(
-          (thread) => (startedMs(thread) ?? 0) <= landedMs,
-        ) &&
+    const candidates = lane.changes.filter((change) =>
+      [...change.implementers, ...change.reviewers].every(
+        (thread) => !isRunning(thread) && (startedMs(thread) ?? 0) <= landedMs,
+      ),
+    );
+    const match =
+      candidates.find((change) =>
         [...change.implementers, ...change.reviewers].some(
           (thread) => threadKey(refOf(thread)) === recorder,
         ),
-    );
-    if (match !== undefined) {
+      ) ??
+      (recorder === lane.key && landing.changeCount === 1 && lane.changes.length === 1
+        ? candidates[0]
+        : undefined);
+
+    if (
+      input.now - landedMs > LANDED_WINDOW_MS &&
+      landing.qa.pending === 0 &&
+      landing.qa.problem === 0
+    ) {
+      if (match?.landing === null) lane.changes = lane.changes.filter((change) => change !== match);
+      continue;
+    }
+    if (match?.landing === null) {
       match.landing = landing;
     } else {
       lane.changes.push({
@@ -517,7 +546,9 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
   const items: WorkMapItem[] = [];
   const builtLanes: WorkMapLane[] = [];
   for (const lane of lanes.values()) {
-    const laneItems = lane.changes.map((change) => deriveItem(lane, change, input, envState));
+    const laneItems = lane.changes.map((change) =>
+      deriveItem(lane, change, input, envState, environments),
+    );
     const laneState = deriveLaneState(lane, input, envState);
     if (
       laneItems.length === 0 &&
@@ -538,7 +569,7 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
   }
 
   const waitingOnYou = deriveWaitingOnYou(
-    threads.filter((thread) => envState(thread.environmentId).connected),
+    active.filter((thread) => envState(thread.environmentId).connected),
     input.now,
   );
   const resources = deriveResources(input, items, waitingOnYou, envState);
@@ -571,7 +602,7 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
     resources,
     blocked,
     bottleneck,
-    headline: headline(input, items, bottleneckResource, builtLanes),
+    headline: headline(input, items, bottleneckResource, resources),
     waitingOnYou,
     dark: input.darkWork ?? [],
   };
@@ -582,6 +613,7 @@ function deriveItem(
   change: ChangeGroup,
   input: WorkMapInput,
   envState: EnvState,
+  environments: ReadonlyMap<EnvironmentId, WorkMapEnvironment>,
 ): WorkMapItem {
   const primary = change.implementers[0] ?? change.reviewers[0];
   const environmentId = primary?.environmentId ?? lane.leadRef.environmentId;
@@ -592,6 +624,7 @@ function deriveItem(
     environmentId,
     title: primary?.title ?? change.landing?.title ?? lane.title,
     branch: change.branch,
+    projectId: change.projectId || null,
     threads:
       change.landing === null
         ? [...change.implementers, ...change.reviewers].map(refOf)
@@ -623,6 +656,9 @@ function deriveItem(
       primary === undefined
         ? `landed ${plural(change.landing.changeCount, "change", "changes")}`
         : null;
+    if (change.landing.qa.problem > 0 && change.landing.qa.pending === 0) {
+      return make("landed", "evidence", "failing", null, landedMs, "QA problem reported");
+    }
     return change.landing.qa.pending > 0
       ? make("your_qa", "evidence", "waits_on_you", "you", landedMs, reason)
       : make("landed", "evidence", "done", null, landedMs, reason);
@@ -649,11 +685,22 @@ function deriveItem(
     const failedAt = Math.max(...members.filter(isFailed).map((t) => completedMs(t) ?? 0));
     return make(stage, stageSource, "failing", null, failedAt);
   }
-  const askingUser = members.filter((thread) => userBlockCount(thread) > 0);
+  const lead = lane.lead;
+  const leadOwnsChange =
+    lead !== null &&
+    (lane.changes.filter((candidate) => candidate.landing === null).length === 1 ||
+      (lead.branch !== null &&
+        lead.branch === change.branch &&
+        lead.projectId === change.projectId));
+  const owners =
+    leadOwnsChange && envState(lead.environmentId).connected ? [...members, lead] : members;
+  const askingUser = owners.filter((thread) => userBlockCount(thread) > 0);
   if (askingUser.length > 0) {
     const since = Math.min(...askingUser.map(userWaitSince));
     return make(stage, stageSource, "waits_on_you", "you", since);
   }
+  const queued = members.find((thread) => thread.runtime?.status === "queued");
+  if (queued) return make(stage, stageSource, "queued", null, startedMs(queued));
   const silent = members.flatMap((thread) => silentSinceMs(thread, input) ?? []);
   if (silent.length > 0) {
     const since = Math.min(...silent);
@@ -673,6 +720,13 @@ function deriveItem(
   }
   if (stage === "batch_and_verify" && input.main?.red === true) {
     return make(stage, stageSource, "blocked", "main", declaredReadyMs ?? lastMs, "main is red");
+  }
+  const evidenceIncomplete = owners.some(
+    (thread) => environments.get(thread.environmentId)?.evidenceComplete === false,
+  );
+  const missingChildren = laneHasMissingChildren(lane, envState);
+  if (evidenceIncomplete || missingChildren) {
+    return make(stage, stageSource, "unconfirmed", null, lastMs);
   }
   const stalled = input.now - lastMs > STALLED_MS;
   const quiet =
@@ -716,11 +770,24 @@ function inferStage(change: Pick<ChangeGroup, "implementers" | "reviewers">): Wo
     return reviewedMs > 0 && reviewedMs <= restartedMs ? "fixing" : "implementing";
   }
   if (reviewers.some(isRunning)) return "in_review";
-  if (implementers.some((thread) => reviewedMs > 0 && (startedMs(thread) ?? 0) >= reviewedMs)) {
-    return "fixing";
-  }
   if (implementers.length > 0 && !implementers.some(hasRun)) return "briefed";
   return "unknown";
+}
+
+function laneHasMissingChildren(lane: LaneDraft, envState: EnvState): boolean {
+  const pending =
+    lane.lead?.pendingBackgroundTasks.filter((task) => task.kind === "subagent") ?? [];
+  return (
+    (lane.lead?.blockedOnThreadWait === true &&
+      pending.length === 0 &&
+      lane.children.length === 0) ||
+    pending.some(
+      (task) =>
+        !lane.children.some(
+          (child) => child.id === task.childThreadId && envState(child.environmentId).connected,
+        ),
+    )
+  );
 }
 
 function deriveLaneState(
@@ -749,17 +816,13 @@ function deriveLaneState(
   if (!leadWaits) {
     return { state: anyWorking ? "working" : "idle", sinceMs: null, lastSeenAt: null };
   }
-  const unseenChild = lead.pendingBackgroundTasks.some(
-    (task) =>
-      task.kind === "subagent" &&
-      !lane.children.some(
-        (child) => child.id === task.childThreadId && envState(child.environmentId).connected,
-      ),
-  );
+  if (laneHasMissingChildren(lane, envState)) {
+    return { state: "unknown", sinceMs: null, lastSeenAt: null };
+  }
   const lastUpdateMs = Math.max(
     ...[lead, ...lane.children].map((thread) => parse(thread.updatedAt) ?? 0),
   );
-  if (!anyWorking && !unseenChild && input.now - lastUpdateMs >= IDLE_TREE_MS) {
+  if (!anyWorking && input.now - lastUpdateMs >= IDLE_TREE_MS) {
     return { state: "idle_tree", sinceMs: lastUpdateMs, lastSeenAt: null };
   }
   return { state: anyWorking ? "working" : "waiting", sinceMs: null, lastSeenAt: null };
@@ -779,6 +842,8 @@ function deriveWaitingOnYou(
           key,
           ref: refOf(thread),
           title: thread.title,
+          projectId: thread.projectId,
+          branch: thread.branch,
           count,
           sinceMs: Math.min(userWaitSince(thread), now),
         },
@@ -882,18 +947,30 @@ function headline(
   input: WorkMapInput,
   items: ReadonlyArray<WorkMapItem>,
   bottleneck: WorkMapResource | undefined,
-  lanes: ReadonlyArray<WorkMapLane>,
+  resources: ReadonlyArray<WorkMapResource>,
 ): string {
+  const unreachable = resources.filter(
+    (resource) => resource.kind === "machine" && resource.state === "unknown",
+  );
+  const unknown = unreachable.map((resource) => {
+    const update = parse(resource.lastSeenAt);
+    return update === null
+      ? `${resource.label} is unreachable`
+      : `${resource.label} is unreachable (latest thread update ${formatWorkMapDuration(input.now - update)} ago)`;
+  });
+  const withConnection = (sentence: string) =>
+    unknown.length === 0 ? sentence : `${sentence} ${unknown.join(". ")}.`;
   if (bottleneck === undefined) {
-    if (lanes.length === 0) return "No work in flight.";
+    if (unknown.length > 0) return `${unknown.join(". ")}.`;
     const inFlight = items.filter(
-      (item) => item.stage !== "landed" && item.stage !== "your_qa" && item.state !== "unknown",
+      (item) =>
+        item.stage !== "landed" &&
+        item.stage !== "your_qa" &&
+        item.state !== "unknown" &&
+        item.state !== "unconfirmed",
     ).length;
-    const stalled = items.filter((item) => item.state === "stalled").length;
-    const base = `Nothing is blocked: ${plural(inFlight, "change", "changes")} in flight${
-      stalled === 0 ? "" : `, ${stalled} stalled with no known cause`
-    }.`;
-    return base;
+    const waiting = resources.find((resource) => resource.kind === "you")?.openItems ?? 0;
+    return `${waiting > 0 ? "Items wait on you" : "No visible items wait on you"}, with ${plural(inFlight, "visible change", "visible changes")} in flight.`;
   }
 
   const blocked = items.filter((item) => item.blocked && item.waitsOn === bottleneck.key);
@@ -902,7 +979,7 @@ function headline(
   let sentence: string;
   switch (bottleneck.kind) {
     case "you":
-      sentence = `You are the bottleneck: ${plural(bottleneck.openItems ?? 0, "item waits", "items wait")} on you, holding ${plural(bottleneck.blocked, "change", "changes")} for ${total}.`;
+      sentence = `You are the bottleneck: ${plural(bottleneck.openItems ?? 0, "item waits", "items wait")} on you, holding ${plural(bottleneck.blocked, "change", "changes")} for ${total} in total.`;
       break;
     case "landing":
       sentence = `Landing is the bottleneck: ${plural(blocked.length, "finished change has", "finished changes have")} waited ${total}, the oldest ${formatWorkMapDuration(longest)}.`;
@@ -924,5 +1001,5 @@ function headline(
       sentence = `${bottleneck.label} is the bottleneck: ${plural(blocked.length, "change waits", "changes wait")} on it for ${total}.`;
       break;
   }
-  return sentence;
+  return withConnection(sentence);
 }

@@ -44,9 +44,12 @@ export const evidenceList = createEnvironmentRpcQueryAtomFamily(connectionAtomRu
   refreshTrigger,
 });
 // The map reads one page without opening the evidence change stream.
-export const createEvidenceListSnapshot = () =>
+export const createEvidenceListSnapshot = (
+  signal: (environmentId: EnvironmentId) => Atom.Atom<unknown>,
+) =>
   createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "evidence:list-snapshot",
+    refreshTrigger: ({ environmentId }) => signal(environmentId),
     tag: WS_METHODS.evidenceList,
     staleTimeMs: 0,
     idleTtlMs: 0,
