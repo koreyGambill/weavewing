@@ -129,7 +129,10 @@ export interface WorkMapEnvironment {
 export type WorkMapLanding = Pick<
   EvidenceLandingSummary,
   "id" | "title" | "threadId" | "landedAt" | "qa" | "changeCount"
-> & { readonly environmentId: EnvironmentId };
+> & {
+  readonly environmentId: EnvironmentId;
+  readonly projectId?: EvidenceLandingSummary["projectId"];
+};
 
 /** What a lead declares about a change. No surface declares these yet. */
 export interface WorkMapDeclaration {
@@ -351,6 +354,7 @@ interface ChangeGroup {
   implementers: WorkMapThread[];
   reviewers: WorkMapThread[];
   landing: WorkMapLanding | null;
+  possibleLanding?: boolean;
 }
 
 const sameChange = (change: ChangeGroup, thread: WorkMapThread) =>
@@ -495,10 +499,12 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
           } satisfies LaneDraft))
         : laneFor(rootKey(recordedBy), recordedBy);
     lanes.set(lane.key, lane);
-    const candidates = lane.changes.filter((change) =>
-      [...change.implementers, ...change.reviewers].every(
-        (thread) => !isRunning(thread) && (startedMs(thread) ?? 0) <= landedMs,
-      ),
+    const candidates = lane.changes.filter(
+      (change) =>
+        (landing.projectId == null || change.projectId === landing.projectId) &&
+        [...change.implementers, ...change.reviewers].every(
+          (thread) => !isRunning(thread) && (startedMs(thread) ?? 0) <= landedMs,
+        ),
     );
     const match =
       candidates.find((change) =>
@@ -509,6 +515,10 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
       (recorder === lane.key && landing.changeCount === 1 && lane.changes.length === 1
         ? candidates[0]
         : undefined);
+
+    if (match === undefined && recorder === lane.key) {
+      for (const candidate of candidates) candidate.possibleLanding = true;
+    }
 
     if (
       input.now - landedMs > LANDED_WINDOW_MS &&
@@ -523,7 +533,7 @@ export function deriveWorkMap(input: WorkMapInput): WorkMap {
     } else {
       lane.changes.push({
         key: `${lane.key}:landing:${landing.id}`,
-        projectId: recordedBy?.projectId ?? "",
+        projectId: landing.projectId ?? recordedBy?.projectId ?? "",
         branch: null,
         implementers: [],
         reviewers: [],
@@ -725,7 +735,7 @@ function deriveItem(
     (thread) => environments.get(thread.environmentId)?.evidenceComplete === false,
   );
   const missingChildren = laneHasMissingChildren(lane, envState);
-  if (evidenceIncomplete || missingChildren) {
+  if (evidenceIncomplete || missingChildren || change.possibleLanding) {
     return make(stage, stageSource, "unconfirmed", null, lastMs);
   }
   const stalled = input.now - lastMs > STALLED_MS;

@@ -545,7 +545,7 @@ describe("deriveWorkMap edge cases", () => {
     expect(item(map, "change")).toMatchObject({ stage: "unknown", waitsOn: null });
   });
 
-  it("shows a lead-recorded landing as its own batch and leaves its children as they were", () => {
+  it("leaves change overlap unconfirmed for lead-recorded batches", () => {
     const map = deriveWorkMap({
       now: NOW,
       environments: pcOnly,
@@ -564,7 +564,7 @@ describe("deriveWorkMap edge cases", () => {
         }),
       ],
     });
-    expect(item(map, "change").stage).toBe("unknown");
+    expect(item(map, "change")).toMatchObject({ stage: "unknown", state: "unconfirmed" });
     expect(item(map, "batch")).toMatchObject({ stage: "landed", reason: "landed 2 changes" });
   });
 
@@ -710,12 +710,34 @@ describe("deriveWorkMap edge cases", () => {
       now: NOW,
       environments: pcOnly,
       threads: [],
-      landings: [landing({ id: "land-unlisted", threadId: "unlisted", landedMin: 1, pending: 1 })],
+      landings: [
+        {
+          ...landing({ id: "land-unlisted", threadId: "unlisted", landedMin: 1, pending: 1 }),
+          projectId: ProjectId.make("sample-project"),
+        },
+      ],
     });
     expect(item(map, "land-unlisted")).toMatchObject({
       stage: "your_qa",
+      projectId: "sample-project",
       threads: [{ environmentId: PC, threadId: ThreadId.make("unlisted") }],
     });
+  });
+
+  it("keeps an older landing visible when QA reported a problem", () => {
+    const recorded = landing({
+      id: "qa-problem",
+      threadId: "unlisted",
+      landedMin: 2000,
+      pending: 0,
+    });
+    const map = deriveWorkMap({
+      now: NOW,
+      environments: pcOnly,
+      threads: [],
+      landings: [{ ...recorded, qa: { ...recorded.qa, problem: 1 } }],
+    });
+    expect(item(map, "qa-problem")).toMatchObject({ stage: "landed", state: "failing" });
   });
 
   it("keeps a new run in flight after its thread recorded an earlier landing", () => {
