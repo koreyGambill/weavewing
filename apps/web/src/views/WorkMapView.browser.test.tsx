@@ -83,7 +83,9 @@ it("opens Work map with only an evidence list RPC and cancels it on a thread swi
   );
   using _capped = answerRpc(WS_METHODS.evidenceList, readPage);
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
-  await expect.element(page.getByRole("heading", { name: "Your QA At least 0" })).toBeVisible();
+  const qa = page.getByRole("heading", { name: /^Your QA/ });
+  await expect.element(qa).toBeVisible();
+  expect(qa.element().textContent).toContain("At least 0");
   await expect
     .element(page.getByRole("heading", { name: "Ready to land" }))
     .not.toBeInTheDocument();
