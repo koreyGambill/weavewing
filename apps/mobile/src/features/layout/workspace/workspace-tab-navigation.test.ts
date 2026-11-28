@@ -52,6 +52,12 @@ describe("workspace tab selections", () => {
     expect(workspaceSelectionsIn([home, thread], afterSettings)).toBe(afterSettings);
   });
 
+  it("keeps the last chat available after going back to Chats", () => {
+    const afterThread = workspaceSelectionsIn([home, thread], {});
+    const afterBack = workspaceSelectionsIn([home], afterThread);
+    expect(afterBack.threads).toBe(afterThread.threads);
+  });
+
   it("doesn't remember pages a Settings row doesn't open", () => {
     for (const name of ["SettingsEnvironmentNew", "SettingsProjectOverview", "SettingsAuth"]) {
       expect(workspaceSelectionsIn([home, settings, { key: name, name }], {}).settings).toBe(

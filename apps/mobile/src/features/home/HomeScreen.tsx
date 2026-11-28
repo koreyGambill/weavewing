@@ -9,6 +9,7 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { IconButton } from "../../components/ui/IconButton";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -132,6 +133,7 @@ interface HomeScreenProps {
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  readonly onForward?: (() => void) | undefined;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -563,9 +565,7 @@ export function HomeScreen(props: HomeScreenProps) {
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
-          Object.keys(props.savedConnectionsById).length > 1
-            ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
-            : null
+          props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null
         }
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
         searchMatch={
@@ -649,20 +649,29 @@ export function HomeScreen(props: HomeScreenProps) {
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length);
 
-  const arrangementMenu = (
-    <ListFilterMenu
-      label="Group and order"
-      accessibilityLabel="Group and order threads"
-      actions={menuActionsFromAppBarItems(grouping.menu)}
-      onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
-    />
+  const listControls = (
+    <View className="flex-row items-center gap-2">
+      {props.onForward ? (
+        <IconButton
+          accessibilityLabel="Forward to last chat"
+          icon="chevron.right"
+          onPress={props.onForward}
+        />
+      ) : null}
+      <ListFilterMenu
+        label="Group and order"
+        accessibilityLabel="Group and order threads"
+        actions={menuActionsFromAppBarItems(grouping.menu)}
+        onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
+      />
+    </View>
   );
   if (!hasAnyThreads && threadListV2Items.length === 0) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           {props.environments.length > 0 ? (
-            <View className="items-start px-5">{arrangementMenu}</View>
+            <View className="items-start px-5">{listControls}</View>
           ) : null}
           <View
             className={cn(
@@ -733,10 +742,10 @@ export function HomeScreen(props: HomeScreenProps) {
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
         >
-          {arrangementMenu}
+          {listControls}
         </ThreadListFilters>
       ) : (
-        <View className="items-start px-5 pb-2">{arrangementMenu}</View>
+        <View className="items-start px-5 pb-2">{listControls}</View>
       )}
     </>
   );

@@ -1,3 +1,4 @@
+import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -299,6 +300,17 @@ export function resolveThreadListV2Status(
   return "ready";
 }
 
+export function resolveThreadListV2GlyphWorking(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "pendingBackgroundTasks">,
+  status: ThreadListV2Status,
+): boolean {
+  return (
+    status === "working" ||
+    (status === "waiting" &&
+      (thread.runtime?.status === "running" || threadBackgroundWorkHoldsCompletion(thread)))
+  );
+}
+
 export function threadListV2RowAccessibilityLabel(input: {
   readonly title: string;
   readonly variant: "card" | "slim";
@@ -306,6 +318,12 @@ export function threadListV2RowAccessibilityLabel(input: {
   readonly statusLabel: string | undefined;
   readonly timeLabel: string;
   readonly snoozeWakeLabel: string | undefined;
+  readonly environmentLabel?: string | null;
+  readonly branch?: string | null;
+  readonly hasWorktree?: boolean;
+  readonly fromAutomation?: boolean;
+  readonly runningTerminalCount?: number;
+  readonly hasDraft?: boolean;
   readonly providerNameLabel: string | null;
   readonly hasQueuedMessages: boolean;
   readonly regeneratingTitle: boolean;
@@ -323,6 +341,14 @@ export function threadListV2RowAccessibilityLabel(input: {
     input.title,
     meta,
     input.waitingLabel ?? null,
+    input.environmentLabel ?? null,
+    input.branch ? `branch ${input.branch}` : null,
+    input.hasWorktree ? "worktree" : null,
+    input.fromAutomation ? "from automation" : null,
+    input.hasDraft ? "unsent draft" : null,
+    input.runningTerminalCount
+      ? `${input.runningTerminalCount} active ${input.runningTerminalCount === 1 ? "terminal" : "terminals"}`
+      : null,
     input.providerNameLabel,
     input.hasQueuedMessages ? "messages queued to send" : null,
     input.regeneratingTitle ? "regenerating title" : null,

@@ -2262,6 +2262,22 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
   return settings;
 }
 
+const hasComposerDraftAtom = Atom.family((draftKey: string) =>
+  Atom.make((get) => {
+    const draft = get(composerDraftAtom(draftKey));
+    return draft.text.trim().length > 0 || draft.attachments.length > 0;
+  }),
+);
+
+export function useHasComposerDraft(draftKey: string): boolean {
+  const hasDraft = useAtomValue(hasComposerDraftAtom(draftKey));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads persisted draft indicators before a composer opens
+  useEffect(() => {
+    ensureComposerDraftsLoaded();
+  }, []);
+  return hasDraft;
+}
+
 export function useComposerDraft(draftKey: string | null): ComposerDraft {
   const draft = useAtomValue(draftKey ? composerDraftAtom(draftKey) : EMPTY_DRAFT_ATOM);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use
