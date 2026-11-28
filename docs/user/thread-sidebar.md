@@ -13,11 +13,11 @@ On mobile, each chat has the same glyph as on desktop. An orbit around it shows
 that its agent is working. The chat stays in its group while it runs. Its row
 shows the computer name and, when available, the branch, worktree, provider,
 automation, active terminal, pull request, and unsent draft indicators.
-After going back to Chats, tap the forward arrow beside **Group and order** to
+After going back to Chats, tap the forward arrow beside **View** to
 return to the last chat you opened. Inside a chat, tap **Thread actions** at the
 top right to open Terminal, Git controls, Files, or Waiting and history.
 
-Open **Group and order** in Chats, or the filter menu in the sidebar, to group
+Open **View** in Chats, or the filter menu in the sidebar, to group
 active chats by name, project, computer, provider, or model. **Recency** orders
 them by the latest message you sent. **Fixed** keeps their saved order and lets
 you move chats from the row menu. In **Named groups**, choose **New group** to

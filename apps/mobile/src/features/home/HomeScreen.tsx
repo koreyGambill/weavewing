@@ -659,8 +659,8 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       ) : null}
       <ListFilterMenu
-        label="Group and order"
-        accessibilityLabel="Group and order threads"
+        label="View"
+        accessibilityLabel="Chat view"
         actions={menuActionsFromAppBarItems(grouping.menu)}
         onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
       />
