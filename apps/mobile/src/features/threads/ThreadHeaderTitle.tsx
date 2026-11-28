@@ -1,6 +1,8 @@
+import { use } from "react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { View, useWindowDimensions } from "react-native";
 import { AppText } from "../../components/ui/AppText";
+import { HeaderItemsWidthContext } from "../../native/header-items-width";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
@@ -33,8 +35,10 @@ function ThreadHeaderTitle(props: {
 }) {
   const { width } = useWindowDimensions();
   const paneWidth = useWorkspaceSettledContentWidth() ?? width;
+  const headerItemsWidth = use(HeaderItemsWidthContext) ?? 128;
+  const maxWidth = Math.max(0, paneWidth - headerItemsWidth - 16);
   return (
-    <View className="min-w-0 flex-row items-center gap-2" style={{ maxWidth: paneWidth - 112 }}>
+    <View className="min-w-0 flex-row items-center gap-2" style={{ maxWidth }}>
       <ThreadGlyph
         threadId={props.threadId}
         seed={props.seed}
