@@ -170,10 +170,19 @@ describe("PairDeviceForm", () => {
     state.createPairingCredential
       .mockResolvedValueOnce(AsyncResult.success({ id: "unused-grant", credential: "unused-code" }))
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Access denied"))));
-    state.revokePairingLink.mockResolvedValueOnce(
-      AsyncResult.failure(Cause.fail(new Error("Laptop went offline"))),
-    );
+    let finishRollback!: () => void;
+    const rollback = new Promise<void>((resolve) => {
+      finishRollback = resolve;
+    });
+    state.revokePairingLink.mockImplementationOnce(async () => {
+      await rollback;
+      return AsyncResult.failure(Cause.fail(new Error("Laptop went offline")));
+    });
+    const computerPicker = screen.getByRole("combobox", { name: "Server" });
     await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    await vi.waitFor(() => expect(state.revokePairingLink).toHaveBeenCalledOnce());
+    await expect.element(computerPicker).toBeDisabled();
+    finishRollback();
     await expect
       .element(screen.getByText("Could not create a pairing grant on Desktop.", { exact: false }))
       .toBeVisible();
@@ -182,12 +191,24 @@ describe("PairDeviceForm", () => {
         screen.getByText("Could not revoke unused pairing grants on Laptop.", { exact: false }),
       )
       .toBeVisible();
-    expect(state.revokePairingLink).toHaveBeenCalledExactlyOnceWith({
+    const unusedGrant = {
       environmentId: serviceId,
       input: { id: "unused-grant" },
-    });
+    };
+    expect(state.revokePairingLink).toHaveBeenCalledExactlyOnceWith(unusedGrant);
     expect(screen.getByRole("textbox", { name: "Pairing invitation" }).query()).toBeNull();
+    await userEvent.click(computerPicker);
+    await userEvent.click(screen.getByRole("option", { name: "Desktop" }));
+    const retryCleanup = screen.getByRole("button", { name: "Retry revoking unused grants" });
+    await expect.element(retryCleanup).toBeVisible();
+    state.revokePairingLink.mockResolvedValueOnce(AsyncResult.success({ revoked: true }));
+    await userEvent.click(retryCleanup);
+    await expect.element(retryCleanup).not.toBeInTheDocument();
+    expect(state.revokePairingLink).toHaveBeenNthCalledWith(2, unusedGrant);
 
+    await userEvent.click(computerPicker);
+    await userEvent.click(screen.getByRole("option", { name: "Laptop" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
     state.createPairingCredential.mockClear();
     await userEvent.click(screen.getByRole("button", { name: "Create link" }));
     const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });

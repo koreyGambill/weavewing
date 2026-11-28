@@ -288,6 +288,12 @@ const pairingTarget = (servers: ReadonlyArray<ReachServer>) =>
         Number(left.environment.entry.target._tag === "PrimaryConnectionTarget"),
     );
 
+interface IssuedPairingGrant {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly id: AuthPairingCredentialResult["id"];
+}
+
 /** Pair a named device with one server or selected mutually trusted servers. */
 export function PairDeviceForm({
   servers,
@@ -300,15 +306,65 @@ export function PairDeviceForm({
 }) {
   const candidates = pairingTarget(servers);
   const [chosen, setChosen] = useState<EnvironmentId | null>(null);
+  const [failedCleanup, setFailedCleanup] = useState<ReadonlyArray<IssuedPairingGrant>>([]);
+  const [retryingCleanup, setRetryingCleanup] = useState(false);
+  const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
+    reportFailure: false,
+  });
+  const revokeUnused = async (grants: ReadonlyArray<IssuedPairingGrant>) => {
+    const outcomes = await Promise.allSettled(
+      grants.map(async ({ environmentId, id }) =>
+        revokePairingLink({ environmentId, input: { id } }),
+      ),
+    );
+    const failures = grants.filter((_, index) => {
+      const outcome = outcomes[index];
+      return outcome?.status !== "fulfilled" || outcome.value._tag !== "Success";
+    });
+    setFailedCleanup((previous) => [
+      ...previous.filter(
+        (entry) =>
+          !grants.some(
+            (grant) => grant.environmentId === entry.environmentId && grant.id === entry.id,
+          ),
+      ),
+      ...failures,
+    ]);
+  };
+  const cleanupWarning =
+    failedCleanup.length > 0 ? (
+      <div className="space-y-2">
+        <p role="alert" className="text-xs text-warning-foreground">
+          Could not revoke unused pairing grants on{" "}
+          {[...new Set(failedCleanup.map((grant) => grant.label))].join(", ")}.
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={retryingCleanup}
+          onClick={async () => {
+            setRetryingCleanup(true);
+            await revokeUnused(failedCleanup);
+            setRetryingCleanup(false);
+          }}
+        >
+          {retryingCleanup ? "Revoking…" : "Retry revoking unused grants"}
+        </Button>
+      </div>
+    ) : null;
   const server =
     candidates.find((candidate) => candidate.input.environmentId === chosen) ??
     candidates[0] ??
     null;
   if (server === null) {
     return (
-      <p className="text-sm text-muted-foreground">
-        This app cannot hand out access on any server. Pair from a device with full access to one.
-      </p>
+      <div className="space-y-3">
+        {cleanupWarning}
+        <p className="text-sm text-muted-foreground">
+          This app cannot hand out access on any server. Pair from a device with full access to one.
+        </p>
+      </div>
     );
   }
   const trustedGroups =
@@ -324,15 +380,19 @@ export function PairDeviceForm({
       ),
   );
   return (
-    <PairDeviceFields
-      key={server.input.environmentId}
-      trustedGroups={trustedGroups}
-      trustedPeers={trustedPeers}
-      server={server}
-      candidates={candidates}
-      qr={qr}
-      onServerChange={setChosen}
-    />
+    <div className="space-y-3">
+      {cleanupWarning}
+      <PairDeviceFields
+        key={server.input.environmentId}
+        trustedGroups={trustedGroups}
+        trustedPeers={trustedPeers}
+        server={server}
+        candidates={candidates}
+        qr={qr}
+        onServerChange={setChosen}
+        revokeUnused={revokeUnused}
+      />
+    </div>
   );
 }
 
@@ -343,6 +403,7 @@ function PairDeviceFields({
   trustedPeers,
   qr,
   onServerChange,
+  revokeUnused,
 }: {
   readonly server: ReachServer;
   readonly candidates: ReadonlyArray<ReachServer>;
@@ -350,6 +411,7 @@ function PairDeviceFields({
   readonly trustedPeers: ReadonlyArray<ReachServer>;
   readonly qr: boolean;
   readonly onServerChange: (environmentId: EnvironmentId) => void;
+  readonly revokeUnused: (grants: ReadonlyArray<IssuedPairingGrant>) => Promise<void>;
 }) {
   const environmentId = server.input.environmentId;
   const session = useEnvironmentSessionState(environmentId);
@@ -384,7 +446,6 @@ function PairDeviceFields({
   const [custom, setCustom] = useState<ReadonlyArray<AuthGrantScope> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unrevoked, setUnrevoked] = useState<ReadonlySet<string>>(new Set());
   const [created, setCreated] = useState<
     (AuthPairingCredentialResult & { readonly createdAt: string }) | null
   >(null);
@@ -445,37 +506,9 @@ function PairDeviceFields({
     : selectedIds.length > 0 && !inOneTrustedGroup(selectedIds)
       ? "Select computers in a single trusted group."
       : null;
-  const cleanupWarning =
-    unrevoked.size > 0 ? (
-      <p role="alert" className="text-xs text-warning-foreground">
-        Could not revoke unused pairing grants on {[...unrevoked].join(", ")}. Revoke them in each
-        computer’s pairing links.
-      </p>
-    ) : null;
-
   const createTrustedInvite = async (origin: string, name: string) => {
     const targets = [{ id: environmentId, label: server.input.label, origin }, ...selectedPeers];
-    const issued: Array<{
-      environmentId: EnvironmentId;
-      label: string;
-      id: AuthPairingCredentialResult["id"];
-    }> = [];
-    const revokeIssued = async () => {
-      const failedLabels = await Promise.all(
-        issued.map(async ({ environmentId, label, id }) => {
-          try {
-            const result = await revokePairingLink({ environmentId, input: { id } });
-            return result._tag === "Success" ? [] : [label];
-          } catch {
-            return [label];
-          }
-        }),
-      );
-      const failures = failedLabels.flat();
-      if (failures.length > 0) {
-        setUnrevoked((previous) => new Set([...previous, ...failures]));
-      }
-    };
+    const issued: Array<IssuedPairingGrant> = [];
     try {
       const entries = [];
       for (const target of targets) {
@@ -484,7 +517,7 @@ function PairDeviceFields({
           input: { ...(name ? { label: name } : {}), scopes },
         });
         if (result._tag === "Failure") {
-          await revokeIssued();
+          await revokeUnused(issued);
           setError(`Could not create a pairing grant on ${target.label}.`);
           return;
         }
@@ -501,7 +534,7 @@ function PairDeviceFields({
         labels: entries.map((entry) => entry.label),
       });
     } catch (failure) {
-      await revokeIssued();
+      await revokeUnused(issued);
       setError(
         failure instanceof Error ? failure.message : "Could not create the pairing invitation.",
       );
@@ -559,7 +592,6 @@ function PairDeviceFields({
   if (trustedInvite !== null) {
     return (
       <div className="space-y-3">
-        {cleanupWarning}
         <p className="text-sm">{trustedInvite.labels.join(", ")}</p>
         <p className="text-sm text-muted-foreground">
           {qr
@@ -588,7 +620,6 @@ function PairDeviceFields({
   if (created !== null) {
     return (
       <div className="space-y-3">
-        {cleanupWarning}
         {noAddressNote}
         <div className="-mx-6 border-y border-border/60">
           <PairingClientsList
@@ -628,6 +659,7 @@ function PairDeviceFields({
       <label className="block space-y-1.5">
         <span className="block text-xs font-medium">It may use</span>
         <ServerSelect
+          disabled={busy}
           servers={candidates.map((candidate) => ({
             environmentId: candidate.input.environmentId,
             label: candidate.input.label,
@@ -728,7 +760,6 @@ function PairDeviceFields({
         ) : null}
       </div>
       {qr ? noAddressNote : null}
-      {cleanupWarning}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
       {selectionIssue ? <p className="text-xs text-destructive">{selectionIssue}</p> : null}
       {denial !== undefined ? (
@@ -748,11 +779,13 @@ function PairDeviceFields({
 }
 
 function ServerSelect({
+  disabled,
   servers,
   value,
   onChange,
   label = "Server",
 }: {
+  readonly disabled?: boolean;
   readonly servers: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId" | "label">>;
   readonly value: EnvironmentId | null;
   readonly onChange: (environmentId: EnvironmentId) => void;
@@ -760,6 +793,7 @@ function ServerSelect({
 }) {
   return (
     <Select
+      disabled={disabled ?? false}
       value={value ?? ""}
       onValueChange={(next) => {
         const picked = servers.find((server) => server.environmentId === next);
