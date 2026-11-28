@@ -15,6 +15,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SidebarGroupBy, SidebarThreadOrder } from "@t3tools/client-runtime/state/sidebar-grouping";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
@@ -27,6 +28,8 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
 const PREFERENCES_KEY = "t3code.preferences";
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const isSidebarGroupBy = Schema.is(SidebarGroupBy);
+const isSidebarThreadOrder = Schema.is(SidebarThreadOrder);
 
 export const PullRequestListControls = Schema.Struct({
   state: PullRequestListState,
@@ -128,7 +131,6 @@ export interface Preferences {
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
-  readonly workingShelfEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -137,7 +139,11 @@ export interface Preferences {
   }>;
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
-  readonly threadListWorkingShelfExpanded?: boolean;
+  readonly sidebarGroupBy?: SidebarGroupBy;
+  readonly sidebarThreadOrder?: SidebarThreadOrder;
+  readonly sidebarCollapsedSections?: readonly string[];
+  readonly sidebarNamedOrder?: readonly string[];
+  readonly sidebarUngroupedHeader?: boolean;
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -215,13 +221,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
-    workingShelfEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
-    threadListWorkingShelfExpanded?: boolean;
+    sidebarGroupBy?: SidebarGroupBy;
+    sidebarThreadOrder?: SidebarThreadOrder;
+    sidebarCollapsedSections?: readonly string[];
+    sidebarNamedOrder?: readonly string[];
+    sidebarUngroupedHeader?: boolean;
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -342,9 +351,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
-  if (typeof parsed.workingShelfEnabled === "boolean") {
-    preferences.workingShelfEnabled = parsed.workingShelfEnabled;
-  }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
   }
@@ -368,8 +374,24 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.threadListSnoozedShelfExpanded === "boolean") {
     preferences.threadListSnoozedShelfExpanded = parsed.threadListSnoozedShelfExpanded;
   }
-  if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
-    preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  if (isSidebarGroupBy(parsed.sidebarGroupBy)) {
+    preferences.sidebarGroupBy = parsed.sidebarGroupBy;
+  }
+  if (isSidebarThreadOrder(parsed.sidebarThreadOrder)) {
+    preferences.sidebarThreadOrder = parsed.sidebarThreadOrder;
+  }
+  if (Array.isArray(parsed.sidebarCollapsedSections)) {
+    preferences.sidebarCollapsedSections = parsed.sidebarCollapsedSections.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
+  }
+  if (Array.isArray(parsed.sidebarNamedOrder)) {
+    preferences.sidebarNamedOrder = parsed.sidebarNamedOrder.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
+  }
+  if (typeof parsed.sidebarUngroupedHeader === "boolean") {
+    preferences.sidebarUngroupedHeader = parsed.sidebarUngroupedHeader;
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

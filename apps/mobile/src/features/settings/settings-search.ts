@@ -61,7 +61,6 @@ const SETTINGS_SEARCH_TERMS = {
     "group projects",
     "organization",
     "sidebar",
-    "working section",
     "new threads",
     "last project",
   ],
