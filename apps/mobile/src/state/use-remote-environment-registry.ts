@@ -54,11 +54,16 @@ export interface PairingOutcome {
 export async function pairEnvironment(
   pairingUrl: string,
   expectedEnvironmentId?: EnvironmentId,
+  knownAddressOnly?: true,
 ): Promise<PairingOutcome> {
   const result = await runAtomCommand(
     appAtomRegistry,
     connectPairingUrlCommand,
-    { pairingUrl, ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }) },
+    {
+      pairingUrl,
+      ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
+      ...(knownAddressOnly === undefined ? {} : { knownAddressOnly }),
+    },
     { reportFailure: false },
   );
   if (AsyncResult.isSuccess(result)) {
@@ -164,8 +169,11 @@ export function useRemoteConnections() {
     appAtomRegistry.set(connectionPairingUrlAtom, pairingUrl);
   };
 
-  const onConnectPress = (pairingUrl?: string, expectedEnvironmentId?: EnvironmentId) =>
-    pairEnvironment(pairingUrl ?? connectionPairingUrl, expectedEnvironmentId);
+  const onConnectPress = (
+    pairingUrl?: string,
+    expectedEnvironmentId?: EnvironmentId,
+    knownAddressOnly?: true,
+  ) => pairEnvironment(pairingUrl ?? connectionPairingUrl, expectedEnvironmentId, knownAddressOnly);
 
   const onReconnectEnvironment = useRetryEnvironment();
   const onSetEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>

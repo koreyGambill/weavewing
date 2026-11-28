@@ -4,6 +4,7 @@ import {
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
+import { buildTrustedPairingInvite } from "@t3tools/shared/remote";
 import * as Option from "effect/Option";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -16,6 +17,7 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    paired: new Set<EnvironmentId>(),
     openURL: vi.fn(async () => {}),
     tailnet: null as { entry: ConnectionCatalogEntry; enabled: boolean } | null,
   },
@@ -56,12 +58,39 @@ vi.mock("../../components/ui/ListRow", () => ({
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../components/ui/ListSection", () => ({ ListSection: Children }));
+vi.mock("../../components/ui/ListSection", () => ({
+  ListSection: ({
+    children,
+    title,
+    footer,
+  }: {
+    children?: ReactNode;
+    title?: string;
+    footer?: string;
+  }) => (
+    <section>
+      {title}
+      {children}
+      {footer}
+    </section>
+  ),
+}));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  AppTextInput: () => null,
+  AppTextInput: ({
+    accessibilityLabel,
+    onChangeText,
+  }: {
+    accessibilityLabel: string;
+    onChangeText: (value: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      onInput={(event) => onChangeText(event.currentTarget.value)}
+    />
+  ),
 }));
 vi.mock("../../components/ui/FrostedCutout", () => ({ FrostedCutout: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -69,7 +98,27 @@ vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark" }),
 }));
-vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: Children }));
+vi.mock("../settings/components/SettingsScreen", () => ({
+  SettingsScreen: ({
+    children,
+    actions,
+  }: {
+    children?: ReactNode;
+    actions: ReadonlyArray<{ accessibilityLabel: string; disabled: boolean; onPress: () => void }>;
+  }) => (
+    <>
+      {actions.map((action) => (
+        <button
+          key={action.accessibilityLabel}
+          aria-label={action.accessibilityLabel}
+          disabled={action.disabled}
+          onClick={action.onPress}
+        />
+      ))}
+      {children}
+    </>
+  ),
+}));
 vi.mock("../settings/settings-navigation", () => ({
   leaveSettingsPage: vi.fn(),
   openSettings: vi.fn(),
@@ -90,7 +139,10 @@ vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({
     environments:
       harness.tailnet === null
-        ? []
+        ? [...harness.paired].map((environmentId) => ({
+            environmentId,
+            entry: { enabled: false },
+          }))
         : [
             {
               entry: harness.tailnet.entry,
@@ -160,14 +212,14 @@ it("opens the existing pairing page only for a host that offers Tailnet pairing"
   const root = createRoot(container);
   try {
     act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-    expect(container.querySelector("button")).toBeNull();
+    expect(container.querySelector("button:not([aria-label])")).toBeNull();
     harness.tailnet.enabled = true;
     act(() =>
       root.render(
         <ConnectionsNewRouteScreen key="tailnet-enabled" route={{ params: undefined }} />,
       ),
     );
-    const findComputers = container.querySelector("button");
+    const findComputers = container.querySelector<HTMLButtonElement>("button:not([aria-label])");
     expect(findComputers?.textContent).toBe("Find computers on Tailscale");
     await act(async () => findComputers?.click());
     expect(harness.openURL).toHaveBeenCalledExactlyOnceWith(
@@ -176,5 +228,78 @@ it("opens the existing pairing page only for a host that offers Tailnet pairing"
   } finally {
     act(() => root.unmount());
     harness.tailnet = null;
+  }
+});
+
+it("confirms a multi-computer invitation and retries only computers that need pairing", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  const laptop = EnvironmentId.make("laptop");
+  const desktop = EnvironmentId.make("desktop");
+  const server = EnvironmentId.make("server");
+  harness.paired.add(laptop);
+  harness.connectPress.mockImplementation(async (_url: string, id: EnvironmentId) => {
+    if (id === server) return { ok: false, error: "Unreachable" };
+    harness.paired.add(id);
+    return { ok: true, error: null };
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    address.value = buildTrustedPairingInvite([
+      {
+        environmentId: laptop,
+        label: "Laptop",
+        origin: "https://laptop.example.test",
+        credential: "laptop-code",
+      },
+      {
+        environmentId: desktop,
+        label: "Desktop",
+        origin: "https://desktop.example.test",
+        credential: "desktop-code",
+      },
+      {
+        environmentId: server,
+        label: "Server",
+        origin: "https://server.example.test",
+        credential: "server-code",
+      },
+    ]);
+    act(() => address.dispatchEvent(new Event("input", { bubbles: true })));
+    expect(container.textContent).toContain("Pair with these computers");
+    expect(container.textContent).toContain("https://laptop.example.test · Already paired");
+    expect(harness.connectPress).not.toHaveBeenCalled();
+
+    const confirm = () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Pair computers"]')!.click();
+    await act(async () => confirm());
+    expect(container.textContent).toContain("Could not pair with Server.");
+    expect(harness.connectPress).toHaveBeenNthCalledWith(
+      1,
+      "https://desktop.example.test/#token=desktop-code",
+      desktop,
+      true,
+    );
+    expect(harness.connectPress).toHaveBeenNthCalledWith(
+      2,
+      "https://server.example.test/#token=server-code",
+      server,
+      true,
+    );
+
+    await act(async () => confirm());
+    expect(harness.connectPress).toHaveBeenCalledTimes(3);
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "https://server.example.test/#token=server-code",
+      server,
+      true,
+    );
+  } finally {
+    act(() => root.unmount());
+    harness.paired.clear();
+    harness.connectPress.mockReset();
   }
 });

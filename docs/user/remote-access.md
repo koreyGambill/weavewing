@@ -51,6 +51,20 @@ for each new device; you do not need the original token to reconnect. A link
 created in Settings can be copied only while the window that created it stays
 open. If you close it, create another link to share.
 
+### Pair a phone with trusted computers
+
+In **Settings → Environments → Connect a device or computer**, choose **A phone,
+tablet or browser**. Choose the first computer and the permissions for this phone,
+then select any additional computers under **Pair with trusted computers too**.
+The list uses **Trusted together** and shows computers where this app can create
+a pairing grant and has a shareable address.
+
+Scan the QR code in the phone's **Add environment** screen, or paste the pairing
+invitation into **Address**. Check the computer names and addresses, then tap
+**Pair computers**. Each computer issues its own one-time grant and can revoke
+the phone's access independently. A computer already saved on the phone keeps
+its existing grant.
+
 ### Reach one machine several ways
 
 A machine can have more than one route: LAN, Tailscale, another VPN, a public

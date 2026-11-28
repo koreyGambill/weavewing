@@ -1,4 +1,5 @@
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import { buildTrustedPairingInvite } from "@t3tools/shared/remote";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -22,6 +23,8 @@ import { readEnvironmentScope, useEnvironmentSessionState } from "~/state/sessio
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { ManagedControl } from "../../ManagedPolicy";
+import { QRCodeSvg } from "../../ui/qr-code";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
@@ -34,7 +37,12 @@ import { AddComputerFields } from "../AddComputerFields";
 import { SettingsSearchTarget } from "../settingsLayout";
 import { searchableSetting } from "../settingsSearch";
 import { PairingClientsList } from "../AuthorizedClientsSettings";
-import { isQrShareableEndpoint, togglePairingScopeSelection } from "../ConnectionsSettings.logic";
+import {
+  isQrShareableEndpoint,
+  selectPairingEndpoint,
+  serverPairingEndpoints,
+  togglePairingScopeSelection,
+} from "../ConnectionsSettings.logic";
 import { isLoopbackHostname } from "~/environments/primary";
 import { type DeviceLevel, deviceScopes, joinsTrusted, planConnect } from "./connectPlan.logic";
 import {
@@ -221,7 +229,7 @@ export function ConnectWizard({
                 ) : null}
               </div>
             ) : kind === "device" ? (
-              <PairDeviceForm servers={servers} qr={how === "qr"} />
+              <PairDeviceForm servers={servers} model={model} qr={how === "qr"} />
             ) : (
               <ConnectComputerForm
                 model={model}
@@ -280,12 +288,14 @@ const pairingTarget = (servers: ReadonlyArray<ReachServer>) =>
         Number(left.environment.entry.target._tag === "PrimaryConnectionTarget"),
     );
 
-/** A pairing link on one server for a named device, at View only or Full access. */
+/** Pair a named device with one server or selected mutually trusted servers. */
 export function PairDeviceForm({
   servers,
+  model,
   qr,
 }: {
   readonly servers: ReadonlyArray<ReachServer>;
+  readonly model?: ReachModel;
   readonly qr: boolean;
 }) {
   const candidates = pairingTarget(servers);
@@ -301,9 +311,20 @@ export function PairDeviceForm({
       </p>
     );
   }
+  const trustedPeers = candidates.filter(
+    (candidate) =>
+      candidate !== server &&
+      candidate.environment.connection.phase === "connected" &&
+      model?.trusted.some(
+        (group) =>
+          group.some((party) => party.environmentId === server.input.environmentId) &&
+          group.some((party) => party.environmentId === candidate.input.environmentId),
+      ),
+  );
   return (
     <PairDeviceFields
       key={server.input.environmentId}
+      trustedPeers={trustedPeers}
       server={server}
       candidates={candidates}
       qr={qr}
@@ -315,11 +336,13 @@ export function PairDeviceForm({
 function PairDeviceFields({
   server,
   candidates,
+  trustedPeers,
   qr,
   onServerChange,
 }: {
   readonly server: ReachServer;
   readonly candidates: ReadonlyArray<ReachServer>;
+  readonly trustedPeers: ReadonlyArray<ReachServer>;
   readonly qr: boolean;
   readonly onServerChange: (environmentId: EnvironmentId) => void;
 }) {
@@ -356,24 +379,138 @@ function PairDeviceFields({
     (AuthPairingCredentialResult & { readonly createdAt: string }) | null
   >(null);
   const scopes = custom ?? deviceScopes(level, delegatable);
+  const [includedPeers, setIncludedPeers] = useState<ReadonlySet<EnvironmentId>>(new Set());
+  const [trustedInvite, setTrustedInvite] = useState<{
+    readonly value: string;
+    readonly labels: ReadonlyArray<string>;
+  } | null>(null);
+  const ownEndpoint = selectPairingEndpoint(
+    endpoints.filter(isQrShareableEndpoint),
+    defaultEndpointKey,
+  );
+  const ownOrigin = ownEndpoint
+    ? new URL(ownEndpoint.httpBaseUrl).origin
+    : servedHere
+      ? window.location.origin
+      : null;
+  const eligiblePeers =
+    ownOrigin === null
+      ? []
+      : trustedPeers.flatMap((peer) => {
+          const endpoint = selectPairingEndpoint(
+            serverPairingEndpoints(
+              peer.environment.serverConfig?.directEndpoints ?? [],
+              isDesktopLocalConnectionTarget(peer.environment.entry.target),
+            ).filter(isQrShareableEndpoint),
+            defaultEndpointKey,
+          );
+          return endpoint
+            ? [
+                {
+                  id: peer.input.environmentId,
+                  label: peer.input.label,
+                  origin: new URL(endpoint.httpBaseUrl).origin,
+                },
+              ]
+            : [];
+        });
+  const selectedPeers = eligiblePeers.filter((peer) => includedPeers.has(peer.id));
 
-  const create = async () => {
+  const createTrustedInvite = async (origin: string, name: string) => {
+    const targets = [{ id: environmentId, label: server.input.label, origin }, ...selectedPeers];
+    const issued: Array<{ environmentId: EnvironmentId; id: AuthPairingCredentialResult["id"] }> =
+      [];
+    const revokeIssued = () =>
+      Promise.allSettled(
+        issued.map(({ environmentId, id }) => revokePairingLink({ environmentId, input: { id } })),
+      );
+    try {
+      const entries = [];
+      for (const target of targets) {
+        const result = await createPairingCredential({
+          environmentId: target.id,
+          input: { ...(name ? { label: name } : {}), scopes },
+        });
+        if (result._tag === "Failure") {
+          await revokeIssued();
+          setError(`Could not create a pairing grant on ${target.label}.`);
+          return;
+        }
+        issued.push({ environmentId: target.id, id: result.value.id });
+        entries.push({
+          environmentId: target.id,
+          label: target.label,
+          origin: target.origin,
+          credential: result.value.credential,
+        });
+      }
+      setTrustedInvite({
+        value: buildTrustedPairingInvite(entries),
+        labels: entries.map((entry) => entry.label),
+      });
+    } catch (failure) {
+      await revokeIssued();
+      setError(
+        failure instanceof Error ? failure.message : "Could not create the pairing invitation.",
+      );
+    }
+  };
+
+  const create = async (createdAt: string) => {
     if (scopes.length === 0 || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
+    if (includedPeers.size !== selectedPeers.length) {
+      setIncludedPeers(new Set(selectedPeers.map((peer) => peer.id)));
+      setError("A selected computer is no longer available. Review the selection and try again.");
+      return;
+    }
     setBusy(true);
     setError(null);
     const trimmed = name.trim();
+    if (ownOrigin !== null && selectedPeers.length > 0) {
+      await createTrustedInvite(ownOrigin, trimmed);
+      setBusy(false);
+      return;
+    }
     const result = await createPairingCredential({
       environmentId,
       input: { ...(trimmed ? { label: trimmed } : {}), scopes },
     });
     setBusy(false);
     if (result._tag === "Success") {
-      setCreated({ ...result.value, createdAt: new Date().toISOString() });
+      setCreated({ ...result.value, createdAt });
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
+
+  if (trustedInvite !== null) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm">{trustedInvite.labels.join(", ")}</p>
+        <p className="text-sm text-muted-foreground">
+          {qr
+            ? "Scan in Weavewing on your phone to pair with these computers."
+            : "Copy this invitation and paste it into Add environment on your phone."}
+        </p>
+        {qr ? (
+          <QRCodeSvg
+            value={trustedInvite.value}
+            size={260}
+            marginSize={4}
+            title="Pair with these computers"
+          />
+        ) : (
+          <Input
+            aria-label="Pairing invitation"
+            readOnly
+            value={trustedInvite.value}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        )}
+      </div>
+    );
+  }
 
   if (created !== null) {
     return (
@@ -476,9 +613,31 @@ function PairDeviceFields({
             </div>
           </CollapsiblePanel>
         </Collapsible>
+        {eligiblePeers.length > 0 ? (
+          <fieldset className="space-y-2" disabled={busy}>
+            <legend className="text-xs font-medium">Pair with trusted computers too</legend>
+            {eligiblePeers.map((peer) => (
+              <label key={peer.id} className="flex items-center gap-2.5 text-sm">
+                <Checkbox
+                  checked={includedPeers.has(peer.id)}
+                  onCheckedChange={(checked) =>
+                    setIncludedPeers((previous) => {
+                      const next = new Set(previous);
+                      if (checked === true) next.add(peer.id);
+                      else next.delete(peer.id);
+                      return next;
+                    })
+                  }
+                />
+                {peer.label}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
         {scopes.includes(AuthAccessWriteScope) ? (
           <p className="text-xs text-warning-foreground">
-            It can hand out and take away access to {server.input.label} too.
+            It can hand out and take away access to{" "}
+            {[server.input.label, ...selectedPeers.map((peer) => peer.label)].join(", ")} too.
           </p>
         ) : null}
       </div>
@@ -489,7 +648,10 @@ function PairDeviceFields({
           <Button disabled>Create {qr ? "QR code" : "link"}</Button>
         </ManagedControl>
       ) : (
-        <Button disabled={busy || scopes.length === 0} onClick={() => void create()}>
+        <Button
+          disabled={busy || scopes.length === 0}
+          onClick={() => void create(new Date().toISOString())}
+        >
           {busy ? "Creating…" : `Create ${qr ? "QR code" : "link"}`}
         </Button>
       )}
