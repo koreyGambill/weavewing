@@ -10,6 +10,7 @@ const ExternalUrlTarget = Schema.Literals([
   "html-render",
   "mcp-app",
   "secret-request",
+  "tailnet-pairing",
 ]);
 
 export type ExternalUrlTarget = typeof ExternalUrlTarget.Type;

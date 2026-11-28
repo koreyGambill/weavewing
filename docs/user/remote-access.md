@@ -169,6 +169,10 @@ not. The page lists that server and the
 Weavewing servers it finds on your other online machines; tap **Pair** on one, then
 **Create pairing link**.
 
+If your phone is already connected to a machine with Tailnet pairing enabled
+and has a direct Tailscale route to it, open **Settings → Environments → Add environment → Find computers on Tailscale**
+to reach this page.
+
 The link works once and expires in five minutes. In the
 mobile app, copy it, then paste it into **Address** under **Add environment**.
 On a computer, **Open in T3 Code desktop** adds it directly, and the QR code

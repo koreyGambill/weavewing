@@ -1,4 +1,5 @@
 import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
@@ -17,6 +18,7 @@ import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -24,11 +26,13 @@ import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../com
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import { useEnvironments } from "../../state/environments";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
 import { autoConnectReport, devAutoConnectAttemptAtom } from "./devAutoConnect";
 import { splitEnvironmentSections } from "./environmentSections";
+import { tailnetPairingPage } from "./tailnetPairing";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 
@@ -66,6 +70,19 @@ function PairingForm({
     useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { environments } = useEnvironments();
+  const findComputersPage =
+    routeFor === undefined
+      ? (environments
+          .filter(
+            (environment) =>
+              environment.entry.enabled &&
+              environment.connection.phase === "connected" &&
+              environment.serverConfig?.settings.tailnetConnect.enabled === true,
+          )
+          .map((environment) => tailnetPairingPage(environment.entry))
+          .find((page) => page !== null) ?? null)
+      : null;
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
@@ -250,6 +267,22 @@ function PairingForm({
                 "For machines on your local network or tailnet. The machine keeps its own provider credentials."}
             </Text>
           </View>
+
+          {findComputersPage !== null ? (
+            <ListSection>
+              <ListRow
+                label="Find computers on Tailscale"
+                icon="desktopcomputer"
+                description="Opens your pairing page in the browser."
+                disabled={connecting}
+                onPress={() => {
+                  void tryOpenExternalUrl(findComputersPage, "tailnet-pairing").then((opened) => {
+                    if (!opened) Dialog.alert("Could not open the Tailscale pairing page");
+                  });
+                }}
+              />
+            </ListSection>
+          ) : null}
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
         </View>
