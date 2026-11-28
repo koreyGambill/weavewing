@@ -1,6 +1,7 @@
 import type { NavigationState } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Linking from "expo-linking";
+import { useSyncExternalStore } from "react";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
@@ -30,7 +31,7 @@ import {
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
 
-// Only iOS columns reopen a remembered page; Android always opens a tab on its list.
+// Only iOS restores selections across app launches. Both platforms remember the last chat in-session.
 const REMEMBERS = Platform.OS === "ios";
 
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
@@ -38,6 +39,30 @@ const REMEMBERS = Platform.OS === "ios";
 let selections: WorkspaceSelections = {};
 let saved = selections;
 let hydration: Promise<void> | null = null;
+const threadSelectionListeners = new Set<() => void>();
+
+function updateSelections(next: WorkspaceSelections) {
+  const changedThread = next.threads !== selections.threads;
+  selections = next;
+  if (changedThread) {
+    for (const listener of threadSelectionListeners) listener();
+  }
+}
+
+function subscribeToThreadSelection(listener: () => void) {
+  threadSelectionListeners.add(listener);
+  return () => {
+    threadSelectionListeners.delete(listener);
+  };
+}
+
+function threadSelection() {
+  return selections.threads;
+}
+
+export function useLastWorkspaceThread() {
+  return useSyncExternalStore(subscribeToThreadSelection, threadSelection, threadSelection);
+}
 
 function save() {
   const writing = selections;
@@ -68,8 +93,8 @@ export function hydrateWorkspaceSelections() {
   if (!REMEMBERS) return Promise.resolve();
   hydration ??= loadPreferences()
     .then((preferences) => {
-      selections = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
-      saved = selections;
+      saved = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
+      updateSelections(saved);
       AppState.addEventListener("change", (status) => {
         if (status !== "active") save();
       });
@@ -79,7 +104,7 @@ export function hydrateWorkspaceSelections() {
 }
 
 export function currentWorkspaceSelections() {
-  return selections;
+  return REMEMBERS ? selections : {};
 }
 
 /**
@@ -87,8 +112,8 @@ export function currentWorkspaceSelections() {
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
-  if (!REMEMBERS || !state) return;
-  selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
+  if (!state) return;
+  updateSelections(workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections));
 }
 
 function environmentRemoved(environmentId: string) {

@@ -44,6 +44,7 @@ import {
   resolveThreadListV2WokeAt,
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
+  resolveThreadListV2GlyphWorking,
   threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
@@ -243,6 +244,26 @@ describe("resolveThreadListV2Status", () => {
   );
 });
 
+describe("working thread glyph", () => {
+  it("shows activity when a thread waits while its runtime still runs", () => {
+    const runtime = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        status: "running",
+        activeRunId: RunId.make("run-active"),
+        latestRunId: RunId.make("run-active"),
+      }),
+    ).runtime;
+    expect(runtime?.status).toBe("running");
+    expect(
+      resolveThreadListV2GlyphWorking({ runtime, pendingBackgroundTasks: [] }, "waiting"),
+    ).toBe(true);
+    expect(
+      resolveThreadListV2GlyphWorking({ runtime: null, pendingBackgroundTasks: [] }, "waiting"),
+    ).toBe(false);
+  });
+});
+
 describe("threadListV2RowAccessibilityLabel", () => {
   const row = {
     title: "Fix login",
@@ -275,6 +296,25 @@ describe("threadListV2RowAccessibilityLabel", () => {
     expect(
       threadListV2RowAccessibilityLabel({ ...row, waitingLabel: "1 waiting on you: 1 task" }),
     ).toBe("Fix login, 5m, 1 waiting on you: 1 task, Codex");
+  });
+
+  it("names the computer and metadata symbols on both row layouts", () => {
+    for (const variant of ["card", "slim"] as const) {
+      expect(
+        threadListV2RowAccessibilityLabel({
+          ...row,
+          variant,
+          environmentLabel: "Build Mac",
+          branch: "feature/login",
+          hasWorktree: true,
+          fromAutomation: true,
+          hasDraft: true,
+          runningTerminalCount: 2,
+        }),
+      ).toBe(
+        "Fix login, 5m, Build Mac, branch feature/login, worktree, from automation, unsent draft, 2 active terminals, Codex",
+      );
+    }
   });
 });
 
