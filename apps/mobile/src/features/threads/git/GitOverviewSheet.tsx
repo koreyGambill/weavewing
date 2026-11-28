@@ -98,7 +98,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const currentBranchLabel = gitStatus.data?.refName ?? selectedThread?.branch ?? "Detached HEAD";
   const currentStatusSummary = statusSummary(gitStatus.data);
-  const currentWorktreePath = selectedThreadWorktreePath;
   const gitOperationLabel = gitState.gitOperationLabel;
   const busy = gitOperationLabel !== null;
   const isRepo = gitStatus.data?.isRepo ?? true;
@@ -241,6 +240,13 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
+      {selectedThreadCwd ? (
+        <ListSection title={selectedThreadWorktreePath ? "Worktree" : "Checkout"}>
+          <Text selectable textRole="footnote" className="p-4 text-foreground-muted">
+            {selectedThreadCwd}
+          </Text>
+        </ListSection>
+      ) : null}
       <ListSection>
         {sheetMenuItems.map(({ item, disabledReason }) => (
           <ListRow
@@ -321,14 +327,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               actions={linkedPrActions}
             />
           ))}
-        </ListSection>
-      ) : null}
-
-      {currentWorktreePath ? (
-        <ListSection title="Worktree">
-          <Text selectable textRole="footnote" className="p-4 text-foreground-muted">
-            {currentWorktreePath}
-          </Text>
         </ListSection>
       ) : null}
     </NativeScrollView>
