@@ -143,6 +143,7 @@ export interface Preferences {
   readonly sidebarThreadOrder?: SidebarThreadOrder;
   readonly sidebarCollapsedSections?: readonly string[];
   readonly sidebarNamedOrder?: readonly string[];
+  readonly sidebarNamedGroups?: readonly string[];
   readonly sidebarUngroupedHeader?: boolean;
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -230,6 +231,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     sidebarThreadOrder?: SidebarThreadOrder;
     sidebarCollapsedSections?: readonly string[];
     sidebarNamedOrder?: readonly string[];
+    sidebarNamedGroups?: readonly string[];
     sidebarUngroupedHeader?: boolean;
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -387,6 +389,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.sidebarNamedOrder)) {
     preferences.sidebarNamedOrder = parsed.sidebarNamedOrder.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
+  }
+  if (Array.isArray(parsed.sidebarNamedGroups)) {
+    preferences.sidebarNamedGroups = parsed.sidebarNamedGroups.filter(
       (entry): entry is string => typeof entry === "string",
     );
   }

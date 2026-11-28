@@ -479,6 +479,7 @@ export interface ThreadListV2Grouping {
   };
   readonly collapsed: readonly string[] | undefined;
   readonly namedOrder?: readonly string[] | undefined;
+  readonly emptyNamedGroups?: readonly string[] | undefined;
 }
 
 export type ThreadListV2ListItem =
@@ -697,6 +698,11 @@ function sectionActiveThreads(
     else families.at(-1)?.push({ ...item, familyDepth: depth });
   }
   const sections = sectionSidebarFamilies(families, ({ item }) => grouping.sectionOf(item.thread));
+  const keys = new Set(sections.map(({ key }) => key));
+  for (const name of grouping.emptyNamedGroups ?? []) {
+    const key = `named:${name}`;
+    if (!keys.has(key)) sections.push({ key, label: name, items: [] });
+  }
   const rank = new Map((grouping.namedOrder ?? []).map((name, index) => [`named:${name}`, index]));
   return [
     ...pinned,

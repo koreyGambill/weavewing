@@ -1811,6 +1811,28 @@ describe("Active threads", () => {
     ).toEqual(["pin", "v2-group", "selected"]);
     expect(grouped[1]).toMatchObject({ label: "Work", expanded: false, count: 2 });
   });
+
+  it("keeps an explicitly created group visible before adding its first chat", () => {
+    const grouped = buildThreadListV2ListItems({
+      items: [],
+      pendingTasks: [],
+      grouping: {
+        collapsed: [],
+        emptyNamedGroups: ["Drafts"],
+        sectionOf: () => ({ key: "named:", label: null }),
+      },
+    });
+    expect(grouped).toEqual([
+      {
+        type: "v2-group",
+        key: "v2-group:named:Drafts",
+        groupKey: "named:Drafts",
+        label: "Drafts",
+        count: 0,
+        expanded: true,
+      },
+    ]);
+  });
 });
 
 describe("queued messages keep a settled thread active", () => {

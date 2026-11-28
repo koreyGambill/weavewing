@@ -416,6 +416,7 @@ export function HomeScreen(props: HomeScreenProps) {
     providers: providersByEnvironmentId,
     threads: props.threads,
     sidebarGroupEnvironmentIds,
+    showEmptyGroups: props.selectedEnvironmentId === null && v2ProjectScopeKey === null,
   });
   const {
     layout: threadListV2Layout,
@@ -550,6 +551,7 @@ export function HomeScreen(props: HomeScreenProps) {
         groupNames={
           sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
         }
+        onRememberGroup={grouping.rememberGroup}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
@@ -647,10 +649,21 @@ export function HomeScreen(props: HomeScreenProps) {
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length);
 
-  if (!hasAnyThreads) {
+  const arrangementMenu = (
+    <ListFilterMenu
+      label="Group and order"
+      accessibilityLabel="Group and order threads"
+      actions={menuActionsFromAppBarItems(grouping.menu)}
+      onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
+    />
+  );
+  if (!hasAnyThreads && threadListV2Items.length === 0) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
+          {props.environments.length > 0 ? (
+            <View className="items-start px-5">{arrangementMenu}</View>
+          ) : null}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -697,14 +710,6 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
-  const arrangementMenu = (
-    <ListFilterMenu
-      label="Group and order"
-      accessibilityLabel="Group and order threads"
-      actions={menuActionsFromAppBarItems(grouping.menu)}
-      onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
-    />
-  );
   const v2ListHeader = (
     <>
       {listHeader}

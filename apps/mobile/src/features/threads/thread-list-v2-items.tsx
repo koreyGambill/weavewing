@@ -339,7 +339,7 @@ export function ThreadListV2GroupHeader(props: {
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
-        accessibilityLabel: `${props.label}, ${props.count} threads`,
+        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}`,
         accessibilityHint: props.expanded ? "Collapses the group." : "Expands the group.",
       }}
     />
@@ -732,6 +732,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported?: boolean;
   readonly groupNames?: readonly string[] | undefined;
+  readonly onRememberGroup?: (name: string) => void;
   readonly animateGlyph?: boolean;
   readonly familyDepth?: number | undefined;
   readonly onMoveThread?: (
@@ -864,6 +865,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const { onRememberGroup } = props;
   const handleRegenerateTitle = useCallback(
     () => onRegenerateThreadTitle(thread),
     [onRegenerateThreadTitle, thread],
@@ -1128,11 +1130,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         canOperateThread &&
         nativeEvent.event.startsWith("sidebar-group:")
       ) {
-        const commit = (group: string | null) => {
+        const commit = (group: string | null, remember = false) => {
           if (group === (thread.sidebarGroup ?? null)) return;
           void setSidebarGroup({
             environmentId: thread.environmentId,
             input: { threadId: thread.id, group },
+          }).then((result) => {
+            if (remember && group !== null && result._tag === "Success") onRememberGroup?.(group);
           });
         };
         if (nativeEvent.event === "sidebar-group:new") {
@@ -1141,7 +1145,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             initialValue: "",
             confirmText: "Create",
             onConfirm: (name) => {
-              if (name.trim()) commit(name.trim());
+              if (name.trim()) commit(name.trim(), true);
             },
           });
         } else if (nativeEvent.event === "sidebar-group:none") {
@@ -1208,6 +1212,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       onNewThreadOnBranch,
       canOperateThread,
       props.groupNames,
+      onRememberGroup,
       setSidebarGroup,
       thread,
       handleArchive,
