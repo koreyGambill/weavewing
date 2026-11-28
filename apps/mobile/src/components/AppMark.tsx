@@ -13,14 +13,20 @@ const MARK_PATHS = [
   "M128 94Q136 114 157 111Q144 128 157 145Q136 142 128 162Q120 142 99 145Q112 128 99 111Q120 114 128 94Z",
 ];
 
+const MARK_ACCENT_PATHS = [
+  "M128 128L216 179M128 128L40 77",
+  "M128 26Q153 85 216 77M216 179Q153 171 128 230M128 196Q111 157 69 162M69 94Q111 99 128 60M128 94Q136 114 157 111M157 145Q136 142 128 162",
+];
+
 // Pads the mark's 204-unit extent so the widened strokes stay inside the frame.
 const VIEW_BOX_SIZE = 220;
 // The source strokes vanish below about 40pt, so keep them near 1.2pt at any size.
 const RENDERED_STROKE_WIDTH = 1.2;
 
-/** The app's mark in one color, sized by its square edge. */
+/** The app's mark, sized by its square edge. */
 export function AppMark(props: {
   readonly size: number;
+  readonly colored?: boolean;
   readonly color?: ColorValue;
   readonly colorClassName?: string;
 }) {
@@ -37,7 +43,7 @@ export function AppMark(props: {
           key={d}
           d={d}
           color={props.color}
-          colorClassName={props.colorClassName}
+          colorClassName={props.colored ? "accent-weavewing-green" : props.colorClassName}
           fill="none"
           stroke="currentColor"
           strokeWidth={strokeWidth}
@@ -45,6 +51,20 @@ export function AppMark(props: {
           strokeLinejoin="round"
         />
       ))}
+      {props.colored
+        ? MARK_ACCENT_PATHS.map((d) => (
+            <ThemedPath
+              key={d}
+              d={d}
+              colorClassName="accent-weavewing-yellow"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))
+        : null}
     </Svg>
   );
 }
