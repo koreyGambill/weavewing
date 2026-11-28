@@ -4,7 +4,8 @@ import { type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
-import { SheetHeader } from "../../components/ui/SheetHeader";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { DevicePreviewScreen } from "../devices/DevicePreviewRouteScreen";
 import {
   WorkspaceContentWidthContext,
@@ -22,13 +23,21 @@ export type ThreadInspectorPresentation =
   | { readonly onClose: () => void };
 
 export function ThreadInspectorHeader(
-  props: ThreadInspectorPresentation & { readonly title: string; readonly subtitle?: string },
+  props: ThreadInspectorPresentation & {
+    readonly title: string;
+    readonly subtitle?: string;
+    readonly thread?: EnvironmentThreadShell | null;
+  },
 ) {
+  const titleContent = props.thread
+    ? threadHeaderTitle(props.thread, props.title, props.subtitle)
+    : undefined;
   if ("onMaximize" in props) {
     return (
       <AppBar
         title={props.title}
         subtitle={props.subtitle}
+        titleContent={titleContent}
         actions={[
           {
             accessibilityLabel: "Maximize thread",
@@ -40,11 +49,12 @@ export function ThreadInspectorHeader(
     );
   }
   return (
-    <SheetHeader
+    <AppBar
       title={props.title}
       subtitle={props.subtitle}
+      titleContent={titleContent}
       onClose={props.onClose}
-      accessibilityLabel="Close thread"
+      closeAccessibilityLabel="Close thread"
     />
   );
 }

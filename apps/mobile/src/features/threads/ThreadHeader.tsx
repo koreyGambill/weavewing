@@ -1,22 +1,19 @@
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { AppText } from "../../components/ui/AppText";
-import { View, useWindowDimensions } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { ThreadGlyph } from "./ThreadGlyph";
-import { resolveThreadListV2Status, resolveThreadListV2GlyphWorking } from "./threadListV2";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import {
   threadTerminalMenu,
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+
+import { threadHeaderTitle } from "./ThreadHeaderTitle";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -32,8 +29,6 @@ export function ThreadHeader(props: {
   readonly onOpenWaiting?: () => void;
 }) {
   const goBack = useWorkspaceBackNavigation();
-  const { width } = useWindowDimensions();
-  const paneWidth = useWorkspaceSettledContentWidth() ?? width;
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -69,32 +64,11 @@ export function ThreadHeader(props: {
     });
   }
   const menu: AppBarMenu = { title: "Thread actions", icon: "ellipsis", items };
-  const status = resolveThreadListV2Status(props.thread);
-  const titleContent = (
-    <View className="min-w-0 flex-row items-center gap-2" style={{ maxWidth: paneWidth - 112 }}>
-      <ThreadGlyph
-        threadId={props.thread.id}
-        seed={props.thread.glyphSeed}
-        working={resolveThreadListV2GlyphWorking(props.thread, status)}
-        attention={status === "approval" || status === "input" || status === "request"}
-      />
-      <View className="min-w-0 shrink">
-        <AppText className="text-base font-t3-bold text-header-foreground" numberOfLines={1}>
-          {props.title}
-        </AppText>
-        {props.subtitle ? (
-          <AppText className="text-xs text-foreground-muted" numberOfLines={1}>
-            {props.subtitle}
-          </AppText>
-        ) : null}
-      </View>
-    </View>
-  );
 
   return (
     <AppBar
       title={props.title}
-      titleContent={titleContent}
+      titleContent={threadHeaderTitle(props.thread, props.title, props.subtitle)}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={

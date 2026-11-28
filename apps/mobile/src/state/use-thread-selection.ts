@@ -70,6 +70,7 @@ function threadDetailToShell(
     id: thread.id,
     projectId: thread.projectId,
     title: thread.title,
+    ...(thread.glyphSeed === undefined ? {} : { glyphSeed: thread.glyphSeed }),
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,
     runtimeMode: thread.runtimeMode,

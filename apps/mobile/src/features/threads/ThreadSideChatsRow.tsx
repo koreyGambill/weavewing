@@ -6,6 +6,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import { useSideChats } from "../../state/entities";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { ThreadGlyph } from "./ThreadGlyph";
+import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
 
 /**
  * The thread's side chats, started on web or desktop. Each opens as a normal thread, so its
@@ -40,24 +42,27 @@ export function ThreadSideChatsRow(props: {
                 : sideChat.hasPendingUserInput || sideChat.pendingSubagentRequest
                   ? "input"
                   : null;
+            const working = resolveThreadListV2GlyphWorking(
+              sideChat,
+              resolveThreadListV2Status(sideChat),
+            );
             return (
               <Pressable
                 key={sideChat.id}
                 accessibilityRole="button"
-                accessibilityLabel={`Open side chat ${sideChat.title}${needs === null ? "" : `, needs ${needs}`}`}
+                accessibilityLabel={`Open side chat ${sideChat.title}${needs === null ? "" : `, needs ${needs}`}${working ? ", working" : ""}`}
                 className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
                 onPress={() =>
                   openLinkedThread({ environmentId: props.environmentId, threadId: sideChat.id })
                 }
               >
-                {needs === null ? null : (
-                  <View
-                    className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      needs === "approval" ? "bg-warning-foreground" : "bg-adaptive-indigo-600-300",
-                    )}
-                  />
-                )}
+                <ThreadGlyph
+                  threadId={sideChat.id}
+                  seed={sideChat.glyphSeed}
+                  working={working}
+                  attention={needs !== null}
+                  size={26}
+                />
                 <Text className="shrink text-xs text-foreground" numberOfLines={1}>
                   {sideChat.title}
                 </Text>
