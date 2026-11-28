@@ -87,6 +87,7 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(initialPairing.host);
   const [invite, setInvite] = useState<ReturnType<typeof readTrustedPairingInvite>>(null);
+  const [inviteErrors, setInviteErrors] = useState<ReadonlyMap<EnvironmentId, string>>(new Map());
   const pendingInvite = invite?.filter(
     (target) =>
       !environments.some((environment) => environment.environmentId === target.environmentId),
@@ -115,6 +116,7 @@ function PairingForm({
 
   const clearError = () => {
     setSubmitError(null);
+    setInviteErrors(new Map());
     setOwnAttempt(true);
   };
 
@@ -206,20 +208,19 @@ function PairingForm({
     setIsSubmitting(true);
     let ok: boolean;
     if (pendingInvite !== undefined) {
-      const failures = [];
+      const failures = new Map<EnvironmentId, string>();
       for (const target of pendingInvite) {
         const result = await onConnectPress(
           buildPairingUrl(target.origin, target.credential),
           target.environmentId,
           true,
         );
-        if (!result.ok) failures.push(target.label);
+        if (!result.ok) {
+          failures.set(target.environmentId, result.error ?? "Could not pair with this computer.");
+        }
       }
-      ok = failures.length === 0;
-      if (!ok)
-        setSubmitError(
-          `Could not pair with ${failures.join(", ")}. Check those computers and try again.`,
-        );
+      setInviteErrors(failures);
+      ok = failures.size === 0;
     } else {
       const pairingUrl = buildPairingUrl(hostInput, codeInput);
       onChangeConnectionPairingUrl(pairingUrl);
@@ -282,15 +283,27 @@ function PairingForm({
               title="Pair with these computers"
               footer={pairingConnectionError ?? undefined}
             >
-              {invite.map((target) => (
-                <View key={target.environmentId} className="gap-1 px-4 py-3">
-                  <Text className="text-foreground">{target.label}</Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {target.origin}
-                    {pendingInvite?.includes(target) ? "" : " · Already paired"}
-                  </Text>
-                </View>
-              ))}
+              {invite.map((target) => {
+                const pending = pendingInvite?.includes(target);
+                const error = pending ? inviteErrors.get(target.environmentId) : undefined;
+                return (
+                  <View key={target.environmentId} className="gap-1 px-4 py-3">
+                    <Text className="text-foreground">{target.label}</Text>
+                    <Text className="text-sm text-foreground-muted">
+                      {target.origin}
+                      {pending ? "" : " · Already paired"}
+                    </Text>
+                    {error ? (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        className="text-sm text-danger-foreground"
+                      >
+                        {error}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })}
               <ListRow
                 label="Use a different invitation"
                 icon="xmark"

@@ -1,4 +1,5 @@
 import {
+  AuthAccessWriteScope,
   AuthStandardClientScopes,
   EnvironmentId,
   managedCapabilityDenial,
@@ -23,6 +24,7 @@ const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
 const desktopId = EnvironmentId.make("desktop");
 const serverId = EnvironmentId.make("server");
+const otherId = EnvironmentId.make("other");
 
 const state = vi.hoisted(() => ({
   primaryEnvironmentId: null as string | null,
@@ -79,6 +81,8 @@ const remoteClientsOff: ManagedPolicySummary = {
 function setup(policies: ReadonlyArray<readonly [EnvironmentId, ManagedPolicySummary]>) {
   state.primaryEnvironmentId = localId;
   state.policies = new Map(policies);
+  state.createPairingCredential.mockReset();
+  state.revokePairingLink.mockReset();
 }
 
 const service = {
@@ -91,7 +95,11 @@ const service = {
   input: { environmentId: serviceId, label: "Service", canManage: true },
 } as unknown as ReachServer;
 
-function connectedServer(environmentId: EnvironmentId, label: string) {
+function connectedServer(
+  environmentId: EnvironmentId,
+  label: string,
+  appScopes: ReachServer["input"]["appScopes"] = AuthStandardClientScopes,
+) {
   return {
     environment: {
       ...service.environment,
@@ -104,8 +112,23 @@ function connectedServer(environmentId: EnvironmentId, label: string) {
         ],
       },
     },
-    input: { ...service.input, environmentId, label },
+    input: { ...service.input, environmentId, label, appScopes },
   } as unknown as ReachServer;
+}
+
+function trustedModel(...groups: ReadonlyArray<ReadonlyArray<ReachServer>>) {
+  return {
+    ...buildReachModel({ servers: [] }),
+    trusted: groups.map((group) =>
+      group.map(({ input }) => ({
+        id: `server:${input.environmentId}`,
+        kind: "server" as const,
+        label: input.label,
+        environmentId: input.environmentId,
+        onThisComputer: false,
+      })),
+    ),
+  };
 }
 
 describe("PairDeviceForm", () => {
@@ -129,8 +152,6 @@ describe("PairDeviceForm", () => {
 
   it("pairs selected trusted computers and revokes unused grants if one refuses", async () => {
     setup([]);
-    state.createPairingCredential.mockReset();
-    state.revokePairingLink.mockReset();
     state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
       AsyncResult.success({ id: `${environmentId}-grant`, credential: `${environmentId}-code` }),
     );
@@ -139,18 +160,7 @@ describe("PairDeviceForm", () => {
       connectedServer(desktopId, "Desktop"),
       connectedServer(serverId, "Untrusted server"),
     ];
-    const model = {
-      ...buildReachModel({ servers: [] }),
-      trusted: [
-        servers.slice(0, 2).map(({ input }) => ({
-          id: `server:${input.environmentId}`,
-          kind: "server" as const,
-          label: input.label,
-          environmentId: input.environmentId,
-          onThisComputer: false,
-        })),
-      ],
-    };
+    const model = trustedModel(servers.slice(0, 2));
     await using screen = await render(
       <PairDeviceForm servers={servers} model={model} qr={false} />,
     );
@@ -160,9 +170,17 @@ describe("PairDeviceForm", () => {
     state.createPairingCredential
       .mockResolvedValueOnce(AsyncResult.success({ id: "unused-grant", credential: "unused-code" }))
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Access denied"))));
+    state.revokePairingLink.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Laptop went offline"))),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Create link" }));
     await expect
-      .element(screen.getByText("Could not create a pairing grant on Desktop."))
+      .element(screen.getByText("Could not create a pairing grant on Desktop.", { exact: false }))
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText("Could not revoke unused pairing grants on Laptop.", { exact: false }),
+      )
       .toBeVisible();
     expect(state.revokePairingLink).toHaveBeenCalledExactlyOnceWith({
       environmentId: serviceId,
@@ -191,6 +209,32 @@ describe("PairDeviceForm", () => {
     expect(
       state.createPairingCredential.mock.calls.map(([request]) => request.environmentId),
     ).toEqual([serviceId, desktopId]);
+  });
+
+  it("keeps one trust group and checks each peer's pairing policy and permissions", async () => {
+    setup([[otherId, remoteClientsOff]]);
+    const laptop = connectedServer(serviceId, "Laptop");
+    const desktop = connectedServer(desktopId, "Desktop");
+    const server = connectedServer(serverId, "Server");
+    const managed = connectedServer(otherId, "Managed computer");
+    const limited = connectedServer(EnvironmentId.make("limited"), "Limited computer", [
+      AuthAccessWriteScope,
+    ]);
+    const model = trustedModel([laptop, desktop, managed, limited], [laptop, server]);
+    await using screen = await render(
+      <PairDeviceForm servers={[laptop, desktop, server, managed, limited]} model={model} qr />,
+    );
+
+    await expect.element(screen.getByRole("checkbox", { name: "Managed computer" })).toBeDisabled();
+    await expect.element(screen.getByRole("checkbox", { name: "Limited computer" })).toBeDisabled();
+    const first = screen.getByRole("checkbox", { name: "Desktop" });
+    const second = screen.getByRole("checkbox", { name: "Server", exact: true });
+    await expect.element(second).toBeEnabled();
+    await userEvent.click(first);
+    await expect.element(second).toBeDisabled();
+    await userEvent.click(first);
+    await expect.element(second).toBeEnabled();
+    expect(state.createPairingCredential).not.toHaveBeenCalled();
   });
 });
 
