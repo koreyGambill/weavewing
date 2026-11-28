@@ -22,7 +22,9 @@ None of these values is a secret. Keep the App Store Connect API key out of the 
 
 ## Tools
 
-Install the EAS CLI and sign in to the Expo account that will own the project:
+For a local build, install Xcode and sign in with the Apple account for your developer team in
+Xcode Settings under Apple Accounts. For a cloud build, install the EAS CLI and sign in to the
+Expo account that will own the project:
 
 ```bash
 npm install --global eas-cli
@@ -170,6 +172,8 @@ service never names another domain.
 
 From `apps/mobile`, generate the production iOS project using the paid Apple team's ID.
 Set the same variables in the shell you use to archive so the bundle step sees the same config.
+The local build uses the production bundle ID and extensions and disables over-the-air updates.
+Signing at export avoids needing a development provisioning profile or a registered iPhone.
 
 ```bash
 export APP_VARIANT=production T3CODE_IOS_LOCAL_ARCHIVE=1
@@ -178,14 +182,27 @@ pnpm exec expo prebuild --platform ios
 xcodebuild -workspace ios/Weavewing.xcworkspace -scheme Weavewing \
   -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$PWD/.generated/Weavewing.xcarchive" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$T3CODE_APPLE_TEAM_ID" archive
+  DEVELOPMENT_TEAM="$T3CODE_APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO archive
 ```
 
-Open the archive in Xcode. In Organizer, choose Distribute App and the TestFlight & App Store
-option to upload to the matching Weavewing app record in App Store Connect. After processing,
-add the build to a TestFlight group. Apple's Beta App Review applies to the first build shared
-with external testers. The archive preserves the production bundle ID and extensions and disables
-over-the-air updates.
+Create the Weavewing iOS app record in App Store Connect with the bundle ID from owner step 6.
+Then have Xcode sign and upload the archive using your Apple team. Use `app-store-connect` so
+the build can be used for internal testing, external testing and App Store submission.
+
+```bash
+options="$PWD/.generated/UploadOptions.plist"
+plutil -create xml1 "$options"
+plutil -insert method -string app-store-connect "$options"
+plutil -insert destination -string upload "$options"
+plutil -insert signingStyle -string automatic "$options"
+plutil -insert teamID -string "$T3CODE_APPLE_TEAM_ID" "$options"
+xcodebuild -exportArchive -archivePath "$PWD/.generated/Weavewing.xcarchive" \
+  -exportOptionsPlist "$options" -allowProvisioningUpdates
+```
+
+To export a signed `.ipa` locally, set `destination` to `export` and add an `-exportPath` to the
+command. After Apple processes an upload, add the build to a TestFlight group. Apple reviews the
+first build shared with external testers.
 
 ### Build and upload with EAS
 
