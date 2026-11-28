@@ -19,3 +19,5 @@ import "./jobs/upstream-contracts.ts";
 import "./jobs/ci.ts";
 
 import "./jobs/release.ts";
+
+import "./jobs/ios-testflight.ts";

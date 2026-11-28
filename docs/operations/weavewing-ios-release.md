@@ -168,6 +168,24 @@ service never names another domain.
 
 ## Build and submit
 
+### Run the Sparkwing TestFlight pipeline
+
+Run from a clean Weavewing checkout on the Mac with its dependencies installed, Xcode signed
+in to the Apple Developer team and CocoaPods on the path. The pipeline runs the mobile
+typecheck and tests before generating an iOS project and archiving it. It checks that the
+archive contains the app, both extensions and the bundled JavaScript before it uploads.
+
+```bash
+sparkwing run ios-testflight --route local -C "$PWD" --allow-risk prod -- \
+  --worktree "$PWD" --stage upload --apple-team YOUR_TEAM_ID
+```
+
+Use `--stage check` for typecheck and tests alone, or `--stage archive` to build and verify
+without uploading. Omit `--allow-risk prod` for either stage. The archive and logs are kept
+in the run's evidence directory. The run reports when Apple accepts the upload, then Apple
+processes the build for TestFlight. Automatic distribution in the internal tester group makes
+the processed build available to its existing testers.
+
 ### Archive locally with Xcode
 
 From `apps/mobile`, generate the production iOS project using the paid Apple team's ID.
