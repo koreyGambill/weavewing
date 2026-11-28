@@ -1,5 +1,4 @@
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -1691,7 +1690,7 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
   });
 });
 
-describe("Working section beta", () => {
+describe("Active threads", () => {
   const running = {
     status: "running" as const,
     activeRunId: null,
@@ -1700,103 +1699,7 @@ describe("Working section beta", () => {
     lastError: null,
     updatedAt: NOW,
   };
-  const finishedAt = (id: string, completedAt: string) =>
-    makeThread({
-      id: ThreadId.make(id),
-      title: id,
-      createdAt: "2026-06-01T00:00:00.000Z",
-      latestRun: {
-        runId: RunId.make(`run-${id}`),
-        status: "completed",
-        requestedAt: "2026-06-01T00:00:00.000Z",
-        startedAt: "2026-06-01T00:00:00.000Z",
-        completedAt,
-        assistantMessageId: null,
-      },
-    });
-  const threads = [
-    finishedAt("finished-early", "2026-06-01T01:00:00.000Z"),
-    finishedAt("finished-late", "2026-06-01T03:00:00.000Z"),
-    makeThread({ id: ThreadId.make("working"), title: "working", runtime: running }),
-    makeThread({
-      id: ThreadId.make("asks-approval"),
-      title: "asks-approval",
-      createdAt: "2026-06-01T02:00:00.000Z",
-      runtime: running,
-      hasPendingApprovals: true,
-    }),
-    makeThread({
-      id: ThreadId.make("pinned-working"),
-      title: "pinned-working",
-      runtime: running,
-      pinnedAt: "2026-06-01T00:00:00.000Z",
-    }),
-  ];
-  const build = (input: Partial<Parameters<typeof buildThreadListV2Items>[0]> = {}) =>
-    buildThreadListV2Items({
-      threads,
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-      workingShelfEnabled: true,
-      ...input,
-    });
-  const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
-    layout.items.map((item) => item.thread.id);
-
-  it("folds unpinned working threads into a collapsed shelf", () => {
-    const layout = build();
-    expect(ids(layout)).toEqual([
-      "pinned-working",
-      "finished-late",
-      "asks-approval",
-      "finished-early",
-    ]);
-    expect(layout.workingCount).toBe(1);
-    expect(layout.workingShelfHeaderIndex).toBe(4);
-
-    const off = build({ workingShelfEnabled: false });
-    expect(ids(off)).toContain("working");
-    expect(off.workingCount).toBe(0);
-  });
-
-  it("keeps an inactive row in Working during the shared grace and returns it on expiry", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(NOW));
-    const tracker = createInboxReturnTracker();
-    const working = makeThread({ id: ThreadId.make("grace"), title: "grace", runtime: running });
-    const inactive = { ...working, runtime: null };
-    const render = () =>
-      build({
-        threads: [inactive],
-        workingShelfExpanded: true,
-        isWorking: tracker.isWorking,
-        inboxReturnAt: tracker.returnedAt,
-      });
-    try {
-      tracker.observe([working]);
-      tracker.observe([inactive]);
-      expect(render().workingCount).toBe(1);
-      expect(render().items[0]?.thread.runtime).toBeNull();
-      vi.advanceTimersByTime(2_000);
-      expect(render().workingCount).toBe(0);
-      expect(ids(render())).toEqual(["grace"]);
-      expect(tracker.returnedAt(inactive)).toBe(Date.parse(NOW) + 2_000);
-    } finally {
-      tracker.observe(null);
-      vi.useRealTimers();
-    }
-  });
-
-  it("orders the inbox by the latest return this device observed", () => {
-    const layout = build({
-      inboxReturnAt: (thread) =>
-        thread.id === "finished-early" ? Date.parse("2026-06-01T04:00:00.000Z") : undefined,
-    });
-    expect(ids(layout).slice(1)).toEqual(["finished-early", "finished-late", "asks-approval"]);
-  });
-
-  it("places the shelf after queued tasks and before snoozed and settled threads", () => {
+  it("keeps working threads in Active alongside other threads", () => {
     const layout = buildThreadListV2Items({
       threads: [
         makeThread({ id: ThreadId.make("active"), title: "active" }),
@@ -1818,16 +1721,11 @@ describe("Working section beta", () => {
       environmentId: null,
       searchQuery: "",
       now: NOW,
-      workingShelfEnabled: true,
-      workingShelfExpanded: true,
       snoozedShelfExpanded: true,
     });
     const items = buildThreadListV2ListItems({
       items: layout.items,
       pendingTasks: [makePendingTask("queued")],
-      workingCount: layout.workingCount,
-      workingShelfExpanded: true,
-      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
       snoozedCount: layout.snoozedCount,
       snoozedShelfExpanded: true,
       snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -1845,13 +1743,73 @@ describe("Working section beta", () => {
     ).toEqual([
       "queued",
       "active",
-      "v2-working-shelf",
       "working",
       "v2-snoozed-shelf",
       "snoozed",
       "v2-settled-shelf",
       "settled",
     ]);
+  });
+
+  it("uses the latest send in Recency and preserves saved positions in Fixed", () => {
+    const threads = [
+      makeThread({
+        id: ThreadId.make("first"),
+        title: "First",
+        activeOrderKey: "a",
+        latestUserAuthoredMessageAt: "2026-06-01T03:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("second"),
+        title: "Second",
+        activeOrderKey: "b",
+        latestUserAuthoredMessageAt: "2026-06-01T04:00:00.000Z",
+      }),
+    ];
+    const input = { threads, environmentId: null, searchQuery: "", now: NOW };
+    expect(
+      buildThreadListV2Items({ ...input, order: "recency" }).items.map(({ thread }) => thread.id),
+    ).toEqual(["second", "first"]);
+    expect(
+      buildThreadListV2Items({ ...input, order: "fixed" }).items.map(({ thread }) => thread.id),
+    ).toEqual(["first", "second"]);
+  });
+
+  it("keeps pinned threads outside named groups and preserves the selected row when collapsed", () => {
+    const first = makeThread({ id: ThreadId.make("first"), title: "First", sidebarGroup: "Work" });
+    const selected = makeThread({
+      id: ThreadId.make("selected"),
+      title: "Selected",
+      sidebarGroup: "Work",
+    });
+    const pinned = makeThread({
+      id: ThreadId.make("pin"),
+      title: "Pinned",
+      pinnedAt: NOW,
+      sidebarGroup: "Work",
+    });
+    const layout = buildThreadListV2Items({
+      threads: [first, selected, pinned],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const grouped = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      selectedThreadKey: `${environmentId}:${selected.id}`,
+      grouping: {
+        collapsed: ["named:Work"],
+        sectionOf: (thread) => ({
+          key: `named:${thread.sidebarGroup ?? ""}`,
+          label: thread.sidebarGroup ?? null,
+        }),
+      },
+    });
+    expect(
+      grouped.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type)),
+    ).toEqual(["pin", "v2-group", "selected"]);
+    expect(grouped[1]).toMatchObject({ label: "Work", expanded: false, count: 2 });
   });
 });
 

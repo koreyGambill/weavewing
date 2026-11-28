@@ -1,3 +1,4 @@
+import { useSidebarThreadGrouping } from "./useSidebarThreadGrouping";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -61,12 +62,12 @@ import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import {
+  ThreadListV2GroupHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
-  ThreadListV2WorkingShelfHeader,
 } from "./thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
@@ -244,11 +245,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
-    workingShelfEnabled,
-    workingShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
-    toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -260,12 +258,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
+    sidebarGroupEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const grouping = useSidebarThreadGrouping({
+    scopes: projectScopes,
+    environments,
+    providers: providersByEnvironmentId,
+    threads,
+    sidebarGroupEnvironmentIds,
+  });
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -286,9 +292,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledLimit: settledVisibleCount,
     now,
     pendingOrder,
+    grouping: grouping.grouping,
+    order: grouping.order,
     shelfPreferencesLoaded,
-    workingShelfEnabled,
-    workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -360,9 +366,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     savedConnectionsById,
     listEnvironments,
     threadSearchMatchByKey,
-    workingShelfEnabled,
+    sidebarGroupNames: grouping.groupNames,
+    sidebarThreadOrder: grouping.order,
+    visible: props.visible,
   };
   useThreadJumpShortcuts(listItems, handleSelectThread);
+  const displayedGroupKeys = listItems.flatMap((item) =>
+    item.type === "v2-group" ? [item.groupKey] : [],
+  );
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
     if (isThreadListV2ListItem(previous) && isThreadListV2ListItem(item)) {
       return threadListV2ListItemsAreEqual(previous, item);
@@ -417,6 +428,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             thread={thread}
             variant={item.item.variant}
             hasQueuedMessages={item.hasQueuedMessages}
+            animateGlyph={props.visible}
+            familyDepth={item.familyDepth}
+            groupNames={
+              sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
+            }
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
             wokeAt={item.item.wokeAt}
@@ -468,10 +484,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             reorderSupported={
               item.item.pinned
                 ? pinReorderEnvironmentIds.has(thread.environmentId)
-                : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+                : grouping.order === "fixed" &&
+                  activeReorderEnvironmentIds.has(thread.environmentId)
             }
             canMoveUp={item.canMoveUp}
             canMoveDown={item.canMoveDown}
+            moveUpTarget={item.moveUpTarget}
+            moveDownTarget={item.moveDownTarget}
             onSnoozeThread={snoozeThread}
             onUnsnoozeThread={unsnoozeThread}
             onUnsettleThread={unsettleThread}
@@ -485,14 +504,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       }
-      case "v2-working-shelf":
+      case "v2-group":
         return (
-          <ThreadListV2WorkingShelfHeader
+          <ThreadListV2GroupHeader
+            label={item.label}
             count={item.count}
-            disabled={item.disabled}
             expanded={item.expanded}
-            onToggle={toggleWorkingShelf}
             pane="sidebar"
+            onToggle={() => grouping.toggleSection(item.groupKey)}
+            actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}
           />
         );
       case "v2-snoozed-shelf":
@@ -542,14 +562,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
       filter={{
         customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
-        items: buildHomeListFilterMenuItems({
-          environments,
-          projects: projectFilterOptions,
-          selectedEnvironmentId: options.selectedEnvironmentId,
-          selectedProjectKey,
-          onEnvironmentChange: setSelectedEnvironmentId,
-          onProjectChange: setSelectedProjectKey,
-        }),
+        items: [
+          ...buildHomeListFilterMenuItems({
+            environments,
+            projects: projectFilterOptions,
+            selectedEnvironmentId: options.selectedEnvironmentId,
+            selectedProjectKey,
+            onEnvironmentChange: setSelectedEnvironmentId,
+            onProjectChange: setSelectedProjectKey,
+          }),
+          ...grouping.menu,
+        ],
       }}
       sidebar={{
         width: props.width,

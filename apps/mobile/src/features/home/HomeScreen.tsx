@@ -1,3 +1,9 @@
+import {
+  findAppBarMenuItem,
+  menuActionsFromAppBarItems,
+} from "../../components/ui/menuActionItems";
+import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
+import { useSidebarThreadGrouping } from "../threads/useSidebarThreadGrouping";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -71,12 +77,12 @@ import { threadListEnvironmentsAtom } from "../../state/presentation";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import {
+  ThreadListV2GroupHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
-  ThreadListV2WorkingShelfHeader,
 } from "../threads/thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
@@ -384,11 +390,8 @@ export function HomeScreen(props: HomeScreenProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
-    workingShelfEnabled,
-    workingShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
-    toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -400,12 +403,20 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
+    sidebarGroupEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const grouping = useSidebarThreadGrouping({
+    scopes: projectScopes,
+    environments: props.environments,
+    providers: providersByEnvironmentId,
+    threads: props.threads,
+    sidebarGroupEnvironmentIds,
+  });
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -426,9 +437,9 @@ export function HomeScreen(props: HomeScreenProps) {
     settledLimit: settledVisibleCount,
     now,
     pendingOrder,
+    grouping: grouping.grouping,
+    order: grouping.order,
     shelfPreferencesLoaded,
-    workingShelfEnabled,
-    workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -449,6 +460,9 @@ export function HomeScreen(props: HomeScreenProps) {
     onSelectThread(thread);
   };
   useThreadJumpShortcuts(threadListV2Items, selectThread);
+  const displayedGroupKeys = threadListV2Items.flatMap((item) =>
+    item.type === "v2-group" ? [item.groupKey] : [],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
@@ -490,13 +504,14 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
-    if (item.type === "v2-working-shelf") {
+    if (item.type === "v2-group") {
       return (
-        <ThreadListV2WorkingShelfHeader
+        <ThreadListV2GroupHeader
+          label={item.label}
           count={item.count}
-          disabled={item.disabled}
           expanded={item.expanded}
-          onToggle={toggleWorkingShelf}
+          onToggle={() => grouping.toggleSection(item.groupKey)}
+          actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}
         />
       );
     }
@@ -530,6 +545,11 @@ export function HomeScreen(props: HomeScreenProps) {
         thread={thread}
         variant={item.item.variant}
         hasQueuedMessages={item.hasQueuedMessages}
+        animateGlyph={props.visible}
+        familyDepth={item.familyDepth}
+        groupNames={
+          sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
+        }
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
@@ -573,10 +593,12 @@ export function HomeScreen(props: HomeScreenProps) {
         reorderSupported={
           item.item.pinned
             ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+            : grouping.order === "fixed" && activeReorderEnvironmentIds.has(thread.environmentId)
         }
         canMoveUp={item.canMoveUp}
         canMoveDown={item.canMoveDown}
+        moveUpTarget={item.moveUpTarget}
+        moveDownTarget={item.moveDownTarget}
         onSnoozeThread={handleSnoozeThread}
         onUnsnoozeThread={handleUnsnoozeThread}
         onUnsettleThread={handleUnsettleThread}
@@ -598,12 +620,14 @@ export function HomeScreen(props: HomeScreenProps) {
     activeNewTask,
     projectByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
+    sidebarGroupNames: grouping.groupNames,
+    sidebarThreadOrder: grouping.order,
+    visible: props.visible,
     listEnvironments,
     savedConnectionsById: props.savedConnectionsById,
     searchQuery: props.searchQuery,
     selectedThreadKey,
     threadSearchMatchByKey,
-    workingShelfEnabled,
   };
 
   const hasAnyThreads =
@@ -673,6 +697,14 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
+  const arrangementMenu = (
+    <ListFilterMenu
+      label="Group and order"
+      accessibilityLabel="Group and order threads"
+      actions={menuActionsFromAppBarItems(grouping.menu)}
+      onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
+    />
+  );
   const v2ListHeader = (
     <>
       {listHeader}
@@ -695,8 +727,12 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
-        />
-      ) : null}
+        >
+          {arrangementMenu}
+        </ThreadListFilters>
+      ) : (
+        <View className="items-start px-5 pb-2">{arrangementMenu}</View>
+      )}
     </>
   );
 

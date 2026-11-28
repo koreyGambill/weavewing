@@ -9,6 +9,16 @@ the whole application, including when you are viewing that thread, and respects
 reduced motion. A dot on the thread's glyph marks an unread reply or a request
 that still needs attention. System notifications and sounds have separate controls.
 
+On mobile, each chat has the same glyph as on desktop. An orbit around it shows
+that its agent is working. The chat stays in its group while it runs.
+
+Open **Group and order** in Chats, or the filter menu in the sidebar, to group
+active chats by name, project, computer, provider, or model. **Recency** orders
+them by the latest message you sent. **Fixed** keeps their saved order and lets
+you move chats from the row menu. Touch and hold a chat to move it to a named
+group, or touch and hold a named group heading to manage it. Tap a heading to
+collapse the group.
+
 ## Start a thread
 
 On web and desktop, **New thread** or `mod+n` opens a new thread at your default place,

@@ -1,3 +1,5 @@
+import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -43,6 +45,11 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import {
+  findAppBarMenuItem,
+  menuActionsFromAppBarItems,
+} from "../../components/ui/menuActionItems";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import {
@@ -289,7 +296,7 @@ type ThreadListV2ShelfHeaderProps = {
   readonly pane?: "screen" | "sidebar";
 };
 
-const SHELF_LABEL = { working: "Working", snoozed: "Snoozed", settled: "Settled" } as const;
+const SHELF_LABEL = { snoozed: "Snoozed", settled: "Settled" } as const;
 
 function ThreadListV2ShelfHeader(
   props: ThreadListV2ShelfHeaderProps & { readonly kind: keyof typeof SHELF_LABEL },
@@ -311,17 +318,47 @@ function ThreadListV2ShelfHeader(
   );
 }
 
-export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingShelfHeader(
-  props: ThreadListV2ShelfHeaderProps,
-) {
-  return <ThreadListV2ShelfHeader {...props} kind="working" />;
-});
-
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="snoozed" />;
 });
+
+export function ThreadListV2GroupHeader(props: {
+  readonly label: string;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly pane?: "screen" | "sidebar";
+  readonly onToggle: () => void;
+  readonly actions: readonly AppBarMenuItem[];
+}) {
+  const header = (
+    <ThreadListV2Section
+      label={props.expanded ? props.label : `${props.label} (${props.count})`}
+      pane={props.pane}
+      disclosure={{
+        expanded: props.expanded,
+        onToggle: props.onToggle,
+        accessibilityLabel: `${props.label}, ${props.count} threads`,
+        accessibilityHint: props.expanded ? "Collapses the group." : "Expands the group.",
+      }}
+    />
+  );
+  return props.actions.length > 0 ? (
+    <Menu
+      title={props.label}
+      shouldOpenOnLongPress
+      actions={menuActionsFromAppBarItems(props.actions)}
+      onPressAction={({ nativeEvent }) =>
+        findAppBarMenuItem(props.actions, nativeEvent.event)?.onPress()
+      }
+    >
+      {header}
+    </Menu>
+  ) : (
+    header
+  );
+}
 
 export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledShelfHeader(
   props: ThreadListV2ShelfHeaderProps,
@@ -694,12 +731,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported?: boolean;
+  readonly groupNames?: readonly string[] | undefined;
+  readonly animateGlyph?: boolean;
+  readonly familyDepth?: number | undefined;
   readonly onMoveThread?: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
   ) => void;
   readonly canMoveUp?: boolean;
   readonly canMoveDown?: boolean;
+  readonly moveUpTarget?: string | undefined;
+  readonly moveDownTarget?: string | undefined;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
   readonly onSwipeableClose: (methods: SwipeableMethods) => void;
   readonly activationKey?: string;
@@ -710,7 +752,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const titleTypography = useScaledTextRole("body");
   const metadataTypography = useScaledTextRole("label");
-  const projectIconSize = titleTypography.fontSize * 1.25 * fontScale;
   const machineIconSize = metadataTypography.fontSize * fontScale;
   // Android's nonlinear system text scaling can differ from the fontScale estimate.
   const [androidTitleLineHeight, setTitleLineHeight] = useState(
@@ -803,6 +844,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const setSidebarGroup = useAtomCommand(threadEnvironment.setSidebarGroup);
   const handleAcknowledgeWoke = useCallback(() => {
     if (props.wokeAt === null) return;
     void visitThread({
@@ -847,8 +889,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (enabled: boolean) => onSetThreadAutoSettle(thread, enabled),
     [onSetThreadAutoSettle, thread],
   );
-  const handleMoveUp = useCallback(() => onMoveThread?.(thread, "up"), [onMoveThread, thread]);
-  const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
+  const handleMoveUp = useCallback(
+    () =>
+      onMoveThread?.(
+        thread,
+        props.moveUpTarget === undefined
+          ? "up"
+          : { targetId: props.moveUpTarget, placement: "before" },
+      ),
+    [onMoveThread, props.moveUpTarget, thread],
+  );
+  const handleMoveDown = useCallback(
+    () =>
+      onMoveThread?.(
+        thread,
+        props.moveDownTarget === undefined
+          ? "down"
+          : { targetId: props.moveDownTarget, placement: "after" },
+      ),
+    [onMoveThread, props.moveDownTarget, thread],
+  );
   const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
 
   const canUnsettle = variant === "slim";
@@ -952,6 +1012,29 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ],
     [props.titleRegenerationSupported, isRegeneratingTitle],
   );
+  const groupMenuItems = useMemo<MenuAction[]>(() => {
+    if (props.groupNames === undefined) return [];
+    return [
+      {
+        id: "sidebar-group",
+        title: "Move to group",
+        image: "folder",
+        subactions: [
+          { id: "sidebar-group:new", title: "New group", image: "folder.badge.plus" },
+          {
+            id: "sidebar-group:none",
+            title: "Ungrouped",
+            state: thread.sidebarGroup ? "off" : "on",
+          },
+          ...props.groupNames.map((name): MenuAction => ({
+            id: `sidebar-group:name:${name}`,
+            title: name,
+            state: name === thread.sidebarGroup ? "on" : "off",
+          })),
+        ],
+      },
+    ];
+  }, [props.groupNames, thread.sidebarGroup]);
   const menuActions = useMemo<MenuAction[]>(() => {
     const nested = Platform.OS === "ios";
     const direct: MenuAction[] = [
@@ -1010,6 +1093,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       nested,
       direct: [
         ...direct,
+        ...groupMenuItems,
         CARD_MENU_ACTIONS[0]!,
         ...(swipeActions.secondary === "snooze"
           ? [{ id: "snooze", title: "Snooze", image: "clock", subactions: snoozePresetActions }]
@@ -1026,6 +1110,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     });
   }, [
     autoSettleMenuItems,
+    groupMenuItems,
     canUnsettle,
     pinMenuItems,
     props.settlementSupported,
@@ -1038,6 +1123,35 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+      if (
+        props.groupNames !== undefined &&
+        canOperateThread &&
+        nativeEvent.event.startsWith("sidebar-group:")
+      ) {
+        const commit = (group: string | null) => {
+          if (group === (thread.sidebarGroup ?? null)) return;
+          void setSidebarGroup({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, group },
+          });
+        };
+        if (nativeEvent.event === "sidebar-group:new") {
+          Dialog.prompt({
+            title: "New group",
+            initialValue: "",
+            confirmText: "Create",
+            onConfirm: (name) => {
+              if (name.trim()) commit(name.trim());
+            },
+          });
+        } else if (nativeEvent.event === "sidebar-group:none") {
+          commit(null);
+        } else if (nativeEvent.event.startsWith("sidebar-group:name:")) {
+          const name = nativeEvent.event.slice("sidebar-group:name:".length);
+          if (props.groupNames.includes(name)) commit(name);
+        }
+        return;
+      }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -1092,6 +1206,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     [
       onNewThreadOnBranch,
+      canOperateThread,
+      props.groupNames,
+      setSidebarGroup,
       thread,
       handleArchive,
       handleDelete,
@@ -1173,22 +1290,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? `Opens the thread. Swipe left to ${primaryAction.label.toLowerCase()}.`
       : `Opens the thread. Swipe left for ${primaryAction.label.toLowerCase()} and snooze actions.`;
 
-  const titleTextInset = props.project ? projectIconSize + 8 : 0;
+  const glyphWorking =
+    rawStatus === "working" ||
+    (rawStatus === "waiting" &&
+      (thread.runtime?.status === "running" || threadBackgroundWorkHoldsCompletion(thread)));
+  const glyph = (
+    <ThreadGlyph
+      threadId={thread.id}
+      seed={thread.glyphSeed}
+      working={props.animateGlyph !== false && glyphWorking}
+      attention={
+        isUnread ||
+        status === "approval" ||
+        status === "input" ||
+        status === "request" ||
+        status === "failed" ||
+        status === "limited"
+      }
+    />
+  );
+  const familyInset = Math.min(props.familyDepth ?? 0, 3) * 12;
+  const titleTextInset = 32 + familyInset;
   const cardContent = (
     <>
-      <View className="flex-row items-start gap-2">
-        {props.project ? (
-          <View className="justify-center" style={{ height: titleLineHeight }}>
-            <ProjectFavicon
-              environmentId={thread.environmentId}
-              faviconPath={props.project.faviconPath}
-              projectIcon={props.project.projectIcon}
-              size={projectIconSize}
-              projectTitle={props.project.title}
-              workspaceRoot={props.project.workspaceRoot}
-            />
-          </View>
-        ) : null}
+      <View className="flex-row items-start gap-2" style={{ paddingLeft: familyInset }}>
+        <View className="justify-center" style={{ height: titleLineHeight }}>
+          {glyph}
+        </View>
         <Text
           className={cn(
             "flex-1 text-base",
@@ -1262,17 +1390,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Pressable>
           ) : statusLabel ? (
             <View className="flex-row items-center gap-1">
-              <SymbolView
-                name={statusLabel.icon}
-                size={13}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.iconTintClassName
-                    : statusLabel.iconTintClassName
-                }
-                type="monochrome"
-                weight="semibold"
-              />
+              {status !== "working" ? (
+                <SymbolView
+                  name={statusLabel.icon}
+                  size={13}
+                  tintColorClassName={
+                    selected
+                      ? selectedThreadRowColors.iconTintClassName
+                      : statusLabel.iconTintClassName
+                  }
+                  type="monochrome"
+                  weight="semibold"
+                />
+              ) : null}
               <Text
                 className={cn(
                   "text-xs font-t3-bold",
@@ -1320,6 +1450,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         </View>
       ) : null}
       <View className="mt-1 flex-row items-center gap-2" style={{ paddingLeft: titleTextInset }}>
+        {props.project ? (
+          <ProjectFavicon
+            environmentId={thread.environmentId}
+            faviconPath={props.project.faviconPath}
+            projectIcon={props.project.projectIcon}
+            size={machineIconSize}
+            projectTitle={props.project.title}
+            workspaceRoot={props.project.workspaceRoot}
+          />
+        ) : null}
         {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
           <Text
             className={cn(
@@ -1506,18 +1646,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             sidebarPane && "px-3",
           )}
         >
-          {props.project ? (
-            <View className="opacity-40">
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
-                size={projectIconSize}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
-              />
-            </View>
-          ) : null}
+          {glyph}
           <View className="min-w-0 flex-1">
             <Text
               className={cn(

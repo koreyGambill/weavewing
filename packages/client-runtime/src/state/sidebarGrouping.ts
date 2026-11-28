@@ -1,0 +1,104 @@
+import * as Schema from "effect/Schema";
+import type { EnvironmentThreadShell } from "./models.ts";
+
+/** How the sidebar sections its active threads. Pinned, Snoozed and Settled never change. */
+export const SidebarGroupBy = Schema.Literals([
+  "named",
+  "project",
+  "computer",
+  "provider",
+  "model",
+]);
+export type SidebarGroupBy = typeof SidebarGroupBy.Type;
+
+export const SIDEBAR_GROUP_BY_LABEL: Record<SidebarGroupBy, string> = {
+  named: "Named groups",
+  project: "Project",
+  computer: "Computer",
+  provider: "Provider",
+  model: "Model",
+};
+
+/** How Active orders its threads: latest send first, or fixed in the order they arrived. */
+export const SidebarThreadOrder = Schema.Literals(["recency", "fixed"]);
+export type SidebarThreadOrder = typeof SidebarThreadOrder.Type;
+
+export const SIDEBAR_THREAD_ORDER_LABEL: Record<SidebarThreadOrder, string> = {
+  recency: "Recency",
+  fixed: "Fixed",
+};
+
+export interface SidebarDerivedSection<T, Label extends string | null = string> {
+  readonly key: string;
+  readonly label: Label;
+  readonly items: T[];
+}
+
+/**
+ * Sections thread families by a key read from each family's head, so a fork stays under the
+ * thread it came from. Sections and the families in them keep the order given.
+ */
+export function sectionSidebarFamilies<T, Label extends string | null>(
+  families: ReadonlyArray<readonly T[]>,
+  sectionOf: (head: T) => { readonly key: string; readonly label: Label },
+): SidebarDerivedSection<T, Label>[] {
+  const sections = new Map<string, SidebarDerivedSection<T, Label>>();
+  for (const family of families) {
+    const head = family[0];
+    if (head === undefined) continue;
+    const { key, label } = sectionOf(head);
+    let section = sections.get(key);
+    if (section === undefined) {
+      section = { key, label, items: [] };
+      sections.set(key, section);
+    }
+    section.items.push(...family);
+  }
+  return [...sections.values()];
+}
+
+/** Keeps visible forks beside their parent, with the newest family first. */
+export function groupSidebarThreadFamilies<
+  T extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
+>(threads: readonly T[]): Array<{ thread: T; depth: number }> {
+  const keyOf = (thread: T) => `${thread.environmentId}:${thread.id}`;
+  const byKey = new Map(threads.map((thread) => [keyOf(thread), thread]));
+  const children = new Map<string, T[]>();
+  const parentKeyOf = (thread: T): string | null => {
+    if (thread.lineage.relationshipToParent !== "fork" || thread.lineage.parentThreadId === null)
+      return null;
+    const key = `${thread.environmentId}:${thread.lineage.parentThreadId}`;
+    return byKey.get(key)?.projectId === thread.projectId ? key : null;
+  };
+  for (const thread of threads) {
+    const parent = parentKeyOf(thread);
+    if (parent === null) continue;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(thread);
+    children.set(parent, siblings);
+  }
+  const rows: Array<{ thread: T; depth: number }> = [];
+  const emitted = new Set<string>();
+  const append = (thread: T, depth: number) => {
+    const key = keyOf(thread);
+    if (emitted.has(key)) return;
+    emitted.add(key);
+    rows.push({ thread, depth });
+    for (const child of children.get(key) ?? []) append(child, depth + 1);
+  };
+  // Input order carries recency (or pin order), so a recent fork raises its whole family.
+  for (const thread of threads) {
+    let root = thread;
+    const visited = new Set<string>();
+    for (;;) {
+      const key = keyOf(root);
+      if (visited.has(key)) break;
+      visited.add(key);
+      const parent = parentKeyOf(root);
+      if (parent === null) break;
+      root = byKey.get(parent)!;
+    }
+    append(root, 0);
+  }
+  return rows;
+}
