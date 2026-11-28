@@ -59,16 +59,18 @@ export function checkoutAt(ctx: Context, root: string): Checkout {
   const nodeVersion: unknown = manifest.engines?.node;
   if (typeof nodeVersion !== "string") throw new Error(`${root}/package.json has no engines.node`);
   const home = NodeOS.homedir();
-  const nodeBin = NodePath.join(home, ".vite-plus/js_runtime/node", nodeVersion, "bin");
-  if (!NodeFS.existsSync(NodePath.join(nodeBin, "node")))
-    throw new Error(`Node ${nodeVersion} (engines.node) is missing at ${nodeBin}; run vp i first`);
+  const viteHomes = [NodePath.join(home, ".vite-plus"), NodePath.join(home, ".local/share/vite-plus")];
+  const nodeBins = viteHomes.map((dir) => NodePath.join(dir, "js_runtime/node", nodeVersion, "bin"));
+  const nodeBin = nodeBins.find((dir) => NodeFS.existsSync(NodePath.join(dir, "node")));
+  if (!nodeBin)
+    throw new Error(`Node ${nodeVersion} (engines.node) is missing from ${viteHomes.join(" or ")}; run vp i first`);
 
   return {
     root,
     evidence: evidenceDir(ctx),
     nodeVersion,
     env: {
-      PATH: [nodeBin, NodePath.join(home, ".vite-plus/bin"), process.env.PATH ?? ""].join(":"),
+      PATH: [nodeBin, ...viteHomes.map((dir) => NodePath.join(dir, "bin")), process.env.PATH ?? ""].join(":"),
       PLAYWRIGHT_BROWSERS_PATH: NodePath.join(home, ".cache/ms-playwright"),
       VITEST_MAX_WORKERS: "2",
     },
