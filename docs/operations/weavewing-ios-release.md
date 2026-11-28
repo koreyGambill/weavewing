@@ -6,10 +6,11 @@ The mobile app ships as `Weavewing` with bundle identifier `dev.wingstack.weavew
 preview and development builds append `.preview` and `.dev`. Its widget, share extension, app
 group and keychain group derive from that identifier. Development builds need no accounts.
 
-Preview and production builds need the settings below. Loading a preview or production config
+EAS preview and production builds need the settings below. Loading a preview or production config
 stops with an error naming any missing Expo setting, and `expo prebuild` stops before it generates
 an iOS project without the Apple team ID. A build with no `APP_VARIANT` is a production build, so
-prebuild checks it the same way.
+prebuild checks it the same way. A local iOS archive uses the Apple team ID and ships its code
+in the app bundle.
 
 | Setting                  | Needed by       | Source                               |
 | ------------------------ | --------------- | ------------------------------------ |
@@ -164,6 +165,29 @@ service never names another domain.
   `appIDs`; the file lists none until the Team ID exists.
 
 ## Build and submit
+
+### Archive locally with Xcode
+
+From `apps/mobile`, generate the production iOS project using the paid Apple team's ID.
+Set the same variables in the shell you use to archive so the bundle step sees the same config.
+
+```bash
+export APP_VARIANT=production T3CODE_IOS_LOCAL_ARCHIVE=1
+export T3CODE_APPLE_TEAM_ID=YOUR_TEAM_ID
+pnpm exec expo prebuild --platform ios
+xcodebuild -workspace ios/Weavewing.xcworkspace -scheme Weavewing \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath "$PWD/.generated/Weavewing.xcarchive" \
+  -allowProvisioningUpdates DEVELOPMENT_TEAM="$T3CODE_APPLE_TEAM_ID" archive
+```
+
+Open the archive in Xcode. In Organizer, choose Distribute App and the TestFlight & App Store
+option to upload to the matching Weavewing app record in App Store Connect. After processing,
+add the build to a TestFlight group. Apple's Beta App Review applies to the first build shared
+with external testers. The archive preserves the production bundle ID and extensions and disables
+over-the-air updates.
+
+### Build and upload with EAS
 
 From `apps/mobile`:
 

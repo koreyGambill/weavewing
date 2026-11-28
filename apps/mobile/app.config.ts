@@ -17,6 +17,7 @@ process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
+const isLocalIosArchive = APP_VARIANT === "production" && repoEnv.T3CODE_IOS_LOCAL_ARCHIVE === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
@@ -51,9 +52,8 @@ const appleTeamId = repoEnv.T3CODE_APPLE_TEAM_ID?.trim() || undefined;
 const expoOwner = repoEnv.T3CODE_EXPO_OWNER?.trim() || undefined;
 const expoProjectId = repoEnv.T3CODE_EXPO_PROJECT_ID?.trim() || undefined;
 
-// Preview and production builds of either platform build and update through the owner's Expo
-// project, and iOS builds also sign with the owner's Apple team. Development builds need neither,
-// and a Personal Team iOS build signs locally without them.
+// A local archive signs with the Apple team and ships its bundled JavaScript, while EAS
+// distribution needs the Expo project. Personal Team builds sign without either.
 const isDistributionVariant = APP_VARIANT !== "development";
 const missingExpoSettings = missingSettings({
   T3CODE_EXPO_OWNER: expoOwner,
@@ -61,8 +61,10 @@ const missingExpoSettings = missingSettings({
 });
 const missingIosSettings = missingSettings({
   T3CODE_APPLE_TEAM_ID: appleTeamId,
-  T3CODE_EXPO_OWNER: expoOwner,
-  T3CODE_EXPO_PROJECT_ID: expoProjectId,
+  ...(!isLocalIosArchive && {
+    T3CODE_EXPO_OWNER: expoOwner,
+    T3CODE_EXPO_PROJECT_ID: expoProjectId,
+  }),
 });
 
 function missingSettings(settings: Record<string, string | undefined>): string[] {
@@ -83,12 +85,12 @@ function missingSettingsError(missing: readonly string[]): Error {
 
 // A named variant fails as soon as the config loads, which covers EAS commands. Tools such as knip
 // load the config with no variant; prebuild checks that case per platform below. The platform is
-// unknown here, so the Personal Team flag, which only iOS builds set, skips this check; Android
-// prebuild still applies it.
+// unknown here, so the iOS-only flags skip this check. Android prebuild still applies it.
 if (
   repoEnv.APP_VARIANT !== undefined &&
   isDistributionVariant &&
   !isIosPersonalTeamBuild &&
+  !isLocalIosArchive &&
   missingExpoSettings.length > 0
 ) {
   throw missingSettingsError(missingExpoSettings);
@@ -322,7 +324,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   // Off unless asked for: an update check tells Expo about every launch, which the privacy policy must then disclose.
   updates:
-    expoProjectId && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED === "1"
+    !isLocalIosArchive && expoProjectId && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED === "1"
       ? {
           enabled: true,
           url: `https://u.expo.dev/${expoProjectId}`,
