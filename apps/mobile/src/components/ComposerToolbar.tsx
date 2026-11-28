@@ -32,9 +32,7 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
-  readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
-  readonly suffixWidth?: number;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
   readonly maxWidth?: ViewStyle["maxWidth"];
@@ -63,7 +61,10 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className={cn(
+          "h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle",
+          props.iconOnly && props.showChevron === false && "min-w-[44px] justify-center",
+        )}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
@@ -96,19 +97,13 @@ export function ComposerInlineControl(props: {
                 props.emphasized || props.selected ? "text-foreground" : "text-foreground-muted",
               )}
               numberOfLines={1}
-              ellipsizeMode={props.labelEllipsizeMode}
             >
               {props.label}
             </Text>
           </Animated.View>
         )}
         {!props.iconOnly && props.suffix ? (
-          <View
-            className={cn("min-w-0", props.suffixWidth === undefined ? "shrink" : "shrink-0")}
-            style={{ width: props.suffixWidth }}
-          >
-            {props.suffix}
-          </View>
+          <View className="min-w-0 shrink">{props.suffix}</View>
         ) : null}
         {props.showChevron === false ? null : (
           <SymbolView
