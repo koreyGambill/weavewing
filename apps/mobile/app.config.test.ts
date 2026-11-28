@@ -171,6 +171,33 @@ it("builds development without account settings, with updates off", async () => 
   await expect(prebuild(config, "android")).resolves.toBeDefined();
 });
 
+it("prebuilds a local iOS archive with the production identity and no Expo project", async () => {
+  const env = { T3CODE_IOS_LOCAL_ARCHIVE: "1" };
+  const config = await loadConfig("production", {
+    ...env,
+    T3CODE_APPLE_TEAM_ID: DISTRIBUTION_SETTINGS.T3CODE_APPLE_TEAM_ID,
+  });
+  expect(config.ios?.bundleIdentifier).toBe(VARIANT_IDENTIFIERS.production);
+  expect(config.ios?.appleTeamId).toBe(DISTRIBUTION_SETTINGS.T3CODE_APPLE_TEAM_ID);
+  expect(config.extra?.eas?.projectId).toBeUndefined();
+  expect(config.updates).toEqual({ enabled: false });
+  await expect(prebuild(config, "ios")).resolves.toBeDefined();
+  await expect(prebuild(config, "android")).rejects.toThrow(
+    "APP_VARIANT=production needs T3CODE_EXPO_OWNER, T3CODE_EXPO_PROJECT_ID.",
+  );
+
+  await expect(prebuild(await loadConfig("production", env), "ios")).rejects.toThrow(
+    "APP_VARIANT=production needs T3CODE_APPLE_TEAM_ID.",
+  );
+
+  const configured = await loadConfig("production", {
+    ...DISTRIBUTION_SETTINGS,
+    ...env,
+    T3CODE_MOBILE_UPDATES_ENABLED: "1",
+  });
+  expect(configured.updates).toEqual({ enabled: false });
+});
+
 it("builds a Personal Team iOS release without account settings, but not Android", async () => {
   const config = await loadConfig("production", {
     T3CODE_IOS_PERSONAL_TEAM: "1",
