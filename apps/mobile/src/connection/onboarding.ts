@@ -9,6 +9,11 @@ import * as Effect from "effect/Effect";
 import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
+type MobilePairingInput = {
+  readonly pairingUrl: string;
+  readonly expectedEnvironmentId?: EnvironmentId;
+  readonly knownAddressOnly?: true;
+};
 
 export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:connect-pairing-url",
@@ -16,13 +21,14 @@ export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   concurrency: {
     mode: "singleFlight",
     // The same link used for another machine needs its own expected-machine check.
-    key: (input: { readonly pairingUrl: string; readonly expectedEnvironmentId?: EnvironmentId }) =>
-      JSON.stringify([input.pairingUrl, input.expectedEnvironmentId ?? null]),
+    key: (input: MobilePairingInput) =>
+      JSON.stringify([
+        input.pairingUrl,
+        input.expectedEnvironmentId ?? null,
+        input.knownAddressOnly ?? false,
+      ]),
   },
-  execute: (input: {
-    readonly pairingUrl: string;
-    readonly expectedEnvironmentId?: EnvironmentId;
-  }) =>
+  execute: (input: MobilePairingInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
     ),

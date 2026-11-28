@@ -352,6 +352,29 @@ describe("connection onboarding", () => {
     }).pipe(Effect.provide(layerPairingOnboarding({ exchangeGate })));
   });
 
+  it.effect(
+    "checks the invited machine without allowing an unexpected route onto a saved machine",
+    () => {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      return Effect.gen(function* () {
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        yield* registerSwitchedOffEnvironment;
+        const error = yield* onboarding
+          .registerPairing({
+            host: "unexpected.example.test",
+            pairingCode: "pairing-token",
+            expectedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+            knownAddressOnly: true,
+          })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ reason: "configuration" });
+        expect(calls.map((call) => call.url)).toEqual([
+          "https://unexpected.example.test/.well-known/t3/environment",
+        ]);
+      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)));
+    },
+  );
+
   it.effect("adds a new address as a route when pairing targets that environment", () =>
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;

@@ -1,3 +1,4 @@
+import { readTrustedPairingInvite } from "@t3tools/shared/remote";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import * as Dialog from "../../components/ui/Dialog";
@@ -85,6 +86,11 @@ function PairingForm({
       : null;
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(initialPairing.host);
+  const [invite, setInvite] = useState<ReturnType<typeof readTrustedPairingInvite>>(null);
+  const pendingInvite = invite?.filter(
+    (target) =>
+      !environments.some((environment) => environment.environmentId === target.environmentId),
+  );
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -105,14 +111,28 @@ function PairingForm({
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
-  const connectDisabled = connecting || hostInput.trim().length === 0;
+  const connectDisabled = connecting || (invite === null && hostInput.trim().length === 0);
 
   const clearError = () => {
     setSubmitError(null);
     setOwnAttempt(true);
   };
 
+  const acceptInvite = (value: string): boolean => {
+    if (routeFor !== undefined) return false;
+    const parsed = readTrustedPairingInvite(value.trim());
+    if (parsed === null) return false;
+    clearError();
+    setHostInput("");
+    setCodeInput("");
+    onChangeConnectionPairingUrl("");
+    setInvite(parsed);
+    setScanComplete(true);
+    return true;
+  };
+
   const handleHostChange = (value: string) => {
+    if (acceptInvite(value)) return;
     setHostInput(value);
     clearError();
   };
@@ -148,6 +168,11 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
+      if (acceptInvite(pairingUrl)) {
+        setScannerLocked(false);
+        return;
+      }
+      setInvite(null);
       const { host, code } = parsePairingUrl(pairingUrl);
       setHostInput(host);
       setCodeInput(code);
@@ -166,29 +191,47 @@ function PairingForm({
     }
   };
 
+  const finishPairing = () => {
+    if (!navigation.canGoBack()) {
+      navigation.dispatch(StackActions.replace("Home"));
+    } else {
+      leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+    }
+  };
+
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    if (connectDisabled) return;
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
-    onChangeConnectionPairingUrl(pairingUrl);
-    const outcome = await onConnectPress(pairingUrl, routeFor);
-    setIsSubmitting(false);
-    setSubmitError(outcome.error);
-    void Haptics.notificationAsync(
-      outcome.ok
-        ? Haptics.NotificationFeedbackType.Success
-        : Haptics.NotificationFeedbackType.Error,
-    );
-    if (outcome.ok) {
-      // Replacing with Home would nest it inside any sheet below; return to the opener.
-      if (!navigation.canGoBack()) {
-        navigation.dispatch(StackActions.replace("Home"));
-      } else {
-        // Added from the Settings list, the new environment shows on Environments.
-        leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+    let ok: boolean;
+    if (pendingInvite !== undefined) {
+      const failures = [];
+      for (const target of pendingInvite) {
+        const result = await onConnectPress(
+          buildPairingUrl(target.origin, target.credential),
+          target.environmentId,
+          true,
+        );
+        if (!result.ok) failures.push(target.label);
       }
+      ok = failures.length === 0;
+      if (!ok)
+        setSubmitError(
+          `Could not pair with ${failures.join(", ")}. Check those computers and try again.`,
+        );
+    } else {
+      const pairingUrl = buildPairingUrl(hostInput, codeInput);
+      onChangeConnectionPairingUrl(pairingUrl);
+      const outcome = await onConnectPress(pairingUrl, routeFor);
+      ok = outcome.ok;
+      setSubmitError(outcome.error);
     }
+    setIsSubmitting(false);
+    void Haptics.notificationAsync(
+      ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error,
+    );
+    if (ok) finishPairing();
   };
 
   return (
@@ -196,7 +239,11 @@ function PairingForm({
       title="Add environment"
       actions={[
         {
-          accessibilityLabel: connecting ? "Connecting" : "Add environment",
+          accessibilityLabel: connecting
+            ? "Connecting"
+            : invite
+              ? "Pair computers"
+              : "Add environment",
           loading: connecting,
           icon: "checkmark",
           tintColor: headerIconColor,
@@ -220,55 +267,84 @@ function PairingForm({
         }}
       >
         <View collapsable={false} className="gap-6.5">
-          <PairingScanCard
-            cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
-            onScan={handleQrScan}
-            onScanPress={() => {
-              void handleScanPress();
-            }}
-          />
+          {invite === null ? (
+            <PairingScanCard
+              cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
+              onScan={handleQrScan}
+              onScanPress={() => {
+                void handleScanPress();
+              }}
+            />
+          ) : null}
 
-          <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">Or enter it</Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
-                pairingConnectionError ? "border-danger-foreground" : "border-transparent",
-              )}
+          {invite ? (
+            <ListSection
+              title="Pair with these computers"
+              footer={pairingConnectionError ?? undefined}
             >
-              <PairingInputRow
-                label="Address"
-                keyboardType="url"
-                placeholder="192.168.1.100:3773"
-                value={hostInput}
-                onChangeText={handleHostChange}
-              />
-              <View className="ml-4 border-t border-border-subtle" />
-              <PairingInputRow
-                label="Code"
-                placeholder="Pairing code"
-                returnKeyType="go"
-                value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
+              {invite.map((target) => (
+                <View key={target.environmentId} className="gap-1 px-4 py-3">
+                  <Text className="text-foreground">{target.label}</Text>
+                  <Text className="text-sm text-foreground-muted">
+                    {target.origin}
+                    {pendingInvite?.includes(target) ? "" : " · Already paired"}
+                  </Text>
+                </View>
+              ))}
+              <ListRow
+                label="Use a different invitation"
+                icon="xmark"
+                disabled={connecting}
+                onPress={() => {
+                  setInvite(null);
+                  setScanComplete(false);
+                  clearError();
                 }}
               />
+            </ListSection>
+          ) : (
+            <View collapsable={false} className="gap-2">
+              <Text className="px-4 text-sm font-t3-medium text-foreground-muted">Or enter it</Text>
+              <View
+                collapsable={false}
+                className={cn(
+                  "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+                  pairingConnectionError ? "border-danger-foreground" : "border-transparent",
+                )}
+              >
+                <PairingInputRow
+                  label="Address"
+                  keyboardType="url"
+                  placeholder="192.168.1.100:3773"
+                  value={hostInput}
+                  onChangeText={handleHostChange}
+                />
+                <View className="ml-4 border-t border-border-subtle" />
+                <PairingInputRow
+                  label="Code"
+                  placeholder="Pairing code"
+                  returnKeyType="go"
+                  value={codeInput}
+                  onChangeText={handleCodeChange}
+                  onSubmitEditing={() => {
+                    if (!connectDisabled) void handleSubmit();
+                  }}
+                />
+              </View>
+              <Text
+                accessibilityLiveRegion="polite"
+                className={cn(
+                  "px-4 text-sm leading-normal",
+                  pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
+                )}
+              >
+                {pairingConnectionError ??
+                  "For machines on your local network or tailnet. The machine keeps its own provider credentials."}
+              </Text>
             </View>
-            <Text
-              accessibilityLiveRegion="polite"
-              className={cn(
-                "px-4 text-sm leading-normal",
-                pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-            >
-              {pairingConnectionError ??
-                "For machines on your local network or tailnet. The machine keeps its own provider credentials."}
-            </Text>
-          </View>
+          )}
 
-          {findComputersPage !== null ? (
+          {invite === null && findComputersPage !== null ? (
             <ListSection>
               <ListRow
                 label="Find computers on Tailscale"

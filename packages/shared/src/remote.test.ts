@@ -1,7 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPairingAppLink,
+  buildTrustedPairingInvite,
+  readTrustedPairingInvite,
   readPairingAppLink,
   RemoteBackendUrlMissingError,
   RemotePairingTokenMissingError,
@@ -142,6 +145,36 @@ describe("remote", () => {
         host: "remote.example.com",
       }),
     );
+  });
+
+  it("keeps each trusted pairing grant tied to a distinct computer and address", () => {
+    const laptop = {
+      environmentId: EnvironmentId.make("laptop"),
+      label: "Laptop",
+      origin: "https://laptop.example.test",
+      credential: "laptop-code",
+    };
+    const desktop = {
+      environmentId: EnvironmentId.make("desktop"),
+      label: "Desktop",
+      origin: "https://desktop.example.test",
+      credential: "desktop-code",
+    };
+    const invite = buildTrustedPairingInvite([laptop, desktop]);
+    expect(new URL(invite).search).toBe("");
+    expect(readTrustedPairingInvite(invite)).toEqual([laptop, desktop]);
+    expect(() =>
+      buildTrustedPairingInvite([laptop, { ...desktop, origin: laptop.origin }]),
+    ).toThrow();
+    expect(() =>
+      buildTrustedPairingInvite([laptop, { ...desktop, environmentId: laptop.environmentId }]),
+    ).toThrow();
+    expect(() =>
+      buildTrustedPairingInvite([
+        laptop,
+        { ...desktop, origin: "https://user:pass@desktop.example.test" },
+      ]),
+    ).toThrow();
   });
 
   it("round-trips pairing urls through app links on every channel scheme", () => {

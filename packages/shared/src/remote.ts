@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 
 import { parseUrl } from "./url.ts";
 
@@ -201,6 +203,72 @@ export const readPairingAppLink = (value: string): string | null => {
   if (url.pathname !== "" && url.pathname !== "/") return null;
   return url.searchParams.get(PAIRING_APP_LINK_PARAM)?.trim() || null;
 };
+
+const TrustedPairingInviteEntry = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  origin: TrimmedNonEmptyString,
+  credential: TrimmedNonEmptyString,
+});
+export type TrustedPairingInviteEntry = typeof TrustedPairingInviteEntry.Type;
+const TrustedPairingInvite = Schema.Array(TrustedPairingInviteEntry);
+const decodeTrustedPairingInvite = Schema.decodeUnknownOption(TrustedPairingInvite);
+const MAX_TRUSTED_PAIRING_INVITE_LENGTH = 2200;
+
+export function buildTrustedPairingInvite(
+  entries: ReadonlyArray<TrustedPairingInviteEntry>,
+): string {
+  const value = `t3code://pair-computers#${new URLSearchParams({ invite: JSON.stringify(entries) })}`;
+  if (readTrustedPairingInvite(value) === null) {
+    throw new Error("The pairing invitation does not fit. Try selecting fewer computers.");
+  }
+  return value;
+}
+
+export function readTrustedPairingInvite(
+  value: string,
+): ReadonlyArray<TrustedPairingInviteEntry> | null {
+  if (value.length > MAX_TRUSTED_PAIRING_INVITE_LENGTH) return null;
+  const url = parseUrl(value);
+  if (
+    !url ||
+    !APP_LINK_PROTOCOL.test(url.protocol) ||
+    url.host !== "pair-computers" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    (url.pathname !== "" && url.pathname !== "/")
+  ) {
+    return null;
+  }
+  const raw = readHashParams(url).get("invite");
+  if (!raw) return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const entries = Option.getOrNull(decodeTrustedPairingInvite(payload));
+  if (entries === null || entries.length < 2) return null;
+  const ids = new Set<EnvironmentId>();
+  const origins = new Set<string>();
+  for (const entry of entries) {
+    const address = parseUrl(entry.origin);
+    if (
+      !address ||
+      (address.protocol !== "https:" && address.protocol !== "http:") ||
+      address.origin !== entry.origin ||
+      ids.has(entry.environmentId) ||
+      origins.has(entry.origin)
+    ) {
+      return null;
+    }
+    ids.add(entry.environmentId);
+    origins.add(entry.origin);
+  }
+  return entries;
+}
 
 export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
