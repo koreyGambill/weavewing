@@ -238,8 +238,9 @@ it("confirms a multi-computer invitation and retries only computers that need pa
   const desktop = EnvironmentId.make("desktop");
   const server = EnvironmentId.make("server");
   harness.paired.add(laptop);
+  let serverReachable = false;
   harness.connectPress.mockImplementation(async (_url: string, id: EnvironmentId) => {
-    if (id === server) return { ok: false, error: "Unreachable" };
+    if (id === server && !serverReachable) return { ok: false, error: "Server is unreachable." };
     harness.paired.add(id);
     return { ok: true, error: null };
   });
@@ -276,7 +277,7 @@ it("confirms a multi-computer invitation and retries only computers that need pa
     const confirm = () =>
       container.querySelector<HTMLButtonElement>('[aria-label="Pair computers"]')!.click();
     await act(async () => confirm());
-    expect(container.textContent).toContain("Could not pair with Server.");
+    expect(container.textContent).toContain("Server is unreachable.");
     expect(harness.connectPress).toHaveBeenNthCalledWith(
       1,
       "https://desktop.example.test/#token=desktop-code",
@@ -290,7 +291,10 @@ it("confirms a multi-computer invitation and retries only computers that need pa
       true,
     );
 
+    serverReachable = true;
     await act(async () => confirm());
+    expect(container.textContent).not.toContain("Server is unreachable.");
+    expect(container.textContent).toContain("https://server.example.test · Already paired");
     expect(harness.connectPress).toHaveBeenCalledTimes(3);
     expect(harness.connectPress).toHaveBeenLastCalledWith(
       "https://server.example.test/#token=server-code",

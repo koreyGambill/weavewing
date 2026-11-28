@@ -17,8 +17,8 @@ import { useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { authEnvironment } from "~/state/auth";
+import { useServerConfigs } from "~/state/entities";
 import type { EnvironmentPresentation } from "~/state/environments";
-import { useManagedPolicy } from "~/state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
@@ -311,19 +311,22 @@ export function PairDeviceForm({
       </p>
     );
   }
+  const trustedGroups =
+    model?.trusted.filter((group) =>
+      group.some((party) => party.environmentId === server.input.environmentId),
+    ) ?? [];
   const trustedPeers = candidates.filter(
     (candidate) =>
       candidate !== server &&
       candidate.environment.connection.phase === "connected" &&
-      model?.trusted.some(
-        (group) =>
-          group.some((party) => party.environmentId === server.input.environmentId) &&
-          group.some((party) => party.environmentId === candidate.input.environmentId),
+      trustedGroups.some((group) =>
+        group.some((party) => party.environmentId === candidate.input.environmentId),
       ),
   );
   return (
     <PairDeviceFields
       key={server.input.environmentId}
+      trustedGroups={trustedGroups}
       trustedPeers={trustedPeers}
       server={server}
       candidates={candidates}
@@ -336,12 +339,14 @@ export function PairDeviceForm({
 function PairDeviceFields({
   server,
   candidates,
+  trustedGroups,
   trustedPeers,
   qr,
   onServerChange,
 }: {
   readonly server: ReachServer;
   readonly candidates: ReadonlyArray<ReachServer>;
+  readonly trustedGroups: ReachModel["trusted"];
   readonly trustedPeers: ReadonlyArray<ReachServer>;
   readonly qr: boolean;
   readonly onServerChange: (environmentId: EnvironmentId) => void;
@@ -351,7 +356,11 @@ function PairDeviceFields({
   const delegatable = session.data?.authenticated
     ? (session.data.permissions ?? session.data.scopes ?? [])
     : [];
-  const denial = managedCapabilityDenial(useManagedPolicy(environmentId), "remoteClients");
+  const serverConfigs = useServerConfigs();
+  const denial = managedCapabilityDenial(
+    serverConfigs.get(environmentId)?.managedPolicy,
+    "remoteClients",
+  );
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
   });
@@ -375,6 +384,7 @@ function PairDeviceFields({
   const [custom, setCustom] = useState<ReadonlyArray<AuthGrantScope> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unrevoked, setUnrevoked] = useState<ReadonlySet<string>>(new Set());
   const [created, setCreated] = useState<
     (AuthPairingCredentialResult & { readonly createdAt: string }) | null
   >(null);
@@ -397,6 +407,7 @@ function PairDeviceFields({
     ownOrigin === null
       ? []
       : trustedPeers.flatMap((peer) => {
+          const id = peer.input.environmentId;
           const endpoint = selectPairingEndpoint(
             serverPairingEndpoints(
               peer.environment.serverConfig?.directEndpoints ?? [],
@@ -404,26 +415,67 @@ function PairDeviceFields({
             ).filter(isQrShareableEndpoint),
             defaultEndpointKey,
           );
+          const denied = managedCapabilityDenial(
+            serverConfigs.get(id)?.managedPolicy ?? peer.environment.serverConfig?.managedPolicy,
+            "remoteClients",
+          );
+          const scopeIssue = scopes.every((scope) => peer.input.appScopes?.includes(scope))
+            ? undefined
+            : "This connection cannot grant all the selected permissions.";
           return endpoint
             ? [
                 {
-                  id: peer.input.environmentId,
+                  id,
                   label: peer.input.label,
                   origin: new URL(endpoint.httpBaseUrl).origin,
+                  issue: denied ?? scopeIssue,
                 },
               ]
             : [];
         });
   const selectedPeers = eligiblePeers.filter((peer) => includedPeers.has(peer.id));
+  const inOneTrustedGroup = (ids: ReadonlyArray<EnvironmentId>) =>
+    trustedGroups.some((group) =>
+      ids.every((id) => group.some((party) => party.environmentId === id)),
+    );
+  const selectedIds = selectedPeers.map((peer) => peer.id);
+  const grantIssue = selectedPeers.find((peer) => peer.issue !== undefined);
+  const selectionIssue = grantIssue
+    ? `${grantIssue.label} cannot create this invitation. ${grantIssue.issue}`
+    : selectedIds.length > 0 && !inOneTrustedGroup(selectedIds)
+      ? "Select computers in a single trusted group."
+      : null;
+  const cleanupWarning =
+    unrevoked.size > 0 ? (
+      <p role="alert" className="text-xs text-warning-foreground">
+        Could not revoke unused pairing grants on {[...unrevoked].join(", ")}. Revoke them in each
+        computer’s pairing links.
+      </p>
+    ) : null;
 
   const createTrustedInvite = async (origin: string, name: string) => {
     const targets = [{ id: environmentId, label: server.input.label, origin }, ...selectedPeers];
-    const issued: Array<{ environmentId: EnvironmentId; id: AuthPairingCredentialResult["id"] }> =
-      [];
-    const revokeIssued = () =>
-      Promise.allSettled(
-        issued.map(({ environmentId, id }) => revokePairingLink({ environmentId, input: { id } })),
+    const issued: Array<{
+      environmentId: EnvironmentId;
+      label: string;
+      id: AuthPairingCredentialResult["id"];
+    }> = [];
+    const revokeIssued = async () => {
+      const failedLabels = await Promise.all(
+        issued.map(async ({ environmentId, label, id }) => {
+          try {
+            const result = await revokePairingLink({ environmentId, input: { id } });
+            return result._tag === "Success" ? [] : [label];
+          } catch {
+            return [label];
+          }
+        }),
       );
+      const failures = failedLabels.flat();
+      if (failures.length > 0) {
+        setUnrevoked((previous) => new Set([...previous, ...failures]));
+      }
+    };
     try {
       const entries = [];
       for (const target of targets) {
@@ -436,7 +488,7 @@ function PairDeviceFields({
           setError(`Could not create a pairing grant on ${target.label}.`);
           return;
         }
-        issued.push({ environmentId: target.id, id: result.value.id });
+        issued.push({ environmentId: target.id, label: target.label, id: result.value.id });
         entries.push({
           environmentId: target.id,
           label: target.label,
@@ -457,7 +509,15 @@ function PairDeviceFields({
   };
 
   const create = async (createdAt: string) => {
-    if (scopes.length === 0 || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
+    if (
+      busy ||
+      denial !== undefined ||
+      selectionIssue !== null ||
+      scopes.length === 0 ||
+      !readEnvironmentScope(environmentId, AuthAccessWriteScope)
+    ) {
+      return;
+    }
     if (includedPeers.size !== selectedPeers.length) {
       setIncludedPeers(new Set(selectedPeers.map((peer) => peer.id)));
       setError("A selected computer is no longer available. Review the selection and try again.");
@@ -467,6 +527,18 @@ function PairDeviceFields({
     setError(null);
     const trimmed = name.trim();
     if (ownOrigin !== null && selectedPeers.length > 0) {
+      if (
+        !scopes.every((scope) => readEnvironmentScope(environmentId, scope)) ||
+        selectedPeers.some(
+          (peer) =>
+            !readEnvironmentScope(peer.id, AuthAccessWriteScope) ||
+            !scopes.every((scope) => readEnvironmentScope(peer.id, scope)),
+        )
+      ) {
+        setError("Pairing permissions changed. Review the selected computers and try again.");
+        setBusy(false);
+        return;
+      }
       await createTrustedInvite(ownOrigin, trimmed);
       setBusy(false);
       return;
@@ -487,6 +559,7 @@ function PairDeviceFields({
   if (trustedInvite !== null) {
     return (
       <div className="space-y-3">
+        {cleanupWarning}
         <p className="text-sm">{trustedInvite.labels.join(", ")}</p>
         <p className="text-sm text-muted-foreground">
           {qr
@@ -515,6 +588,7 @@ function PairDeviceFields({
   if (created !== null) {
     return (
       <div className="space-y-3">
+        {cleanupWarning}
         {noAddressNote}
         <div className="-mx-6 border-y border-border/60">
           <PairingClientsList
@@ -616,22 +690,34 @@ function PairDeviceFields({
         {eligiblePeers.length > 0 ? (
           <fieldset className="space-y-2" disabled={busy}>
             <legend className="text-xs font-medium">Pair with trusted computers too</legend>
-            {eligiblePeers.map((peer) => (
-              <label key={peer.id} className="flex items-center gap-2.5 text-sm">
-                <Checkbox
-                  checked={includedPeers.has(peer.id)}
-                  onCheckedChange={(checked) =>
-                    setIncludedPeers((previous) => {
-                      const next = new Set(previous);
-                      if (checked === true) next.add(peer.id);
-                      else next.delete(peer.id);
-                      return next;
-                    })
-                  }
-                />
-                {peer.label}
-              </label>
-            ))}
+            {eligiblePeers.map((peer) => {
+              const selected = includedPeers.has(peer.id);
+              const issue =
+                peer.issue ??
+                (!selected && !inOneTrustedGroup([...selectedIds, peer.id])
+                  ? "Outside the selected trust group."
+                  : undefined);
+              return (
+                <div key={peer.id}>
+                  <label className="flex items-center gap-2.5 text-sm">
+                    <Checkbox
+                      checked={selected}
+                      disabled={!selected && issue !== undefined}
+                      onCheckedChange={(checked) =>
+                        setIncludedPeers((previous) => {
+                          const next = new Set(previous);
+                          if (checked === true) next.add(peer.id);
+                          else next.delete(peer.id);
+                          return next;
+                        })
+                      }
+                    />
+                    {peer.label}
+                  </label>
+                  {issue ? <p className="ml-6 text-xs text-muted-foreground">{issue}</p> : null}
+                </div>
+              );
+            })}
           </fieldset>
         ) : null}
         {scopes.includes(AuthAccessWriteScope) ? (
@@ -642,14 +728,16 @@ function PairDeviceFields({
         ) : null}
       </div>
       {qr ? noAddressNote : null}
+      {cleanupWarning}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      {selectionIssue ? <p className="text-xs text-destructive">{selectionIssue}</p> : null}
       {denial !== undefined ? (
         <ManagedControl reason={denial}>
           <Button disabled>Create {qr ? "QR code" : "link"}</Button>
         </ManagedControl>
       ) : (
         <Button
-          disabled={busy || scopes.length === 0}
+          disabled={busy || scopes.length === 0 || selectionIssue !== null}
           onClick={() => void create(new Date().toISOString())}
         >
           {busy ? "Creating…" : `Create ${qr ? "QR code" : "link"}`}

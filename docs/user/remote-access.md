@@ -57,7 +57,8 @@ In **Settings → Environments → Connect a device or computer**, choose **A ph
 tablet or browser**. Choose the first computer and the permissions for this phone,
 then select any additional computers under **Pair with trusted computers too**.
 The list uses **Trusted together** and shows computers where this app can create
-a pairing grant and has a shareable address.
+a pairing grant and has a shareable address. All computers in the invitation
+must share one trusted group and permit the phone's selected permissions.
 
 Scan the QR code in the phone's **Add environment** screen, or paste the pairing
 invitation into **Address**. Check the computer names and addresses, then tap
