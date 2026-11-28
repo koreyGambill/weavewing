@@ -1,4 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import {
@@ -14,6 +15,7 @@ import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { environmentServerConfigsAtom } from "../../state/server";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -27,6 +29,7 @@ export function useSidebarThreadGrouping(input: {
   readonly environments: readonly HomeListFilterMenuEnvironment[];
   readonly providers: ReadonlyMap<string, readonly ThreadListProvider[]>;
   readonly sidebarGroupEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly showEmptyGroups: boolean;
 }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const update = useAtomSet(updateMobilePreferencesAtom);
@@ -35,16 +38,21 @@ export function useSidebarThreadGrouping(input: {
   const order = preferences?.sidebarThreadOrder ?? "recency";
   const collapsed = preferences?.sidebarCollapsedSections;
   const namedOrder = preferences?.sidebarNamedOrder;
+  const localGroups = preferences?.sidebarNamedGroups;
   const ungroupedHeader = preferences?.sidebarUngroupedHeader === true;
-  const { scopes, environments, providers, threads } = input;
+  const { scopes, environments, providers, threads, showEmptyGroups } = input;
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const canOperate = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const setGroup = useAtomCommand(threadEnvironment.setSidebarGroup);
   const groupNames = useMemo(
     () =>
       [
-        ...new Set(threads.flatMap((thread) => (thread.sidebarGroup ? [thread.sidebarGroup] : []))),
+        ...new Set([
+          ...(localGroups ?? []),
+          ...threads.flatMap((thread) => (thread.sidebarGroup ? [thread.sidebarGroup] : [])),
+        ]),
       ].sort((left, right) => left.localeCompare(right)),
-    [threads],
+    [localGroups, threads],
   );
   const grouping = useMemo(() => {
     const byProject = new Map(
@@ -60,6 +68,7 @@ export function useSidebarThreadGrouping(input: {
     return {
       collapsed,
       namedOrder: groupBy === "named" ? namedOrder : undefined,
+      emptyNamedGroups: groupBy === "named" && showEmptyGroups ? localGroups : undefined,
       sectionOf: (thread: EnvironmentThreadShell) => {
         switch (groupBy) {
           case "named":
@@ -75,7 +84,10 @@ export function useSidebarThreadGrouping(input: {
             };
           }
           case "computer": {
-            const label = byEnvironment.get(thread.environmentId) ?? thread.environmentId;
+            const label =
+              serverConfigs.get(thread.environmentId)?.hostname ??
+              byEnvironment.get(thread.environmentId) ??
+              thread.environmentId;
             return { key: `computer:${label}`, label };
           }
           case "provider": {
@@ -88,13 +100,34 @@ export function useSidebarThreadGrouping(input: {
             return { key: `provider:${label}`, label };
           }
           case "model": {
-            const label = thread.modelSelection.model;
+            const instanceId =
+              thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+            const provider = serverConfigs
+              .get(thread.environmentId)
+              ?.providers.find((entry) => entry.instanceId === instanceId);
+            const model = provider?.models?.find(
+              (entry) => entry.slug === thread.modelSelection.model,
+            );
+            const label = model
+              ? resolveModelShortName(model, provider?.driver) || model.name
+              : thread.modelSelection.model;
             return { key: `model:${label}`, label };
           }
         }
       },
     };
-  }, [collapsed, groupBy, namedOrder, scopes, environments, providers, ungroupedHeader]);
+  }, [
+    collapsed,
+    groupBy,
+    localGroups,
+    namedOrder,
+    scopes,
+    environments,
+    providers,
+    serverConfigs,
+    showEmptyGroups,
+    ungroupedHeader,
+  ]);
   const toggleSection = (key: string) =>
     update({
       transform: (current) => {
@@ -105,6 +138,12 @@ export function useSidebarThreadGrouping(input: {
             : [...keys, key],
         };
       },
+    });
+  const rememberGroup = (name: string) =>
+    update({
+      transform: (current) => ({
+        sidebarNamedGroups: [...new Set([...(current.sidebarNamedGroups ?? []), name])],
+      }),
     });
   const menu: AppBarMenuItem[] = [
     {
@@ -129,6 +168,21 @@ export function useSidebarThreadGrouping(input: {
     },
     ...(groupBy === "named"
       ? [
+          {
+            id: "new-group",
+            title: "New group",
+            onPress: () =>
+              Dialog.prompt({
+                title: "New group",
+                initialValue: "",
+                confirmText: "Create",
+                onConfirm: (value) => {
+                  const name = value.trim();
+                  if (!name || groupNames.includes(name)) return;
+                  rememberGroup(name);
+                },
+              }),
+          },
           {
             id: "ungrouped-header",
             title: "Show Ungrouped header",
@@ -158,7 +212,7 @@ export function useSidebarThreadGrouping(input: {
     const members = threads.filter((thread) => thread.sidebarGroup === name);
     const editable =
       name.length > 0 &&
-      members.length > 0 &&
+      (members.length > 0 || localGroups?.includes(name) === true) &&
       members.every(
         (thread) =>
           canOperate.has(thread.environmentId) &&
@@ -177,6 +231,9 @@ export function useSidebarThreadGrouping(input: {
       update({
         transform: (current) => ({
           sidebarNamedOrder: (current.sidebarNamedOrder ?? []).flatMap((entry) =>
+            entry !== name ? [entry] : group === null ? [] : [group],
+          ),
+          sidebarNamedGroups: (current.sidebarNamedGroups ?? []).flatMap((entry) =>
             entry !== name ? [entry] : group === null ? [] : [group],
           ),
           sidebarCollapsedSections: (current.sidebarCollapsedSections ?? []).flatMap((entry) =>
@@ -228,5 +285,5 @@ export function useSidebarThreadGrouping(input: {
         : []),
     ];
   };
-  return { grouping, order, menu, toggleSection, groupNames, groupActions };
+  return { grouping, order, menu, toggleSection, groupNames, groupActions, rememberGroup };
 }

@@ -15,7 +15,8 @@ that its agent is working. The chat stays in its group while it runs.
 Open **Group and order** in Chats, or the filter menu in the sidebar, to group
 active chats by name, project, computer, provider, or model. **Recency** orders
 them by the latest message you sent. **Fixed** keeps their saved order and lets
-you move chats from the row menu. Touch and hold a chat to move it to a named
+you move chats from the row menu. In **Named groups**, choose **New group** to
+create one. Touch and hold a chat to move it to a named
 group, or touch and hold a named group heading to manage it. Tap a heading to
 collapse the group.
 

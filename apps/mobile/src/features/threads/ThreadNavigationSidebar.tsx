@@ -271,6 +271,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     providers: providersByEnvironmentId,
     threads,
     sidebarGroupEnvironmentIds,
+    showEmptyGroups: options.selectedEnvironmentId === null && selectedProjectKey === null,
   });
   const {
     layout: threadListV2Layout,
@@ -433,6 +434,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             groupNames={
               sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
             }
+            onRememberGroup={grouping.rememberGroup}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
             wokeAt={item.item.wokeAt}
