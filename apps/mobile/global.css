@@ -17,6 +17,8 @@
 
 /* ─── Typography ────────────────────────────────────────────────────── */
 @theme {
+  --color-weavewing-green: #20e99b;
+  --color-weavewing-yellow: #ffd84a;
   /* Keep these native family names aligned with app.config.ts. */
   --font-sans: "DMSans-Regular";
   --font-medium: "DMSans-Medium";
