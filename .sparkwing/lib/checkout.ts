@@ -71,7 +71,9 @@ export function checkoutAt(ctx: Context, root: string): Checkout {
     nodeVersion,
     env: {
       PATH: [nodeBin, ...viteHomes.map((dir) => NodePath.join(dir, "bin")), process.env.PATH ?? ""].join(":"),
-      PLAYWRIGHT_BROWSERS_PATH: NodePath.join(home, ".cache/ms-playwright"),
+      PLAYWRIGHT_BROWSERS_PATH:
+        process.env.PLAYWRIGHT_BROWSERS_PATH ||
+        NodePath.join(home, process.platform === "darwin" ? "Library/Caches" : ".cache", "ms-playwright"),
       VITEST_MAX_WORKERS: "2",
     },
   };
