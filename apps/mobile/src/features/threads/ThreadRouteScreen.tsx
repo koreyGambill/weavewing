@@ -282,6 +282,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     props.inspectorPresentation ? (
       <InspectorHeaderShownContext value>
         <ThreadInspectorHeader
+          thread={selectedThread}
           title={selectedThread?.title ?? "Thread"}
           {...props.inspectorPresentation}
         />
@@ -1066,6 +1067,7 @@ function ThreadRouteContent(
   );
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
+      thread={selectedThread}
       title={selectedThread?.title ?? "Thread"}
       subtitle={threadSyncLabel ?? undefined}
       {...props.inspectorPresentation}

@@ -15,7 +15,11 @@ import Svg, { Circle, G, Path } from "react-native-svg";
 import { useAppActive } from "../../lib/appState";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
-function ThreadGlyphOrbit(props: { readonly color: string; readonly traceColor: string }) {
+function ThreadGlyphOrbit(props: {
+  readonly color: string;
+  readonly traceColor: string;
+  readonly size: number;
+}) {
   const phase = useSharedValue(0);
   const active = useAppActive();
   const reduceMotion = useReducedMotion();
@@ -37,7 +41,7 @@ function ThreadGlyphOrbit(props: { readonly color: string; readonly traceColor: 
       style={{ transform: [{ rotate: "-25deg" }, { scaleY: 0.62 }] }}
     >
       <Animated.View style={orbit}>
-        <Svg width={34} height={34} viewBox="-15 -15 54 54" fill="none">
+        <Svg width={props.size} height={props.size} viewBox="-15 -15 54 54" fill="none">
           {[props.traceColor, props.color].map((color, index) => (
             <G
               key={index === 0 ? "primary" : "secondary"}
@@ -63,7 +67,10 @@ export function ThreadGlyph(props: {
   readonly seed?: number | undefined;
   readonly working?: boolean;
   readonly attention?: boolean;
+  readonly size?: number;
 }) {
+  const size = props.size ?? 34;
+  const markSize = (18 * size) / 34;
   const glyph = resolveThreadGlyph(props.threadId, props.seed);
   const dark = useAppearancePreferences().themeAppearance === "dark";
   const color = dark ? glyph.color : glyph.lightColor;
@@ -73,16 +80,17 @@ export function ThreadGlyph(props: {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       pointerEvents="none"
-      style={{ width: 34, height: 34, marginHorizontal: -5 }}
+      style={{ width: size, height: size, marginHorizontal: -(5 * size) / 34 }}
       className="shrink-0 items-center justify-center"
     >
       {props.working ? (
         <ThreadGlyphOrbit
           color={color}
+          size={size}
           traceColor={dark ? glyph.traceColor : glyph.lightTraceColor}
         />
       ) : null}
-      <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Svg width={markSize} height={markSize} viewBox="0 0 24 24" fill="none">
         {glyph.paths.map((path) => (
           <Path
             key={path}
