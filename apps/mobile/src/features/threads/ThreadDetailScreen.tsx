@@ -223,7 +223,6 @@ import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
-import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 
 export interface ThreadDetailScreenProps {
@@ -444,7 +443,6 @@ function ThreadDetailBody(
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
-  const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceState = useEnvironmentQuery(
     deviceEnvironment.state({ environmentId: props.environmentId, input: {} }),
@@ -535,6 +533,13 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
+  const openAgents = () => {
+    Keyboard.dismiss();
+    navigation.navigate("ThreadAgents", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -910,10 +915,16 @@ function ThreadDetailBody(
   const worktreeSetupInFeed =
     props.worktreeSetup?.snapshot.phase === "running" ||
     (props.creationState?.kind === "preparing" && props.creationState.preparingWorktree);
+  const agentsInComposer =
+    !isProviderSubagent &&
+    props.activePendingUserInput === null &&
+    props.creationState?.kind !== "failed" &&
+    props.compactBeforeSend == null;
+  const floatingAgents = agentsInComposer ? null : agentsSegment;
   const showFloatingStatus =
     showWorkingControl ||
     queuedCount > 0 ||
-    agentsSegment !== null ||
+    floatingAgents !== null ||
     devicePreviews.length > 0 ||
     browserTabs.tabs.length > 0 ||
     props.connectionStateLabel !== "connected" ||
@@ -1676,14 +1687,8 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
-                    agents={agentsSegment}
-                    onOpenAgents={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadAgents", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
+                    agents={floatingAgents}
+                    onOpenAgents={openAgents}
                     queuedCount={queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
@@ -1707,10 +1712,7 @@ function ThreadDetailBody(
                       >
                         <ComposerQueuedEditBanner
                           saving={props.isSavingQueuedEdit}
-                          onCancel={() => {
-                            voiceInputSession.cancel(props.composerDraftKey);
-                            props.onCancelQueuedRunEdit();
-                          }}
+                          onCancel={props.onCancelQueuedRunEdit}
                         />
                       </Animated.View>
                     ) : null}
@@ -1935,6 +1937,8 @@ function ThreadDetailBody(
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         contextThreadRef={props.selectedThreadDetailRef}
+                        agents={agentsInComposer ? agentsSegment : null}
+                        onOpenAgents={openAgents}
                         editorRef={composerEditorRef}
                         placeholder={
                           props.activePendingApproval

@@ -125,6 +125,7 @@ project's configured model takes precedence; resetting that project setting
 returns to the remembered selection.
 
 Leaving reasoning level or service tier unset uses the provider's own configuration.
+On mobile, tap the provider icon beside Send to change the model or reasoning level.
 
 ## Quote an assistant response
 
@@ -204,9 +205,8 @@ sent until you choose one. See [Voice input](./voice-input.md).
 
 ## Voice input on mobile
 
-Use the composer's microphone to record, then confirm to transcribe. Text is
-inserted where your selection was when recording started, ready for you to review
-and edit before sending.
+Use your phone keyboard's dictation to speak into a chat draft. The scheduled
+task prompt editor also has a microphone with its own transcription settings.
 
 By default, audio stays on the phone. Local transcription needs a supported iPhone
 with iOS 26 or later, or Android 12 or later with compatible Google speech services.

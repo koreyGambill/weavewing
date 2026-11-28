@@ -5,7 +5,6 @@ import Animated, {
   Easing,
   ReduceMotion,
   useAnimatedStyle,
-  useDerivedValue,
   useReducedMotion,
   withTiming,
   type EntryExitAnimationFunction,
@@ -82,40 +81,6 @@ const WAVEFORM_TIMING = {
   easing: Easing.out(Easing.quad),
   reduceMotion: ReduceMotion.System,
 } as const;
-
-export function ComposerDictationDraftContent(props: {
-  readonly children: ReactNode;
-  readonly className?: string;
-  readonly compact: boolean;
-  readonly hidden: boolean;
-}) {
-  const hidden = props.hidden;
-  const rotation = useDerivedValue(() => withTiming(hidden ? 1 : 0, TOOLBAR_FLIP_TIMING));
-  const compact = props.compact;
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: compact ? 1 - rotation.value : 1,
-    transform: compact
-      ? [
-          { perspective: TOOLBAR_PERSPECTIVE },
-          { translateY: -TOOLBAR_HALF_HEIGHT * Math.sin((rotation.value * Math.PI) / 2) },
-          { rotateX: `${rotation.value * 90}deg` },
-        ]
-      : [],
-  }));
-
-  return (
-    <Animated.View
-      accessibilityElementsHidden={props.hidden}
-      importantForAccessibility={props.hidden ? "no-hide-descendants" : "auto"}
-      collapsable={false}
-      className={props.className}
-      pointerEvents={props.hidden ? "none" : "auto"}
-      style={[animatedStyle, { backfaceVisibility: "hidden" }]}
-    >
-      {props.children}
-    </Animated.View>
-  );
-}
 
 export function ComposerDictationToolbar(props: {
   readonly children: ReactNode;
