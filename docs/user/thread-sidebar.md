@@ -10,7 +10,12 @@ reduced motion. A dot on the thread's glyph marks an unread reply or a request
 that still needs attention. System notifications and sounds have separate controls.
 
 On mobile, each chat has the same glyph as on desktop. An orbit around it shows
-that its agent is working. The chat stays in its group while it runs.
+that its agent is working. The chat stays in its group while it runs. Its row
+shows the computer name and, when available, the branch, worktree, provider,
+automation, active terminal, pull request, and unsent draft indicators.
+After going back to Chats, tap the forward arrow beside **Group and order** to
+return to the last chat you opened. Inside a chat, tap **Thread actions** at the
+top right to open Terminal, Git controls, Files, or Waiting and history.
 
 Open **Group and order** in Chats, or the filter menu in the sidebar, to group
 active chats by name, project, computer, provider, or model. **Recency** orders
@@ -567,7 +572,7 @@ retry and the normal snooze choices.
 On web and desktop, use **Agents** to follow work delegated to subagents.
 A subagent started with a role, such as `review` or `implementation`, shows it as
 a small label in its parent's rows, in **Links**, and in its own header.
-On mobile, open a subagent from its conversation card or **Agents**. On iOS
+On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.
 Stop on a thread also stops the subagents it delegated to.
