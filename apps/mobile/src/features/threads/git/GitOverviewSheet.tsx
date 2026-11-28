@@ -6,7 +6,7 @@ import {
   getGitActionDisabledReason,
   requiresDefaultBranchConfirmation,
 } from "@t3tools/client-runtime/state/vcs";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, repositoryGroupingDisplayNameOf, ThreadId } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   CommonActions,
@@ -15,6 +15,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { use, useEffect, useState } from "react";
+import { View } from "react-native";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 
@@ -98,6 +99,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const currentBranchLabel = gitStatus.data?.refName ?? selectedThread?.branch ?? "Detached HEAD";
   const currentStatusSummary = statusSummary(gitStatus.data);
+  const repositoryIdentity = selectedThreadProject?.repositoryIdentity;
+  const repositoryName = repositoryIdentity
+    ? repositoryGroupingDisplayNameOf(repositoryIdentity)
+    : undefined;
   const gitOperationLabel = gitState.gitOperationLabel;
   const busy = gitOperationLabel !== null;
   const isRepo = gitStatus.data?.isRepo ?? true;
@@ -242,9 +247,16 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     >
       {selectedThreadCwd ? (
         <ListSection title={selectedThreadWorktreePath ? "Worktree" : "Checkout"}>
-          <Text selectable textRole="footnote" className="p-4 text-foreground-muted">
-            {selectedThreadCwd}
-          </Text>
+          <View className="gap-1 p-4">
+            {repositoryName ? (
+              <Text selectable className="text-sm font-t3-medium text-foreground">
+                {repositoryName}
+              </Text>
+            ) : null}
+            <Text selectable textRole="footnote" className="text-foreground-muted">
+              {selectedThreadCwd}
+            </Text>
+          </View>
         </ListSection>
       ) : null}
       <ListSection>
