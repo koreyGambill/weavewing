@@ -9,10 +9,13 @@ import {
 import { View } from "react-native";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ChatEdgeSwipe } from "../layout/workspace/ChatEdgeSwipe";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
+type BoundThreadScreenProps = ThreadDetailScreenProps & { readonly onBackSwipe?: () => void };
+
 type ThreadScreenContent =
-  | { readonly props: ThreadDetailScreenProps }
+  | { readonly props: BoundThreadScreenProps }
   | { readonly fallback: ReactNode; readonly header?: ReactNode };
 
 function createThreadScreenStore() {
@@ -39,10 +42,13 @@ function ThreadScreenOutlet() {
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
   if (content === null) return null;
   const body = "props" in content ? <ThreadDetailScreen {...content.props} /> : content.fallback;
+  const onBackSwipe = "props" in content ? content.props.onBackSwipe : undefined;
   return (
     <>
       {"props" in content ? content.props.header : content.header}
-      <ScreenContent surface="canvas">{body}</ScreenContent>
+      <ChatEdgeSwipe edge="left" onSwipe={onBackSwipe}>
+        <ScreenContent surface="canvas">{body}</ScreenContent>
+      </ChatEdgeSwipe>
     </>
   );
 }
@@ -61,7 +67,7 @@ export function ThreadScreenHost({ children }: { readonly children: ReactNode })
   );
 }
 
-export function ThreadScreenBinding(props: ThreadDetailScreenProps) {
+export function ThreadScreenBinding(props: BoundThreadScreenProps) {
   const store = useContext(ThreadScreenContext)!;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the route's thread screen props to the external store the outlet reads
   useLayoutEffect(() => {
