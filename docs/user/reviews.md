@@ -93,15 +93,15 @@ Agents already running follow a change after they restart.
 
 Three kinds of item wait on you: an agent's questions, landed changes with
 something only you can check (QA cards, see [Thread sidebar](thread-sidebar.md)),
-and tasks only you can do, which are task questions or, from before them,
-Checklist items you own.
+and Checklist tasks you own. An agent's request for work only you can do is a
+task question, so it is listed and answered with the questions.
 
 The **Waiting on you** strip above the composer counts each kind that has items
 waiting, and how many you are discussing with the agent. Click it to list them
 by kind. Each row's title shows its card in the chat, or Checklist for a task, and
 its button is the one-click answer: **Answer** puts a question's drafted answer
 in your message box, **Looks good** confirms a change, and **Done** finishes a
-task. Looks good and Done start no turn. Escape closes the list. On a narrow
+Checklist task. Looks good and Done start no turn. Escape closes the list. On a narrow
 window each row keeps only its title and button. The strip hides when nothing
 waits on you.
 
