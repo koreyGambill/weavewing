@@ -4201,7 +4201,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   <MenuTrigger
                     render={
                       <SidebarHeaderIconButton
-                        label={`View: grouped by ${SIDEBAR_GROUP_BY_LABEL[groupBy].toLowerCase()}`}
+                        label={
+                          groupBy === "none"
+                            ? "View: ungrouped"
+                            : `View: grouped by ${SIDEBAR_GROUP_BY_LABEL[groupBy].toLowerCase()}`
+                        }
                       />
                     }
                   >
