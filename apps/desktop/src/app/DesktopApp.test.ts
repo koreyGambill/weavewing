@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -282,4 +284,77 @@ it.effect.each([false, true])(
       assert.isTrue(yield* shutdown.isComplete);
       assert.isTrue(yield* Deferred.isDone(registrationStopped));
     }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+const layerHostPorts = (busy: Set<number>) =>
+  Layer.succeed(NetService.NetService, {
+    canListenOnHost: (port) => Effect.sync(() => !busy.has(port)),
+    isPortAvailableOnLoopback: (port) => Effect.sync(() => !busy.has(port)),
+    hasListenerOnHost: (port) => Effect.sync(() => busy.has(port)),
+    reserveLoopbackPort: () => Effect.die("unexpected loopback reservation"),
+    findAvailablePort: () => Effect.die("unexpected port search"),
+  } satisfies NetService.NetService["Service"]).pipe(
+    Layer.merge(DesktopWslEnvironment.layerTest()),
+  );
+
+const withSavedWslPort = (
+  overrides: Partial<DesktopAppSettings.DesktopSettings>,
+): DesktopAppSettings.DesktopSettings => ({
+  ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+  wslBackendEnabled: true,
+  wslDistro: "Ubuntu",
+  wslBackendPort: 3775,
+  ...overrides,
+});
+
+// Retries for a draining predecessor sleep, so the clock is advanced past them.
+const runPastPortRetries = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fiber = yield* effect.pipe(Effect.exit, Effect.forkChild);
+    yield* TestClock.adjust("60 seconds");
+    return yield* Fiber.join(fiber);
+  });
+
+it.effect("leaves the saved WSL port to WSL when the Windows primary scans past busy ports", () => {
+  const busy = new Set([3773, 3774]);
+  return Effect.gen(function* () {
+    const primary = yield* DesktopApp.resolveDesktopBackendPort(
+      Option.none(),
+      withSavedWslPort({}),
+    );
+    busy.add(primary.port);
+    const wsl = yield* runPastPortRetries(DesktopWslBackend.claimSavedWslPort(3775, "nat"));
+
+    assert.equal(primary.port, 3776);
+    assert.deepEqual(wsl, Exit.succeed(3775));
+  }).pipe(Effect.provide(layerHostPorts(busy)));
+});
+
+it.effect("keeps an explicitly configured primary port even when it is the saved WSL port", () =>
+  Effect.gen(function* () {
+    const primary = yield* DesktopApp.resolveDesktopBackendPort(
+      Option.some(3775),
+      withSavedWslPort({}),
+    );
+    assert.equal(primary.port, 3775);
+  }).pipe(Effect.provide(layerHostPorts(new Set()))),
+);
+
+it.effect.each([
+  { name: "free", busy: [3773], expected: 3775 },
+  { name: "busy", busy: [3775], expected: "Port 3775 is in use" },
+])("starts a WSL-only primary on the saved WSL port when it is $name", ({ busy, expected }) =>
+  Effect.gen(function* () {
+    const result = yield* runPastPortRetries(
+      DesktopApp.resolveDesktopBackendPort(Option.none(), withSavedWslPort({ wslOnly: true })).pipe(
+        Effect.map((selection) => selection.port),
+      ),
+    );
+    const outcome = Exit.match(result, {
+      onSuccess: (port) => port,
+      onFailure: (cause) => Cause.pretty(cause),
+    });
+    if (typeof expected === "number") assert.equal(outcome, expected);
+    else assert.include(String(outcome), expected);
+  }).pipe(Effect.provide(layerHostPorts(new Set(busy)))),
 );

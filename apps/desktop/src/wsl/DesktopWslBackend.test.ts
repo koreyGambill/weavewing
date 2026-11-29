@@ -52,6 +52,30 @@ const primarySnapshot: DesktopBackendSnapshot = {
   restartScheduled: false,
 };
 
+const wslStartConfig: DesktopBackendStartConfig = {
+  executablePath: "wsl.exe",
+  args: [],
+  entryPath: "/server/bin.mjs",
+  cwd: "/server",
+  env: {},
+  bootstrap: {
+    mode: "desktop",
+    noBrowser: true,
+    port: 41773,
+    t3Home: "/home/user/.t3",
+    host: "127.0.0.1",
+    desktopBootstrapToken: "token",
+    tailscaleServeEnabled: false,
+    tailscaleServePort: 443,
+  },
+  bootstrapDelivery: "fd3",
+  extendEnv: true,
+  httpBaseUrl: new URL("http://127.0.0.1:41773"),
+  captureOutput: false,
+  preflightFailure: Option.none(),
+  runningDistro: "Ubuntu",
+};
+
 const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
   getState: Effect.die("unexpected getState"),
   backendConfig: Effect.succeed({
@@ -212,14 +236,7 @@ describe("DesktopWslBackend", () => {
     Effect.gen(function* () {
       const launchedPorts: Array<number> = [];
       const registered: Array<DesktopBackendPool.BackendInstanceSpec> = [];
-      const firstRun = Effect.gen(function* () {
-        yield* launchWslOnce;
-        const onReady = registered[0]?.onReady;
-        if (onReady === undefined) throw new Error("Expected WSL readiness callback");
-        yield* onReady(new URL("http://127.0.0.1:3775"), 123);
-        return yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
-      });
-      const savedSettings = yield* firstRun.pipe(
+      yield* launchWslOnce.pipe(
         Effect.provide(
           layerLauncher({
             settings: wslEnabledSettings,
@@ -229,12 +246,12 @@ describe("DesktopWslBackend", () => {
           }),
         ),
       );
-      assert.equal(savedSettings.wslBackendPort, 3775);
 
+      // The pool saves the port once this run is ready.
       const restart = yield* launchWslOnce.pipe(
         Effect.provide(
           layerLauncher({
-            settings: savedSettings,
+            settings: { ...wslEnabledSettings, wslBackendPort: 3775 },
             canListenOnHost: () => true,
             launchedPorts,
             registered,
@@ -335,7 +352,7 @@ describe("DesktopWslBackend", () => {
       assert.equal(startCount, 1);
       assert.deepEqual(yield* backend.lastPreflightError, refusal);
 
-      yield* clearFailure(new URL("http://127.0.0.1:41773"), 123);
+      yield* clearFailure(wslStartConfig.httpBaseUrl, 123, wslStartConfig);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
       yield* recordOwnershipFailure();
       const settings = yield* DesktopAppSettings.DesktopAppSettings;

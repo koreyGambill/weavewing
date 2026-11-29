@@ -195,8 +195,11 @@ On the other laptop or phone, add that link as described in
 devices must be connected to the same Tailscale network.
 
 The WSL environment keeps the port it first started on, so saved links keep
-working after the desktop app restarts. If another program holds that port,
-Settings shows an error instead of moving WSL to a new port. To let WSL choose a
+working after the desktop app restarts, including when you switch between
+running WSL beside Windows and running WSL only. The Windows environment never
+takes that port. If another program holds it, Settings shows an error instead of
+moving WSL to a new port, and in WSL-only mode the app reports the port and does
+not start. To let WSL choose a
 new port, quit the desktop app, remove `wslBackendPort` from
 `desktop-settings.json` in the Windows `userdata` folder, and pair your devices
 again.

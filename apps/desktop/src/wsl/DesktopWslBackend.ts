@@ -64,6 +64,21 @@ const waitForWslPort = Effect.fn("desktop.wslBackend.waitForWslPort")(function* 
   return false;
 });
 
+/** Waits for the saved WSL port, failing with a message that names it when it stays busy. */
+export const claimSavedWslPort = Effect.fn("desktop.wslBackend.claimSavedWslPort")(function* (
+  port: number,
+  networkingMode: "mirrored" | "nat" | null,
+): Effect.fn.Return<number, NetService.NetError, NetService.NetService> {
+  if (yield* waitForWslPort(port, networkingMode)) return port;
+  return yield* new NetService.NetError({
+    message: `Port ${port} is in use, so the WSL environment did not start. Paired devices connect to WSL on this port. Stop whatever is using it, then restart ${APP_BASE_NAME}.`,
+  });
+});
+
+/** The saved WSL port that a Windows primary must leave free for the WSL environment beside it. */
+export const reservedWslPort = (settings: DesktopAppSettings.DesktopSettings): number | null =>
+  settings.wslBackendEnabled && !settings.wslOnly ? settings.wslBackendPort : null;
+
 export const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* (
   startPort: number,
   networkingMode: "mirrored" | "nat" | null = null,
@@ -123,16 +138,7 @@ export const layer = Layer.effect(
       const allocation =
         savedPort === null
           ? scanForWslPort(primaryConfig.port + 1, networkingMode)
-          : waitForWslPort(savedPort, networkingMode).pipe(
-              Effect.filterOrFail(
-                (free) => free,
-                () =>
-                  new NetService.NetError({
-                    message: `Port ${savedPort} is in use, so the WSL environment did not start. Paired devices connect to WSL on this port. Stop whatever is using it, then restart ${APP_BASE_NAME}.`,
-                  }),
-              ),
-              Effect.as(savedPort),
-            );
+          : claimSavedWslPort(savedPort, networkingMode);
       const port = yield* allocation.pipe(
         Effect.provideService(NetService.NetService, net),
         Effect.asSome,
@@ -179,16 +185,6 @@ export const layer = Layer.effect(
           onReady: () =>
             Ref.set(ownershipRefusedRef, Option.none()).pipe(
               Effect.andThen(Ref.set(preflightErrorRef, Option.none())),
-              Effect.andThen(
-                appSettings.setWslBackendPort(allocatedPort).pipe(
-                  Effect.catch((error) =>
-                    logWslBackendWarning("could not save WSL backend port", {
-                      port: allocatedPort,
-                      error: error.message,
-                    }),
-                  ),
-                ),
-              ),
             ),
         })
         .pipe(

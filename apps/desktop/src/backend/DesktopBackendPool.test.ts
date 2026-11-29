@@ -124,6 +124,7 @@ function layerPool(
     readonly onReady?: Effect.Effect<void>;
     readonly onBroadcast?: (channel: string) => Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
+    readonly settings?: DesktopAppSettings.DesktopAppSettings["Service"];
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
   return DesktopBackendPool.layer.pipe(
@@ -196,7 +197,9 @@ function layerPool(
           resolveWsl: () => Effect.die("unexpected WSL config resolve"),
           currentBootstrapToken: Effect.die("unexpected bootstrap token read"),
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
-        DesktopAppSettings.layerTest(),
+        options.settings === undefined
+          ? DesktopAppSettings.layerTest()
+          : Layer.succeed(DesktopAppSettings.DesktopAppSettings, options.settings),
         DesktopState.layer,
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
@@ -521,6 +524,58 @@ describe("DesktopBackendPool", () => {
       assert.equal(stopped.restartScheduled, false);
       assert.equal(Option.isNone(yield* pool.get(id)), true);
     }).pipe(Effect.provide(layerPool(Ref.makeUnsafe("Windows")))),
+  );
+
+  it.effect.each([
+    { label: "WSL", config: { ...runningConfig, runningDistro: "Ubuntu" }, saved: 3774 },
+    { label: "Windows", config: runningConfig, saved: null },
+  ])("records the ready port as the WSL port only for a WSL primary ($label)", ({ label, config, saved }) =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const settings = yield* DesktopAppSettings.DesktopAppSettings.pipe(
+        Effect.provide(DesktopAppSettings.layerTest()),
+      );
+      yield* Effect.gen(function* () {
+        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
+        yield* Deferred.await(ready);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe(label), {
+            config,
+            settings,
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+                const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+                  Effect.asVoid,
+                );
+                yield* Effect.addFinalizer(() => exit);
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Deferred.await(exited),
+                  isRunning: Effect.succeed(true),
+                  kill: () => exit,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                });
+              }),
+            ),
+            httpClient: HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+              ),
+            ),
+            onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+      assert.equal((yield* settings.get).wslBackendPort, saved);
+    }),
   );
 
   it.effect("reloads a main window that read the WSL endpoint before the Windows fallback", () =>

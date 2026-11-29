@@ -39,6 +39,7 @@ import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { APP_BASE_NAME } from "./DesktopBranding.ts";
@@ -85,18 +86,32 @@ const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
 const { logInfo: logStartupInfo, logError: logStartupError } =
   DesktopObservability.makeComponentLogger("desktop-startup");
 
-const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
+/** @public */
+export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
   configuredPort: Option.Option<number>,
+  settings: DesktopAppSettings.DesktopSettings,
 ) {
   if (Option.isSome(configuredPort)) {
     return {
       port: configuredPort.value,
-      selectedByScan: false,
+      source: "configured",
+    } as const;
+  }
+
+  if (settings.wslOnly && settings.wslBackendEnabled && settings.wslBackendPort !== null) {
+    const networkingMode = yield* (
+      yield* DesktopWslEnvironment.DesktopWslEnvironment
+    ).getNetworkingMode(settings.wslDistro);
+    return {
+      port: yield* DesktopWslBackend.claimSavedWslPort(settings.wslBackendPort, networkingMode),
+      source: "saved WSL",
     } as const;
   }
 
   const net = yield* NetService.NetService;
+  const reservedPort = DesktopWslBackend.reservedWslPort(settings);
   for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
+    if (port === reservedPort) continue;
     let availableOnEveryHost = true;
 
     for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
@@ -109,7 +124,7 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
     if (availableOnEveryHost) {
       return {
         port,
-        selectedByScan: true,
+        source: "scan",
       } as const;
     }
   }
@@ -223,17 +238,15 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
 
-  const backendPortSelection = yield* resolveDesktopBackendPort(environment.configuredBackendPort);
-  const backendPort = backendPortSelection.port;
-  yield* logBootstrapInfo(
-    backendPortSelection.selectedByScan
-      ? "selected backend port via sequential scan"
-      : "using configured backend port",
-    {
-      port: backendPort,
-      ...(backendPortSelection.selectedByScan ? { startPort: DEFAULT_DESKTOP_BACKEND_PORT } : {}),
-    },
+  const backendPortSelection = yield* resolveDesktopBackendPort(
+    environment.configuredBackendPort,
+    settings,
   );
+  const backendPort = backendPortSelection.port;
+  yield* logBootstrapInfo("selected backend port", {
+    port: backendPort,
+    source: backendPortSelection.source,
+  });
 
   if (settings.serverExposureMode !== environment.defaultDesktopSettings.serverExposureMode) {
     yield* logBootstrapInfo("bootstrap restoring persisted server exposure mode", {

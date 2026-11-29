@@ -174,6 +174,20 @@ export const layer = Layer.effect(
     // One wait at a time: each run's shutdown or readiness ends the previous run's wait.
     const updateMarkerWait = yield* FiberHandle.make<void>();
 
+    // Paired devices store the WSL URL, so whichever role WSL runs in keeps the port it became ready on.
+    const rememberWslPort = (config: DesktopBackendManager.DesktopBackendStartConfig) =>
+      config.runningDistro === undefined
+        ? Effect.void
+        : appSettings.setWslBackendPort(config.bootstrap.port).pipe(
+            Effect.catch((error) =>
+              logBackendPoolWarning("could not save WSL backend port", {
+                port: config.bootstrap.port,
+                error: error.message,
+              }),
+            ),
+            Effect.asVoid,
+          );
+
     // The main window loads during startup and reads the primary endpoint once; a Windows fallback
     // before the first readiness replaces the WSL endpoint it read.
     let primaryWasReady = false;
@@ -232,8 +246,9 @@ export const layer = Layer.effect(
       label: configuration.resolvePrimaryLabel,
       configResolve: configuration.resolvePrimary,
       // Absorb window errors so readiness can reset restartAttempt.
-      onReady: (httpBaseUrl, pid) =>
+      onReady: (httpBaseUrl, pid, config) =>
         FiberHandle.run(updateMarkerWait, releaseUpdateMarker(httpBaseUrl, pid)).pipe(
+          Effect.andThen(rememberWslPort(config)),
           Effect.andThen(reloadStaleMain),
           Effect.andThen(notifyReady),
           Effect.andThen(desktopWindow.handleBackendReady(httpBaseUrl)),
@@ -303,8 +318,11 @@ export const layer = Layer.effect(
               const instanceScope = yield* Scope.fork(layerScope, "sequential");
               const instance = yield* DesktopBackendManager.makeBackendInstance({
                 ...spec,
-                onReady: (url, pid) =>
-                  notifyReady.pipe(Effect.andThen(spec.onReady?.(url, pid) ?? Effect.void)),
+                onReady: (url, pid, config) =>
+                  notifyReady.pipe(
+                    Effect.andThen(rememberWslPort(config)),
+                    Effect.andThen(spec.onReady?.(url, pid, config) ?? Effect.void),
+                  ),
               }).pipe(Scope.provide(instanceScope), Effect.provide(factoryContext));
               const next = new Map(current);
               next.set(spec.id, {
