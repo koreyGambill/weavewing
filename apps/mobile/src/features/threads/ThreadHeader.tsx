@@ -1,5 +1,4 @@
 import { AppBar } from "../../components/ui/AppBar";
-import { useAtomValue } from "@effect/atom-react";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -8,9 +7,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useThreadHistoryMenu } from "../layout/workspace/thread-history-menu";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { useRecentChats } from "../layout/workspace/RecentChatsSheet";
 import {
   threadTerminalMenu,
   useThreadGitMenuDefinition,
@@ -32,16 +29,7 @@ export function ThreadHeader(props: {
   readonly onOpenWaiting?: () => void;
 }) {
   const goBack = useWorkspaceBackNavigation();
-  const selectDetail = useSelectWorkspaceDetail();
-  const backHistory = useThreadHistoryMenu(
-    useAtomValue(steadyNavigationThreadShellsAtom),
-    (thread) =>
-      selectDetail({
-        name: "Thread",
-        params: { environmentId: thread.environmentId, threadId: thread.id },
-      }),
-    { environmentId: props.thread.environmentId, threadId: props.thread.id },
-  );
+  const recent = useRecentChats({ exclude: props.thread });
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -79,24 +67,27 @@ export function ThreadHeader(props: {
   const menu: AppBarMenu = { title: "Thread actions", icon: "ellipsis", items };
 
   return (
-    <AppBar
-      title={props.title}
-      titleContent={threadHeaderTitle(props.thread, props.title)}
-      compactControls
-      onBackToList={goBack}
-      backHistory={backHistory}
-      onCompose={props.draft ? undefined : startNewTask}
-      backInSplitView={
-        props.onReturnToThread
-          ? {
-              accessibilityLabel: "Return to chat",
-              icon: "chevron.left",
-              onPress: props.onReturnToThread,
-            }
-          : undefined
-      }
-      menus={items.length > 0 ? [menu] : undefined}
-      hideBottomBorder
-    />
+    <>
+      <AppBar
+        title={props.title}
+        titleContent={threadHeaderTitle(props.thread, props.title)}
+        compactControls
+        onBackToList={goBack}
+        onBackLongPress={recent.open}
+        onCompose={props.draft ? undefined : startNewTask}
+        backInSplitView={
+          props.onReturnToThread
+            ? {
+                accessibilityLabel: "Return to chat",
+                icon: "chevron.left",
+                onPress: props.onReturnToThread,
+              }
+            : undefined
+        }
+        menus={items.length > 0 ? [menu] : undefined}
+        hideBottomBorder
+      />
+      {recent.sheet}
+    </>
   );
 }

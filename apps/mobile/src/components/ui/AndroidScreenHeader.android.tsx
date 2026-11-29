@@ -7,7 +7,6 @@ import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { IconButton } from "./IconButton";
 import { NavigationArrow } from "./NavigationArrow";
-import type { AppBarMenuItem } from "./AppBar.types";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -47,7 +46,7 @@ export function AndroidScreenHeader(props: {
   readonly trailing?: ReactNode;
   readonly onBack?: () => void;
   readonly compactControls?: boolean;
-  readonly backHistory?: readonly AppBarMenuItem[] | undefined;
+  readonly onBackLongPress?: (() => void) | undefined;
   readonly embedded?: boolean;
   readonly hideBottomBorder?: boolean;
 }) {
@@ -87,7 +86,7 @@ export function AndroidScreenHeader(props: {
                   direction="left"
                   accessibilityLabel="Navigate up"
                   onPress={props.onBack}
-                  history={props.backHistory}
+                  onLongPress={props.onBackLongPress}
                 />
               ) : props.onBack ? (
                 <IconButton

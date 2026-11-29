@@ -15,16 +15,20 @@ import { APP_BASE_NAME } from "../../../lib/mobileBranding";
 import { useEvidenceHeader } from "../../evidence/useEvidenceHeader";
 import { useInboxHeader } from "../../inbox/useInboxHeader";
 import { SheetsOutsideWorkspaceBar, WorkspaceHeaderButton } from "./WorkspaceHeaderButton.android";
+import { NavigationArrow } from "../../../components/ui/NavigationArrow";
+import { useForwardChat } from "./RecentChatsSheet";
 
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const inbox = useInboxHeader();
   const evidence = useEvidenceHeader();
+  const forward = useForwardChat();
   return (
     <>
-      <WorkspaceListAppBar {...props} inbox={inbox} evidence={evidence} />
+      <WorkspaceListAppBar {...props} inbox={inbox} evidence={evidence} forward={forward} />
       <SheetsOutsideWorkspaceBar>
         {inbox.sheet}
         {evidence.sheet}
+        {forward.sheet}
       </SheetsOutsideWorkspaceBar>
     </>
   );
@@ -34,6 +38,7 @@ function WorkspaceListAppBar(
   props: WorkspaceListHeaderProps & {
     readonly inbox: ReturnType<typeof useInboxHeader>;
     readonly evidence: ReturnType<typeof useEvidenceHeader>;
+    readonly forward: ReturnType<typeof useForwardChat>;
   },
 ) {
   const navigation = useNavigation();
@@ -128,6 +133,13 @@ function WorkspaceListAppBar(
                 icon="bell.badge"
                 badge={props.inbox.badge}
                 onPress={props.inbox.open}
+              />,
+              <NavigationArrow
+                key="forward"
+                direction="right"
+                accessibilityLabel="Forward to last chat"
+                onPress={props.forward.onPress}
+                onLongPress={props.forward.onLongPress}
               />,
             ]
           : undefined
