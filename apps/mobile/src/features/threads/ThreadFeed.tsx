@@ -244,6 +244,7 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { MessageFollowUpButton } from "./ThreadFollowUps";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
@@ -2386,6 +2387,14 @@ function renderFeedEntry(
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
                 </Pressable>
               ) : null}
+              {!entry.pendingMessage || entry.acknowledged ? (
+                <MessageFollowUpButton
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  role="user"
+                />
+              ) : null}
               {presentation.text.trim().length > 0 ? (
                 <UserMessageCopyButton
                   text={presentation.text}
@@ -2451,6 +2460,12 @@ function renderFeedEntry(
         ) : null}
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
+            <MessageFollowUpButton
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+              role="assistant"
+            />
             <CopyTextButton
               accessibilityLabel="Copy message"
               text={renderedText}
