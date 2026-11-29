@@ -191,7 +191,7 @@ describe("T3 question instructions", () => {
   it("keeps every orchestration section under Codex's entry limit", () => {
     for (const section of T3_CODE_ORCHESTRATION_SECTIONS)
       assert.isBelow(new TextEncoder().encode(section).byteLength, 4000);
-    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "## T3 Code tasks for the user");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "### Visuals and preview");
   });
 });
 

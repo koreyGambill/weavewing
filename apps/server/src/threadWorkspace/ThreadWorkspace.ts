@@ -64,7 +64,6 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   changeUserTask,
   removedOpenTasks,
-  replaceUserTask,
   resolveListItemId,
   TASK_LEAVES_ONLY_CLOSED,
   type ListActor,
@@ -298,6 +297,12 @@ const isWaiting = (
 ): question is ThreadQuestion & { readonly state: "open" | "deferred" } =>
   question.state === "open" || question.state === "deferred";
 const isUserTask = (item: ListItem) => item.owner === "you";
+/** Every task question's answers, ahead of any the agent adds; the note carries the rest. */
+const TASK_OPTIONS = [
+  { id: "done", label: "Done" },
+  { id: "done-but", label: "Done, but…", description: "Say what is different in the note." },
+  { id: "wont-do", label: "Won't do", description: "Say why in the note." },
+];
 /**
  * Numbers the user's tasks T1, T2, ... in list order after the highest number ever given out,
  * and records that number; the same workspace when nothing changes.
@@ -718,14 +723,11 @@ const make = Effect.gen(function* () {
   ) {
     const items = [...current.items];
     const changedIds = new Set<string>();
-    const replacedBy = new Map<string, string>();
     for (const requested of changes) {
       // A user task's ref, such as T2, names it as well as its id.
       const resolved = resolveListItemId(previous, requested.id);
       if (typeof resolved === "string") return yield* invalid(resolved);
       const change = resolved.id === requested.id ? requested : { ...requested, id: resolved.id };
-      if (change.id !== undefined && replacedBy.has(change.id))
-        return yield* invalid("This write already replaced that task; leave it dropped.");
       const index = change.id === undefined ? -1 : items.findIndex((item) => item.id === change.id);
       const old = items[index];
       const before = old ?? previous.find((item) => item.id === change.id);
@@ -762,29 +764,8 @@ const make = Effect.gen(function* () {
       if (index < 0) items.push(task);
       else items[index] = task;
       changedIds.add(task.id);
-      if (change.replaces !== undefined) {
-        if (requested.id !== undefined)
-          return yield* invalid("replaces files a new task; omit id.");
-        const target = resolveListItemId(items, change.replaces);
-        if (typeof target === "string") return yield* invalid(target);
-        const targetIndex = items.findIndex((entry) => entry.id === target.id);
-        const dropped = replaceUserTask(items[targetIndex], task, actor, now);
-        if (typeof dropped === "string") return yield* invalid(dropped);
-        items[targetIndex] = dropped;
-        changedIds.add(dropped.id);
-        replacedBy.set(dropped.id, task.id);
-      }
     }
-    if (replacedBy.size === 0) return { items, changedIds };
-    // The dropped task names its replacement's ref, so number the new tasks now.
-    const numbered = withTaskRefs({ items, lastTaskRef: current.lastTaskRef }).items;
-    return {
-      items: numbered.map((item) => {
-        const ref = numbered.find((entry) => entry.id === replacedBy.get(item.id))?.ref;
-        return ref === undefined ? item : { ...item, note: `Replaced by ${ref}.` };
-      }),
-      changedIds,
-    };
+    return { items, changedIds };
   });
   // The orchestrator dedupes a command id, so a retry after a failed save with the same key
   // replays the send instead of posting a second message.
@@ -1494,11 +1475,14 @@ const make = Effect.gen(function* () {
           id: `Q${questions.length + 1}`,
           prompt: ask.prompt,
           ...(ask.details === undefined ? {} : { details: ask.details }),
-          options: (ask.options ?? []).map((option) => ({
-            id: option.id,
-            label: option.label,
-            description: option.description ?? "",
-          })),
+          ...(ask.kind === undefined ? {} : { kind: ask.kind }),
+          options: [...(ask.kind === "task" ? TASK_OPTIONS : []), ...(ask.options ?? [])].map(
+            (option) => ({
+              id: option.id,
+              label: option.label,
+              description: option.description ?? "",
+            }),
+          ),
           recommendedOptionIds: ask.recommendedOptionIds ?? [],
           multiSelect: ask.multiSelect ?? false,
           state: "open",

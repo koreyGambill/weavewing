@@ -16,7 +16,7 @@ import {
 const tools = { hasT3Mcp: true, deviceTools: false, questionTools: true } as const;
 const append = claudeSystemPromptAppend({ ...tools, launchAppend: ["Answer in French."] });
 const sections = claudeSystemPromptSections({ ...tools, append });
-const TASKS = "t3:0:## T3 Code tasks for the user";
+const VISUALS = "t3:0:### Visuals and preview";
 const named = (name: string) => {
   const section = sections.find((candidate) => candidate.name === name);
   if (section === undefined) throw new Error(`No section ${name}`);
@@ -34,7 +34,7 @@ describe("claudeAppendSections", () => {
         "t3:0:<runtime_info>",
         "t3:0:<pull_request_linking>",
         "t3:0:## T3 Code orchestration",
-        TASKS,
+        VISUALS,
         "t3:0:### Visuals and preview",
         "t3:0:## T3 Code questions",
         "custom",
@@ -63,25 +63,23 @@ describe("claudeSectionDigest", () => {
 describe("claudeInstructionUpdate", () => {
   it("gives a section the session started without in full, and nothing else", () => {
     const update = claudeInstructionUpdate({
-      record: claudeInstructionRecord(without(TASKS)),
+      record: claudeInstructionRecord(without(VISUALS)),
       sections,
       cut: false,
     });
     expect(update.notice?.split("\n")[1]).toBe(CLAUDE_INSTRUCTION_NOTICE_MARKER);
-    expect(update.notice).toContain(
-      '<section name="## T3 Code tasks for the user" change="added">',
-    );
-    expect(update.notice).toContain(named(TASKS).text.trim());
+    expect(update.notice).toContain('<section name="### Visuals and preview" change="added">');
+    expect(update.notice).toContain(named(VISUALS).text.trim());
     expect(update.notice).not.toContain("## T3 Code orchestration");
     expect(update.notice).not.toContain("Answer in French.");
     expect(update.next).toEqual({
-      start: claudeInstructionRecord(without(TASKS)).start,
+      start: claudeInstructionRecord(without(VISUALS)).start,
       sections: claudeInstructionRecord(sections).sections,
     });
   });
 
   it("gives a changed section in its new form and names removed ones", () => {
-    const old = replacing(TASKS, "\n\n## T3 Code tasks for the user\n\nOLD-TASK-RULE");
+    const old = replacing(VISUALS, "\n\n### Visuals and preview\n\nOLD-VISUALS-RULE");
     const update = claudeInstructionUpdate({
       record: claudeInstructionRecord([
         ...old,
@@ -90,10 +88,8 @@ describe("claudeInstructionUpdate", () => {
       sections,
       cut: false,
     });
-    expect(update.notice).toContain(
-      '<section name="## T3 Code tasks for the user" change="replaced">',
-    );
-    expect(update.notice).not.toContain("OLD-TASK-RULE");
+    expect(update.notice).toContain('<section name="### Visuals and preview" change="replaced">');
+    expect(update.notice).not.toContain("OLD-VISUALS-RULE");
     expect(update.notice).toContain("These sections no longer apply: ## Retired");
   });
 
@@ -123,7 +119,7 @@ describe("claudeInstructionUpdate", () => {
     expect(update.notice).toContain(
       "any section of T3 Code's earlier instructions that is not repeated here no longer applies",
     );
-    expect(update.notice).toContain('<section name="## T3 Code tasks for the user">');
+    expect(update.notice).toContain('<section name="### Visuals and preview">');
     expect(update.notice).toContain('<section name="Custom system prompt append">');
     expect(update.next.start).toBeNull();
   });
@@ -141,7 +137,7 @@ describe("claudeInstructionUpdate", () => {
 });
 
 describe("claudeInstructionNoticeCarried", () => {
-  const record = claudeInstructionRecord(without(TASKS));
+  const record = claudeInstructionRecord(without(VISUALS));
   const update = claudeInstructionUpdate({ record, sections, cut: false });
 
   it("counts the first unacknowledged prompt and assumes delivery at the second", () => {

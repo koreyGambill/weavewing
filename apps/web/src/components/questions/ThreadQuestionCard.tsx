@@ -9,7 +9,12 @@ import {
   withoutThreadQuestionImageMarkers,
 } from "@t3tools/client-runtime/state/thread-questions";
 import { questionPointers } from "@t3tools/client-runtime/state/waiting-item-references";
-import { threadQuestionTitle, type ScopedThreadRef, type ThreadQuestion } from "@t3tools/contracts";
+import {
+  threadQuestionRefLabel,
+  threadQuestionTitle,
+  type ScopedThreadRef,
+  type ThreadQuestion,
+} from "@t3tools/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -258,7 +263,7 @@ export function ThreadQuestionCard({
       <ThreadCardClosedLine
         id={inTimeline ? threadQuestionElementId(question.id) : undefined}
         label={`${question.id}: ${question.prompt}`}
-        refLabel={question.id}
+        refLabel={threadQuestionRefLabel(question)}
         title={question.prompt}
         outcome={outcome}
         onExpand={() => setExpanded(true)}
@@ -281,7 +286,11 @@ export function ThreadQuestionCard({
       label={`${question.id}: ${question.prompt}`}
       waiting={editable && question.state === "open"}
       heading={
-        <ThreadCardHeading refLabel={question.id} title={question.prompt} editable={editable} />
+        <ThreadCardHeading
+          refLabel={threadQuestionRefLabel(question)}
+          title={question.prompt}
+          editable={editable}
+        />
       }
       onCollapse={closed ? () => setExpanded(false) : undefined}
       controls={

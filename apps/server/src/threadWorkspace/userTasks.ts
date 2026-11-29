@@ -16,7 +16,9 @@ export const TASK_NOT_HANDED_OFF =
 export const SETTLED_FROM_USER_CLOSES =
   "settledFromUser closes or reopens a user task: set state done, dropped or open on an owner you item.";
 export const TASK_NOT_EDITED =
-  "A user task's text and details never change; file the new version as a new owner you task with replaces set to this task's ref.";
+  "A user task's text and details never change; close it and ask the new version with question_ask kind task.";
+export const TASK_FILED_AS_QUESTION =
+  "File work only the user can do with question_ask kind task, not as an owner you list item.";
 export const USER_OUTCOME_NEEDS_USER =
   "The user recorded this task's outcome; change it only from their message in this turn, with settledFromUser.";
 
@@ -88,6 +90,7 @@ export function changeUserTask(
       ? { ...base, settledBy: "user", userChangedAt: now, ...(note ? { note } : {}) }
       : { ...base, userChangedAt: now };
   }
+  if (isTask && (old === undefined || old.owner !== "you")) return TASK_FILED_AS_QUESTION;
   // A ref marks an item that was ever the user's task, even after it is handed back.
   const wasTask = old !== undefined && (old.owner === "you" || old.ref !== undefined);
   if (wasTask && (next.text !== old.text || next.details !== old.details)) return TASK_NOT_EDITED;
@@ -119,28 +122,6 @@ export function changeUserTask(
       ? { settledFromMessageId: actor.userMessageId }
       : {}),
     ...(note ? { note } : {}),
-  };
-}
-
-/**
- * Drops the open user task `old` because `replacement` supersedes it, so its card gives way to
- * the newer one. Returns the dropped task, or the refusal.
- */
-export function replaceUserTask(
-  old: ListItem | undefined,
-  replacement: ListItem,
-  actor: ListActor,
-  now: string,
-): ListItem | string {
-  if (replacement.owner !== "you" || replacement.state !== "open")
-    return "replaces files a newer open user task: set owner you and leave state open.";
-  if (old === undefined || old.owner !== "you" || old.state !== "open")
-    return "replaces names an open user task, such as T2.";
-  return {
-    ...withoutTaskFields(old),
-    state: "dropped",
-    doneAt: now,
-    ...(actor.by === "user" ? { settledBy: "user", userChangedAt: now } : { settledBy: "agent" }),
   };
 }
 

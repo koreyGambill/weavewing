@@ -5,7 +5,7 @@ import {
   threadQuestionStatus,
   type ThreadQuestionStatus,
 } from "@t3tools/client-runtime/state/thread-questions";
-import type { ThreadQuestion } from "@t3tools/contracts";
+import { threadQuestionRefLabel, type ThreadQuestion } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -284,7 +284,9 @@ function QuestionCard(props: {
               numberOfLines={expanded ? undefined : 1}
               className="font-t3-medium text-sm text-foreground-secondary"
             >
-              <Text className="font-t3-bold text-foreground-muted">{question.id} </Text>
+              <Text className="font-t3-bold text-foreground-muted">
+                {threadQuestionRefLabel(question)}{" "}
+              </Text>
               {question.prompt}
             </Text>
             {outcome ? (
@@ -318,7 +320,7 @@ function QuestionCard(props: {
     <View className="gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="flex-row items-start gap-2">
         <Text selectable className="min-w-0 flex-1 font-t3-bold text-base text-foreground">
-          <Text className="text-foreground-muted">{question.id} </Text>
+          <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
           {question.prompt}
         </Text>
         <StatusBadge status={status} />

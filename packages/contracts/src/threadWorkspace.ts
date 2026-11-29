@@ -100,8 +100,11 @@ export const ThreadQuestionState = Schema.Literals([
 ]);
 export type ThreadQuestionState = typeof ThreadQuestionState.Type;
 /** A question an agent raised without stopping its turn. `id` is server-assigned: Q1, Q2, ... */
+/** A task is work only the user can do, asked as a question with the task answer options. */
+export const ThreadQuestionKind = Schema.Literals(["task"]);
 export const ThreadQuestion = Schema.Struct({
   ...ArtifactQuestion.fields,
+  kind: Schema.optional(ThreadQuestionKind),
   state: ThreadQuestionState,
   createdAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
@@ -144,7 +147,7 @@ export const ThreadWorkspace = Schema.Struct({
 export type ThreadWorkspace = typeof ThreadWorkspace.Type;
 export const ThreadWorkspaceGetInput = Schema.Struct({ threadId: ThreadId });
 export type ThreadWorkspaceGetInput = typeof ThreadWorkspaceGetInput.Type;
-const ListItemRewrite = Schema.Struct({
+export const ListItemChange = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   text: Schema.optional(ListItem.fields.text),
   state: Schema.optional(ListItem.fields.state),
@@ -155,11 +158,6 @@ const ListItemRewrite = Schema.Struct({
   /** Closes a user task from the user's message in this turn; the server checks that message. */
   settledFromUser: Schema.optional(Schema.Boolean),
   note: Schema.optional(Schema.String.check(Schema.isMaxLength(LIST_ITEM_NOTE_MAX_LENGTH))),
-});
-export const ListItemChange = Schema.Struct({
-  ...ListItemRewrite.fields,
-  /** On a new user task, the open user task it supersedes, by ref or id; that one is dropped. */
-  replaces: Schema.optional(TrimmedNonEmptyString),
 });
 export const ThreadListUpdateInput = Schema.Struct({
   threadId: ThreadId,
@@ -173,7 +171,7 @@ export type ThreadListUpdateInput = typeof ThreadListUpdateInput.Type;
 export const ThreadListRewriteInput = Schema.Struct({
   threadId: ThreadId,
   expectedRevision: Revision,
-  items: Schema.Array(ListItemRewrite),
+  items: Schema.Array(ListItemChange),
 });
 export type ThreadListRewriteInput = typeof ThreadListRewriteInput.Type;
 export const ThreadListReadInput = Schema.Struct({
@@ -255,6 +253,12 @@ export const ThreadQuestionAskInput = Schema.Struct({
         }),
       ),
       multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
+      kind: Schema.optional(
+        ThreadQuestionKind.annotate({
+          description:
+            "task: work only the user can do. T3 adds the options Done, Done but… and Won't do before yours.",
+        }),
+      ),
       replaces: Schema.optional(TrimmedNonEmptyString),
     }),
   ).check(Schema.isMinLength(1)),
@@ -281,6 +285,9 @@ export const ThreadQuestionDraftInput = Schema.Struct({
 });
 export type ThreadQuestionDraftInput = typeof ThreadQuestionDraftInput.Type;
 /** A question's short title: its prompt's first eight words, at most 80 characters. */
+/** A question's card label: its id, and "Task" for work only the user can do. */
+export const threadQuestionRefLabel = (question: Pick<ThreadQuestion, "id" | "kind">): string =>
+  question.kind === "task" ? `${question.id} · Task` : question.id;
 export const threadQuestionTitle = (prompt: string): string => {
   const words = prompt.replace(/\s+/g, " ").trim().split(" ");
   const title = words.slice(0, 8).join(" ").slice(0, 80);

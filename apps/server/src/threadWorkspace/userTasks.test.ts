@@ -4,11 +4,11 @@ import { NEEDS_USER_MESSAGE } from "../orchestration-v2/currentUserMessage.ts";
 import {
   changeUserTask,
   removedOpenTasks,
-  replaceUserTask,
   resolveListItemId,
   SETTLED_FROM_USER_CLOSES,
   TASK_DONE_NEEDS_USER,
   TASK_DROP_NEEDS_NOTE,
+  TASK_FILED_AS_QUESTION,
   TASK_LEAVES_ONLY_CLOSED,
   TASK_NOT_EDITED,
   TASK_NOT_HANDED_OFF,
@@ -89,11 +89,13 @@ describe("changeUserTask", () => {
     expect(removedOpenTasks([task], new Set([task.id]))).toEqual([]);
   });
 
-  it("treats handing a finished item to the user as closing their task", () => {
+  it("refuses an agent filing a user task, by creating one or handing an item over", () => {
     const finished = { ...task, owner: "agent" as const, state: "done" as const };
     expect(changeUserTask(finished, { ...finished, owner: "you" }, {}, agent, now)).toBe(
-      TASK_DONE_NEEDS_USER,
+      TASK_FILED_AS_QUESTION,
     );
+    expect(changeUserTask(undefined, task, {}, agent, now)).toBe(TASK_FILED_AS_QUESTION);
+    expect(changeUserTask(undefined, task, {}, user, now)).toMatchObject({ owner: "you" });
   });
 
   it("refuses settledFromUser on anything but closing a user task", () => {
@@ -258,25 +260,6 @@ describe("a dismissal reason", () => {
         now,
       ),
     ).toEqual(dismissed);
-  });
-});
-
-describe("replaceUserTask", () => {
-  it("drops a replaced task in the name of whoever replaced it", () => {
-    const replacement = { ...task, id: "task-2", ref: "T2" };
-    expect(replaceUserTask(task, replacement, agent, now)).toMatchObject({
-      state: "dropped",
-      doneAt: now,
-      settledBy: "agent",
-    });
-    expect(replaceUserTask(task, replacement, user, now)).toMatchObject({
-      state: "dropped",
-      settledBy: "user",
-      userChangedAt: now,
-    });
-    expect(replaceUserTask(task, { ...replacement, state: "dropped" }, agent, now)).toMatch(
-      /open user task/,
-    );
   });
 });
 

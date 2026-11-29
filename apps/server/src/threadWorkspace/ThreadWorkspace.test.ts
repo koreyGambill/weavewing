@@ -1020,6 +1020,46 @@ it.effect(
 const choice = (id: string, label: string) => ({ id, label });
 const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.flip);
 
+it.effect("asks a task with the task answers ahead of the agent's own", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const asked = yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "Rotate the staging webhook secret", kind: "task" },
+        {
+          prompt: "Approve the vendor account",
+          kind: "task",
+          options: [choice("delegate", "Ask finance to do it")],
+        },
+        { prompt: "Ship behind a flag?" },
+      ],
+    });
+    const task = ["done", "done-but", "wont-do"];
+    expect(
+      asked.questions.map((question) => [
+        question.kind,
+        question.options.map((option) => option.id),
+      ]),
+    ).toEqual([
+      ["task", task],
+      ["task", [...task, "delegate"]],
+      [undefined, []],
+    ]);
+    // An agent option may not reuse a task answer's id.
+    expect(
+      (yield* h.service
+        .questionAsk({
+          threadId,
+          questions: [
+            { prompt: "Renew the cert", kind: "task", options: [choice("done", "Done")] },
+          ],
+        })
+        .pipe(Effect.flip)).message,
+    ).toContain("must match its options");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("moves questions through their states with ids that are never reused", () =>
   Effect.gen(function* () {
     const h = yield* harness();
@@ -2027,7 +2067,7 @@ it.effect(
             { id: "approve", text: "Approve the vendor account", owner: "you" },
           ],
         },
-        agent,
+        { by: "user" },
       );
       const refused = (
         changes: ReadonlyArray<Parameters<typeof h.service.update>[0]["changes"][number]>,
@@ -2109,7 +2149,7 @@ it.effect("names no message for a task outcome an agent relays after a later use
         expectedRevision: 0,
         changes: [{ id: "rotate", text: "Rotate the staging webhook secret", owner: "you" }],
       },
-      agent,
+      { by: "user" },
     );
     // The user said it was done, then asked for something else; the agent relays the outcome in
     // that later turn, so either message may have been its source.
@@ -2143,7 +2183,7 @@ it.effect("keeps the message a task outcome came from when the agent only clarif
         expectedRevision: 0,
         changes: [{ id: "rotate", text: "Rotate the staging webhook secret", owner: "you" }],
       },
-      agent,
+      { by: "user" },
     );
     h.turnMessage.current = MessageId.make("message-done");
     const settled = yield* h.service.update(
@@ -2209,7 +2249,7 @@ it.effect("keeps the user's Done and dismissal note from an agent without the us
         expectedRevision: 0,
         changes: [{ id: "rotate", text: "Rotate the staging webhook secret", owner: "you" }],
       },
-      agent,
+      { by: "user" },
     );
     const write = (
       changes: Parameters<typeof h.service.update>[0]["changes"],
@@ -2242,7 +2282,7 @@ it.effect("shows a task discussed until the user changes it again", () =>
         expectedRevision: 0,
         changes: [{ id: "rotate", text: "Rotate the staging webhook secret", owner: "you" }],
       },
-      { by: "agent", threadId },
+      { by: "user" },
     );
     yield* h.service.markDiscussed({
       threadId,
@@ -2311,7 +2351,7 @@ it.effect("never gives a dropped task's number to a new one", () =>
 it.effect("reports from the write itself which items it changed and which tasks it filed", () =>
   Effect.gen(function* () {
     const h = yield* harness();
-    const agent = { by: "agent", threadId } as const;
+    const user = { by: "user" } as const;
     const created = yield* h.writes.update(
       {
         threadId,
@@ -2321,7 +2361,7 @@ it.effect("reports from the write itself which items it changed and which tasks 
           { id: "rotate", text: "Rotate the staging webhook secret", owner: "you" },
         ],
       },
-      agent,
+      { by: "user" },
     );
     expect([created.changedIds, created.filedTasks]).toEqual([["checklist", "rotate"], ["T1"]]);
     const handed = yield* h.writes.update(
@@ -2333,122 +2373,65 @@ it.effect("reports from the write itself which items it changed and which tasks 
           { id: "T1", parentId: null },
         ],
       },
-      agent,
+      user,
     );
     // Handing an item over files it; changing a task already filed does not.
     expect([handed.changedIds, handed.filedTasks]).toEqual([["checklist", "rotate"], ["T2"]]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("replaces a user task with a newer one, and never edits its wording", () =>
+it.effect("refuses an agent filing or rewording a user task in the list", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     const agent = { by: "agent", threadId } as const;
-    const created = yield* h.writes.update(
-      {
-        threadId,
-        expectedRevision: 0,
-        changes: [{ id: "rotate", text: "Rotate the staging webhook secret", owner: "you" }],
-      },
-      agent,
-    );
     const refusal = <A>(write: Effect.Effect<A, ThreadWorkspaceError>) =>
       write.pipe(
         Effect.flip,
         Effect.map((error) => error.message),
       );
-    for (const edit of [{ text: "Rotate the production secret" }, { details: "Use the vault" }])
-      expect(
-        yield* refusal(
-          h.service.update(
-            {
-              threadId,
-              expectedRevision: created.workspace.revision,
-              changes: [{ id: "T1", ...edit }],
-            },
-            agent,
-          ),
-        ),
-      ).toContain("never change");
-    const replaced = yield* h.writes.update(
+    const created = yield* h.writes.update(
       {
         threadId,
-        expectedRevision: created.workspace.revision,
-        changes: [{ text: "Rotate the production webhook secret", owner: "you", replaces: "T1" }],
+        expectedRevision: 0,
+        changes: [
+          { id: "checklist", text: "Write the migration", owner: "agent" },
+          { id: "rotate", text: "Rotate the staging webhook secret", owner: "you" },
+        ],
       },
-      agent,
+      { by: "user" },
     );
-    expect(replaced.filedTasks).toEqual(["T2"]);
-    expect(
-      replaced.workspace.items.map(({ ref, state, settledBy, note }) => ({
-        ref,
-        state,
-        settledBy,
-        note,
-      })),
-    ).toEqual([
-      { ref: "T1", state: "dropped", settledBy: "agent", note: "Replaced by T2." },
-      { ref: "T2", state: "open", settledBy: undefined, note: undefined },
-    ]);
-    // Only an open task can be replaced, and only by a new user task.
-    for (const change of [
-      { text: "Rotate it again", owner: "you" as const, replaces: "T1" },
-      { text: "Check the rotation", owner: "agent" as const, replaces: "T2" },
-      {
-        id: "rotate",
-        text: "Rotate the staging webhook secret",
-        owner: "you" as const,
-        replaces: "T2",
-      },
+    const revision = created.workspace.revision;
+    // New work for the user is a task question; an agent cannot file it here or hand it over.
+    for (const changes of [
+      [{ text: "Approve the vendor account", owner: "you" as const }],
+      [{ id: "checklist", owner: "you" as const }],
     ])
       expect(
-        yield* refusal(
-          h.service.update(
-            { threadId, expectedRevision: replaced.workspace.revision, changes: [change] },
-            agent,
-          ),
-        ),
-      ).toMatch(/replaces/);
-    // A replacement leaves exactly one open task: it is filed open, and the same write cannot
-    // reopen the task it dropped. A dropped task's wording stays, whoever it is handed to.
+        yield* refusal(h.service.update({ threadId, expectedRevision: revision, changes }, agent)),
+      ).toContain("question_ask kind task");
+    // A task's wording stays, even when handed back to the agent first in the same write.
     for (const changes of [
+      [{ id: "T1", text: "Rotate the production secret" }],
+      [{ id: "T1", details: "Use the vault" }],
       [
-        {
-          text: "Rotate it",
-          owner: "you" as const,
-          state: "dropped" as const,
-          note: "moot",
-          replaces: "T2",
-        },
-      ],
-      [
-        { text: "Rotate it", owner: "you" as const, replaces: "T2" },
-        { id: "T2", state: "open" as const },
-      ],
-      [{ id: "T1", owner: "agent" as const, text: "Something else" }],
-      [
+        { id: "T1", state: "dropped" as const, note: "moot" },
         { id: "T1", owner: "agent" as const },
         { id: "T1", text: "Something else" },
       ],
     ])
       expect(
-        yield* refusal(
-          h.service.update(
-            { threadId, expectedRevision: replaced.workspace.revision, changes },
-            agent,
-          ),
-        ),
-      ).toMatch(/replaces|replaced|never change/);
+        yield* refusal(h.service.update({ threadId, expectedRevision: revision, changes }, agent)),
+      ).toContain("never change");
     // The user's own client still edits their task in place.
     const edited = yield* h.service.update(
       {
         threadId,
-        expectedRevision: replaced.workspace.revision,
-        changes: [{ id: "T2", text: "Rotate the production secret today" }],
+        expectedRevision: revision,
+        changes: [{ id: "T1", text: "Rotate the production secret today" }],
       },
       { by: "user" },
     );
-    expect(edited.items.find((item) => item.ref === "T2")?.text).toBe(
+    expect(edited.items.find((item) => item.ref === "T1")?.text).toBe(
       "Rotate the production secret today",
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -2462,17 +2445,16 @@ it.effect("files at most the card limit of user tasks in one write, with a clear
         text: `Task ${index + 1}`,
         owner: "you" as const,
       }));
-    const agent = { by: "agent", threadId } as const;
     expect(
       (yield* h.service
-        .update({ threadId, expectedRevision: 0, changes: tasks(101) }, agent)
+        .update({ threadId, expectedRevision: 0, changes: tasks(101) }, { by: "user" })
         .pipe(Effect.flip)).message,
     ).toBe(
       "File at most 100 tasks for the user in one list write; split the rest into another call.",
     );
     const written = yield* h.writes.update(
       { threadId, expectedRevision: 0, changes: tasks(100) },
-      agent,
+      { by: "user" },
     );
     expect(written.filedTasks).toHaveLength(100);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -2491,7 +2473,7 @@ it.effect("names a task by its ref alone, and refuses an id that reads as anothe
           { id: "rotate", text: "Rotate the staging webhook secret", owner: "you" },
         ],
       },
-      agent,
+      { by: "user" },
     );
     const refusal = <A>(write: Effect.Effect<A, ThreadWorkspaceError>) =>
       write.pipe(

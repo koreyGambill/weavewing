@@ -778,8 +778,8 @@ it("replays a resumed session's start append and puts T3's notice ahead of the p
     setup: { role: "top" as const, resumedSession },
   });
   const system = (sample: ReturnType<typeof makeSample>) => JSON.stringify(sample.base.system);
-  const lacking = makeSample(resumed({ startedWithout: ["## T3 Code tasks for the user"] }), base);
-  assert.notInclude(system(lacking), "## T3 Code tasks for the user");
+  const lacking = makeSample(resumed({ startedWithout: ["### Visuals and preview"] }), base);
+  assert.notInclude(system(lacking), "### Visuals and preview");
   const notices = (sample: ReturnType<typeof makeSample>) =>
     (buildMessages(sample).at(-1)?.content ?? []).flatMap((block) =>
       String(block.text ?? "").includes("T3 Code's instructions") ? [block.text] : [],
@@ -787,15 +787,15 @@ it("replays a resumed session's start append and puts T3's notice ahead of the p
   const lastMessage = buildMessages(lacking).at(-1)?.content ?? [];
   assert.include(
     lastMessage.at(-2)?.text,
-    '<section name="## T3 Code tasks for the user" change="added">',
+    '<section name="### Visuals and preview" change="added">',
   );
   assert.equal(lastMessage.at(-1)?.text, childCase.prompt);
-  const before = makeSample(resumed({ startedWithout: ["## T3 Code tasks for the user"] }), base, {
+  const before = makeSample(resumed({ startedWithout: ["### Visuals and preview"] }), base, {
     instructionNotice: false,
   });
   assert.deepEqual(notices(before), []);
   const current = makeSample(resumed({}), base);
-  assert.include(system(current), "## T3 Code tasks for the user");
+  assert.include(system(current), "### Visuals and preview");
   assert.deepEqual(notices(current), []);
 });
 

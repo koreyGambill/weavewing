@@ -95,6 +95,13 @@ Three kinds of item wait on you: an agent's questions, landed changes with
 something only you can check (QA cards, see [Thread sidebar](thread-sidebar.md)),
 and tasks only you can do, which are Checklist items you own.
 
+Agents now ask for work only you can do as a task question, labeled **Task**
+beside its number, such as **Q4 · Task**. It is a question like any other: its
+answers are **Done**, **Done, but…** and **Won't do**, plus any the agent adds,
+and the note says what is different or why. Answer, defer, discuss or dismiss it
+as you would a question. Tasks from earlier, numbered T1, T2 and so on, stay in
+the Checklist until you finish them.
+
 The **Waiting on you** strip above the composer counts each kind that has items
 waiting, and how many you are discussing with the agent. Click it to list them
 by kind. Each row's title shows its card in the chat, or Checklist for a task, and
