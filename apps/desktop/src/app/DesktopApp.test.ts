@@ -286,7 +286,7 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
-const layerHostPorts = (busy: Set<number>) =>
+const layerHostPorts = (busy: Set<number>, wslAvailable = true) =>
   Layer.succeed(NetService.NetService, {
     canListenOnHost: (port) => Effect.sync(() => !busy.has(port)),
     isPortAvailableOnLoopback: (port) => Effect.sync(() => !busy.has(port)),
@@ -294,7 +294,7 @@ const layerHostPorts = (busy: Set<number>) =>
     reserveLoopbackPort: () => Effect.die("unexpected loopback reservation"),
     findAvailablePort: () => Effect.die("unexpected port search"),
   } satisfies NetService.NetService["Service"]).pipe(
-    Layer.merge(DesktopWslEnvironment.layerTest()),
+    Layer.merge(DesktopWslEnvironment.layerTest({ isAvailable: wslAvailable })),
   );
 
 const withSavedWslPort = (
@@ -315,19 +315,28 @@ const runPastPortRetries = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return yield* Fiber.join(fiber);
   });
 
-it.effect("leaves the saved WSL port to WSL when the Windows primary scans past busy ports", () => {
+it.effect.each([
+  { name: "enabled", settings: {}, available: true },
+  { name: "disabled", settings: { wslBackendEnabled: false }, available: true },
+  {
+    name: "disabled WSL-only",
+    settings: { wslBackendEnabled: false, wslOnly: true },
+    available: true,
+  },
+  { name: "unavailable WSL-only", settings: { wslOnly: true }, available: false },
+])("leaves the saved WSL port free when WSL is $name", ({ settings, available }) => {
   const busy = new Set([3773, 3774]);
   return Effect.gen(function* () {
     const primary = yield* DesktopApp.resolveDesktopBackendPort(
       Option.none(),
-      withSavedWslPort({}),
+      withSavedWslPort(settings),
     );
     busy.add(primary.port);
     const wsl = yield* runPastPortRetries(DesktopWslBackend.claimSavedWslPort(3775, "nat"));
 
     assert.equal(primary.port, 3776);
     assert.deepEqual(wsl, Exit.succeed(3775));
-  }).pipe(Effect.provide(layerHostPorts(busy)));
+  }).pipe(Effect.provide(layerHostPorts(busy, available)));
 });
 
 it.effect("keeps an explicitly configured primary port even when it is the saved WSL port", () =>

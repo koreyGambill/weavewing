@@ -99,20 +99,19 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
   }
 
   if (settings.wslOnly && settings.wslBackendEnabled && settings.wslBackendPort !== null) {
-    const networkingMode =
-      yield* (yield* DesktopWslEnvironment.DesktopWslEnvironment).getNetworkingMode(
-        settings.wslDistro,
-      );
-    return {
-      port: yield* DesktopWslBackend.claimSavedWslPort(settings.wslBackendPort, networkingMode),
-      source: "saved WSL",
-    } as const;
+    const wsl = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+    if (yield* wsl.isAvailable) {
+      const networkingMode = yield* wsl.getNetworkingMode(settings.wslDistro);
+      return {
+        port: yield* DesktopWslBackend.claimSavedWslPort(settings.wslBackendPort, networkingMode),
+        source: "saved WSL",
+      } as const;
+    }
   }
 
   const net = yield* NetService.NetService;
-  const reservedPort = DesktopWslBackend.reservedWslPort(settings);
   for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
-    if (port === reservedPort) continue;
+    if (port === settings.wslBackendPort) continue;
     let availableOnEveryHost = true;
 
     for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {

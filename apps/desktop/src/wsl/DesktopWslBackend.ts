@@ -75,10 +75,6 @@ export const claimSavedWslPort = Effect.fn("desktop.wslBackend.claimSavedWslPort
   });
 });
 
-/** The saved WSL port that a Windows primary must leave free for the WSL environment beside it. */
-export const reservedWslPort = (settings: DesktopAppSettings.DesktopSettings): number | null =>
-  settings.wslBackendEnabled && !settings.wslOnly ? settings.wslBackendPort : null;
-
 export const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* (
   startPort: number,
   networkingMode: "mirrored" | "nat" | null = null,
