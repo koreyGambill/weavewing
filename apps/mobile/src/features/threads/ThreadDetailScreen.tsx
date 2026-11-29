@@ -1840,6 +1840,7 @@ function ThreadDetailBody(
                           reason={props.creationState.reason}
                           onEditTask={props.creationState.onEditTask}
                         />
+                        {activeUserInputRequestId === null ? composerContext : null}
                       </Animated.View>
                     ) : null}
                     {props.activePendingApproval || props.activePendingUserInput ? (
@@ -1891,6 +1892,7 @@ function ThreadDetailBody(
                             onDismiss={props.onDismissUserInput}
                           />
                         ) : null}
+                        {activeUserInputRequestId !== null ? composerContext : null}
                       </Animated.View>
                     ) : null}
                   </ComposerPanels>
