@@ -429,46 +429,53 @@ function AssistantForkButton(props: {
       accessibilityRole="button"
       accessibilityLabel="Fork from this response"
       disabled={busy}
-      onPress={() => {
-        const targetThreadId = ThreadId.make(uuidv4());
-        setBusy(true);
-        void Haptics.selectionAsync();
-        void forkFromRun({
-          environmentId: props.environmentId,
-          input: {
-            sourceThreadId: props.projectedItem.sourceThreadId,
-            targetThreadId,
-            runId,
-            title: `${props.sourceTitle} fork`,
-            creationSource: "mobile",
+      onPress={() =>
+        Dialog.confirm({
+          title: "Fork from this response?",
+          message: "Create and open a separate chat with the conversation up to this response.",
+          confirmText: "Fork",
+          onConfirm: () => {
+            const targetThreadId = ThreadId.make(uuidv4());
+            setBusy(true);
+            void Haptics.selectionAsync();
+            void forkFromRun({
+              environmentId: props.environmentId,
+              input: {
+                sourceThreadId: props.projectedItem.sourceThreadId,
+                targetThreadId,
+                runId,
+                title: `${props.sourceTitle} fork`,
+                creationSource: "mobile",
+              },
+            })
+              .then(async (result) => {
+                if (isAtomCommandInterrupted(result)) return;
+                if (result._tag !== "Success") {
+                  Dialog.alert(
+                    "Could not confirm fork",
+                    "Reconnect and check the thread list before trying again.",
+                  );
+                  return;
+                }
+                const targetThreadReady = await waitForThreadShell(
+                  scopeThreadRef(props.environmentId, targetThreadId),
+                );
+                if (!targetThreadReady) {
+                  Dialog.alert(
+                    "Fork created",
+                    "Its thread data did not reach this client. Reconnect and try opening it from the thread list.",
+                  );
+                  return;
+                }
+                selectDetail({
+                  name: "Thread",
+                  params: { environmentId: props.environmentId, threadId: targetThreadId },
+                });
+              })
+              .finally(() => setBusy(false));
           },
         })
-          .then(async (result) => {
-            if (isAtomCommandInterrupted(result)) return;
-            if (result._tag !== "Success") {
-              Dialog.alert(
-                "Could not confirm fork",
-                "Reconnect and check the thread list before trying again.",
-              );
-              return;
-            }
-            const targetThreadReady = await waitForThreadShell(
-              scopeThreadRef(props.environmentId, targetThreadId),
-            );
-            if (!targetThreadReady) {
-              Dialog.alert(
-                "Fork created",
-                "Its thread data did not reach this client. Reconnect and try opening it from the thread list.",
-              );
-              return;
-            }
-            selectDetail({
-              name: "Thread",
-              params: { environmentId: props.environmentId, threadId: targetThreadId },
-            });
-          })
-          .finally(() => setBusy(false));
-      }}
+      }
       className="h-7 w-7 items-center justify-center disabled:opacity-40"
       style={
         Platform.OS === "android"
