@@ -44,6 +44,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { SwipeRowActivationContext, type SwipeRowActivation } from "./swipe-row-activation";
 import { registerThreadDismissal } from "./thread-dismissal";
+import { ChatEdgeSwipeGesture } from "../layout/workspace/chat-edge-swipe-gesture";
 
 const ACTION_ITEM_WIDTH = 58;
 const ACTION_CIRCLE_SIZE = 36;
@@ -262,6 +263,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     props.fullSwipeAction ?? (props.secondaryAction === undefined ? "delete" : "primary");
   const close = useCallback(() => swipeableRef.current?.close(), []);
   const gateEnabled = use(SwipeableScrollGateContext);
+  const edgeGesture = use(ChatEdgeSwipeGesture);
   const mountedRef = useRef(true);
   const dismissalRef = useRef<{ finished: Promise<void>; restore: () => void } | null>(null);
   const pendingDismissRef = useRef<{ id: number; resolve: () => void } | null>(null);
@@ -560,6 +562,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             overshootRight
             renderRightActions={renderRightActions}
             rightThreshold={actionsWidth * 0.42}
+            requireToFail={edgeGesture}
             // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
             // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
             simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
