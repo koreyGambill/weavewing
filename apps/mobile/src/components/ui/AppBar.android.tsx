@@ -143,6 +143,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             : undefined
         }
         trailing={props.trailing}
+        endAction={props.workspaceEndAction}
       />
     );
   }
@@ -227,10 +228,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           : actions
       }
       trailing={
-        menuView?.length || props.trailing || props.confirm || closeInspector ? (
+        menuView?.length ||
+        props.trailing ||
+        props.workspaceEndAction ||
+        props.confirm ||
+        closeInspector ? (
           <>
             {menuView}
             {props.trailing}
+            {props.workspaceEndAction}
             {confirmButton}
             {closeInspector ? (
               <AndroidHeaderIconButton

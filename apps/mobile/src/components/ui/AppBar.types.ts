@@ -126,6 +126,8 @@ export interface AppBarProps {
   };
   readonly hideBottomBorder?: boolean;
   readonly trailing?: ReactNode;
+  /** Android workspace bar action after Search and Filter. */
+  readonly workspaceEndAction?: ReactNode;
   readonly matchSearchSurface?: boolean;
   readonly optionsVersion?: unknown;
 }

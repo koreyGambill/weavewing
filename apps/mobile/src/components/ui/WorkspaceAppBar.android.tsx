@@ -46,6 +46,7 @@ export interface WorkspaceAppBarProps {
   };
   /** Extra 48dp buttons before search, one per child, drawn by React Native over the bar's end. */
   readonly trailing?: ReactNode;
+  readonly endAction?: ReactNode;
 }
 
 function createWorkspaceAppBarStore() {
@@ -139,6 +140,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   // Trailing buttons are React Native icon buttons, which grow with the text size setting.
   const trailingButtonSize = useAndroidControlSizing().buttonSize;
   const trailingCount = Children.toArray(props.trailing).length;
+  const endActionWidth = props.endAction ? ACTION_SIZE : 0;
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
@@ -212,13 +214,14 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   tint={filter ? tint : "transparent"}
                 />
               </Box>
+              <Box modifiers={[size(endActionWidth, ACTION_SIZE)]} />
             </>
           }
         />
         {filter && !searching ? (
           <View
             className="absolute"
-            style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
+            style={{ right: ACTION_END_INSET + endActionWidth, top: (height - ACTION_SIZE) / 2 }}
           >
             {filterMenu}
           </View>
@@ -227,11 +230,24 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           <View
             className="absolute flex-row"
             style={{
-              right: ACTION_END_INSET + 2 * ACTION_SIZE,
+              right: ACTION_END_INSET + 2 * ACTION_SIZE + endActionWidth,
               top: (height - trailingButtonSize) / 2,
             }}
           >
             {props.trailing}
+          </View>
+        ) : null}
+        {props.endAction ? (
+          <View
+            className="absolute items-center justify-center"
+            style={{
+              right: ACTION_END_INSET,
+              top: (height - ACTION_SIZE) / 2,
+              width: ACTION_SIZE,
+              height: ACTION_SIZE,
+            }}
+          >
+            {props.endAction}
           </View>
         ) : null}
       </View>
@@ -248,6 +264,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             />
             {search.field}
             {filterMenu}
+            {props.endAction}
           </View>
         </View>
       ) : null}
