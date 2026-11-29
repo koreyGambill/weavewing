@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
+import { AppText } from "../../components/ui/AppText";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -227,6 +228,7 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 
 export interface ThreadDetailScreenProps {
   readonly header?: React.ReactNode;
+  readonly composerContext?: string;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
@@ -1019,6 +1021,11 @@ function ThreadDetailBody(
     COMPOSER_COLLAPSED_CHROME +
       (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
       composerBottomInset;
+  const composerContext = props.composerContext ? (
+    <AppText className="pt-1 text-center text-xs text-foreground-muted" numberOfLines={1}>
+      {props.composerContext}
+    </AppText>
+  ) : null;
   // The last collapse toggle; it only applies to the request it was made on.
   const [userInputToggle, setUserInputToggle] = useState<{
     readonly requestId: RuntimeRequestId;
@@ -1929,6 +1936,7 @@ function ThreadDetailBody(
                                 })
                         }
                       />
+                      {composerContext}
                     </View>
                   ) : (
                     <>
@@ -2008,6 +2016,7 @@ function ThreadDetailBody(
                               }
                         }
                         bottomInset={composerBottomInset}
+                        footer={composerContext}
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}
                         onPickDraftFiles={props.onPickDraftFiles}

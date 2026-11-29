@@ -29,9 +29,7 @@ export function ThreadInspectorHeader(
     readonly thread?: EnvironmentThreadShell | null;
   },
 ) {
-  const titleContent = props.thread
-    ? threadHeaderTitle(props.thread, props.title, props.subtitle)
-    : undefined;
+  const titleContent = props.thread ? threadHeaderTitle(props.thread, props.title) : undefined;
   if ("onMaximize" in props) {
     return (
       <AppBar

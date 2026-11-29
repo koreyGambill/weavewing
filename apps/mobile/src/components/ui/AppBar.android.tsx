@@ -155,7 +155,11 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       title={menu.status ?? menu.title}
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
     >
-      <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} />
+      <ScreenHeaderButton
+        accessibilityLabel={menu.title}
+        icon={menu.icon}
+        compact={props.compactControls}
+      />
     </Menu>
   ));
   const confirmButton = props.confirm ? (
@@ -187,6 +191,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       title={props.title}
       titleContent={props.titleContent}
       subtitle={props.subtitle}
+      compactControls={props.compactControls}
+      backHistory={props.backHistory}
       onBack={props.onClose ? undefined : props.onBack}
       leading={
         (props.onClose ? (

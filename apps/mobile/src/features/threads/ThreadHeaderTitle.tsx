@@ -7,16 +7,11 @@ import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-wid
 import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
 
-export function threadHeaderTitle(
-  thread: EnvironmentThreadShell,
-  title: string,
-  subtitle?: string,
-) {
+export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string) {
   const status = resolveThreadListV2Status(thread);
   return (
     <ThreadHeaderTitle
       title={title}
-      subtitle={subtitle}
       threadId={thread.id}
       seed={thread.glyphSeed}
       working={resolveThreadListV2GlyphWorking(thread, status)}
@@ -27,7 +22,6 @@ export function threadHeaderTitle(
 
 function ThreadHeaderTitle(props: {
   readonly title: string;
-  readonly subtitle: string | undefined;
   readonly threadId: string;
   readonly seed: number | undefined;
   readonly working: boolean;
@@ -44,17 +38,14 @@ function ThreadHeaderTitle(props: {
         seed={props.seed}
         working={props.working}
         attention={props.attention}
+        size={44}
       />
-      <View className="min-w-0 shrink">
-        <AppText className="text-base font-t3-bold text-header-foreground" numberOfLines={1}>
-          {props.title}
-        </AppText>
-        {props.subtitle ? (
-          <AppText className="text-xs text-foreground-muted" numberOfLines={1}>
-            {props.subtitle}
-          </AppText>
-        ) : null}
-      </View>
+      <AppText
+        className="min-w-0 shrink text-base leading-5 font-t3-bold text-header-foreground"
+        numberOfLines={2}
+      >
+        {props.title}
+      </AppText>
     </View>
   );
 }
