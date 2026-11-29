@@ -75,7 +75,6 @@ import {
   presentPendingBackgroundWork,
   presentProviderGoal,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -215,7 +214,7 @@ import {
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
+import { useThreadAgents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -530,8 +529,9 @@ function ThreadDetailBody(
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
-  const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  const agentsSegment = resolveSubagentPillSegment(turnSubagents);
+  const { segment: agentsSegment, liveCount: activeAgentCount } = useThreadAgents(
+    props.selectedThreadDetailRef,
+  );
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1948,8 +1948,8 @@ function ThreadDetailBody(
                         reportedModelSelection={reportedModelSelection}
                         contextThreadRef={props.selectedThreadDetailRef}
                         agents={
-                          agentsInComposer && agentsSegment && turnSubagents
-                            ? { ...agentsSegment, liveCount: turnSubagents.liveCount }
+                          agentsInComposer && agentsSegment
+                            ? { ...agentsSegment, liveCount: activeAgentCount }
                             : null
                         }
                         onOpenAgents={openAgents}

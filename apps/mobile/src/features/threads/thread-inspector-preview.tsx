@@ -4,6 +4,7 @@ import { type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { DevicePreviewScreen } from "../devices/DevicePreviewRouteScreen";
@@ -27,6 +28,7 @@ export function ThreadInspectorHeader(
     readonly title: string;
     readonly subtitle?: string;
     readonly thread?: EnvironmentThreadShell | null;
+    readonly menu?: AppBarMenu;
   },
 ) {
   const titleContent = props.thread ? threadHeaderTitle(props.thread, props.title) : undefined;
@@ -36,6 +38,7 @@ export function ThreadInspectorHeader(
         title={props.title}
         subtitle={props.subtitle}
         titleContent={titleContent}
+        menus={props.menu ? [props.menu] : undefined}
         actions={[
           {
             accessibilityLabel: "Maximize thread",
@@ -51,6 +54,7 @@ export function ThreadInspectorHeader(
       title={props.title}
       subtitle={props.subtitle}
       titleContent={titleContent}
+      menus={props.menu ? [props.menu] : undefined}
       onClose={props.onClose}
       closeAccessibilityLabel="Close thread"
     />

@@ -4,11 +4,14 @@ import {
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   type OrchestrationV2SubagentWorkflow,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -16,10 +19,12 @@ import {
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
   resolveSubagentStopTarget,
+  threadAgentRows,
   workflowMemberDetail,
   workflowMemberMetadata,
   workflowRail,
 } from "./threadAgentsPresentation";
+import { makeThreadShellFixture } from "../../test-fixtures";
 
 const base = {
   title: null,
@@ -272,6 +277,56 @@ const stopAgent = {
   runId: RunId.make("run"),
   nativeTaskRef: null,
 };
+
+it("counts linked agents before their parent projection arrives and never counts a child twice", () => {
+  const environmentId = EnvironmentId.make("parent-computer");
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  const startedAt = DateTime.makeUnsafe("2026-06-02T00:00:00.000Z");
+  const projected: OrchestrationV2Subagent = {
+    ...stopAgent,
+    parentNodeId: NodeId.make("run-node"),
+    createdBy: "agent",
+    providerInstanceId,
+    providerThreadId: null,
+    prompt: "Review the release",
+    title: null,
+    model: null,
+    result: null,
+    startedAt,
+    completedAt: null,
+    updatedAt: startedAt,
+  };
+  const linked = makeThreadShellFixture({
+    id: stopAgent.childThreadId,
+    environmentId,
+    runtime: {
+      status: "running",
+      activeRunId: stopAgent.runId,
+      providerInstanceId,
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: DateTime.formatIso(startedAt),
+    },
+  });
+  const withoutProjection = threadAgentRows(environmentId, null, [linked]);
+  expect(withoutProjection.linkedAgents).toEqual([linked]);
+  expect(withoutProjection.liveCount).toBe(1);
+  const withProjection = threadAgentRows(
+    environmentId,
+    {
+      runId: stopAgent.runId,
+      turnActive: true,
+      latestTurn: true,
+      subagents: [projected],
+      liveCount: 1,
+      settledCount: 0,
+    },
+    [linked],
+  );
+  expect(withProjection.linkedAgents).toEqual([]);
+  expect(withProjection.liveCount).toBe(1);
+  expect(threadAgentRows(environmentId, null, [{ ...linked, runtime: null }]).liveCount).toBe(0);
+});
 
 describe("resolveSubagentStopTarget", () => {
   it.each(["pending", "running", "waiting"] as const)(

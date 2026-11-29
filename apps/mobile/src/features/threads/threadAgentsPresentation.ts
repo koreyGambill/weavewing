@@ -10,6 +10,12 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  resolveSubagentPillSegment,
+  type ThreadTurnSubagents,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
@@ -17,8 +23,46 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 
 const PROMPT_TITLE_LIMIT = 80;
+const NO_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
+
+export function threadAgentRows(
+  environmentId: EnvironmentId | undefined,
+  turn: ThreadTurnSubagents | null,
+  linkedThreads: ReadonlyArray<EnvironmentThreadShell>,
+) {
+  const subagents = turn?.subagents ?? NO_SUBAGENTS;
+  const represented = new Set(
+    environmentId === undefined
+      ? []
+      : subagents.flatMap((agent) => {
+          const child = subagentThreadTarget(agent, environmentId, () => true);
+          return child ? [scopedThreadKey(child.environmentId, child.threadId)] : [];
+        }),
+  );
+  const linkedAgents = linkedThreads.filter(
+    (thread) => !represented.has(scopedThreadKey(thread.environmentId, thread.id)),
+  );
+  const liveCount =
+    (turn?.liveCount ?? 0) +
+    linkedAgents.filter((thread) => threadRuntimeIsActive(thread.runtime)).length;
+  const total = subagents.length + linkedAgents.length;
+  const segment =
+    linkedAgents.length === 0
+      ? resolveSubagentPillSegment(turn)
+      : liveCount > 0
+        ? {
+            label: `${liveCount}/${total}`,
+            accessibilityLabel: `${liveCount} of ${total} agents working`,
+          }
+        : {
+            label: String(total),
+            accessibilityLabel: `${total} ${total === 1 ? "agent" : "agents"}`,
+          };
+  return { subagents, linkedAgents, liveCount, segment };
+}
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
 

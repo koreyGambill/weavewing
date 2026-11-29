@@ -4,6 +4,9 @@ import {
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadTurnSubagents } from "@t3tools/client-runtime/state/thread-subagents";
+import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
@@ -30,7 +33,7 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { subagentThreadTarget } from "./threadAgentsPresentation";
+import { subagentThreadTarget, threadAgentRows } from "./threadAgentsPresentation";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 
@@ -39,13 +42,40 @@ type AgentsTarget = { readonly environmentId: EnvironmentId; readonly threadId: 
 const EMPTY_TURN_SUBAGENTS_ATOM = Atom.make<ThreadTurnSubagents | null>(null).pipe(
   Atom.withLabel("mobile-thread-turn-subagents:empty"),
 );
+const NO_LINKED_AGENTS: ReadonlyArray<EnvironmentThreadShell> = [];
+const emptyLinkedAgentsAtom = Atom.make(NO_LINKED_AGENTS);
+const linkedAgentsAtom = Atom.family((parentKey: string) => {
+  let previous = NO_LINKED_AGENTS;
+  return Atom.make((get) => {
+    const linked = get(environmentThreadShells.quietThreadShellsAtom).filter((thread) => {
+      if (thread.archivedAt !== null) return false;
+      const delegated = thread.delegatedFrom;
+      if (delegated) {
+        return scopedThreadKey(delegated.environmentId, delegated.threadId) === parentKey;
+      }
+      return (
+        thread.lineage.relationshipToParent === "subagent" &&
+        thread.lineage.parentThreadId !== null &&
+        scopedThreadKey(thread.environmentId, thread.lineage.parentThreadId) === parentKey
+      );
+    });
+    if (!arrayElementsEqual(previous, linked)) previous = linked;
+    return previous;
+  }).pipe(Atom.setIdleTTL(0));
+});
 
-export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
-  return useAtomValue(
+export function useThreadAgents(target: AgentsTarget | null) {
+  const turn = useAtomValue(
     target === null
       ? EMPTY_TURN_SUBAGENTS_ATOM
       : environmentThreadDetails.turnSubagentsAtom(target),
   );
+  const linked = useAtomValue(
+    target
+      ? linkedAgentsAtom(scopedThreadKey(target.environmentId, target.threadId))
+      : emptyLinkedAgentsAtom,
+  );
+  return threadAgentRows(target?.environmentId, turn, linked);
 }
 
 export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
@@ -53,28 +83,8 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const insets = useSafeAreaInsets();
-  const turn = useThreadTurnSubagents(target);
-  const subagents = turn?.subagents ?? [];
-  const threads = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const { subagents, linkedAgents, liveCount } = useThreadAgents(target);
   const { presentationById } = useEnvironments();
-  const projectedThreads = new Set(
-    subagents.flatMap((agent) => {
-      const child = subagentThreadTarget(agent, target.environmentId, (id) =>
-        presentationById.has(id),
-      );
-      return child ? [scopedThreadKey(child.environmentId, child.threadId)] : [];
-    }),
-  );
-  const linkedAgents = threads.filter(
-    (thread) =>
-      ((thread.delegatedFrom?.environmentId === target.environmentId &&
-        thread.delegatedFrom.threadId === target.threadId) ||
-        (thread.environmentId === target.environmentId &&
-          thread.lineage.relationshipToParent === "subagent" &&
-          thread.lineage.parentThreadId === target.threadId)) &&
-      !projectedThreads.has(scopedThreadKey(thread.environmentId, thread.id)),
-  );
-  const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
   const workflowGroups = useMemo(
     () =>
       new Map(
@@ -126,7 +136,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
               <AgentRow
                 subagent={subagent}
                 environmentId={target.environmentId}
-                tickSeconds={hasLiveAgent}
+                tickSeconds={liveCount > 0}
                 onOpen={openChildThread}
               />
             </View>
@@ -157,7 +167,12 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
           <View className="min-w-0 flex-1 gap-0.5">
             <Text>{thread.title}</Text>
             <Text className="text-xs text-foreground-muted">
-              {presentationById.get(thread.environmentId)?.entry.target.label}
+              {[
+                threadRuntimeIsActive(thread.runtime) ? "Working" : null,
+                presentationById.get(thread.environmentId)?.entry.target.label,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
           </View>
           <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
