@@ -134,15 +134,18 @@ function WorkspaceListAppBar(
                 badge={props.inbox.badge}
                 onPress={props.inbox.open}
               />,
-              <NavigationArrow
-                key="forward"
-                direction="right"
-                accessibilityLabel="Forward to last chat"
-                onPress={props.forward.onPress}
-                onLongPress={props.forward.onLongPress}
-              />,
             ]
           : undefined
+      }
+      workspaceEndAction={
+        connectionState.hasConnections ? (
+          <NavigationArrow
+            direction="right"
+            accessibilityLabel="Forward to last chat"
+            onPress={props.forward.onPress}
+            onLongPress={props.forward.onLongPress}
+          />
+        ) : null
       }
     />
   );
