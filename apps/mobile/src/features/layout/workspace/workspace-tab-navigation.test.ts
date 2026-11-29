@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { restoreSettingsLinkState, settingsLinkAction } from "../../settings/settings-navigation";
 import {
+  rememberWorkspaceThread,
   workspaceSelectionsIn,
   workspaceTabColumns,
   workspaceTabNavigationState,
@@ -56,6 +57,18 @@ describe("workspace tab selections", () => {
     const afterThread = workspaceSelectionsIn([home, thread], {});
     const afterBack = workspaceSelectionsIn([home], afterThread);
     expect(afterBack.threads).toBe(afterThread.threads);
+  });
+
+  it("keeps recent chats in visit order without duplicating a reopened chat", () => {
+    const laptop = thread.params;
+    const desktop = { ...thread.params, environmentId: "desktop" };
+    const initial = rememberWorkspaceThread([], laptop);
+    const withDesktop = rememberWorkspaceThread(initial, desktop);
+    expect(withDesktop).toEqual([desktop, laptop]);
+    const reopened = rememberWorkspaceThread(withDesktop, laptop);
+    expect(reopened).toEqual([laptop, desktop]);
+    expect(rememberWorkspaceThread(reopened, { ...laptop })).toBe(reopened);
+    expect(rememberWorkspaceThread(reopened, undefined)).toBe(reopened);
   });
 
   it("doesn't remember pages a Settings row doesn't open", () => {

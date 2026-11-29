@@ -6,6 +6,10 @@ import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react
 import { View } from "react-native";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
+import { IconButton } from "./IconButton";
+import { NavigationArrow } from "./NavigationArrow";
+import { Menu } from "./Menu";
+import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType } from "../../native/native-layout-metrics";
@@ -74,6 +78,8 @@ export function AppBar(props: AppBarProps) {
     },
   );
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const compactBack =
+    props.compactControls && !listBeside && splitBack === null ? props.onBackToList : undefined;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList
@@ -127,6 +133,7 @@ export function AppBar(props: AppBarProps) {
           headerShown: true,
           headerBackVisible:
             props.onClose === undefined &&
+            !compactBack &&
             splitBack === null &&
             !listBeside &&
             !(props.guardBack && props.onBack),
@@ -188,9 +195,18 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : compactBack || rootBack || splitBack || sidebarToggle || compose ? (
         <Toolbar placement="left">
-          {rootBack ? (
+          {compactBack || (props.compactControls && splitBack) ? (
+            <Toolbar.Custom hidesSharedBackground>
+              <NavigationArrow
+                direction="left"
+                accessibilityLabel={splitBack?.accessibilityLabel ?? "Back"}
+                onPress={splitBack?.onPress ?? compactBack}
+                history={props.backHistory}
+              />
+            </Toolbar.Custom>
+          ) : rootBack ? (
             <ScreenHeaderButton
               accessibilityLabel="Back"
               icon="chevron.left"
@@ -198,7 +214,7 @@ export function AppBar(props: AppBarProps) {
               separateBackground
             />
           ) : null}
-          {splitBack ? <ScreenHeaderButton {...splitBack} /> : null}
+          {splitBack && !props.compactControls ? <ScreenHeaderButton {...splitBack} /> : null}
           {sidebarToggle ? (
             <ScreenHeaderButton
               axisBehavior={usesNativeWorkspaceColumns ? "horizontalOnly" : undefined}
@@ -244,7 +260,31 @@ export function AppBar(props: AppBarProps) {
               />
             ),
           )}
-          {visibleMenus.map(createNativeHeaderMenu)}
+          {visibleMenus.map((menu) =>
+            props.compactControls ? (
+              <Toolbar.Custom key={menu.title} hidesSharedBackground>
+                <Menu
+                  title={menu.title}
+                  accessibilityLabel={menu.title}
+                  accessibilityRole="button"
+                  actions={menuActionsFromAppBarItems(menu.items)}
+                  onPressAction={({ nativeEvent }) => {
+                    const action = findAppBarMenuItem(menu.items, nativeEvent.event);
+                    if (action && !action.disabled) action.onPress();
+                  }}
+                >
+                  <IconButton
+                    compact
+                    accessibilityLabel={menu.title}
+                    icon={menu.icon}
+                    tintColorClassName="accent-header-foreground"
+                  />
+                </Menu>
+              </Toolbar.Custom>
+            ) : (
+              createNativeHeaderMenu(menu)
+            ),
+          )}
           {props.trailing}
           {props.confirm?.loading ? (
             <Toolbar.Custom>

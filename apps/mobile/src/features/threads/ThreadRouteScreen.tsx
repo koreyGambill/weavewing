@@ -620,7 +620,7 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
-  const headerSubtitle = [
+  const threadContext = [
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
@@ -1057,7 +1057,7 @@ function ThreadRouteContent(
           detailDeleted: selectedThreadDetailState.status === "deleted",
           connectionState: routeConnectionState,
         });
-  // Shown in the header subtitle so the composer's status slot doesn't jump while history syncs.
+  // Replaces the context line below the composer while history syncs.
   const threadSyncLabel = useDelayedStatus(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
     // A thread this client is creating has nothing older to sync.
@@ -1099,7 +1099,6 @@ function ThreadRouteContent(
               <ThreadHeader
                 thread={selectedThread}
                 title={selectedThread.title}
-                subtitle={threadSyncLabel ?? headerSubtitle}
                 gitControls={threadGitControlProps}
                 hasThreadCwd={selectedThreadCwd !== null}
                 inspectorMode={inspectorMode}
@@ -1113,6 +1112,7 @@ function ThreadRouteContent(
             )
           }
           canOperateThread={canOperateThread}
+          composerContext={threadSyncLabel ?? threadContext}
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}
           waitingSheetOpen={waitingSheetFor === waitingThreadKey}

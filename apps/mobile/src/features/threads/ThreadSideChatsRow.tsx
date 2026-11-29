@@ -61,7 +61,7 @@ export function ThreadSideChatsRow(props: {
                   seed={sideChat.glyphSeed}
                   working={working}
                   attention={needs !== null}
-                  size={26}
+                  size={32}
                 />
                 <Text className="shrink text-xs text-foreground" numberOfLines={1}>
                   {sideChat.title}

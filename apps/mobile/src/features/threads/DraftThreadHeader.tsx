@@ -48,7 +48,6 @@ export function DraftThreadHeader(props: {
       thread={props.thread}
       draft
       title="New thread"
-      subtitle=""
       hasThreadCwd={props.cwd !== null}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}

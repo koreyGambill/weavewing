@@ -9,7 +9,8 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { IconButton } from "../../components/ui/IconButton";
+import { NavigationArrow } from "../../components/ui/NavigationArrow";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -134,6 +135,7 @@ interface HomeScreenProps {
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onForward?: (() => void) | undefined;
+  readonly threadHistory: readonly AppBarMenuItem[];
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -650,29 +652,32 @@ export function HomeScreen(props: HomeScreenProps) {
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length);
 
   const listControls = (
-    <View className="flex-row items-center gap-2">
-      {props.onForward ? (
-        <IconButton
-          accessibilityLabel="Forward to last chat"
-          icon="chevron.right"
-          onPress={props.onForward}
-        />
-      ) : null}
-      <ListFilterMenu
-        label="View"
-        accessibilityLabel="Chat view"
-        actions={menuActionsFromAppBarItems(grouping.menu)}
-        onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
-      />
+    <ListFilterMenu
+      label="View"
+      accessibilityLabel="Chat view"
+      actions={menuActionsFromAppBarItems(grouping.menu)}
+      onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
+    />
+  );
+  const forward = (
+    <NavigationArrow
+      direction="right"
+      accessibilityLabel="Forward to last chat"
+      onPress={props.onForward}
+      history={props.threadHistory}
+    />
+  );
+  const listControlsWithoutFilters = (
+    <View className="flex-row items-center justify-between gap-2 px-5 pb-2">
+      {listControls}
+      {forward}
     </View>
   );
   if (!hasAnyThreads && threadListV2Items.length === 0) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
-          {props.environments.length > 0 ? (
-            <View className="items-start px-5">{listControls}</View>
-          ) : null}
+          {props.environments.length > 0 ? listControlsWithoutFilters : null}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -741,11 +746,12 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          trailing={forward}
         >
           {listControls}
         </ThreadListFilters>
       ) : (
-        <View className="items-start px-5 pb-2">{listControls}</View>
+        listControlsWithoutFilters
       )}
     </>
   );
