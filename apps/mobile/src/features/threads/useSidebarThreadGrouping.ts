@@ -71,6 +71,8 @@ export function useSidebarThreadGrouping(input: {
       emptyNamedGroups: groupBy === "named" && showEmptyGroups ? localGroups : undefined,
       sectionOf: (thread: EnvironmentThreadShell) => {
         switch (groupBy) {
+          case "none":
+            return { key: "none", label: null };
           case "named":
             return thread.sidebarGroup
               ? { key: `named:${thread.sidebarGroup}`, label: thread.sidebarGroup }

@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 
 /** How the sidebar sections its active threads. Pinned, Snoozed and Settled never change. */
 export const SidebarGroupBy = Schema.Literals([
+  "none",
   "named",
   "project",
   "computer",
@@ -12,6 +13,7 @@ export const SidebarGroupBy = Schema.Literals([
 export type SidebarGroupBy = typeof SidebarGroupBy.Type;
 
 export const SIDEBAR_GROUP_BY_LABEL: Record<SidebarGroupBy, string> = {
+  none: "Ungrouped",
   named: "Named groups",
   project: "Project",
   computer: "Computer",
