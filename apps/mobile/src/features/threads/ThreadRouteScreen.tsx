@@ -619,18 +619,19 @@ function ThreadRouteContent(
 
   const usesNativeHeaderGlass = NATIVE_LIQUID_GLASS_SUPPORTED;
   const delegatedFrom = selectedThread?.delegatedFrom ?? null;
-  const delegatedFromRef =
-    delegatedFrom === null
-      ? null
-      : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
-  // The title it had at delegation, until this client sees the parent itself.
-  const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const parentRef = delegatedFrom
+    ? scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId)
+    : selectedThread?.lineage.parentThreadId
+      ? scopeThreadRef(selectedThread.environmentId, selectedThread.lineage.parentThreadId)
+      : null;
+  const parentThread = useThreadShell(parentRef);
+  const parentTitle = parentThread?.title ?? delegatedFrom?.title;
   const threadContext = [
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
-      ? `Subagent of ${delegatedFromThread?.title ?? delegatedFrom.title}`
+      ? `Subagent of ${parentThread?.title ?? delegatedFrom.title}`
       : selectedThread?.linkOrigin
         ? `From ${selectedThread.linkOrigin.label}`
         : null,
@@ -1104,6 +1105,19 @@ function ThreadRouteContent(
               <ThreadHeader
                 thread={selectedThread}
                 title={selectedThread.title}
+                projectName={selectedThreadProject?.title}
+                computerName={selectedEnvironmentConnection?.environmentLabel}
+                parentChat={
+                  parentTitle
+                    ? {
+                        title: parentTitle,
+                        onOpen:
+                          parentThread && parentRef
+                            ? () => selectDetail({ name: "Thread", params: parentRef })
+                            : undefined,
+                      }
+                    : undefined
+                }
                 gitControls={threadGitControlProps}
                 hasThreadCwd={selectedThreadCwd !== null}
                 inspectorMode={inspectorMode}
@@ -1112,7 +1126,11 @@ function ThreadRouteContent(
                 // The sheet reads the thread's detail, which a thread being created lacks.
                 {...(selectedThreadDetailRef === null
                   ? {}
-                  : { onOpenWaiting: () => setWaitingSheetFor(waitingThreadKey) })}
+                  : {
+                      onOpenWaiting: () => setWaitingSheetFor(waitingThreadKey),
+                      onOpenAgents: () =>
+                        navigation.navigate("ThreadAgents", selectedThreadDetailRef),
+                    })}
               />
             )
           }

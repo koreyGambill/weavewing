@@ -1376,7 +1376,17 @@ it("excludes subagents from navigation, search and ordering while retaining user
     title: "Fork",
     lineage: { parentThreadId: root.id, rootThreadId: root.id, relationshipToParent: "fork" },
   });
-  const threads = [root, child, fork];
+  const delegated = makeThread({
+    id: ThreadId.make("delegated"),
+    title: "Child on another computer",
+    delegatedFrom: {
+      environmentId: EnvironmentId.make("unpaired-parent"),
+      threadId: root.id,
+      title: root.title,
+    },
+    pinnedAt: NOW,
+  });
+  const threads = [root, child, fork, delegated];
   expect(
     buildThreadListV2Items({ threads, environmentId: null, searchQuery: "", now: NOW }).items.map(
       (item) => item.thread.id,
