@@ -12,7 +12,23 @@ type RouteLike = {
   readonly params?: object | undefined;
 };
 type ThreadSelection = NonNullable<WorkspaceSelections["threads"]>;
+export type WorkspaceThreadVisit = Pick<ThreadSelection, "environmentId" | "threadId">;
 type PullRequestSelection = NonNullable<WorkspaceSelections["pullRequests"]>;
+
+export function rememberWorkspaceThread(
+  history: readonly WorkspaceThreadVisit[],
+  thread: WorkspaceThreadVisit | undefined,
+): readonly WorkspaceThreadVisit[] {
+  if (!thread) return history;
+  const matchesThread = (visit: WorkspaceThreadVisit) =>
+    visit.environmentId === thread.environmentId && visit.threadId === thread.threadId;
+  if (history[0] && matchesThread(history[0])) return history;
+  const { environmentId, threadId } = thread;
+  return [{ environmentId, threadId }, ...history.filter((visit) => !matchesThread(visit))].slice(
+    0,
+    8,
+  );
+}
 
 /** Opened when Settings has columns and none of its pages has been opened yet. */
 export const DEFAULT_SETTINGS_PAGE = "SettingsEnvironments" satisfies SettingsPageTarget;

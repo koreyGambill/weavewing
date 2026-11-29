@@ -27,8 +27,10 @@ import {
 } from "../../../state/threads";
 import {
   rememberedSettingsPage,
+  rememberWorkspaceThread,
   workspaceSelectionsIn,
   type WorkspaceSelectionCheck,
+  type WorkspaceThreadVisit,
 } from "./workspace-tab-navigation";
 
 // Only iOS restores selections across app launches. Both platforms remember the last chat in-session.
@@ -37,6 +39,7 @@ const REMEMBERS = Platform.OS === "ios";
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
 // the foreground rather than on every chat switch.
 let selections: WorkspaceSelections = {};
+let history: readonly WorkspaceThreadVisit[] = [];
 let saved = selections;
 let hydration: Promise<void> | null = null;
 const threadSelectionListeners = new Set<() => void>();
@@ -45,6 +48,7 @@ function updateSelections(next: WorkspaceSelections) {
   const changedThread = next.threads !== selections.threads;
   selections = next;
   if (changedThread) {
+    history = rememberWorkspaceThread(history, next.threads);
     for (const listener of threadSelectionListeners) listener();
   }
 }
@@ -62,6 +66,14 @@ function threadSelection() {
 
 export function useLastWorkspaceThread() {
   return useSyncExternalStore(subscribeToThreadSelection, threadSelection, threadSelection);
+}
+
+function threadHistory() {
+  return history;
+}
+
+export function useWorkspaceThreadHistory() {
+  return useSyncExternalStore(subscribeToThreadSelection, threadHistory, threadHistory);
 }
 
 function save() {

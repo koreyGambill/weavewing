@@ -6,6 +6,8 @@ import { View } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { IconButton } from "./IconButton";
+import { NavigationArrow } from "./NavigationArrow";
+import type { AppBarMenuItem } from "./AppBar.types";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -28,6 +30,7 @@ export interface AndroidHeaderAction {
 export function AndroidHeaderIconButton(props: {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
+  readonly compact?: boolean;
   readonly onPress?: () => void;
   readonly disabled?: boolean;
   readonly selected?: boolean;
@@ -43,6 +46,8 @@ export function AndroidScreenHeader(props: {
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBack?: () => void;
+  readonly compactControls?: boolean;
+  readonly backHistory?: readonly AppBarMenuItem[] | undefined;
   readonly embedded?: boolean;
   readonly hideBottomBorder?: boolean;
 }) {
@@ -77,7 +82,14 @@ export function AndroidScreenHeader(props: {
         navigationIcon={
           props.onBack || props.leading ? (
             <View collapsable={false} className="flex-row items-center">
-              {props.onBack ? (
+              {props.onBack && props.compactControls ? (
+                <NavigationArrow
+                  direction="left"
+                  accessibilityLabel="Navigate up"
+                  onPress={props.onBack}
+                  history={props.backHistory}
+                />
+              ) : props.onBack ? (
                 <IconButton
                   accessibilityLabel="Navigate up"
                   icon="arrow.left"
