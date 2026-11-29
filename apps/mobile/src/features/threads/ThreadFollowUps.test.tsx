@@ -81,15 +81,30 @@ it("makes an existing whole-message bookmark a to-do without creating a second b
 
   try {
     await act(async () => render());
-    const button = container.querySelector("button");
-    expect(button?.getAttribute("aria-pressed")).toBe("false");
+    const flag = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Flag for follow-up"]',
+    );
+    const save = container.querySelector<HTMLButtonElement>('button[aria-label="Remove bookmark"]');
+    expect(flag?.getAttribute("aria-pressed")).toBe("false");
+    expect(save?.getAttribute("aria-pressed")).toBe("true");
 
-    await act(async () => button?.click());
+    await act(async () => flag?.click());
     expect(harness.update).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: { threadId, messageId, action: "todo", bookmarkId: bookmark.id },
     });
-    expect(button?.getAttribute("aria-pressed")).toBe("true");
+    expect(flag?.getAttribute("aria-pressed")).toBe("true");
+    expect(save?.getAttribute("aria-pressed")).toBe("false");
+
+    harness.refresh.mockImplementation(() => {
+      harness.data = [bookmark];
+    });
+    await act(async () => save?.click());
+    expect(harness.update).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { threadId, messageId, action: "untodo", bookmarkId: bookmark.id },
+    });
+    expect(save?.getAttribute("aria-pressed")).toBe("true");
   } finally {
     await act(async () => root.unmount());
   }
