@@ -2426,6 +2426,10 @@ it.effect("replaces a user task with a newer one, and never edits its wording", 
         { id: "T2", state: "open" as const },
       ],
       [{ id: "T1", owner: "agent" as const, text: "Something else" }],
+      [
+        { id: "T1", owner: "agent" as const },
+        { id: "T1", text: "Something else" },
+      ],
     ])
       expect(
         yield* refusal(
