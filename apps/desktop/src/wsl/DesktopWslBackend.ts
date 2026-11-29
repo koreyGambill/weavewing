@@ -47,20 +47,29 @@ const buildLabel = (distro: string | null): string =>
   distro === null ? "WSL (default distro)" : `WSL (${distro})`;
 
 // WSL auto-forwards loopback ports, so only IPv4 loopback availability matters.
+const waitForWslPort = Effect.fn("desktop.wslBackend.waitForWslPort")(function* (
+  port: number,
+  networkingMode: "mirrored" | "nat" | null,
+): Effect.fn.Return<boolean, NetService.NetError, NetService.NetService> {
+  const net = yield* NetService.NetService;
+  // Windows keeps mirrored bind reservations after the listener itself is gone.
+  if (networkingMode === "mirrored" && !(yield* net.hasListenerOnHost(port, "127.0.0.1"))) {
+    return true;
+  }
+  // Linked environments store this URL, and a draining predecessor can hold the port for over 10s.
+  for (let attempt = 0; attempt < PREFERRED_PORT_ATTEMPTS; attempt += 1) {
+    if (yield* net.canListenOnHost(port, "127.0.0.1")) return true;
+    yield* Effect.sleep(PREFERRED_PORT_RETRY);
+  }
+  return false;
+});
+
 export const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* (
   startPort: number,
   networkingMode: "mirrored" | "nat" | null = null,
 ): Effect.fn.Return<number, NetService.NetError, NetService.NetService> {
+  if (yield* waitForWslPort(startPort, networkingMode)) return startPort;
   const net = yield* NetService.NetService;
-  // Windows keeps mirrored bind reservations after the listener itself is gone.
-  if (networkingMode === "mirrored" && !(yield* net.hasListenerOnHost(startPort, "127.0.0.1"))) {
-    return startPort;
-  }
-  // Linked environments store this URL, and a draining predecessor can hold the port for over 10s.
-  for (let attempt = 0; attempt < PREFERRED_PORT_ATTEMPTS; attempt += 1) {
-    if (yield* net.canListenOnHost(startPort, "127.0.0.1")) return startPort;
-    yield* Effect.sleep(PREFERRED_PORT_RETRY);
-  }
   for (let port = startPort + 1; port <= MAX_TCP_PORT; port += 1) {
     if (yield* net.canListenOnHost(port, "127.0.0.1")) {
       return port;
@@ -109,13 +118,31 @@ export const layer = Layer.effect(
     }) {
       const primaryConfig = yield* serverExposure.backendConfig;
       const networkingMode = yield* wslEnvironment.getNetworkingMode(input.distro);
-      const port = yield* scanForWslPort(primaryConfig.port + 1, networkingMode).pipe(
+      const savedPort = (yield* appSettings.get).wslBackendPort;
+      // Paired devices keep the saved URL, so a busy saved port is reported rather than replaced.
+      const allocation =
+        savedPort === null
+          ? scanForWslPort(primaryConfig.port + 1, networkingMode)
+          : waitForWslPort(savedPort, networkingMode).pipe(
+              Effect.filterOrFail(
+                (free) => free,
+                () =>
+                  new NetService.NetError({
+                    message: `Port ${savedPort} is in use, so the WSL environment did not start. Paired devices connect to WSL on this port. Stop whatever is using it, then restart ${APP_BASE_NAME}.`,
+                  }),
+              ),
+              Effect.as(savedPort),
+            );
+      const port = yield* allocation.pipe(
         Effect.provideService(NetService.NetService, net),
         Effect.asSome,
         Effect.catch((error) =>
           logWslBackendWarning("could not allocate port for WSL backend", {
             error: error.message,
-          }).pipe(Effect.as(Option.none<number>())),
+          }).pipe(
+            Effect.andThen(Ref.set(preflightErrorRef, Option.some(error.message))),
+            Effect.as(Option.none<number>()),
+          ),
         ),
       );
 
@@ -152,6 +179,16 @@ export const layer = Layer.effect(
           onReady: () =>
             Ref.set(ownershipRefusedRef, Option.none()).pipe(
               Effect.andThen(Ref.set(preflightErrorRef, Option.none())),
+              Effect.andThen(
+                appSettings.setWslBackendPort(allocatedPort).pipe(
+                  Effect.catch((error) =>
+                    logWslBackendWarning("could not save WSL backend port", {
+                      port: allocatedPort,
+                      error: error.message,
+                    }),
+                  ),
+                ),
+              ),
             ),
         })
         .pipe(

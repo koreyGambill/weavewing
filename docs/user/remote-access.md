@@ -194,6 +194,13 @@ On the other laptop or phone, add that link as described in
 [Pair over a LAN or private network](#pair-over-a-lan-or-private-network). Both
 devices must be connected to the same Tailscale network.
 
+The WSL environment keeps the port it first started on, so saved links keep
+working after the desktop app restarts. If another program holds that port,
+Settings shows an error instead of moving WSL to a new port. To let WSL choose a
+new port, quit the desktop app, remove `wslBackendPort` from
+`desktop-settings.json` in the Windows `userdata` folder, and pair your devices
+again.
+
 Use the WSL environment's port and pairing link. A link for Windows connects to
 Windows even when both environments run on the same computer. Windows' Tailscale
 HTTPS setting exposes the Windows environment, so that HTTPS address may lead to

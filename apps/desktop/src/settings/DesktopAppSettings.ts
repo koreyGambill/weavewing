@@ -39,6 +39,8 @@ export interface DesktopSettings {
   readonly updateChannelConfiguredByUser: boolean;
   readonly wslBackendEnabled: boolean;
   readonly wslDistro: string | null;
+  // Paired devices store the WSL URL, so the first port it binds is kept across launches.
+  readonly wslBackendPort: number | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
   readonly wslOnly: boolean;
 }
@@ -80,6 +82,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   updateChannelConfiguredByUser: false,
   wslBackendEnabled: false,
   wslDistro: null,
+  wslBackendPort: null,
   wslOnly: false,
 };
 
@@ -108,6 +111,7 @@ const DesktopSettingsDocument = Schema.Struct({
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
+  wslBackendPort: optionalReadableKey(Schema.NullOr(Schema.Number)),
   wslOnly: optionalReadableKey(Schema.Boolean),
 });
 
@@ -176,6 +180,9 @@ export class DesktopAppSettings extends Context.Service<
     readonly setWslDistro: (
       distro: string | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setWslBackendPort: (
+      port: number,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setWslOnly: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -202,6 +209,12 @@ function normalizeTailscaleServePort(value: unknown): number {
 
 function normalizeWslDistro(value: unknown): string | null {
   return typeof value === "string" && isValidDistroName(value) ? value : null;
+}
+
+function normalizeWslBackendPort(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
+    ? value
+    : null;
 }
 
 export function normalizeMainWindowBounds(value: unknown): DesktopWindowBounds | null {
@@ -239,6 +252,7 @@ function normalizeDesktopSettingsDocument(
     updateChannelConfiguredByUser,
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
+    wslBackendPort: normalizeWslBackendPort(parsed.wslBackendPort),
     wslOnly: parsed.wslOnly === true,
   };
 }
@@ -282,6 +296,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.wslDistro !== defaults.wslDistro) {
     document.wslDistro = settings.wslDistro;
+  }
+  if (settings.wslBackendPort !== defaults.wslBackendPort) {
+    document.wslBackendPort = settings.wslBackendPort;
   }
   if (settings.wslOnly !== defaults.wslOnly) {
     document.wslOnly = settings.wslOnly;
@@ -365,6 +382,13 @@ function setWslDistro(settings: DesktopSettings, distro: string | null): Desktop
         ...settings,
         wslDistro: normalized,
       };
+}
+
+function setWslBackendPort(settings: DesktopSettings, port: number): DesktopSettings {
+  const normalized = normalizeWslBackendPort(port);
+  return settings.wslBackendPort === normalized
+    ? settings
+    : { ...settings, wslBackendPort: normalized };
 }
 
 function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -587,6 +611,11 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setWslDistro(settings, distro));
     }),
+    setWslBackendPort: Effect.fn("desktop.settings.setWslBackendPort")(function* (port) {
+      yield* Effect.annotateCurrentSpan({ port });
+
+      return yield* persist((settings) => setWslBackendPort(settings, port));
+    }),
     setWslOnly: Effect.fn("desktop.settings.setWslOnly")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
 
@@ -653,6 +682,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         ),
         setWslDistro: Effect.fn("DesktopAppSettings.setWslDistro")(function (distro) {
           return update((settings) => setWslDistro(settings, distro));
+        }),
+        setWslBackendPort: Effect.fn("DesktopAppSettings.setWslBackendPort")(function (port) {
+          return update((settings) => setWslBackendPort(settings, port));
         }),
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
           return update((settings) => setWslOnly(settings, enabled));

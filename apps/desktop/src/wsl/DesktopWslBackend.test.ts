@@ -85,6 +85,75 @@ const layerNet = Layer.succeed(NetService.NetService, {
   findAvailablePort: (preferred) => Effect.succeed(preferred),
 } satisfies NetService.NetService["Service"]);
 
+function layerLauncher(input: {
+  readonly settings: DesktopAppSettings.DesktopSettings;
+  readonly canListenOnHost: (port: number) => boolean;
+  readonly launchedPorts: Array<number>;
+  readonly registered: Array<DesktopBackendPool.BackendInstanceSpec>;
+}) {
+  const primary = makeStubInstance({
+    id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
+    label: "Windows",
+    snapshot: primarySnapshot,
+  });
+  const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+    get: () => Effect.succeedSome(primary),
+    list: Effect.succeed([primary]),
+    primary: Effect.succeed(primary),
+    register: (spec) =>
+      Effect.sync(() => {
+        input.registered.push(spec);
+        return makeStubInstance({ id: spec.id, label: "WSL", snapshot: idleSnapshot });
+      }),
+    unregister: () => Effect.void,
+  } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
+  const layerConfiguration = Layer.succeed(
+    DesktopBackendConfiguration.DesktopBackendConfiguration,
+    {
+      resolvePrimary: Effect.die("unexpected resolvePrimary"),
+      resolvePrimaryLabel: Effect.succeed("Windows"),
+      resolveWsl: ({ port }) => {
+        input.launchedPorts.push(port);
+        return Effect.die("unexpected WSL config resolve");
+      },
+      currentBootstrapToken: Effect.die("unexpected currentBootstrapToken"),
+    } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
+  );
+  return DesktopWslBackend.layer.pipe(
+    Layer.provideMerge(layerPool),
+    Layer.provideMerge(layerConfiguration),
+    Layer.provideMerge(layerServerExposure),
+    Layer.provideMerge(
+      Layer.succeed(NetService.NetService, {
+        canListenOnHost: (port) => Effect.sync(() => input.canListenOnHost(port)),
+        isPortAvailableOnLoopback: () => Effect.succeed(true),
+        hasListenerOnHost: () => Effect.succeed(false),
+        reserveLoopbackPort: () => Effect.succeed(41773),
+        findAvailablePort: (preferred) => Effect.succeed(preferred),
+      } satisfies NetService.NetService["Service"]),
+    ),
+    Layer.provideMerge(DesktopAppSettings.layerTest(input.settings)),
+    Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+  );
+}
+
+const launchWslOnce = Effect.gen(function* () {
+  const backend = yield* DesktopWslBackend.DesktopWslBackend;
+  const reconcile = yield* backend.reconcile.pipe(Effect.forkChild);
+  yield* TestClock.adjust("60 seconds");
+  yield* Fiber.join(reconcile);
+  return {
+    preflightError: yield* backend.lastPreflightError,
+    settings: yield* (yield* DesktopAppSettings.DesktopAppSettings).get,
+  };
+});
+
+const wslEnabledSettings: DesktopAppSettings.DesktopSettings = {
+  ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+  wslBackendEnabled: true,
+  wslDistro: "Ubuntu",
+};
+
 describe("DesktopWslBackend", () => {
   it.effect("ignores stale Windows bind reservations on a free mirrored port", () =>
     Effect.gen(function* () {
@@ -138,6 +207,63 @@ describe("DesktopWslBackend", () => {
       assert.equal(yield* Fiber.join(fiber), 3774);
     }).pipe(Effect.provide(layerBusyPreferred));
   });
+
+  it.effect("relaunches WSL on the port it first bound after a lower port frees up", () =>
+    Effect.gen(function* () {
+      const launchedPorts: Array<number> = [];
+      const registered: Array<DesktopBackendPool.BackendInstanceSpec> = [];
+      const firstRun = Effect.gen(function* () {
+        yield* launchWslOnce;
+        const onReady = registered[0]?.onReady;
+        if (onReady === undefined) throw new Error("Expected WSL readiness callback");
+        yield* onReady(new URL("http://127.0.0.1:3775"), 123);
+        return yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
+      });
+      const savedSettings = yield* firstRun.pipe(
+        Effect.provide(
+          layerLauncher({
+            settings: wslEnabledSettings,
+            canListenOnHost: (port) => port !== 3774,
+            launchedPorts,
+            registered,
+          }),
+        ),
+      );
+      assert.equal(savedSettings.wslBackendPort, 3775);
+
+      const restart = yield* launchWslOnce.pipe(
+        Effect.provide(
+          layerLauncher({
+            settings: savedSettings,
+            canListenOnHost: () => true,
+            launchedPorts,
+            registered,
+          }),
+        ),
+      );
+      assert.deepEqual(launchedPorts, [3775, 3775]);
+      assert.deepEqual(restart.preflightError, Option.none());
+    }),
+  );
+
+  it.effect("reports an occupied saved WSL port instead of moving to another one", () =>
+    Effect.gen(function* () {
+      const launchedPorts: Array<number> = [];
+      const result = yield* launchWslOnce.pipe(
+        Effect.provide(
+          layerLauncher({
+            settings: { ...wslEnabledSettings, wslBackendPort: 3775 },
+            canListenOnHost: (port) => port !== 3775,
+            launchedPorts,
+            registered: [],
+          }),
+        ),
+      );
+      assert.deepEqual(launchedPorts, []);
+      assert.equal(result.settings.wslBackendPort, 3775);
+      assert.include(Option.getOrThrow(result.preflightError), "3775");
+    }),
+  );
 
   it.effect("clears the stored preflight error when a registered WSL backend becomes ready", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;

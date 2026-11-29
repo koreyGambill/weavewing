@@ -35,6 +35,7 @@ const DesktopSettingsPatch = Schema.Struct({
   wslBackendEnabled: Schema.optionalKey(Schema.Boolean),
   wslMode: Schema.optionalKey(Schema.Literals(["local", "wsl"])),
   wslDistro: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  wslBackendPort: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   wslOnly: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -234,6 +235,7 @@ describe("DesktopSettings", () => {
           updateChannelConfiguredByUser: false,
           wslBackendEnabled: false,
           wslOnly: false,
+          wslBackendPort: null,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -387,6 +389,7 @@ describe("DesktopSettings", () => {
           updateChannelConfiguredByUser: false,
           wslBackendEnabled: false,
           wslOnly: false,
+          wslBackendPort: null,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -416,6 +419,7 @@ describe("DesktopSettings", () => {
           updateChannelConfiguredByUser: true,
           wslBackendEnabled: false,
           wslOnly: false,
+          wslBackendPort: null,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -444,6 +448,24 @@ describe("DesktopSettings", () => {
 
         const noop = yield* settings.setWslDistro(null);
         assert.isFalse(noop.changed);
+      }),
+    ),
+  );
+
+  it.effect("keeps a saved WSL port across reloads and drops an unusable one", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* writeSettingsPatch({ wslBackendPort: 3775 });
+        assert.equal((yield* settings.load).wslBackendPort, 3775);
+
+        const saved = yield* settings.setWslBackendPort(3776);
+        assert.isTrue(saved.changed);
+        assert.equal((yield* settings.load).wslBackendPort, 3776);
+        assert.isFalse((yield* settings.setWslBackendPort(3776)).changed);
+
+        yield* writeSettingsPatch({ wslBackendPort: 70_000 });
+        assert.equal((yield* settings.load).wslBackendPort, null);
       }),
     ),
   );
