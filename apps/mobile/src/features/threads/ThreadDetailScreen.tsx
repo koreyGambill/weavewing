@@ -1947,7 +1947,11 @@ function ThreadDetailBody(
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         contextThreadRef={props.selectedThreadDetailRef}
-                        agents={agentsInComposer ? agentsSegment : null}
+                        agents={
+                          agentsInComposer && agentsSegment && turnSubagents
+                            ? { ...agentsSegment, liveCount: turnSubagents.liveCount }
+                            : null
+                        }
                         onOpenAgents={openAgents}
                         editorRef={composerEditorRef}
                         placeholder={
