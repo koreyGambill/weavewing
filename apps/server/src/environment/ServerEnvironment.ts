@@ -302,7 +302,8 @@ export const make = Effect.gen(function* () {
       idleWorkCheckins: true,
       eventTriggers: true,
       notifications: true,
-      evidence: true,
+      // QA is paused, so clients hide evidence and QA cards.
+      evidence: false,
       xwingEnvironments: true,
       npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
