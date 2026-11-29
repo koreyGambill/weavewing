@@ -2,7 +2,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import {
@@ -37,6 +37,7 @@ export function ThreadHeader(props: {
   /** Opens the thread's "Waiting and history" sheet; absent where the thread has none. */
   readonly onOpenWaiting?: () => void;
   readonly onOpenAgents?: () => void;
+  readonly renderInspectorHeader?: (menu: AppBarMenu) => ReactNode;
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
@@ -117,26 +118,30 @@ export function ThreadHeader(props: {
 
   return (
     <>
-      <AppBar
-        title={props.title}
-        titleContent={threadHeaderTitle(props.thread, props.title)}
-        compactControls
-        onBackToList={goBack}
-        onBackLongPress={recent.open}
-        onCompose={props.draft ? undefined : startNewTask}
-        backInSplitView={
-          props.onReturnToThread
-            ? {
-                accessibilityLabel: "Return to chat",
-                icon: "chevron.left",
-                onPress: props.onReturnToThread,
-              }
-            : undefined
-        }
-        menus={[menu]}
-        hideBottomBorder
-      />
-      {recent.sheet}
+      {props.renderInspectorHeader ? (
+        props.renderInspectorHeader(menu)
+      ) : (
+        <AppBar
+          title={props.title}
+          titleContent={threadHeaderTitle(props.thread, props.title)}
+          compactControls
+          onBackToList={goBack}
+          onBackLongPress={recent.open}
+          onCompose={props.draft ? undefined : startNewTask}
+          backInSplitView={
+            props.onReturnToThread
+              ? {
+                  accessibilityLabel: "Return to chat",
+                  icon: "chevron.left",
+                  onPress: props.onReturnToThread,
+                }
+              : undefined
+          }
+          menus={[menu]}
+          hideBottomBorder
+        />
+      )}
+      {props.renderInspectorHeader ? null : recent.sheet}
       {openSheet === "details" ? (
         <ThreadDetailsSheet
           thread={props.thread}

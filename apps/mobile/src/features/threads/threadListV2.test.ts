@@ -1364,7 +1364,7 @@ describe("cross-section thread drops", () => {
   });
 });
 
-it("excludes subagents from navigation, search and ordering while retaining user forks", () => {
+it("hides subagents from Chats and keeps linked tasks with unavailable parents searchable", () => {
   const root = makeThread({ id: ThreadId.make("root"), title: "Root" });
   const child = makeThread({
     id: ThreadId.make("child"),
@@ -1393,8 +1393,13 @@ it("excludes subagents from navigation, search and ordering while retaining user
     ),
   ).toEqual([fork.id, root.id]);
   expect(
-    buildThreadListV2Items({ threads, environmentId: null, searchQuery: "Child", now: NOW }).items,
-  ).toEqual([]);
+    buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "Child",
+      now: NOW,
+    }).items.map((item) => item.thread.id),
+  ).toEqual([delegated.id]);
   expect(
     getThreadListV2OrderedSection({ threads, section: "active", now: NOW }).map(
       (thread) => thread.id,

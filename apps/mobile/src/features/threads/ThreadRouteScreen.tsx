@@ -133,7 +133,6 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { ChatEdgeSwipe } from "../layout/workspace/ChatEdgeSwipe";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -677,6 +676,13 @@ function ThreadRouteContent(
     if (selectedThread === null || selectedThreadCwd === null) {
       return;
     }
+    if (props.inspectorPresentation) {
+      navigation.navigate("ThreadFiles", {
+        environmentId: selectedThread.environmentId,
+        threadId: selectedThread.id,
+      });
+      return;
+    }
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
     showInspector();
@@ -897,7 +903,7 @@ function ThreadRouteContent(
     environmentId: environmentIdRaw ?? "",
     threadId: threadId ?? "",
     onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
-    onOpenGitInspector: handleOpenGitInspector,
+    onOpenGitInspector: props.inspectorPresentation ? undefined : handleOpenGitInspector,
     onRewindContext: rewindRun !== undefined ? confirmRewind : undefined,
     rewindContextDisabled:
       rewindingContext || composer.activeThreadBusy || composer.runlessWorkActive,
@@ -1071,12 +1077,13 @@ function ThreadRouteContent(
       ? threadSyncStatusLabel(selectedThreadDetailState.status, contentPresentation.kind)
       : null,
   );
-  const inspectorHeader = props.inspectorPresentation ? (
+  const { inspectorPresentation } = props;
+  const inspectorHeader = inspectorPresentation ? (
     <ThreadInspectorHeader
       thread={selectedThread}
       title={selectedThread?.title ?? "Thread"}
       subtitle={threadSyncLabel ?? undefined}
-      {...props.inspectorPresentation}
+      {...inspectorPresentation}
     />
   ) : null;
   if (!environmentId || !threadId || !selectedThread) {
@@ -1101,38 +1108,54 @@ function ThreadRouteContent(
       <>
         <ThreadScreenBinding
           header={
-            props.inspectorPresentation ? null : (
-              <ThreadHeader
-                thread={selectedThread}
-                title={selectedThread.title}
-                projectName={selectedThreadProject?.title}
-                computerName={selectedEnvironmentConnection?.environmentLabel}
-                parentChat={
-                  parentTitle
-                    ? {
-                        title: parentTitle,
-                        onOpen:
-                          parentThread && parentRef
-                            ? () => selectDetail({ name: "Thread", params: parentRef })
-                            : undefined,
-                      }
-                    : undefined
-                }
-                gitControls={threadGitControlProps}
-                hasThreadCwd={selectedThreadCwd !== null}
-                inspectorMode={inspectorMode}
-                onOpenFilesInspector={handleOpenFilesInspector}
-                onReturnToThread={props.onReturnToThread}
-                // The sheet reads the thread's detail, which a thread being created lacks.
-                {...(selectedThreadDetailRef === null
-                  ? {}
-                  : {
-                      onOpenWaiting: () => setWaitingSheetFor(waitingThreadKey),
-                      onOpenAgents: () =>
-                        navigation.navigate("ThreadAgents", selectedThreadDetailRef),
-                    })}
-              />
-            )
+            <ThreadHeader
+              thread={selectedThread}
+              title={selectedThread.title}
+              projectName={selectedThreadProject?.title}
+              computerName={selectedEnvironmentConnection?.environmentLabel}
+              parentChat={
+                parentTitle
+                  ? {
+                      title: parentTitle,
+                      onOpen:
+                        parentThread && parentRef
+                          ? () => selectDetail({ name: "Thread", params: parentRef })
+                          : undefined,
+                    }
+                  : undefined
+              }
+              gitControls={threadGitControlProps}
+              hasThreadCwd={selectedThreadCwd !== null}
+              inspectorMode={inspectorMode}
+              onOpenFilesInspector={handleOpenFilesInspector}
+              onReturnToThread={props.onReturnToThread}
+              renderInspectorHeader={
+                inspectorPresentation
+                  ? (menu) => (
+                      <ThreadInspectorHeader
+                        thread={selectedThread}
+                        title={selectedThread.title}
+                        subtitle={threadSyncLabel ?? undefined}
+                        menu={menu}
+                        {...inspectorPresentation}
+                      />
+                    )
+                  : undefined
+              }
+              // The sheet reads the thread's detail, which a thread being created lacks.
+              {...(selectedThreadDetailRef === null
+                ? {}
+                : {
+                    onOpenWaiting: () => setWaitingSheetFor(waitingThreadKey),
+                    onOpenAgents: () =>
+                      navigation.navigate("ThreadAgents", selectedThreadDetailRef),
+                  })}
+            />
+          }
+          onBackSwipe={
+            atFirstDetail && !layout.usesSplitView && !props.inspectorPresentation
+              ? goBack
+              : undefined
           }
           canOperateThread={canOperateThread}
           composerContext={threadSyncLabel ?? threadContext}
@@ -1243,7 +1266,6 @@ function ThreadRouteContent(
 
   return (
     <>
-      {inspectorHeader}
       {!props.inspectorPresentation && inspectorContent ? (
         <Inspector
           // A route's own inspector (files) opens once per thread; going back keeps the user's choice.
@@ -1256,16 +1278,7 @@ function ThreadRouteContent(
         />
       ) : null}
 
-      <ChatEdgeSwipe
-        edge="left"
-        onSwipe={
-          atFirstDetail && !layout.usesSplitView && !props.inspectorPresentation
-            ? goBack
-            : undefined
-        }
-      >
-        {renderThreadRouteBody()}
-      </ChatEdgeSwipe>
+      {renderThreadRouteBody()}
     </>
   );
 }
