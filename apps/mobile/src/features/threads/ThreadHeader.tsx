@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -18,7 +19,7 @@ import {
 } from "./ThreadGitControls";
 
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
-import { ThreadFollowUpsSheet } from "./ThreadFollowUps";
+import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -34,7 +35,10 @@ export function ThreadHeader(props: {
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
-  const [followUpsOpen, setFollowUpsOpen] = useState(false);
+  const [openMarks, setOpenMarks] = useState<MessageMarkKind | null>(null);
+  const supportsBookmarks =
+    useEnvironmentServerConfig(props.thread.environmentId)?.environment.capabilities
+      .messageBookmarks === true;
   const canReadFollowUps = useEnvironmentScope(
     props.thread.environmentId,
     AuthOrchestrationReadScope,
@@ -74,11 +78,19 @@ export function ThreadHeader(props: {
     });
   }
   if (!props.draft && canReadFollowUps) {
+    if (supportsBookmarks) {
+      items.push({
+        id: "bookmarks",
+        title: "Bookmarks",
+        icon: "bookmark",
+        onPress: () => setOpenMarks("bookmark"),
+      });
+    }
     items.push({
       id: "follow-ups",
       title: "Follow-ups",
       icon: "flag",
-      onPress: () => setFollowUpsOpen(true),
+      onPress: () => setOpenMarks("todo"),
     });
   }
   const menu: AppBarMenu = { title: "Thread actions", icon: "ellipsis", items };
@@ -105,11 +117,12 @@ export function ThreadHeader(props: {
         hideBottomBorder
       />
       {recent.sheet}
-      {followUpsOpen ? (
+      {openMarks ? (
         <ThreadFollowUpsSheet
+          kind={openMarks}
           environmentId={props.thread.environmentId}
           threadId={props.thread.id}
-          onClose={() => setFollowUpsOpen(false)}
+          onClose={() => setOpenMarks(null)}
         />
       ) : null}
     </>
