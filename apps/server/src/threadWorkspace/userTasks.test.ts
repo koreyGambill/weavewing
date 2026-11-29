@@ -8,7 +8,6 @@ import {
   SETTLED_FROM_USER_CLOSES,
   TASK_DONE_NEEDS_USER,
   TASK_DROP_NEEDS_NOTE,
-  TASK_FILED_AS_QUESTION,
   TASK_LEAVES_ONLY_CLOSED,
   TASK_NOT_EDITED,
   TASK_NOT_HANDED_OFF,
@@ -89,13 +88,11 @@ describe("changeUserTask", () => {
     expect(removedOpenTasks([task], new Set([task.id]))).toEqual([]);
   });
 
-  it("refuses an agent filing a user task, by creating one or handing an item over", () => {
+  it("treats handing a finished item to the user as closing their task", () => {
     const finished = { ...task, owner: "agent" as const, state: "done" as const };
     expect(changeUserTask(finished, { ...finished, owner: "you" }, {}, agent, now)).toBe(
-      TASK_FILED_AS_QUESTION,
+      TASK_DONE_NEEDS_USER,
     );
-    expect(changeUserTask(undefined, task, {}, agent, now)).toBe(TASK_FILED_AS_QUESTION);
-    expect(changeUserTask(undefined, task, {}, user, now)).toMatchObject({ owner: "you" });
   });
 
   it("refuses settledFromUser on anything but closing a user task", () => {

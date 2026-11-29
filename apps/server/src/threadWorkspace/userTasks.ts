@@ -90,7 +90,6 @@ export function changeUserTask(
       ? { ...base, settledBy: "user", userChangedAt: now, ...(note ? { note } : {}) }
       : { ...base, userChangedAt: now };
   }
-  if (isTask && (old === undefined || old.owner !== "you")) return TASK_FILED_AS_QUESTION;
   // A ref marks an item that was ever the user's task, even after it is handed back.
   const wasTask = old !== undefined && (old.owner === "you" || old.ref !== undefined);
   if (wasTask && (next.text !== old.text || next.details !== old.details)) return TASK_NOT_EDITED;

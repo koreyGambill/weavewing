@@ -1046,6 +1046,18 @@ it.effect("asks a task with the task answers ahead of the agent's own", () =>
       ["task", [...task, "delegate"]],
       [undefined, []],
     ]);
+    // A replacement stays a task, and a task takes one answer.
+    const replaced = yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "Rotate the production webhook secret", replaces: "Q1", multiSelect: true },
+      ],
+    });
+    expect(replaced.questions.find((question) => question.id === "Q4")).toMatchObject({
+      kind: "task",
+      multiSelect: false,
+      options: [{ id: "done" }, { id: "done-but" }, { id: "wont-do" }],
+    });
     // An agent option may not reuse a task answer's id.
     expect(
       (yield* h.service
@@ -2401,13 +2413,25 @@ it.effect("refuses an agent filing or rewording a user task in the list", () =>
       { by: "user" },
     );
     const revision = created.workspace.revision;
+    // A writer with no thread to ask in, such as a context review, still files list tasks.
+    const internal = yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: revision,
+        changes: [{ id: "proposal", text: "Accept the new skill?", owner: "you" }],
+      },
+      { by: "agent", threadId: undefined },
+    );
+    expect(internal.items.find((item) => item.id === "proposal")?.ref).toBe("T2");
     // New work for the user is a task question; an agent cannot file it here or hand it over.
     for (const changes of [
       [{ text: "Approve the vendor account", owner: "you" as const }],
       [{ id: "checklist", owner: "you" as const }],
     ])
       expect(
-        yield* refusal(h.service.update({ threadId, expectedRevision: revision, changes }, agent)),
+        yield* refusal(
+          h.service.update({ threadId, expectedRevision: internal.revision, changes }, agent),
+        ),
       ).toContain("question_ask kind task");
     // A task's wording stays, even when handed back to the agent first in the same write.
     for (const changes of [
@@ -2420,13 +2444,15 @@ it.effect("refuses an agent filing or rewording a user task in the list", () =>
       ],
     ])
       expect(
-        yield* refusal(h.service.update({ threadId, expectedRevision: revision, changes }, agent)),
+        yield* refusal(
+          h.service.update({ threadId, expectedRevision: internal.revision, changes }, agent),
+        ),
       ).toContain("never change");
     // The user's own client still edits their task in place.
     const edited = yield* h.service.update(
       {
         threadId,
-        expectedRevision: revision,
+        expectedRevision: internal.revision,
         changes: [{ id: "T1", text: "Rotate the production secret today" }],
       },
       { by: "user" },

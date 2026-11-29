@@ -255,8 +255,7 @@ export const ThreadQuestionAskInput = Schema.Struct({
       multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
       kind: Schema.optional(
         ThreadQuestionKind.annotate({
-          description:
-            "task: work only the user can do. T3 adds the options Done, Done but… and Won't do before yours.",
+          description: "task: work only the user can do. T3 adds its answers.",
         }),
       ),
       replaces: Schema.optional(TrimmedNonEmptyString),

@@ -93,14 +93,8 @@ Agents already running follow a change after they restart.
 
 Three kinds of item wait on you: an agent's questions, landed changes with
 something only you can check (QA cards, see [Thread sidebar](thread-sidebar.md)),
-and tasks only you can do, which are Checklist items you own.
-
-Agents now ask for work only you can do as a task question, labeled **Task**
-beside its number, such as **Q4 · Task**. It is a question like any other: its
-answers are **Done**, **Done, but…** and **Won't do**, plus any the agent adds,
-and the note says what is different or why. Answer, defer, discuss or dismiss it
-as you would a question. Tasks from earlier, numbered T1, T2 and so on, stay in
-the Checklist until you finish them.
+and tasks only you can do, which are task questions or, from before them,
+Checklist items you own.
 
 The **Waiting on you** strip above the composer counts each kind that has items
 waiting, and how many you are discussing with the agent. Click it to list them
@@ -126,12 +120,19 @@ be told apart from a later, unrelated one.
 ### Your tasks
 
 When an agent needs something only you can do, such as granting access,
-rotating a secret or approving an account, it files a task for you instead of
-asking in its reply. The task appears as a card in the chat where the agent
-filed it, numbered T1, T2 and so on, with **Dismiss**, **Discuss** and **Done**.
-Done and Dismiss start no turn; the agent hears with your next message. A task
-you add yourself in Checklist joins the strip without a card. A closed task shrinks
-to one line with **Reopen**.
+rotating a secret or approving an account, it asks it as a task question instead
+of asking in its reply. The card is a question card labeled **Task** beside its
+number, such as **Q4 · Task**, with the answers **Done**, **Done, but…** and
+**Won't do**, plus any the agent adds. Use the note for what is different or
+why. Answer, defer, discuss or dismiss it as you would any question; your answer
+goes into the chat like a question's. When what you need to do changes, the
+agent replaces the card with a new one.
+
+Tasks from before task questions, numbered T1, T2 and so on, stay as Checklist
+cards with **Dismiss**, **Discuss** and **Done** until you close them. Done and
+Dismiss start no turn; the agent hears with your next message. A task you add
+yourself in Checklist joins the strip without a card. A closed task shrinks to one
+line with **Reopen**.
 
 When you tell the agent in chat that a task is done or no longer needed, it
 records that on the card as **Recorded by the agent**, with your words on hover,

@@ -69,7 +69,7 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("list_update", {
     ...common,
     description:
-      "Batch add or edit list items using the read revision. Omit id to create; omitted fields stay unchanged. File work only the user can do with question_ask kind task, never as an owner you item. An existing owner you item is an older user task, and its ref, such as T2, works as its id; its text and details never change. Mark one done only from the user's message in this turn, with settledFromUser and the user's words as note; drop one that no longer matters with note saying why. Use handed_off for linked work in progress. Moving an item keeps its subtree; parent state changes leave children alone. childPreamble applies to future delegates. Omit threadId for this thread.",
+      "Batch add or edit list items using the read revision. Omit id to create; omitted fields stay unchanged. Ask for work only the user can do with question_ask kind task. Older owner you items are user tasks: a ref such as T2 is its id; never change their text or details. Mark one done only from the user's message in this turn, with settledFromUser and the user's words as note; drop one that no longer matters with note saying why. Use handed_off for linked work in progress. Moving an item keeps its subtree; parent state changes leave children alone. childPreamble applies to future delegates. Omit threadId for this thread.",
     parameters: Schema.Struct({ ...ThreadListUpdateInput.fields, ...optionalThread }),
     success: listMutationResult,
   }).annotate(Tool.Readonly, true),

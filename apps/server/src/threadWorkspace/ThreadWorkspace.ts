@@ -65,6 +65,7 @@ import {
   changeUserTask,
   removedOpenTasks,
   resolveListItemId,
+  TASK_FILED_AS_QUESTION,
   TASK_LEAVES_ONLY_CLOSED,
   type ListActor,
 } from "./userTasks.ts";
@@ -753,6 +754,15 @@ const make = Effect.gen(function* () {
           )
           .map((target) => ({ type: "ticket" as const, target })),
       ];
+      // An agent in a thread asks the user with question_ask; internal writers and outside
+      // clients, which have no thread to ask in, still file list tasks.
+      if (
+        actor.by === "agent" &&
+        actor.threadId !== undefined &&
+        item.owner === "you" &&
+        before?.owner !== "you"
+      )
+        return yield* invalid(TASK_FILED_AS_QUESTION);
       const changed = changeUserTask(before, item, change, actor, now);
       if (typeof changed === "string") return yield* invalid(changed);
       const task =
@@ -1470,13 +1480,19 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const questions = [...current.questions];
       for (const ask of input.questions) {
+        const superseded =
+          ask.replaces === undefined
+            ? undefined
+            : yield* findQuestion({ ...current, questions }, ask.replaces);
+        // A replacement stays a task unless the agent says otherwise.
+        const kind = ask.kind ?? superseded?.question.kind;
         // Questions are never deleted, so a position-based id is never reused in a thread.
         const question: ThreadQuestion = {
           id: `Q${questions.length + 1}`,
           prompt: ask.prompt,
           ...(ask.details === undefined ? {} : { details: ask.details }),
-          ...(ask.kind === undefined ? {} : { kind: ask.kind }),
-          options: [...(ask.kind === "task" ? TASK_OPTIONS : []), ...(ask.options ?? [])].map(
+          ...(kind === undefined ? {} : { kind }),
+          options: [...(kind === "task" ? TASK_OPTIONS : []), ...(ask.options ?? [])].map(
             (option) => ({
               id: option.id,
               label: option.label,
@@ -1484,7 +1500,8 @@ const make = Effect.gen(function* () {
             }),
           ),
           recommendedOptionIds: ask.recommendedOptionIds ?? [],
-          multiSelect: ask.multiSelect ?? false,
+          // A task has one outcome, so Done and Won't do never go together.
+          multiSelect: kind !== "task" && (ask.multiSelect ?? false),
           state: "open",
           createdAt: now,
           closedAt: null,
@@ -1494,13 +1511,10 @@ const make = Effect.gen(function* () {
         };
         if (!artifactQuestionIsConsistent(question))
           return yield* invalid(
-            `Option ids and recommendations of "${threadQuestionTitle(ask.prompt)}" must match its options.`,
+            `Option ids and recommendations of "${threadQuestionTitle(ask.prompt)}" must match its options.${kind === "task" ? " A task already has done, done-but and wont-do." : ""}`,
           );
-        if (ask.replaces !== undefined) {
-          const { index, question: old } = yield* findQuestion(
-            { ...current, questions },
-            ask.replaces,
-          );
+        if (superseded !== undefined) {
+          const { index, question: old } = superseded;
           if (!isWaiting(old))
             return yield* invalid(
               `${old.id} is ${old.state}; only an open or deferred question can be replaced.`,
