@@ -220,7 +220,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private var lastAppliedBuffer = ""
   private var streamedOutput: TerminalOutputBuffer?
   private var pendingVerticalScrollPoints: CGFloat = 0
-  private var menuText: String?
+  private var isSelectingText = false
+  private var selectedText: String?
+  private var visibleText: String?
+  private var tappedLink: URL?
   private var sentInput = ""
   private var app: ghostty_app_t?
   private let callbackRef = TerminalViewRef()
@@ -388,7 +391,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       self?.emitPaste()
     }
 
-    focusTapGesture.addTarget(self, action: #selector(handleViewportTap))
+    focusTapGesture.addTarget(self, action: #selector(handleViewportTap(_:)))
     terminalViewport.addGestureRecognizer(focusTapGesture)
     scrollPanGesture.addTarget(self, action: #selector(handleViewportPan(_:)))
     scrollPanGesture.maximumNumberOfTouches = 1
@@ -455,8 +458,39 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   @objc
-  private func handleViewportTap() {
+  private func handleViewportTap(_ gesture: UITapGestureRecognizer) {
+    if let surface, !ghostty_surface_mouse_captured(surface) {
+      let location = gesture.location(in: terminalViewport)
+      // Reset Ghostty's last hover cell so tapping the same link twice resolves it again.
+      ghostty_surface_mouse_pos(surface, -1, -1, GHOSTTY_MODS_NONE)
+      setPointer(surface, at: location, mods: GHOSTTY_MODS_SUPER)
+      let url = tappedLink
+      ghostty_surface_mouse_pos(surface, -1, -1, GHOSTTY_MODS_NONE)
+      tappedLink = nil
+      if let url {
+        UIApplication.shared.open(url)
+        return
+      }
+      if ghostty_surface_has_selection(surface) {
+        setPointer(surface, at: location)
+        ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+        ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+      }
+    }
     requestKeyboardFocus()
+  }
+
+  private func setPointer(
+    _ surface: ghostty_surface_t, at location: CGPoint, mods: ghostty_input_mods_e = GHOSTTY_MODS_NONE
+  ) {
+    ghostty_surface_mouse_pos(surface, Double(location.x), Double(location.y), mods)
+  }
+
+  private func readSelection(_ surface: ghostty_surface_t) -> String? {
+    var captured = ghostty_text_s()
+    guard ghostty_surface_read_selection(surface, &captured) else { return nil }
+    defer { ghostty_surface_free_text(surface, &captured) }
+    return Self.decodeText(captured)
   }
 
   private func readViewportText() -> String? {
@@ -468,6 +502,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     var captured = ghostty_text_s()
     guard ghostty_surface_read_text(surface, selection, &captured) else { return nil }
     defer { ghostty_surface_free_text(surface, &captured) }
+    return Self.decodeText(captured)
+  }
+
+  private static func decodeText(_ captured: ghostty_text_s) -> String? {
     guard let text = captured.text else { return nil }
     return String(
       bytes: UnsafeBufferPointer(
@@ -478,15 +516,9 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   @objc
   private func handleViewportPan(_ gesture: UIPanGestureRecognizer) {
-    guard let surface else { return }
+    guard let surface, !isSelectingText else { return }
 
-    let location = gesture.location(in: terminalViewport)
-    ghostty_surface_mouse_pos(
-      surface,
-      Double(location.x * contentScaleFactor),
-      Double(location.y * contentScaleFactor),
-      GHOSTTY_MODS_NONE
-    )
+    setPointer(surface, at: gesture.location(in: terminalViewport))
 
     switch gesture.state {
     case .began:
@@ -544,12 +576,51 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   @objc
   private func handleViewportLongPress(_ gesture: UILongPressGestureRecognizer) {
-    guard gesture.state == .began else { return }
-    // Freeze the text the user pressed on; output keeps streaming while the menu is open.
-    menuText = readViewportText().flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-    guard menuText != nil || canPaste else { return }
+    guard let surface else { return }
+    let location = gesture.location(in: terminalViewport)
+    switch gesture.state {
+    case .began:
+      editMenuInteraction.dismissMenu()
+      guard !ghostty_surface_mouse_captured(surface) else { return }
+      setPointer(surface, at: location)
+      // Ghostty treats a double press as word selection and extends it as the pointer moves.
+      ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+      ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+      ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+      isSelectingText = true
+    case .changed:
+      if isSelectingText && !ghostty_surface_mouse_captured(surface) {
+        let bounds = terminalViewport.bounds
+        setPointer(surface, at: CGPoint(
+          x: max(0, min(location.x, bounds.width - 1)),
+          y: max(0, min(location.y, bounds.height - 1))
+        ))
+      }
+    case .ended, .cancelled:
+      if isSelectingText {
+        isSelectingText = false
+        if !ghostty_surface_mouse_captured(surface) {
+          ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+        }
+        selectedText = readSelection(surface)
+      } else {
+        selectedText = nil
+      }
+      guard gesture.state == .ended else { return }
+      presentCopyMenu(at: location)
+    default:
+      break
+    }
+  }
+
+  private func presentCopyMenu(at location: CGPoint) {
+    // Output can keep streaming while the edit menu is open.
+    visibleText = readViewportText().flatMap {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+    }
+    guard selectedText != nil || visibleText != nil || canPaste else { return }
     editMenuInteraction.presentEditMenu(
-      with: UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: terminalViewport))
+      with: UIEditMenuConfiguration(identifier: nil, sourcePoint: location)
     )
   }
 
@@ -561,34 +632,30 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     // The hidden input field would otherwise add actions such as Scan Text or Writing Tools.
     // Keep the system Paste command: unlike a custom action, it reads without a paste prompt.
     var children: [UIMenuElement] = Self.pasteCommand(in: suggestedActions).map { [$0] } ?? []
-    if let text = menuText {
-      children.append(
-        UIAction(title: "Select Text", image: UIImage(systemName: "text.cursor")) { [weak self] _ in
-          self?.presentTextSelection(text)
-        })
+    if let selectedText {
+      children.append(UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in
+        UIPasteboard.general.string = selectedText
+      })
+    }
+    if let visibleText {
+      children.append(UIAction(title: "Copy visible output", image: UIImage(systemName: "doc.on.doc")) { _ in
+        UIPasteboard.general.string = visibleText
+      })
     }
     return children.isEmpty ? nil : UIMenu(children: children)
   }
 
-  private func presentTextSelection(_ text: String) {
-    guard let window else { return }
-    var responder: UIResponder? = self
-    while let current = responder, !(current is UIViewController) {
-      responder = current.next
+  private func setTappedLink(_ link: ghostty_action_mouse_over_link_s) {
+    guard let text = link.url, link.len > 0,
+      let raw = String(bytes: UnsafeBufferPointer(start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self),
+        count: link.len), encoding: .utf8),
+      let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+      scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty
+    else {
+      tappedLink = nil
+      return
     }
-    guard let presenter = responder as? UIViewController,
-      presenter.viewIfLoaded?.window === window,
-      presenter.presentedViewController == nil,
-      !presenter.isBeingPresented,
-      !presenter.isBeingDismissed,
-      presenter.transitionCoordinator == nil
-    else { return }
-
-    inputField.resignFirstResponder()
-    let controller = TerminalTextSelectionViewController(text: text, fontSize: fontSize)
-    let navigation = UINavigationController(rootViewController: controller)
-    navigation.modalPresentationStyle = .pageSheet
-    presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+    tappedLink = url
   }
 
   private static func pasteCommand(in elements: [UIMenuElement]) -> UIMenuElement? {
@@ -652,7 +719,13 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
         let ref = Unmanaged<TerminalViewRef>.fromOpaque(userdata).takeUnretainedValue()
         DispatchQueue.main.async { ref.view?.tickApp() }
       },
-      action_cb: { _, _, _ in false },
+      action_cb: { app, _, action in
+        guard action.tag == GHOSTTY_ACTION_MOUSE_OVER_LINK,
+          let app, let userdata = ghostty_app_userdata(app) else { return false }
+        let ref = Unmanaged<TerminalViewRef>.fromOpaque(userdata).takeUnretainedValue()
+        ref.view?.setTappedLink(action.action.mouse_over_link)
+        return true
+      },
       read_clipboard_cb: { _, _, _, _, _, _ in GHOSTTY_CLIPBOARD_READ_UNSUPPORTED },
       confirm_read_clipboard_cb: { _, _, _, _ in },
       write_clipboard_cb: { _, _, _, _, _ in },
@@ -702,6 +775,11 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func resetSurface() {
+    editMenuInteraction.dismissMenu()
+    isSelectingText = false
+    selectedText = nil
+    visibleText = nil
+    tappedLink = nil
     destroySurface()
     lastAppliedBuffer = ""
     lastViewportSize = .zero
@@ -964,7 +1042,11 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func writeThemeConfigFile() -> String? {
-    let configContents = "\(themeConfig)\nfont-size = \(String(format: "%g", Double(fontSize)))\n"
+    let configContents = """
+      \(themeConfig)
+      font-size = \(String(format: "%g", Double(fontSize)))
+      cursor-click-to-move = false
+      """
     let url = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("t3-terminal-theme-\(appearance.rawValue).ghostty")
 
