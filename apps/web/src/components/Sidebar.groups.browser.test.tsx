@@ -36,6 +36,61 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+it("switches to a flat list without clearing saved thread groups", async () => {
+  await page.viewport(1400, 900);
+  const [grouped, loose] = [threadWithHistory("grouped", 1), threadWithHistory("loose", 1)];
+  using _environment = installFakeEnvironment([grouped, loose], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const groupsKey = "t3code:sidebar:thread-groups:v1";
+  const groupByKey = "t3code:sidebar:group-by";
+  localStorage.setItem(groupByKey, JSON.stringify("named"));
+  localStorage.setItem(
+    groupsKey,
+    JSON.stringify({
+      groups: [
+        {
+          id: "demo",
+          name: "Demo",
+          collapsed: true,
+          threadKeys: [scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, grouped.id))],
+        },
+      ],
+      ungroupedOrder: [],
+      ungroupedCollapsed: false,
+    }),
+  );
+  using _storage = {
+    [Symbol.dispose]: () => {
+      localStorage.removeItem(groupsKey);
+      localStorage.removeItem(groupByKey);
+    },
+  };
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${loose.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const header = page.getByRole("button", { name: /^Demo(?! group actions)/ });
+  const groupedRow = page.getByRole("button", { name: /^Thread grouped/ });
+  await expect.element(header).toBeVisible();
+  await expect.element(groupedRow).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "View: grouped by named groups" }).click();
+  await page.getByRole("menuitemradio", { name: "Ungrouped" }).click();
+  await expect.element(page.getByText("Demo", { exact: true })).not.toBeInTheDocument();
+  await expect.element(groupedRow).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
+  await page.getByRole("button", { name: "View: ungrouped" }).click();
+  await page.getByRole("menuitemradio", { name: "Named groups" }).click();
+  await expect.element(header).toBeVisible();
+  await expect.element(groupedRow).not.toBeInTheDocument();
+});
+
 it("drops a thread into a group at the indicator, and a grouped thread still drags onto Pinned", async () => {
   await page.viewport(1400, 900);
   const [grouped, loose] = [threadWithHistory("grouped", 1), threadWithHistory("loose", 1)];
