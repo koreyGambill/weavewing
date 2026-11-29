@@ -1,33 +1,29 @@
 import { Pressable, View } from "react-native";
 import { SymbolView } from "./AppSymbol";
-import type { AppBarMenuItem } from "./AppBar.types";
-import { Menu } from "./Menu";
-import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
-
-const EMPTY_HISTORY = {
-  id: "empty",
-  title: "No other recent chats",
-  attributes: { disabled: true },
-};
 
 export function NavigationArrow(props: {
   readonly direction: "left" | "right";
   readonly accessibilityLabel: string;
   readonly onPress?: (() => void) | undefined;
-  readonly history?: readonly AppBarMenuItem[] | undefined;
+  readonly onLongPress?: (() => void) | undefined;
 }) {
-  const history = props.history;
-  const hasHistory = history !== undefined;
-  const enabled = props.onPress !== undefined || (history?.length ?? 0) > 0;
-  const button = (
+  const enabled = props.onPress !== undefined || props.onLongPress !== undefined;
+  return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
-      accessibilityHint={enabled && hasHistory ? "Hold to see recent chats" : undefined}
+      accessibilityHint={props.onLongPress ? "Hold to see recent chats" : undefined}
+      accessibilityActions={
+        props.onLongPress ? [{ name: "longpress", label: "Recent chats" }] : undefined
+      }
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === "longpress") props.onLongPress?.();
+      }}
       accessibilityState={{ disabled: !enabled }}
       disabled={!enabled}
       className="size-11 items-center justify-center"
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
     >
       <View
         pointerEvents="none"
@@ -40,19 +36,5 @@ export function NavigationArrow(props: {
         />
       </View>
     </Pressable>
-  );
-  return enabled && history ? (
-    <Menu
-      title="Recent chats"
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityRole="button"
-      shouldOpenOnLongPress
-      actions={history.length > 0 ? menuActionsFromAppBarItems(history) : [EMPTY_HISTORY]}
-      onPressAction={({ nativeEvent }) => findAppBarMenuItem(history, nativeEvent.event)?.onPress()}
-    >
-      {button}
-    </Menu>
-  ) : (
-    button
   );
 }

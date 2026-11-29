@@ -203,7 +203,7 @@ export function AppBar(props: AppBarProps) {
                 direction="left"
                 accessibilityLabel={splitBack?.accessibilityLabel ?? "Back"}
                 onPress={splitBack?.onPress ?? compactBack}
-                history={props.backHistory}
+                onLongPress={props.onBackLongPress}
               />
             </Toolbar.Custom>
           ) : rootBack ? (

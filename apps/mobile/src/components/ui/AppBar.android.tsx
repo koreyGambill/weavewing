@@ -192,7 +192,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       titleContent={props.titleContent}
       subtitle={props.subtitle}
       compactControls={props.compactControls}
-      backHistory={props.backHistory}
+      onBackLongPress={props.onBackLongPress}
       onBack={props.onClose ? undefined : props.onBack}
       leading={
         (props.onClose ? (

@@ -85,7 +85,7 @@ export interface AppBarProps {
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
   readonly compactControls?: boolean;
-  readonly backHistory?: readonly AppBarMenuItem[] | undefined;
+  readonly onBackLongPress?: (() => void) | undefined;
   readonly search?: AppBarSearch;
   readonly onBack?: () => void;
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */

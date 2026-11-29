@@ -37,8 +37,6 @@ import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useLastWorkspaceThread } from "../layout/workspace/workspace-selection-store";
-import { useThreadHistoryMenu } from "../layout/workspace/thread-history-menu";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
@@ -55,16 +53,6 @@ export function HomeRouteScreen() {
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
-  const lastThread = useLastWorkspaceThread();
-  const forwardThread =
-    lastThread === undefined
-      ? undefined
-      : threads.find(
-          (thread) =>
-            thread.archivedAt === null &&
-            thread.environmentId === lastThread.environmentId &&
-            thread.id === lastThread.threadId,
-        );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();
@@ -90,7 +78,6 @@ export function HomeRouteScreen() {
   };
   const handleSelectThread = (thread: EnvironmentThreadShell) =>
     selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });
-  const threadHistory = useThreadHistoryMenu(threads, handleSelectThread);
   const handleNewThreadOnBranch = (thread: EnvironmentThreadShell) => {
     selectThreadRoute({
       draft: {
@@ -214,12 +201,6 @@ export function HomeRouteScreen() {
           onOpenSettings={() => selectTab("settings")}
           onSearchQueryChange={setSearchQuery}
           onSelectThread={handleSelectThread}
-          onForward={
-            forwardThread === undefined
-              ? threadHistory[0]?.onPress
-              : () => handleSelectThread(forwardThread)
-          }
-          threadHistory={threadHistory}
           onSelectPendingTask={openPendingTask}
           onDeletePendingTask={confirmDeletePendingTask}
           onNewThreadOnBranch={handleNewThreadOnBranch}

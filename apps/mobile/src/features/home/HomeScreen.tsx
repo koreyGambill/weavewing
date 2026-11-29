@@ -9,8 +9,6 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { NavigationArrow } from "../../components/ui/NavigationArrow";
-import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -134,8 +132,6 @@ interface HomeScreenProps {
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
-  readonly onForward?: (() => void) | undefined;
-  readonly threadHistory: readonly AppBarMenuItem[];
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -659,20 +655,7 @@ export function HomeScreen(props: HomeScreenProps) {
       onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
     />
   );
-  const forward = (
-    <NavigationArrow
-      direction="right"
-      accessibilityLabel="Forward to last chat"
-      onPress={props.onForward}
-      history={props.threadHistory}
-    />
-  );
-  const listControlsWithoutFilters = (
-    <View className="flex-row items-center justify-between gap-2 px-5 pb-2">
-      {listControls}
-      {forward}
-    </View>
-  );
+  const listControlsWithoutFilters = <View className="items-start px-5 pb-2">{listControls}</View>;
   if (!hasAnyThreads && threadListV2Items.length === 0) {
     return (
       <View className={containerClassName}>
@@ -746,7 +729,6 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
-          trailing={forward}
         >
           {listControls}
         </ThreadListFilters>

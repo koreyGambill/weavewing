@@ -27,6 +27,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -58,6 +59,7 @@ import {
   providerInstanceNameLabel,
 } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
+import { relativeTime } from "../../lib/time";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
@@ -66,12 +68,6 @@ import { useHasComposerDraft } from "../../state/use-composer-drafts";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentScope } from "../../state/session";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import {
-  pendingDraftBranchNeedsRefs,
-  resolvePendingDraftBranch,
-} from "../../state/pending-new-tasks-model";
-import { useBranches } from "../../state/queries";
-import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import {
   resolveThreadPrBadgeAction,
   type ThreadPrPresentation,
@@ -466,30 +462,6 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     }),
     [deleteLabel, handleDelete, pendingTask.title],
   );
-  const projectCwd = props.project?.workspaceRoot || null;
-  // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
-  const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
-  const draftDefaults = {
-    canChooseWorkspace: !projectDefaults.isScratch,
-    defaultMode: projectDefaults.defaultWorkspaceMode,
-    defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
-    worktreeProvider: projectDefaults.projectSettings.settings.worktreeProvider,
-  };
-  const draftBranchRefs = useBranches({
-    environmentId: pendingTask.environmentId,
-    cwd:
-      isDraft && pendingDraftBranchNeedsRefs(pendingTask.draft, draftDefaults) ? projectCwd : null,
-  });
-  const branch = isDraft
-    ? resolvePendingDraftBranch({
-        draft: pendingTask.draft,
-        defaults: draftDefaults,
-        isGitRepo: draftBranchRefs.data?.isRepo ?? true,
-        branches: draftBranchRefs.data?.refs ?? [],
-        projectCwd,
-      })
-    : pendingTask.branch;
-
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       if (nativeEvent.event === "delete") onDeletePendingTask(pendingTask);
@@ -574,9 +546,9 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           </Text>
         </View>
       ) : null}
-      {branch || props.environmentLabel ? (
+      {props.environmentLabel ? (
         <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: titleTextInset }}>
-          {props.environmentLabel && props.environmentMachine ? (
+          {props.environmentMachine ? (
             <EnvironmentMachineSymbol
               kind={props.environmentMachine}
               size={machineIconSize}
@@ -589,39 +561,14 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           ) : null}
           <Text
             className={cn(
-              "shrink text-xs text-foreground-muted",
+              "shrink text-xs",
               selected
                 ? selectedThreadRowColors.mutedForegroundClassName
-                : rowAppearance.mutedForegroundClassName,
+                : rowAppearance.tertiaryForegroundClassName,
             )}
             numberOfLines={1}
           >
-            {branch ? (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                )}
-                style={{ fontFamily: MONO_FONT }}
-              >
-                {branch}
-              </Text>
-            ) : null}
-            {branch && props.environmentLabel ? "  ·  " : null}
-            {props.environmentLabel ? (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
-                )}
-              >
-                {props.environmentLabel}
-              </Text>
-            ) : null}
+            {props.environmentLabel}
           </Text>
         </View>
       ) : null}
@@ -844,7 +791,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     timeLabel,
     snoozeWakeLabel: snoozedRow ? props.snoozeWakeLabelText : undefined,
     environmentLabel: props.environmentLabel,
-    branch: thread.branch,
     hasWorktree: Boolean(thread.worktreePath),
     fromAutomation: Boolean(thread.automationTaskId),
     runningTerminalCount,
@@ -1326,12 +1272,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const familyInset = Math.min(props.familyDepth ?? 0, 3) * 12;
   const glyphColumnWidth = 30;
   const titleTextInset = glyphColumnWidth + 8 + familyInset;
-  const metadataText = selected
-    ? selectedThreadRowColors.mutedForegroundClassName
-    : rowAppearance.tertiaryForegroundClassName;
-  const metadataTint = selected
-    ? selectedThreadRowColors.mutedIconTintClassName
-    : rowAppearance.tertiaryIconTintClassName;
   const failureText =
     (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
       <Text
@@ -1349,148 +1289,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </Text>
     ) : null;
   const rowMetadata = (
-    <View className="mt-1 min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
-      {props.project ? (
-        <ProjectFavicon
-          environmentId={thread.environmentId}
-          faviconPath={props.project.faviconPath}
-          projectIcon={props.project.projectIcon}
-          size={machineIconSize}
-          projectTitle={props.project.title}
-          workspaceRoot={props.project.workspaceRoot}
-        />
-      ) : null}
-      {props.environmentLabel ? (
-        <View className="min-w-0 shrink flex-row items-center gap-1">
-          <EnvironmentMachineSymbol
-            kind={props.environmentMachine ?? "server"}
-            size={machineIconSize}
-            tintColorClassName={metadataTint}
-          />
-          <Text className={cn("shrink text-xs", metadataText)} numberOfLines={1}>
-            {props.environmentLabel}
-          </Text>
-        </View>
-      ) : null}
-      {thread.branch || thread.worktreePath ? (
-        <View className="min-w-0 shrink flex-row items-center gap-1">
-          <SymbolView
-            name={thread.worktreePath ? "square.on.square" : "arrow.triangle.branch"}
-            size={machineIconSize}
-            tintColorClassName={metadataTint}
-          />
-          {thread.branch ? (
-            <Text
-              className={cn("shrink text-xs", metadataText)}
-              ellipsizeMode="middle"
-              numberOfLines={1}
-            >
-              {thread.branch}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-      {hasDraft ? (
-        <SymbolView
-          name="square.and.pencil"
-          size={machineIconSize}
-          tintColorClassName={metadataTint}
-        />
-      ) : null}
-      {thread.automationTaskId ? (
-        <SymbolView
-          name="calendar.badge.clock"
-          size={machineIconSize}
-          tintColorClassName={metadataTint}
-        />
-      ) : null}
-      {runningTerminalCount > 0 ? (
-        <View className="flex-row items-center gap-1">
-          <SymbolView name="terminal" size={machineIconSize} tintColorClassName={metadataTint} />
-          {runningTerminalCount > 1 ? (
-            <Text className={cn("text-xs tabular-nums", metadataText)}>{runningTerminalCount}</Text>
-          ) : null}
-        </View>
-      ) : null}
-      {pr ? (
-        <Pressable
-          // Padding cancelled by negative margin grows the touch target into
-          // the row padding without moving the badge.
-          className="-m-2.5 flex-row items-center gap-1 p-2.5"
-          accessibilityRole="button"
-          accessibilityLabel={prBadgeLabel ?? undefined}
-          onPress={handleOpenPullRequests}
-          // Handle long-press so opening the iOS row menu cannot also open the PR on release.
-          onLongPress={() => undefined}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-        >
-          <SymbolView
-            name={
-              pr.kind === "stack"
-                ? PullRequestGlyph.stack
-                : pr.state === null
-                  ? PullRequestGlyph.pullRequest
-                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
-            }
-            size={12}
-            tintColorClassName={
-              pr.state === null || pr.isDraft
-                ? rowAppearance.mutedIconTintClassName
-                : pr.state === "open"
-                  ? "accent-adaptive-emerald-600-400"
-                  : pr.state === "closed"
-                    ? "accent-adaptive-rose-600-400"
-                    : "accent-adaptive-violet-600-400"
-            }
-          />
-          <Text
-            accessibilityLabel={pr.accessibilityLabel}
-            className={cn("text-xs", pr.textClassName)}
-            style={{ fontFamily: MONO_FONT }}
-          >
-            {pr.label}
-          </Text>
-        </Pressable>
-      ) : null}
-      {providerInstance ? (
-        <View className="flex-row items-center">
-          {providerDrivers.slice(0, -1).map(
-            (driver, index) => (
-              /* oxlint-disable react/no-array-index-key -- Provider history can repeat a driver; these decorative icons have no local state. */ <View
-                key={`${driver}:${index}`}
-                className="-mr-1 opacity-30"
-              >
-                <ProviderIcon provider={driver} size={12} />
-              </View>
-            ) /* oxlint-enable react/no-array-index-key */,
-          )}
-          <ProviderInstanceIcon
-            iconUrl={providerIconUrl}
-            provider={providerInstance.driverKind}
-            size={14}
-            displayName={providerInstance.displayName}
-            accentColor={providerInstance.accentColor}
-            showBadge={providerInstance.showBadge}
-            surfaceColor={rowAppearance.providerIconSurfaceColor}
-          />
-          {providerNameLabel ? (
-            <Text
-              className={cn(
-                "ml-1.5 text-xs",
-                selected
-                  ? selectedThreadRowColors.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
-              )}
-              ellipsizeMode="middle"
-              numberOfLines={1}
-              style={{ maxWidth: 140 }}
-            >
-              {providerNameLabel}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
+    <ThreadRowMetadata
+      thread={thread}
+      project={props.project}
+      environmentLabel={props.environmentLabel}
+      environmentMachine={props.environmentMachine}
+      providerInstance={providerInstance}
+      appearance={rowAppearance}
+      selected={selected}
+      machineIconSize={machineIconSize}
+      providerDrivers={providerDrivers}
+      providerIconUrl={providerIconUrl}
+      providerNameLabel={providerNameLabel}
+      hasDraft={hasDraft}
+      runningTerminalCount={runningTerminalCount}
+      pr={pr}
+      prBadgeLabel={prBadgeLabel}
+      handleOpenPullRequests={handleOpenPullRequests}
+    />
   );
 
   const cardContent = (
@@ -1811,3 +1627,323 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     </View>
   );
 });
+
+type ThreadRowSources = {
+  readonly thread: EnvironmentThreadShell;
+  readonly project: EnvironmentProject | null;
+  readonly providers: readonly ThreadListProvider[] | undefined;
+  readonly providerInstance: ThreadRowProviderInstance | null;
+  readonly environmentLabel: string | null;
+  readonly environmentMachine?: EnvironmentMachineKind | undefined;
+};
+
+export function RecentThreadRow(
+  props: ThreadRowSources & {
+    readonly queued: boolean;
+    readonly disabled: boolean;
+    readonly onPress: () => void;
+  },
+) {
+  const { thread, providerInstance } = props;
+  const key = scopedThreadKey(thread.environmentId, thread.id);
+  const hasDraft = useHasComposerDraft(key);
+  const runningTerminalCount = useThreadRunningTerminalCount(thread.environmentId, thread.id);
+  const pr = useThreadPr(thread);
+  const { fontScale } = useWindowDimensions();
+  const machineIconSize = useScaledTextRole("label").fontSize * fontScale;
+  const appearance = getThreadListV2RowAppearance(useUniwindTheme(), false, false);
+  const status = resolveThreadListV2RowStatus(thread);
+  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const working = resolveThreadListV2GlyphWorking(thread, resolveThreadListV2Status(thread));
+  const statusLabel = STATUS_LABEL_BY_STATUS[status] ?? (isUnread ? DONE_STATUS_LABEL : undefined);
+  const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
+  const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const providerIconUrl = props.providers?.find(
+    (provider) => provider.instanceId === instanceId,
+  )?.iconUrl;
+  const providerNameLabel = providerInstance
+    ? providerInstanceNameLabel({
+        provider: providerInstance.driverKind,
+        displayName: providerInstance.displayName,
+        showBadge: providerInstance.showBadge,
+        iconUrl: providerIconUrl,
+      })
+    : null;
+  const label = threadListV2RowAccessibilityLabel({
+    title: thread.title,
+    variant: "card",
+    woke: false,
+    statusLabel: statusLabel && (statusLabel.label ?? (working ? "Working" : "Waiting")),
+    timeLabel,
+    snoozeWakeLabel: undefined,
+    environmentLabel: props.environmentLabel,
+    hasWorktree: Boolean(thread.worktreePath),
+    fromAutomation: Boolean(thread.automationTaskId),
+    hasDraft,
+    runningTerminalCount,
+    providerNameLabel,
+    hasQueuedMessages: props.queued,
+    regeneratingTitle: false,
+    waitingLabel: waitingBadgeLabel(thread.waitingCounts),
+  });
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: props.disabled }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="min-h-11 flex-row gap-2 border-b border-border-subtle px-4 py-3 active:bg-subtle"
+    >
+      <View className="w-8 items-center justify-start pt-0.5">
+        <ThreadGlyph
+          threadId={thread.id}
+          seed={thread.glyphSeed}
+          size={42}
+          working={working}
+          attention={
+            isUnread ||
+            status === "approval" ||
+            status === "input" ||
+            status === "request" ||
+            status === "failed" ||
+            status === "limited"
+          }
+        />
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text className="text-lg font-t3-medium" numberOfLines={2}>
+          {thread.title}
+        </Text>
+        <View className="flex-row items-end gap-2">
+          <View className="min-w-0 flex-1">
+            <ThreadRowMetadata
+              thread={thread}
+              project={props.project}
+              environmentLabel={props.environmentLabel}
+              environmentMachine={props.environmentMachine}
+              providerInstance={providerInstance}
+              selected={false}
+              appearance={appearance}
+              machineIconSize={machineIconSize}
+              providerDrivers={resolveThreadListV2ProviderDrivers(thread, props.providers)}
+              providerIconUrl={providerIconUrl}
+              providerNameLabel={providerNameLabel}
+              hasDraft={hasDraft}
+              runningTerminalCount={runningTerminalCount}
+              pr={pr}
+            />
+          </View>
+          <View className="max-w-[50%] flex-row flex-wrap items-center justify-end gap-1.5">
+            {props.queued ? <QueuedMessageIcon selected={false} /> : null}
+            <ThreadWaitingBadge counts={thread.waitingCounts} />
+            {thread.pinnedAt ? (
+              <SymbolView name="pin" size={11} tintColorClassName="accent-icon-muted" />
+            ) : null}
+            {statusLabel && status !== "working" ? (
+              <SymbolView
+                name={statusLabel.icon}
+                size={13}
+                tintColorClassName={statusLabel.iconTintClassName}
+              />
+            ) : null}
+            <Text
+              className={cn(
+                "text-xs tabular-nums",
+                statusLabel?.className ?? "text-foreground-muted",
+              )}
+            >
+              {status === "working" || status === "waiting" ? (
+                <ThreadListV2Duration
+                  environmentId={thread.environmentId}
+                  startedAt={
+                    status === "working"
+                      ? resolveThreadWorkingStartedAt(thread)
+                      : (thread.latestRun?.completedAt ?? null)
+                  }
+                  leadingSpace={false}
+                />
+              ) : (
+                (statusLabel?.label ?? timeLabel)
+              )}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function ThreadRowMetadata({
+  thread,
+  project,
+  environmentLabel,
+  environmentMachine,
+  providerInstance,
+  appearance,
+  selected,
+  machineIconSize,
+  providerDrivers,
+  providerIconUrl,
+  providerNameLabel,
+  hasDraft,
+  runningTerminalCount,
+  pr,
+  prBadgeLabel,
+  handleOpenPullRequests,
+}: Omit<ThreadRowSources, "providers"> & {
+  readonly appearance: ReturnType<typeof getThreadListV2RowAppearance>;
+  readonly selected: boolean;
+  readonly machineIconSize: number;
+  readonly providerDrivers: ReturnType<typeof resolveThreadListV2ProviderDrivers>;
+  readonly providerIconUrl: string | undefined;
+  readonly providerNameLabel: string | null;
+  readonly hasDraft: boolean;
+  readonly runningTerminalCount: number;
+  readonly pr: ReturnType<typeof useThreadPr>;
+  readonly prBadgeLabel?: string | null;
+  readonly handleOpenPullRequests?: () => void;
+}) {
+  const metadataText = selected
+    ? selectedThreadRowColors.mutedForegroundClassName
+    : appearance.tertiaryForegroundClassName;
+  const metadataTint = selected
+    ? selectedThreadRowColors.mutedIconTintClassName
+    : appearance.tertiaryIconTintClassName;
+  const pullRequestMarker = pr ? (
+    <>
+      <SymbolView
+        name={
+          pr.kind === "stack"
+            ? PullRequestGlyph.stack
+            : pr.state === null
+              ? PullRequestGlyph.pullRequest
+              : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
+        }
+        size={12}
+        tintColorClassName={
+          pr.state === null || pr.isDraft
+            ? appearance.mutedIconTintClassName
+            : pr.state === "open"
+              ? "accent-adaptive-emerald-600-400"
+              : pr.state === "closed"
+                ? "accent-adaptive-rose-600-400"
+                : "accent-adaptive-violet-600-400"
+        }
+      />
+      <Text
+        accessibilityLabel={pr.accessibilityLabel}
+        className={cn("text-xs", pr.textClassName)}
+        style={{ fontFamily: MONO_FONT }}
+      >
+        {pr.label}
+      </Text>
+    </>
+  ) : null;
+  return (
+    <View className="mt-1 min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
+      {project ? (
+        <ProjectFavicon
+          environmentId={thread.environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={machineIconSize}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+        />
+      ) : null}
+      {environmentLabel ? (
+        <View className="min-w-0 shrink flex-row items-center gap-1">
+          <EnvironmentMachineSymbol
+            kind={environmentMachine ?? "server"}
+            size={machineIconSize}
+            tintColorClassName={metadataTint}
+          />
+          <Text className={cn("shrink text-xs", metadataText)} numberOfLines={1}>
+            {environmentLabel}
+          </Text>
+        </View>
+      ) : null}
+      {thread.worktreePath ? (
+        <SymbolView
+          name="square.on.square"
+          size={machineIconSize}
+          tintColorClassName={metadataTint}
+        />
+      ) : null}
+      {hasDraft ? (
+        <SymbolView
+          name="square.and.pencil"
+          size={machineIconSize}
+          tintColorClassName={metadataTint}
+        />
+      ) : null}
+      {thread.automationTaskId ? (
+        <SymbolView
+          name="calendar.badge.clock"
+          size={machineIconSize}
+          tintColorClassName={metadataTint}
+        />
+      ) : null}
+      {runningTerminalCount > 0 ? (
+        <View className="flex-row items-center gap-1">
+          <SymbolView name="terminal" size={machineIconSize} tintColorClassName={metadataTint} />
+          {runningTerminalCount > 1 ? (
+            <Text className={cn("text-xs tabular-nums", metadataText)}>{runningTerminalCount}</Text>
+          ) : null}
+        </View>
+      ) : null}
+      {pullRequestMarker &&
+        (handleOpenPullRequests ? (
+          <Pressable
+            // Padding cancelled by negative margin grows the touch target into
+            // the row padding without moving the badge.
+            className="-m-2.5 flex-row items-center gap-1 p-2.5"
+            accessibilityRole="button"
+            accessibilityLabel={prBadgeLabel ?? undefined}
+            onPress={handleOpenPullRequests}
+            // Handle long-press so opening the iOS row menu cannot also open the PR on release.
+            onLongPress={() => undefined}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            {pullRequestMarker}
+          </Pressable>
+        ) : (
+          <View className="flex-row items-center gap-1">{pullRequestMarker}</View>
+        ))}
+      {providerInstance ? (
+        <View className="flex-row items-center">
+          {providerDrivers.slice(0, -1).map(
+            (driver, index) => (
+              /* oxlint-disable react/no-array-index-key -- Provider history can repeat a driver; these decorative icons have no local state. */ <View
+                key={`${driver}:${index}`}
+                className="-mr-1 opacity-30"
+              >
+                <ProviderIcon provider={driver} size={12} />
+              </View>
+            ) /* oxlint-enable react/no-array-index-key */,
+          )}
+          <ProviderInstanceIcon
+            iconUrl={providerIconUrl}
+            provider={providerInstance.driverKind}
+            size={14}
+            displayName={providerInstance.displayName}
+            accentColor={providerInstance.accentColor}
+            showBadge={providerInstance.showBadge}
+            surfaceColor={appearance.providerIconSurfaceColor}
+          />
+          {providerNameLabel ? (
+            <Text
+              className={cn("ml-1.5 text-xs", metadataText)}
+              ellipsizeMode="middle"
+              numberOfLines={1}
+              style={{ maxWidth: 140 }}
+            >
+              {providerNameLabel}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
