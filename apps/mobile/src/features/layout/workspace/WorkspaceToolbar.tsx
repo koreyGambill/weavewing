@@ -23,6 +23,9 @@ import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useInboxHeader } from "../../inbox/useInboxHeader";
 import { useEvidenceHeader } from "../../evidence/useEvidenceHeader";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
+import { NavigationArrow } from "../../../components/ui/NavigationArrow";
+import { runWhenHomeCovered } from "../../home/home-route-visibility";
+import { useForwardChat } from "./RecentChatsSheet";
 
 const SEARCH_LABELS = {
   threads: "Search threads",
@@ -59,6 +62,13 @@ export function WorkspaceToolbar(props: {
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
+  const showsForward = selectedTab === "threads" && hasConnections;
+  const usesChatSearchButton = showsForward && !duoSearch;
+  const forward = useForwardChat(() => {
+    if (tab.query !== "" && !layout.usesSplitView) {
+      runWhenHomeCovered(() => workspace.cancelSearch("threads"));
+    }
+  });
   const searchLabel = SEARCH_LABELS[selectedTab === "usage" ? "threads" : selectedTab];
   const { isTabActive: isListTabActive } = workspace;
   // A retained tab slot stays mounted while another is shown.
@@ -82,7 +92,7 @@ export function WorkspaceToolbar(props: {
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
-    if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
+    if (usesChatSearchButton || duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
     searchRef.current?.focus();
     return true;
   };
@@ -146,6 +156,13 @@ export function WorkspaceToolbar(props: {
       onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
       separateBackground
     />
+  ) : usesChatSearchButton && tab.searchMode === "resting" ? (
+    <Toolbar.Button
+      identifier="workspace-search"
+      accessibilityLabel={searchLabel}
+      icon="magnifyingglass"
+      onPress={focusSearch}
+    />
   ) : null;
   return (
     <>
@@ -156,8 +173,8 @@ export function WorkspaceToolbar(props: {
           // Without Liquid Glass, Settings keeps its search field out instead of a search button,
           // which would take the header's trailing items from the scope filter.
           headerSearchBarOptions:
-            (NATIVE_LIQUID_GLASS_SUPPORTED ||
-              tab.searchMode !== "resting" ||
+            (tab.searchMode !== "resting" ||
+              (!usesChatSearchButton && NATIVE_LIQUID_GLASS_SUPPORTED) ||
               workspace.settingsOpen) &&
             searchVisible
               ? {
@@ -167,11 +184,12 @@ export function WorkspaceToolbar(props: {
                   hideNavigationBar: false,
                   hideWhenScrolling: false,
                   obscureBackground: false,
-                  placement: NATIVE_LIQUID_GLASS_SUPPORTED
-                    ? bottomSearch
-                      ? "integrated"
-                      : "integratedButton"
-                    : "stacked",
+                  placement:
+                    NATIVE_LIQUID_GLASS_SUPPORTED && !usesChatSearchButton
+                      ? bottomSearch
+                        ? "integrated"
+                        : "integratedButton"
+                      : "stacked",
                   allowToolbarIntegration:
                     NATIVE_LIQUID_GLASS_SUPPORTED &&
                     deviceType !== "phone" &&
@@ -200,6 +218,16 @@ export function WorkspaceToolbar(props: {
         </Toolbar>
       ) : (
         <Toolbar placement="right">
+          {showsForward ? (
+            <Toolbar.Custom hidesSharedBackground>
+              <NavigationArrow
+                direction="right"
+                accessibilityLabel="Forward to last chat"
+                onPress={forward.onPress}
+                onLongPress={forward.onLongPress}
+              />
+            </Toolbar.Custom>
+          ) : null}
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {composeButton}
@@ -214,7 +242,7 @@ export function WorkspaceToolbar(props: {
               onPress={props.onNewTask}
             />
           )}
-          {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
+          {NATIVE_LIQUID_GLASS_SUPPORTED || usesChatSearchButton ? null : (
             <Toolbar.Button
               accessibilityLabel={searchLabel}
               icon="magnifyingglass"
@@ -247,6 +275,7 @@ export function WorkspaceToolbar(props: {
       </Toolbar>
       {inbox.sheet}
       {evidence.sheet}
+      {forward.sheet}
     </>
   );
 }

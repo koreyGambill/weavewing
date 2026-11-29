@@ -42,6 +42,7 @@ import {
 } from "./useSystemWorkspaceTabBar";
 import { openSettings } from "../../settings/settings-navigation";
 import { APP_BASE_NAME } from "../../../lib/mobileBranding";
+import { useWorkspaceConnectionState } from "../../../state/workspace";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
 
@@ -50,7 +51,12 @@ function WorkspaceRootTitle(props: {
   readonly onOpenEnvironments: () => void;
 }) {
   const { state, settingsOpen } = useWorkspaceTabs()!;
-  const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
+  const { hasConnections } = useWorkspaceConnectionState();
+  const itemsWidth = use(HeaderItemsWidthContext);
+  // The native compact header can group Search, Inbox and Evidence beside a separate Forward.
+  const compactChats = !settingsOpen && state.selectedTab === "threads" && hasConnections;
+  const reservedWidth = compactChats ? Math.max(itemsWidth ?? 0, 248) : (itemsWidth ?? 160);
+  const maxWidth = Math.max(0, props.columnWidth - reservedWidth);
   const enabled = useEnabledNavigationTabs();
   const tabTitle = settingsOpen
     ? "Settings"

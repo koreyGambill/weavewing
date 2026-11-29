@@ -60,14 +60,6 @@ function subscribeToThreadSelection(listener: () => void) {
   };
 }
 
-function threadSelection() {
-  return selections.threads;
-}
-
-export function useLastWorkspaceThread() {
-  return useSyncExternalStore(subscribeToThreadSelection, threadSelection, threadSelection);
-}
-
 function threadHistory() {
   return history;
 }

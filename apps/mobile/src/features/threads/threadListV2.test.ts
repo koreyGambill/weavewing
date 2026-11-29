@@ -305,14 +305,13 @@ describe("threadListV2RowAccessibilityLabel", () => {
           ...row,
           variant,
           environmentLabel: "Build Mac",
-          branch: "feature/login",
           hasWorktree: true,
           fromAutomation: true,
           hasDraft: true,
           runningTerminalCount: 2,
         }),
       ).toBe(
-        "Fix login, 5m, Build Mac, branch feature/login, worktree, from automation, unsent draft, 2 active terminals, Codex",
+        "Fix login, 5m, Build Mac, worktree, from automation, unsent draft, 2 active terminals, Codex",
       );
     }
   });
@@ -857,7 +856,6 @@ function makePendingTask(id: string): PendingNewTask {
     projectId: creation.projectId,
     projectTitle: undefined,
     projectCwd: undefined,
-    branch: null,
     title: id,
     createdAt: NOW,
     message: {

@@ -319,7 +319,6 @@ export function threadListV2RowAccessibilityLabel(input: {
   readonly timeLabel: string;
   readonly snoozeWakeLabel: string | undefined;
   readonly environmentLabel?: string | null;
-  readonly branch?: string | null;
   readonly hasWorktree?: boolean;
   readonly fromAutomation?: boolean;
   readonly runningTerminalCount?: number;
@@ -342,7 +341,6 @@ export function threadListV2RowAccessibilityLabel(input: {
     meta,
     input.waitingLabel ?? null,
     input.environmentLabel ?? null,
-    input.branch ? `branch ${input.branch}` : null,
     input.hasWorktree ? "worktree" : null,
     input.fromAutomation ? "from automation" : null,
     input.hasDraft ? "unsent draft" : null,
