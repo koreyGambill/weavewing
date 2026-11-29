@@ -246,7 +246,7 @@ export interface ThreadComposerProps {
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
-  readonly agents: SubagentPillSegment | null;
+  readonly agents: (SubagentPillSegment & { readonly liveCount: number }) | null;
   readonly onOpenAgents: () => void;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly contextThreadRef: ScopedThreadRef | null;
@@ -1166,9 +1166,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     <ComposerInlineControl
                       size={usesLargeControls ? "large" : "regular"}
                       accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
-                      label={props.agents.label}
+                      label={String(props.agents.liveCount)}
                       icon="person.2"
-                      iconOnly
+                      iconOnly={props.agents.liveCount === 0}
+                      emphasized={props.agents.liveCount > 0}
                       showChevron={false}
                       onPress={props.onOpenAgents}
                     />

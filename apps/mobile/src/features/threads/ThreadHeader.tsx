@@ -20,10 +20,14 @@ import {
 
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
+import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
 
 export function ThreadHeader(props: {
   readonly title: string;
   readonly thread: EnvironmentThreadShell;
+  readonly projectName?: string;
+  readonly computerName?: string;
+  readonly parentChat?: { readonly title: string; readonly onOpen?: () => void };
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -32,10 +36,11 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   /** Opens the thread's "Waiting and history" sheet; absent where the thread has none. */
   readonly onOpenWaiting?: () => void;
+  readonly onOpenAgents?: () => void;
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
-  const [openMarks, setOpenMarks] = useState<MessageMarkKind | null>(null);
+  const [openSheet, setOpenSheet] = useState<MessageMarkKind | "details" | null>(null);
   const supportsBookmarks =
     useEnvironmentServerConfig(props.thread.environmentId)?.environment.capabilities
       .messageBookmarks === true;
@@ -48,7 +53,22 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const items: AppBarMenuItem[] = [];
+  const items: AppBarMenuItem[] = [
+    {
+      id: "details",
+      title: "Thread details",
+      icon: "info.circle",
+      onPress: () => setOpenSheet("details"),
+    },
+  ];
+  if (props.onOpenAgents && canReadFollowUps) {
+    items.push({
+      id: "agents",
+      title: "Agents",
+      icon: "person.2",
+      onPress: props.onOpenAgents,
+    });
+  }
   for (const menu of [terminalMenu, gitMenu]) {
     if (menu !== null) {
       items.push({
@@ -83,17 +103,17 @@ export function ThreadHeader(props: {
         id: "bookmarks",
         title: "Bookmarks",
         icon: "bookmark",
-        onPress: () => setOpenMarks("bookmark"),
+        onPress: () => setOpenSheet("bookmark"),
       });
     }
     items.push({
       id: "follow-ups",
       title: "Follow-ups",
       icon: "flag",
-      onPress: () => setOpenMarks("todo"),
+      onPress: () => setOpenSheet("todo"),
     });
   }
-  const menu: AppBarMenu = { title: "Thread actions", icon: "ellipsis", items };
+  const menu: AppBarMenu = { title: "Thread actions and details", icon: "ellipsis", items };
 
   return (
     <>
@@ -113,16 +133,24 @@ export function ThreadHeader(props: {
               }
             : undefined
         }
-        menus={items.length > 0 ? [menu] : undefined}
+        menus={[menu]}
         hideBottomBorder
       />
       {recent.sheet}
-      {openMarks ? (
+      {openSheet === "details" ? (
+        <ThreadDetailsSheet
+          thread={props.thread}
+          projectName={props.projectName}
+          computerName={props.computerName}
+          parentChat={props.parentChat}
+          onClose={() => setOpenSheet(null)}
+        />
+      ) : openSheet ? (
         <ThreadFollowUpsSheet
-          kind={openMarks}
+          kind={openSheet}
           environmentId={props.thread.environmentId}
           threadId={props.thread.id}
-          onClose={() => setOpenMarks(null)}
+          onClose={() => setOpenSheet(null)}
         />
       ) : null}
     </>

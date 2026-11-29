@@ -21,8 +21,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
-import { environmentThreadDetails } from "../../state/threads";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { useEnvironments } from "../../state/environments";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
@@ -53,6 +55,25 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const insets = useSafeAreaInsets();
   const turn = useThreadTurnSubagents(target);
   const subagents = turn?.subagents ?? [];
+  const threads = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const { presentationById } = useEnvironments();
+  const projectedThreads = new Set(
+    subagents.flatMap((agent) => {
+      const child = subagentThreadTarget(agent, target.environmentId, (id) =>
+        presentationById.has(id),
+      );
+      return child ? [scopedThreadKey(child.environmentId, child.threadId)] : [];
+    }),
+  );
+  const linkedAgents = threads.filter(
+    (thread) =>
+      ((thread.delegatedFrom?.environmentId === target.environmentId &&
+        thread.delegatedFrom.threadId === target.threadId) ||
+        (thread.environmentId === target.environmentId &&
+          thread.lineage.relationshipToParent === "subagent" &&
+          thread.lineage.parentThreadId === target.threadId)) &&
+      !projectedThreads.has(scopedThreadKey(thread.environmentId, thread.id)),
+  );
   const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
   const workflowGroups = useMemo(
     () =>
@@ -93,7 +114,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {subagents.length === 0 ? (
+      {subagents.length === 0 && linkedAgents.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
           No agents in this turn.
         </Text>
@@ -122,6 +143,26 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
           );
         })
       )}
+      {linkedAgents.map((thread) => (
+        <Pressable
+          key={scopedThreadKey(thread.environmentId, thread.id)}
+          accessibilityRole="link"
+          accessibilityHint="Opens this agent's thread"
+          onPress={() =>
+            openChildThread({ environmentId: thread.environmentId, threadId: thread.id })
+          }
+          className="flex-row items-center gap-3 border-b border-border py-3.5 active:opacity-70"
+        >
+          <SymbolView name="person.2" size={18} tintColorClassName="accent-icon-muted" />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text>{thread.title}</Text>
+            <Text className="text-xs text-foreground-muted">
+              {presentationById.get(thread.environmentId)?.entry.target.label}
+            </Text>
+          </View>
+          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+        </Pressable>
+      ))}
     </ScrollView>
   );
 
