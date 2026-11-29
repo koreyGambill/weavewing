@@ -151,7 +151,6 @@ it.effect(
         .map(({ tool }) => [tool.name, tool._meta]);
       expect(alwaysLoad).toEqual([
         ["request_secret", { "anthropic/alwaysLoad": true }],
-        ["evidence_qa_update", { "anthropic/alwaysLoad": true }],
         ["question_ask", { "anthropic/alwaysLoad": true }],
         ["question_update", { "anthropic/alwaysLoad": true }],
         ["answer_give", { "anthropic/alwaysLoad": true }],

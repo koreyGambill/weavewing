@@ -2330,13 +2330,97 @@ it.effect("reports from the write itself which items it changed and which tasks 
         expectedRevision: created.workspace.revision,
         changes: [
           { id: "checklist", owner: "you" },
-          { id: "T1", text: "Rotate it today" },
+          { id: "T1", parentId: null },
         ],
       },
       agent,
     );
-    // Handing an item over files it; editing a task already filed does not.
+    // Handing an item over files it; changing a task already filed does not.
     expect([handed.changedIds, handed.filedTasks]).toEqual([["checklist", "rotate"], ["T2"]]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("replaces a user task with a newer one, and never edits its wording", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const agent = { by: "agent", threadId } as const;
+    const created = yield* h.writes.update(
+      {
+        threadId,
+        expectedRevision: 0,
+        changes: [{ id: "rotate", text: "Rotate the staging webhook secret", owner: "you" }],
+      },
+      agent,
+    );
+    const refusal = <A>(write: Effect.Effect<A, ThreadWorkspaceError>) =>
+      write.pipe(
+        Effect.flip,
+        Effect.map((error) => error.message),
+      );
+    for (const edit of [{ text: "Rotate the production secret" }, { details: "Use the vault" }])
+      expect(
+        yield* refusal(
+          h.service.update(
+            {
+              threadId,
+              expectedRevision: created.workspace.revision,
+              changes: [{ id: "T1", ...edit }],
+            },
+            agent,
+          ),
+        ),
+      ).toContain("never change");
+    const replaced = yield* h.writes.update(
+      {
+        threadId,
+        expectedRevision: created.workspace.revision,
+        changes: [{ text: "Rotate the production webhook secret", owner: "you", replaces: "T1" }],
+      },
+      agent,
+    );
+    expect(replaced.filedTasks).toEqual(["T2"]);
+    expect(
+      replaced.workspace.items.map(({ ref, state, settledBy, note }) => ({
+        ref,
+        state,
+        settledBy,
+        note,
+      })),
+    ).toEqual([
+      { ref: "T1", state: "dropped", settledBy: "agent", note: "Replaced by T2." },
+      { ref: "T2", state: "open", settledBy: undefined, note: undefined },
+    ]);
+    // Only an open task can be replaced, and only by a new user task.
+    for (const change of [
+      { text: "Rotate it again", owner: "you" as const, replaces: "T1" },
+      { text: "Check the rotation", owner: "agent" as const, replaces: "T2" },
+      {
+        id: "rotate",
+        text: "Rotate the staging webhook secret",
+        owner: "you" as const,
+        replaces: "T2",
+      },
+    ])
+      expect(
+        yield* refusal(
+          h.service.update(
+            { threadId, expectedRevision: replaced.workspace.revision, changes: [change] },
+            agent,
+          ),
+        ),
+      ).toMatch(/replaces/);
+    // The user's own client still edits their task in place.
+    const edited = yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: replaced.workspace.revision,
+        changes: [{ id: "T2", text: "Rotate the production secret today" }],
+      },
+      { by: "user" },
+    );
+    expect(edited.items.find((item) => item.ref === "T2")?.text).toBe(
+      "Rotate the production secret today",
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

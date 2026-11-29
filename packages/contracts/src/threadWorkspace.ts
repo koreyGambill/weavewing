@@ -144,7 +144,7 @@ export const ThreadWorkspace = Schema.Struct({
 export type ThreadWorkspace = typeof ThreadWorkspace.Type;
 export const ThreadWorkspaceGetInput = Schema.Struct({ threadId: ThreadId });
 export type ThreadWorkspaceGetInput = typeof ThreadWorkspaceGetInput.Type;
-export const ListItemChange = Schema.Struct({
+const ListItemRewrite = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   text: Schema.optional(ListItem.fields.text),
   state: Schema.optional(ListItem.fields.state),
@@ -155,6 +155,11 @@ export const ListItemChange = Schema.Struct({
   /** Closes a user task from the user's message in this turn; the server checks that message. */
   settledFromUser: Schema.optional(Schema.Boolean),
   note: Schema.optional(Schema.String.check(Schema.isMaxLength(LIST_ITEM_NOTE_MAX_LENGTH))),
+});
+export const ListItemChange = Schema.Struct({
+  ...ListItemRewrite.fields,
+  /** On a new user task, the open user task it supersedes, by ref or id; that one is dropped. */
+  replaces: Schema.optional(TrimmedNonEmptyString),
 });
 export const ThreadListUpdateInput = Schema.Struct({
   threadId: ThreadId,
@@ -168,7 +173,7 @@ export type ThreadListUpdateInput = typeof ThreadListUpdateInput.Type;
 export const ThreadListRewriteInput = Schema.Struct({
   threadId: ThreadId,
   expectedRevision: Revision,
-  items: Schema.Array(ListItemChange),
+  items: Schema.Array(ListItemRewrite),
 });
 export type ThreadListRewriteInput = typeof ThreadListRewriteInput.Type;
 export const ThreadListReadInput = Schema.Struct({

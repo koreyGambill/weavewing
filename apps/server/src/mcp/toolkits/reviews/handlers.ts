@@ -9,7 +9,7 @@ import * as EvidenceService from "../../../evidence/EvidenceService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, readThread } from "../../threadAccess.ts";
-import { ReviewToolkit } from "./tools.ts";
+import { EvidenceToolkit, ReviewToolkit } from "./tools.ts";
 
 const failure = (error: ThreadWorkspaceError) =>
   new OrchestratorMcpFailure({
@@ -130,6 +130,9 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
         .pipe(Effect.mapError(failure));
     }),
   ),
+});
+
+export const evidenceLayer = McpToolAccess.toLayer(EvidenceToolkit, {
   evidence_record: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>

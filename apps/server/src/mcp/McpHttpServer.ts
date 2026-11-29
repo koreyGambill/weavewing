@@ -101,7 +101,7 @@ import { QuestionToolkit } from "./toolkits/questions/tools.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as ReviewHandlers from "./toolkits/reviews/handlers.ts";
-import { ReviewToolkit } from "./toolkits/reviews/tools.ts";
+import { EvidenceToolkit, ReviewToolkit } from "./toolkits/reviews/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -1305,6 +1305,12 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 
 export const layerReviewToolkit = toolkitRegistration(ReviewToolkit, ReviewHandlers.layer);
+
+// QA is paused, so layerTools leaves this out and agents are offered no evidence tools.
+export const layerEvidenceToolkit = toolkitRegistration(
+  EvidenceToolkit,
+  ReviewHandlers.evidenceLayer,
+);
 
 // Untraced: it runs once per question tool on every list request.
 const questionToolsVisible = McpServer.visibility(

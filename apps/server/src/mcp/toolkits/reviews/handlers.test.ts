@@ -154,7 +154,7 @@ const call = (
       );
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerReviewToolkit.pipe(
+      Layer.mergeAll(McpHttpServer.layerReviewToolkit, McpHttpServer.layerEvidenceToolkit).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(layerEvidence),
         Layer.provide(
@@ -296,7 +296,7 @@ it.effect("exposes only the list and artifact schemas", () =>
     ).toHaveProperty("format");
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerReviewToolkit.pipe(
+      Layer.mergeAll(McpHttpServer.layerReviewToolkit, McpHttpServer.layerEvidenceToolkit).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(Layer.mock(ThreadWorkspace)({})),
         Layer.provide(Layer.mock(EvidenceService.EvidenceService)({})),

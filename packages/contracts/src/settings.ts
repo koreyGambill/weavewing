@@ -1800,7 +1800,7 @@ export const ServerSettings = Schema.Struct({
    * When an agent's turn lands work on the target branch that no evidence covers, the agent is
    * asked once to record evidence or say why none is needed.
    */
-  evidencePromptEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  evidencePromptEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   tailnetConnect: TailnetConnectSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TailnetConnectSettings)({}))),
   ),

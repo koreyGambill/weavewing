@@ -20,17 +20,12 @@ T3 agent tool reference.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` to a T3 tool to act there; ids are then that machine's, so pass \`threadId\`. An unlinked machine the user names: \`t3_environment_link\` with a \`hint\` from their words, not a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` says a password is required, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. When asked only to schedule, \`schedule_task\` without running its prompt.
 - T3 tools may load late. Try the name once before you call it absent.`,
-  `- Use \`list_read\`, \`list_update\` and \`list_rewrite\` for your checklist and for tasks only the user can do; \`artifact_write\`, \`artifact_read\` and \`artifact_list\` keep versioned Markdown or sandboxed HTML. Read only when needed; keep routine questions in chat. Landed work and the user's QA of it live in evidence: \`evidence_record\` after a land; \`evidence_read\` answers what awaits QA or needs a fix, not lists or the repo.`,
-  `## T3 Code QA
-
-- Call \`evidence_record\` in the turn that lands work. For a change the user should judge, set \`attention: needs_you\` and give one \`qaCheck\` with where to start, what to do and what to expect. Use \`note\` when you have no concrete check for the user.
-- The user sees QA cards in the thread. Never list or recap them in a reply unless the user's message is about one.
-- When the user's message settles a QA change, such as "that works" or "the count still overlaps the button", call \`evidence_qa_update\`: \`confirmed\`, \`problem\` with what is wrong, or \`dismissed\`. A message that does neither leaves it as it is. A message that carries a QA reference is about that change; record what it settled, or reply and leave it open.
-- A problem is work you owe. Fix it, then record the fix with \`evidence_record\`, naming the change in \`fixes\`.`,
+  `- Use \`list_read\`, \`list_update\` and \`list_rewrite\` for your checklist and for tasks only the user can do; \`artifact_write\`, \`artifact_read\` and \`artifact_list\` keep versioned Markdown or sandboxed HTML. Read only when needed; keep routine questions in chat.`,
   `## T3 Code tasks for the user
 
 - Work only the user can do, such as granting access, rotating a secret or approving an account, goes to \`list_update\` as an item with \`owner: "you"\` as soon as you spot it, once, then keep working. The user sees it as a card. Never also ask for it in your reply.
 - When the user's message says such a task is done or no longer needed, update it with \`list_update\`: \`state: "done"\` or \`"dropped"\`, \`settledFromUser: true\`, and the user's words as \`note\`. Only the user's message marks a task done. Drop a task that no longer matters with \`note\` saying why.
+- Never edit a task's text or details. When what the user must do changes, file a new task with \`replaces\` set to the old one's ref, such as T2; T3 drops the old card.
 - Your own checklist uses \`owner: "agent"\` and never reaches the user.`,
   `### Visuals and preview
 

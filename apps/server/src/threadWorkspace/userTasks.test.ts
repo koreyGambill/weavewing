@@ -9,6 +9,7 @@ import {
   TASK_DONE_NEEDS_USER,
   TASK_DROP_NEEDS_NOTE,
   TASK_LEAVES_ONLY_CLOSED,
+  TASK_NOT_EDITED,
   TASK_NOT_HANDED_OFF,
   USER_OUTCOME_NEEDS_USER,
 } from "./userTasks.ts";
@@ -133,11 +134,17 @@ describe("changeUserTask", () => {
     );
   });
 
-  it("keeps an agent's edit of a discussed task discussing, and ignores the agent's own items", () => {
+  it("refuses an agent's edit of a user task's wording, and ignores the agent's own items", () => {
     const discussed = { ...task, discussedInMessageId: message };
     expect(
       changeUserTask(discussed, { ...task, details: "Staging only" }, { id: task.id }, agent, now),
-    ).toEqual({ ...discussed, details: "Staging only" });
+    ).toBe(TASK_NOT_EDITED);
+    expect(
+      changeUserTask(task, { ...task, text: "Rotate both secrets" }, { id: task.id }, agent, now),
+    ).toBe(TASK_NOT_EDITED);
+    expect(
+      changeUserTask(discussed, { ...task, parentId: "release" }, { id: task.id }, agent, now),
+    ).toEqual({ ...discussed, parentId: "release" });
     const mine = { ...task, owner: "agent" as const };
     expect(changeUserTask(mine, { ...mine, state: "done" }, { id: task.id }, agent, now)).toEqual({
       ...mine,
@@ -184,7 +191,6 @@ describe("changeUserTask", () => {
     expect(
       changeUserTask(userDone, { ...userDone, owner: "agent" }, { id: task.id }, agent, now),
     ).toBe(USER_OUTCOME_NEEDS_USER);
-    // Editing the text leaves the outcome and its note alone.
     expect(
       changeUserTask(
         userDismissed,
@@ -193,7 +199,7 @@ describe("changeUserTask", () => {
         agent,
         now,
       ),
-    ).toEqual({ ...userDismissed, text: "Rotate both secrets" });
+    ).toBe(TASK_NOT_EDITED);
   });
 
   it("lets an agent change a user-recorded outcome by relaying the user's message", () => {

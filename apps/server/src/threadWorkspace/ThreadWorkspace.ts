@@ -64,6 +64,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   changeUserTask,
   removedOpenTasks,
+  replaceUserTask,
   resolveListItemId,
   TASK_LEAVES_ONLY_CLOSED,
   type ListActor,
@@ -717,6 +718,7 @@ const make = Effect.gen(function* () {
   ) {
     const items = [...current.items];
     const changedIds = new Set<string>();
+    const replacedBy = new Map<string, string>();
     for (const requested of changes) {
       // A user task's ref, such as T2, names it as well as its id.
       const resolved = resolveListItemId(previous, requested.id);
@@ -758,8 +760,29 @@ const make = Effect.gen(function* () {
       if (index < 0) items.push(task);
       else items[index] = task;
       changedIds.add(task.id);
+      if (change.replaces !== undefined) {
+        if (requested.id !== undefined)
+          return yield* invalid("replaces files a new task; omit id.");
+        const target = resolveListItemId(items, change.replaces);
+        if (typeof target === "string") return yield* invalid(target);
+        const targetIndex = items.findIndex((entry) => entry.id === target.id);
+        const dropped = replaceUserTask(items[targetIndex], task, now);
+        if (typeof dropped === "string") return yield* invalid(dropped);
+        items[targetIndex] = dropped;
+        changedIds.add(dropped.id);
+        replacedBy.set(dropped.id, task.id);
+      }
     }
-    return { items, changedIds };
+    if (replacedBy.size === 0) return { items, changedIds };
+    // The dropped task names its replacement's ref, so number the new tasks now.
+    const numbered = withTaskRefs({ items, lastTaskRef: current.lastTaskRef }).items;
+    return {
+      items: numbered.map((item) => {
+        const ref = numbered.find((entry) => entry.id === replacedBy.get(item.id))?.ref;
+        return ref === undefined ? item : { ...item, note: `Replaced by ${ref}.` };
+      }),
+      changedIds,
+    };
   });
   // The orchestrator dedupes a command id, so a retry after a failed save with the same key
   // replays the send instead of posting a second message.

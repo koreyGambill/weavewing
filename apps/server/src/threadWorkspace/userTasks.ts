@@ -15,6 +15,8 @@ export const TASK_NOT_HANDED_OFF =
   "A user task is open, done or dropped; handed_off is for linked work.";
 export const SETTLED_FROM_USER_CLOSES =
   "settledFromUser closes or reopens a user task: set state done, dropped or open on an owner you item.";
+export const TASK_NOT_EDITED =
+  "A user task's text and details never change; file the new version as a new owner you task with replaces set to this task's ref.";
 export const USER_OUTCOME_NEEDS_USER =
   "The user recorded this task's outcome; change it only from their message in this turn, with settledFromUser.";
 
@@ -86,6 +88,8 @@ export function changeUserTask(
       ? { ...base, settledBy: "user", userChangedAt: now, ...(note ? { note } : {}) }
       : { ...base, userChangedAt: now };
   }
+  if (old?.owner === "you" && isTask && (next.text !== old.text || next.details !== old.details))
+    return TASK_NOT_EDITED;
   const relayed = change.settledFromUser === true;
   if (relayed) {
     const reopening = old !== undefined && closed(old.state) && next.state === "open";
@@ -114,6 +118,26 @@ export function changeUserTask(
       ? { settledFromMessageId: actor.userMessageId }
       : {}),
     ...(note ? { note } : {}),
+  };
+}
+
+/**
+ * Drops the open user task `old` because `replacement` supersedes it, so its card gives way to
+ * the newer one. Returns the dropped task, or the refusal.
+ */
+export function replaceUserTask(
+  old: ListItem | undefined,
+  replacement: ListItem,
+  now: string,
+): ListItem | string {
+  if (replacement.owner !== "you") return "replaces files a newer user task: set owner you.";
+  if (old === undefined || old.owner !== "you" || old.state !== "open")
+    return "replaces names an open user task, such as T2.";
+  return {
+    ...withoutTaskFields(old),
+    state: "dropped",
+    doneAt: now,
+    settledBy: "agent",
   };
 }
 
