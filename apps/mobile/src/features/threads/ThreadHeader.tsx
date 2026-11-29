@@ -1,6 +1,9 @@
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { useState } from "react";
+import { useEnvironmentScope } from "../../state/session";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -15,6 +18,7 @@ import {
 } from "./ThreadGitControls";
 
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
+import { ThreadFollowUpsSheet } from "./ThreadFollowUps";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -30,6 +34,11 @@ export function ThreadHeader(props: {
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
+  const [followUpsOpen, setFollowUpsOpen] = useState(false);
+  const canReadFollowUps = useEnvironmentScope(
+    props.thread.environmentId,
+    AuthOrchestrationReadScope,
+  );
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -64,6 +73,14 @@ export function ThreadHeader(props: {
       onPress: props.onOpenWaiting,
     });
   }
+  if (!props.draft && canReadFollowUps) {
+    items.push({
+      id: "follow-ups",
+      title: "Follow-ups",
+      icon: "flag",
+      onPress: () => setFollowUpsOpen(true),
+    });
+  }
   const menu: AppBarMenu = { title: "Thread actions", icon: "ellipsis", items };
 
   return (
@@ -88,6 +105,13 @@ export function ThreadHeader(props: {
         hideBottomBorder
       />
       {recent.sheet}
+      {followUpsOpen ? (
+        <ThreadFollowUpsSheet
+          environmentId={props.thread.environmentId}
+          threadId={props.thread.id}
+          onClose={() => setFollowUpsOpen(false)}
+        />
+      ) : null}
     </>
   );
 }

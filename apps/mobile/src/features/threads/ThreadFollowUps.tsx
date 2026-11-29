@@ -1,0 +1,172 @@
+import type {
+  EnvironmentId,
+  MessageFollowUp,
+  MessageFollowUpUpdateInput,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { useEffect, useState } from "react";
+import { Pressable, View } from "react-native";
+import { AppText } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { Button } from "../../components/ui/Button";
+import { FitSheet } from "../../components/ui/FitSheet";
+import { Sheet } from "../../components/ui/Sheet";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { updateMessageFollowUp, useThreadMessageFollowUps } from "../../state/message-follow-ups";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { createInboxDismissal } from "../inbox/inboxDismissal";
+import { requestThreadMessageJump } from "./threadMessageJump";
+
+type ThreadTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+
+export function MessageFollowUpButton(
+  props: ThreadTarget & {
+    readonly role: "user" | "assistant";
+    readonly messageId: MessageId;
+  },
+) {
+  const { environmentId, threadId, messageId, role } = props;
+  const { modern, supported, canWrite, query } = useThreadMessageFollowUps(
+    environmentId,
+    threadId,
+    role,
+  );
+  const update = useAtomCommand(updateMessageFollowUp);
+  const [busy, setBusy] = useState(false);
+  const existing = query.data?.find(
+    (item) => item.messageId === messageId && item.anchor === undefined,
+  );
+  const flagged = existing !== undefined && existing.todo !== false;
+  if (!supported || (!canWrite && !flagged)) return null;
+
+  const disabled = !canWrite || busy || query.isPending || query.data === null;
+  const toggle = async () => {
+    if (disabled) return;
+    setBusy(true);
+    try {
+      await update({
+        environmentId,
+        input: {
+          threadId,
+          messageId,
+          action: flagged ? "unflag" : existing ? "todo" : "flag",
+          ...(existing?.id ? { bookmarkId: existing.id } : {}),
+          ...(modern && !existing ? { todo: true } : {}),
+        },
+      });
+      query.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={flagged ? "Remove follow-up flag" : "Flag for follow-up"}
+      accessibilityState={{ selected: flagged }}
+      disabled={disabled}
+      hitSlop={6}
+      className="size-7 items-center justify-center active:opacity-60"
+      onPress={() => void toggle()}
+    >
+      <SymbolView
+        name={flagged ? "flag.fill" : "flag"}
+        size={14}
+        tintColorClassName={flagged ? "accent-warning-foreground" : "accent-icon-muted"}
+      />
+    </Pressable>
+  );
+}
+
+export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: () => void }) {
+  const { environmentId, threadId } = props;
+  const { canWrite, query } = useThreadMessageFollowUps(environmentId, threadId);
+  const update = useAtomCommand(updateMessageFollowUp);
+  const [leavingTo, setLeavingTo] = useState<MessageId | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dismissal] = useState(createInboxDismissal);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
+  useEffect(() => dismissal.dispose, [dismissal]);
+  const finish = (messageId: MessageId | null) => {
+    props.onClose();
+    if (messageId !== null)
+      requestThreadMessageJump(scopedThreadKey(environmentId, threadId), messageId);
+  };
+  const openMessage = (messageId: MessageId) => {
+    setLeavingTo(messageId);
+    dismissal.arm(() => finish(messageId));
+  };
+  const changeDisabled = !canWrite || busy || query.isPending || leavingTo !== null;
+  const change = async (item: MessageFollowUp, action: MessageFollowUpUpdateInput["action"]) => {
+    if (changeDisabled) return;
+    setBusy(true);
+    try {
+      await update({
+        environmentId,
+        input: {
+          threadId,
+          messageId: item.messageId,
+          action,
+          ...(item.id ? { bookmarkId: item.id } : {}),
+        },
+      });
+      query.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const items = query.data?.filter((item) => item.todo !== false) ?? [];
+  return (
+    <Sheet
+      title="Follow-ups"
+      open={leavingTo === null}
+      onClose={() => dismissal.complete(() => finish(leavingTo))}
+    >
+      <FitSheet header={null} contentContainerClassName="gap-2 px-4 pt-2">
+        {query.error ? (
+          <View className="items-start gap-2">
+            <AppText className="text-sm text-danger-foreground">{query.error}</AppText>
+            <Button label="Try again" onPress={query.refresh} />
+          </View>
+        ) : query.data === null ? (
+          <AppText className="text-sm text-foreground-muted">Loading follow-ups…</AppText>
+        ) : items.length === 0 ? (
+          <AppText className="text-sm text-foreground-muted">No follow-ups in this chat.</AppText>
+        ) : (
+          items.map((item) => (
+            <View
+              key={item.id ?? item.messageId}
+              className="flex-row items-center gap-2 border-b border-border-subtle"
+            >
+              <Pressable
+                accessibilityRole="button"
+                disabled={leavingTo !== null}
+                className="min-h-11 flex-1 justify-center py-2 active:opacity-60"
+                onPress={() => openMessage(item.messageId)}
+              >
+                <AppText numberOfLines={3}>{item.excerpt}</AppText>
+                {item.note ? (
+                  <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
+                ) : null}
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={item.doneAt ? "Reopen follow-up" : "Mark follow-up done"}
+                disabled={changeDisabled}
+                className="size-11 items-center justify-center active:opacity-60"
+                onPress={() => void change(item, item.doneAt ? "reopen" : "done")}
+              >
+                <SymbolView
+                  name={item.doneAt ? "checkmark.circle.fill" : "circle"}
+                  size={21}
+                  tintColorClassName="accent-icon"
+                />
+              </Pressable>
+            </View>
+          ))
+        )}
+      </FitSheet>
+    </Sheet>
+  );
+}
