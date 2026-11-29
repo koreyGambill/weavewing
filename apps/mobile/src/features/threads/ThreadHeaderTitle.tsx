@@ -30,15 +30,16 @@ function ThreadHeaderTitle(props: {
   const { width } = useWindowDimensions();
   const paneWidth = useWorkspaceSettledContentWidth() ?? width;
   const headerItemsWidth = use(HeaderItemsWidthContext) ?? 128;
-  const maxWidth = Math.max(0, paneWidth - headerItemsWidth - 16);
+  const titleWidth = Math.max(0, paneWidth - headerItemsWidth + 4);
   return (
-    <View className="min-w-0 flex-row items-center gap-2" style={{ maxWidth }}>
+    <View className="min-w-0 flex-row items-center gap-4" style={{ width: titleWidth }}>
       <ThreadGlyph
         threadId={props.threadId}
         seed={props.seed}
         working={props.working}
         attention={props.attention}
         size={44}
+        markSize={40}
       />
       <AppText
         className="min-w-0 shrink text-base leading-5 font-t3-bold text-header-foreground"

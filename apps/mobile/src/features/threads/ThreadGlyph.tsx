@@ -68,9 +68,10 @@ export function ThreadGlyph(props: {
   readonly working?: boolean;
   readonly attention?: boolean;
   readonly size?: number;
+  readonly markSize?: number;
 }) {
   const size = props.size ?? 34;
-  const markSize = (18 * size) / 34;
+  const markSize = props.markSize ?? (18 * size) / 34;
   const glyph = resolveThreadGlyph(props.threadId, props.seed);
   const dark = useAppearancePreferences().themeAppearance === "dark";
   const color = dark ? glyph.color : glyph.lightColor;

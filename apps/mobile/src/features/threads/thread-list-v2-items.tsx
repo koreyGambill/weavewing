@@ -644,15 +644,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const titleTypography = useScaledTextRole("headline");
   const metadataTypography = useScaledTextRole("label");
   const machineIconSize = metadataTypography.fontSize * fontScale;
-  // Android's nonlinear system text scaling can differ from the fontScale estimate.
-  const [androidTitleLineHeight, setTitleLineHeight] = useState(
-    titleTypography.lineHeight * fontScale,
-  );
-  const titleLineHeight =
-    Platform.OS === "android" ? androidTitleLineHeight : titleTypography.lineHeight * fontScale;
   const {
     thread,
     variant,
@@ -1099,7 +1092,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         presets: props.snoozePresets,
       });
       if (snoozeSelection._tag === "selected") {
-        handleSnooze(snoozeSelection.preset.snoozedUntil);
+        const until = snoozeSelection.preset.snoozedUntil;
+        const when = new Date(until).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+        Dialog.confirm({
+          title: "Snooze this chat?",
+          message: `This chat moves to Snoozed and comes back on ${when}.`,
+          confirmText: "Snooze",
+          onConfirm: () => handleSnooze(until),
+        });
       } else if (snoozeSelection._tag === "expired") {
         Dialog.alert(
           "Could not snooze thread",
@@ -1199,7 +1202,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       threadId={thread.id}
       seed={thread.glyphSeed}
       working={props.animateGlyph !== false && glyphWorking}
-      size={42}
+      size={48}
+      markSize={40}
       attention={
         isUnread ||
         status === "approval" ||
@@ -1211,8 +1215,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
   const familyInset = Math.min(props.familyDepth ?? 0, 3) * 12;
-  const glyphColumnWidth = 30;
-  const titleTextInset = glyphColumnWidth + 8 + familyInset;
   const failureText =
     (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
       <Text
@@ -1251,17 +1253,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
 
   const cardContent = (
-    <>
-      <View className="flex-row items-start gap-2" style={{ paddingLeft: familyInset }}>
-        <View
-          className="items-center justify-center"
-          style={{ height: titleLineHeight, width: glyphColumnWidth }}
-        >
-          {glyph}
-        </View>
+    <View className="flex-row items-start gap-1.5" style={{ paddingLeft: familyInset }}>
+      {glyph}
+      <View className="min-w-0 flex-1">
         <Text
           className={cn(
-            "min-w-0 flex-1 text-lg",
+            "text-lg",
             !recede && "font-t3-medium",
             selected
               ? selectedThreadRowColors.foregroundClassName
@@ -1269,31 +1266,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             isRegeneratingTitle && "opacity-55",
           )}
           numberOfLines={2}
-          onTextLayout={
-            Platform.OS === "android"
-              ? ({ nativeEvent }) => {
-                  const firstLine = nativeEvent.lines[0];
-                  if (firstLine && Math.abs(firstLine.height - titleLineHeight) > 0.5) {
-                    setTitleLineHeight(firstLine.height);
-                  }
-                }
-              : undefined
-          }
         >
           {thread.title}
         </Text>
-      </View>
-      {props.searchMatch ? (
-        <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
-        </View>
-      ) : null}
-      <View style={{ paddingLeft: titleTextInset }}>
+        {props.searchMatch ? (
+          <View className="mt-1">
+            <ThreadSearchMatchExcerpt
+              sidebar={sidebarPane}
+              match={props.searchMatch}
+              query={props.searchQuery ?? ""}
+              selected={selected}
+            />
+          </View>
+        ) : null}
         <View className="flex-row items-end gap-2">
           <View className="min-w-0 flex-1">{rowMetadata}</View>
           <View className="mt-1 max-w-[55%] shrink-0 flex-row flex-wrap items-center justify-end gap-1.5">
@@ -1399,7 +1384,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         </View>
         {failureText}
       </View>
-    </>
+    </View>
   );
 
   const fadedCardContent = recede ? (
@@ -1434,7 +1419,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           fadedCardContent
         ) : (
           <View>
-            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
+            <View className={cn(THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME, "pl-2.5")}>
+              {fadedCardContent}
+            </View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
@@ -1465,8 +1452,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View
           className={cn(
             THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-            "min-h-[44px] flex-row items-center gap-2 py-2",
-            sidebarPane && "px-3",
+            "min-h-[44px] flex-row items-start gap-1.5 py-2 pl-2.5",
+            sidebarPane && "pr-3",
           )}
         >
           {glyph}
@@ -1638,24 +1625,23 @@ export function RecentThreadRow(
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
-      className="min-h-11 flex-row gap-2 border-b border-border-subtle px-4 py-3 active:bg-subtle"
+      className="min-h-11 flex-row items-start gap-1.5 border-b border-border-subtle py-3 pr-4 pl-2.5 active:bg-subtle"
     >
-      <View className="w-8 items-center justify-start pt-0.5">
-        <ThreadGlyph
-          threadId={thread.id}
-          seed={thread.glyphSeed}
-          size={42}
-          working={working}
-          attention={
-            isUnread ||
-            status === "approval" ||
-            status === "input" ||
-            status === "request" ||
-            status === "failed" ||
-            status === "limited"
-          }
-        />
-      </View>
+      <ThreadGlyph
+        threadId={thread.id}
+        seed={thread.glyphSeed}
+        size={48}
+        markSize={40}
+        working={working}
+        attention={
+          isUnread ||
+          status === "approval" ||
+          status === "input" ||
+          status === "request" ||
+          status === "failed" ||
+          status === "limited"
+        }
+      />
       <View className="min-w-0 flex-1">
         <Text className="text-lg font-t3-medium" numberOfLines={2}>
           {thread.title}
