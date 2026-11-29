@@ -9,6 +9,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
   useNavigation,
+  useNavigationState,
   useRoute,
   type StaticScreenProps,
 } from "@react-navigation/native";
@@ -132,6 +133,7 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { ChatEdgeSwipe } from "../layout/workspace/ChatEdgeSwipe";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -359,6 +361,9 @@ function ThreadRouteContent(
   },
 ) {
   const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const goBack = useWorkspaceBackNavigation();
+  // Home is outside the native detail stack, so its first chat needs a back gesture.
+  const atFirstDetail = useNavigationState((state) => state.index <= 1);
   const { connectionState } = useRemoteConnectionStatus();
   const { onReconnectEnvironment } = useRemoteConnections();
   const {
@@ -1233,7 +1238,16 @@ function ThreadRouteContent(
         />
       ) : null}
 
-      {renderThreadRouteBody()}
+      <ChatEdgeSwipe
+        edge="left"
+        onSwipe={
+          atFirstDetail && !layout.usesSplitView && !props.inspectorPresentation
+            ? goBack
+            : undefined
+        }
+      >
+        {renderThreadRouteBody()}
+      </ChatEdgeSwipe>
     </>
   );
 }
