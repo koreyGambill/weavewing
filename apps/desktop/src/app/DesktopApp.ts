@@ -99,9 +99,10 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
   }
 
   if (settings.wslOnly && settings.wslBackendEnabled && settings.wslBackendPort !== null) {
-    const networkingMode = yield* (
-      yield* DesktopWslEnvironment.DesktopWslEnvironment
-    ).getNetworkingMode(settings.wslDistro);
+    const networkingMode =
+      yield* (yield* DesktopWslEnvironment.DesktopWslEnvironment).getNetworkingMode(
+        settings.wslDistro,
+      );
     return {
       port: yield* DesktopWslBackend.claimSavedWslPort(settings.wslBackendPort, networkingMode),
       source: "saved WSL",
