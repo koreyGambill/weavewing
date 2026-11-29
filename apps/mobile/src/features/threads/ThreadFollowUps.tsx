@@ -44,21 +44,18 @@ export function MessageFollowUpButton(
   const toggle = async () => {
     if (disabled) return;
     setBusy(true);
-    try {
-      await update({
-        environmentId,
-        input: {
-          threadId,
-          messageId,
-          action: flagged ? "unflag" : existing ? "todo" : "flag",
-          ...(existing?.id ? { bookmarkId: existing.id } : {}),
-          ...(modern && !existing ? { todo: true } : {}),
-        },
-      });
-      query.refresh();
-    } finally {
-      setBusy(false);
-    }
+    const result = await update({
+      environmentId,
+      input: {
+        threadId,
+        messageId,
+        action: flagged ? "unflag" : existing ? "todo" : "flag",
+        ...(existing?.id ? { bookmarkId: existing.id } : {}),
+        ...(modern && !existing ? { todo: true } : {}),
+      },
+    });
+    if (result._tag === "Success") query.refresh();
+    setBusy(false);
   };
   return (
     <Pressable
@@ -101,20 +98,17 @@ export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: (
   const change = async (item: MessageFollowUp, action: MessageFollowUpUpdateInput["action"]) => {
     if (changeDisabled) return;
     setBusy(true);
-    try {
-      await update({
-        environmentId,
-        input: {
-          threadId,
-          messageId: item.messageId,
-          action,
-          ...(item.id ? { bookmarkId: item.id } : {}),
-        },
-      });
-      query.refresh();
-    } finally {
-      setBusy(false);
-    }
+    const result = await update({
+      environmentId,
+      input: {
+        threadId,
+        messageId: item.messageId,
+        action,
+        ...(item.id ? { bookmarkId: item.id } : {}),
+      },
+    });
+    if (result._tag === "Success") query.refresh();
+    setBusy(false);
   };
   const items = query.data?.filter((item) => item.todo !== false) ?? [];
   return (
@@ -145,7 +139,7 @@ export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: (
                 className="min-h-11 flex-1 justify-center py-2 active:opacity-60"
                 onPress={() => openMessage(item.messageId)}
               >
-                <AppText numberOfLines={3}>{item.excerpt}</AppText>
+                <AppText numberOfLines={3}>{item.excerpt || "Message without text"}</AppText>
                 {item.note ? (
                   <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
                 ) : null}
