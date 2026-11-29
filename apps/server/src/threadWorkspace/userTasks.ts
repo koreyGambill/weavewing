@@ -88,7 +88,7 @@ export function changeUserTask(
       ? { ...base, settledBy: "user", userChangedAt: now, ...(note ? { note } : {}) }
       : { ...base, userChangedAt: now };
   }
-  if (old?.owner === "you" && isTask && (next.text !== old.text || next.details !== old.details))
+  if (old?.owner === "you" && (next.text !== old.text || next.details !== old.details))
     return TASK_NOT_EDITED;
   const relayed = change.settledFromUser === true;
   if (relayed) {
@@ -128,16 +128,18 @@ export function changeUserTask(
 export function replaceUserTask(
   old: ListItem | undefined,
   replacement: ListItem,
+  actor: ListActor,
   now: string,
 ): ListItem | string {
-  if (replacement.owner !== "you") return "replaces files a newer user task: set owner you.";
+  if (replacement.owner !== "you" || replacement.state !== "open")
+    return "replaces files a newer open user task: set owner you and leave state open.";
   if (old === undefined || old.owner !== "you" || old.state !== "open")
     return "replaces names an open user task, such as T2.";
   return {
     ...withoutTaskFields(old),
     state: "dropped",
     doneAt: now,
-    settledBy: "agent",
+    ...(actor.by === "user" ? { settledBy: "user", userChangedAt: now } : { settledBy: "agent" }),
   };
 }
 

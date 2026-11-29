@@ -4,6 +4,7 @@ import { NEEDS_USER_MESSAGE } from "../orchestration-v2/currentUserMessage.ts";
 import {
   changeUserTask,
   removedOpenTasks,
+  replaceUserTask,
   resolveListItemId,
   SETTLED_FROM_USER_CLOSES,
   TASK_DONE_NEEDS_USER,
@@ -257,6 +258,25 @@ describe("a dismissal reason", () => {
         now,
       ),
     ).toEqual(dismissed);
+  });
+});
+
+describe("replaceUserTask", () => {
+  it("drops a replaced task in the name of whoever replaced it", () => {
+    const replacement = { ...task, id: "task-2", ref: "T2" };
+    expect(replaceUserTask(task, replacement, agent, now)).toMatchObject({
+      state: "dropped",
+      doneAt: now,
+      settledBy: "agent",
+    });
+    expect(replaceUserTask(task, replacement, user, now)).toMatchObject({
+      state: "dropped",
+      settledBy: "user",
+      userChangedAt: now,
+    });
+    expect(replaceUserTask(task, { ...replacement, state: "dropped" }, agent, now)).toMatch(
+      /open user task/,
+    );
   });
 });
 

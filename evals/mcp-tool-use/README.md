@@ -40,6 +40,10 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
+## Paused cases
+
+QA is paused, so T3 offers agents no evidence tools. `paused-cases/` holds the cases that replay or expect those tools: `evidence.ndjson` and `resumed-instructions.ndjson`, whose replays record evidence. A default run skips them. When QA returns, move them back into `cases/`, or run them now with `--cases paused-cases/<file>.ndjson`, which fails until then.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation. All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
@@ -91,7 +95,7 @@ On the parent-folder case, Haiku's absolute share rose from 17% to 62% and Sonne
 
 ## Resumed-session cases
 
-`cases/resumed-instructions.ndjson` checks the notice T3 sends a resumed Claude session whose instructions changed since it started. Passes per case through `--transport claude-cli` on 2026-11-26, with `--without-instruction-notice` → with the notice that says "Apply these sections from now on":
+`paused-cases/resumed-instructions.ndjson` checks the notice T3 sends a resumed Claude session whose instructions changed since it started. Passes per case through `--transport claude-cli` on 2026-11-26, with `--without-instruction-notice` → with the notice that says "Apply these sections from now on":
 
 | Case                             | Kind    | Haiku 5.5 | Sonnet 5.5 |
 | -------------------------------- | ------- | --------- | ---------- |

@@ -724,6 +724,8 @@ const make = Effect.gen(function* () {
       const resolved = resolveListItemId(previous, requested.id);
       if (typeof resolved === "string") return yield* invalid(resolved);
       const change = resolved.id === requested.id ? requested : { ...requested, id: resolved.id };
+      if (change.id !== undefined && replacedBy.has(change.id))
+        return yield* invalid("This write already replaced that task; leave it dropped.");
       const index = change.id === undefined ? -1 : items.findIndex((item) => item.id === change.id);
       const old = items[index];
       const before = old ?? previous.find((item) => item.id === change.id);
@@ -766,7 +768,7 @@ const make = Effect.gen(function* () {
         const target = resolveListItemId(items, change.replaces);
         if (typeof target === "string") return yield* invalid(target);
         const targetIndex = items.findIndex((entry) => entry.id === target.id);
-        const dropped = replaceUserTask(items[targetIndex], task, now);
+        const dropped = replaceUserTask(items[targetIndex], task, actor, now);
         if (typeof dropped === "string") return yield* invalid(dropped);
         items[targetIndex] = dropped;
         changedIds.add(dropped.id);

@@ -2409,6 +2409,32 @@ it.effect("replaces a user task with a newer one, and never edits its wording", 
           ),
         ),
       ).toMatch(/replaces/);
+    // A replacement leaves exactly one open task: it is filed open, and the same write cannot
+    // reopen the task it dropped. A dropped task's wording stays, whoever it is handed to.
+    for (const changes of [
+      [
+        {
+          text: "Rotate it",
+          owner: "you" as const,
+          state: "dropped" as const,
+          note: "moot",
+          replaces: "T2",
+        },
+      ],
+      [
+        { text: "Rotate it", owner: "you" as const, replaces: "T2" },
+        { id: "T2", state: "open" as const },
+      ],
+      [{ id: "T1", owner: "agent" as const, text: "Something else" }],
+    ])
+      expect(
+        yield* refusal(
+          h.service.update(
+            { threadId, expectedRevision: replaced.workspace.revision, changes },
+            agent,
+          ),
+        ),
+      ).toMatch(/replaces|replaced|never change/);
     // The user's own client still edits their task in place.
     const edited = yield* h.service.update(
       {
