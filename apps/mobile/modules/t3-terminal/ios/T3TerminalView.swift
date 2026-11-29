@@ -215,6 +215,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private let editMenuGesture = UILongPressGestureRecognizer()
   private lazy var editMenuInteraction = UIEditMenuInteraction(delegate: self)
   private var lastViewportSize: CGSize = .zero
+  private var renderedSurfaceBounds: CGRect = .zero
   private var lastContentScale: CGFloat = 0
   private var lastReportedGrid: (cols: Int, rows: Int)?
   private var lastAppliedBuffer = ""
@@ -459,8 +460,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   @objc
   private func handleViewportTap(_ gesture: UITapGestureRecognizer) {
-    if let surface, !ghostty_surface_mouse_captured(surface) {
-      let location = gesture.location(in: terminalViewport)
+    let location = gesture.location(in: terminalViewport)
+    if let surface, renderedSurfaceBounds.contains(location), !ghostty_surface_mouse_captured(surface) {
       // Reset Ghostty's last hover cell so tapping the same link twice resolves it again.
       ghostty_surface_mouse_pos(surface, -1, -1, GHOSTTY_MODS_NONE)
       setPointer(surface, at: location, mods: GHOSTTY_MODS_SUPER)
@@ -474,7 +475,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       if ghostty_surface_has_selection(surface) {
         setPointer(surface, at: location)
         ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
-        ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+        releaseLocalPointer(surface)
       }
     }
     requestKeyboardFocus()
@@ -484,6 +485,12 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     _ surface: ghostty_surface_t, at location: CGPoint, mods: ghostty_input_mods_e = GHOSTTY_MODS_NONE
   ) {
     ghostty_surface_mouse_pos(surface, Double(location.x), Double(location.y), mods)
+  }
+
+  private func releaseLocalPointer(_ surface: ghostty_surface_t) {
+    // Output can enable mouse reporting while we hold the button. Shift is reserved for
+    // local selection so the release clears Ghostty's press without reaching the PTY.
+    ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_SHIFT)
   }
 
   private func readSelection(_ surface: ghostty_surface_t) -> String? {
@@ -581,16 +588,17 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     switch gesture.state {
     case .began:
       editMenuInteraction.dismissMenu()
-      guard !ghostty_surface_mouse_captured(surface) else { return }
+      guard renderedSurfaceBounds.contains(location),
+        !ghostty_surface_mouse_captured(surface) else { return }
       setPointer(surface, at: location)
       // Ghostty treats a double press as word selection and extends it as the pointer moves.
       ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
-      ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+      releaseLocalPointer(surface)
       ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
       isSelectingText = true
     case .changed:
       if isSelectingText && !ghostty_surface_mouse_captured(surface) {
-        let bounds = terminalViewport.bounds
+        let bounds = renderedSurfaceBounds
         setPointer(surface, at: CGPoint(
           x: max(0, min(location.x, bounds.width - 1)),
           y: max(0, min(location.y, bounds.height - 1))
@@ -599,9 +607,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     case .ended, .cancelled:
       if isSelectingText {
         isSelectingText = false
-        if !ghostty_surface_mouse_captured(surface) {
-          ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
-        }
+        releaseLocalPointer(surface)
         selectedText = readSelection(surface)
       } else {
         selectedText = nil
@@ -822,6 +828,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
     surface = nil
     app = nil
+    renderedSurfaceBounds = .zero
     // Ghostty adds its IOSurface layer to the viewport on iOS but never removes it on
     // free, leaving the last frame on screen under the next surface's layer. The
     // viewport has no subviews, so every sublayer belongs to a freed surface.
@@ -1011,11 +1018,11 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func configureIOSurfaceLayers(size: CGSize) {
-    let targetBounds = CGRect(origin: .zero, size: size)
+    renderedSurfaceBounds = CGRect(origin: .zero, size: size)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     terminalViewport.layer.sublayers?.forEach { sublayer in
-      sublayer.frame = targetBounds
+      sublayer.frame = renderedSurfaceBounds
       sublayer.contentsScale = contentScaleFactor
     }
     CATransaction.commit()
@@ -1046,6 +1053,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       \(themeConfig)
       font-size = \(String(format: "%g", Double(fontSize)))
       cursor-click-to-move = false
+      mouse-shift-capture = never
       """
     let url = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("t3-terminal-theme-\(appearance.rawValue).ghostty")
