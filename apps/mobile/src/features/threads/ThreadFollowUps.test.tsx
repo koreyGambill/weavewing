@@ -63,7 +63,7 @@ it("makes an existing whole-message bookmark a to-do without creating a second b
     doneAt: null,
   } satisfies MessageFollowUp;
   harness.data = [bookmark];
-  harness.update.mockResolvedValue({ ok: true });
+  harness.update.mockResolvedValue({ _tag: "Success" });
   harness.refresh.mockImplementation(() => {
     harness.data = [{ ...bookmark, todo: true }];
   });
