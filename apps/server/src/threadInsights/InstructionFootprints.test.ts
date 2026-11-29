@@ -23,17 +23,21 @@ it("extracts complete child preambles and ignores an unclosed remainder", () => 
   expect(Footprints.childPreambleEntries("<child_preamble".repeat(10_000))).toEqual([]);
 });
 
-it("files the QA section under QA and counts an update notice as its own part", () => {
+it("files a section under its label and counts an update notice as its own part", () => {
   const orchestration = T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n");
-  const qa = T3_CODE_ORCHESTRATION_SECTIONS.find((section) => section.startsWith("## T3 Code QA"))!;
-  const notice = `<system-reminder>\n<section name="## T3 Code QA" change="added">\n${qa}\n</section>\n</system-reminder>`;
+  const visuals = T3_CODE_ORCHESTRATION_SECTIONS.find((section) =>
+    section.startsWith("### Visuals and preview"),
+  )!;
+  const notice = `<system-reminder>\n<section name="### Visuals and preview" change="added">\n${visuals}\n</section>\n</system-reminder>`;
   const parts = Footprints.splitPreparedContext([
     { key: "t3_code_orchestration", text: orchestration },
     { key: "t3_update_notice", text: notice },
   ]);
-  expect(parts.find((part) => part.label === "QA")?.bytes).toBe(Buffer.byteLength(qa));
+  expect(parts.find((part) => part.label === "Visuals and preview")?.bytes).toBe(
+    Buffer.byteLength(visuals),
+  );
   expect(parts.find((part) => part.label === "Threads and environments")?.text).not.toContain(
-    "## T3 Code QA",
+    "### Visuals and preview",
   );
   expect(parts.find((part) => part.label === "Instruction update notice")?.bytes).toBe(
     Buffer.byteLength(notice),
