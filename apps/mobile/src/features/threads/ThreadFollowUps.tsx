@@ -19,6 +19,8 @@ import { createInboxDismissal } from "../inbox/inboxDismissal";
 import { requestThreadMessageJump } from "./threadMessageJump";
 
 type ThreadTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+export type MessageMarkKind = "bookmark" | "todo";
+const markKinds = ["bookmark", "todo"] as const;
 
 export function MessageFollowUpButton(
   props: ThreadTarget & {
@@ -37,11 +39,11 @@ export function MessageFollowUpButton(
   const existing = query.data?.find(
     (item) => item.messageId === messageId && item.anchor === undefined,
   );
-  const flagged = existing !== undefined && existing.todo !== false;
-  if (!supported || (!canWrite && !flagged)) return null;
+  const activeKind = existing ? (existing.todo === false ? "bookmark" : "todo") : null;
+  if (!supported || (!canWrite && activeKind === null)) return null;
 
   const disabled = !canWrite || busy || query.isPending || query.data === null;
-  const toggle = async () => {
+  const toggle = async (kind: MessageMarkKind) => {
     if (disabled) return;
     setBusy(true);
     const result = await update({
@@ -49,35 +51,60 @@ export function MessageFollowUpButton(
       input: {
         threadId,
         messageId,
-        action: flagged ? "unflag" : existing ? "todo" : "flag",
+        action:
+          activeKind === kind
+            ? "unflag"
+            : existing
+              ? kind === "todo"
+                ? "todo"
+                : "untodo"
+              : "flag",
         ...(existing?.id ? { bookmarkId: existing.id } : {}),
-        ...(modern && !existing ? { todo: true } : {}),
+        ...(modern && !existing ? { todo: kind === "todo" } : {}),
       },
     });
     if (result._tag === "Success") query.refresh();
     setBusy(false);
   };
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={flagged ? "Remove follow-up flag" : "Flag for follow-up"}
-      accessibilityState={{ selected: flagged }}
-      disabled={disabled}
-      hitSlop={6}
-      className="size-7 items-center justify-center active:opacity-60"
-      onPress={() => void toggle()}
-    >
-      <SymbolView
-        name={flagged ? "flag.fill" : "flag"}
-        size={14}
-        tintColorClassName={flagged ? "accent-warning-foreground" : "accent-icon-muted"}
-      />
-    </Pressable>
-  );
+  return markKinds.map((kind) => {
+    const selected = kind === activeKind;
+    const bookmark = kind === "bookmark";
+    if ((bookmark && !modern) || (!canWrite && !selected)) return null;
+    return (
+      <Pressable
+        key={kind}
+        accessibilityRole="button"
+        accessibilityLabel={
+          bookmark
+            ? selected
+              ? "Remove bookmark"
+              : "Bookmark message"
+            : selected
+              ? "Remove follow-up flag"
+              : "Flag for follow-up"
+        }
+        accessibilityState={{ selected }}
+        disabled={disabled}
+        hitSlop={6}
+        className="size-7 items-center justify-center active:opacity-60"
+        onPress={() => void toggle(kind)}
+      >
+        <SymbolView
+          name={
+            bookmark ? (selected ? "bookmark.fill" : "bookmark") : selected ? "flag.fill" : "flag"
+          }
+          size={14}
+          tintColorClassName={selected ? "accent-warning-foreground" : "accent-icon-muted"}
+        />
+      </Pressable>
+    );
+  });
 }
 
-export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: () => void }) {
-  const { environmentId, threadId } = props;
+export function ThreadFollowUpsSheet(
+  props: ThreadTarget & { readonly onClose: () => void; readonly kind: MessageMarkKind },
+) {
+  const { environmentId, threadId, kind } = props;
   const { canWrite, query } = useThreadMessageFollowUps(environmentId, threadId);
   const update = useAtomCommand(updateMessageFollowUp);
   const [leavingTo, setLeavingTo] = useState<MessageId | null>(null);
@@ -110,10 +137,12 @@ export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: (
     if (result._tag === "Success") query.refresh();
     setBusy(false);
   };
-  const items = query.data?.filter((item) => item.todo !== false) ?? [];
+  const bookmarks = kind === "bookmark";
+  const noun = bookmarks ? "bookmarks" : "follow-ups";
+  const items = query.data?.filter((item) => (item.todo === false) === bookmarks) ?? [];
   return (
     <Sheet
-      title="Follow-ups"
+      title={bookmarks ? "Bookmarks" : "Follow-ups"}
       open={leavingTo === null}
       onClose={() => dismissal.complete(() => finish(leavingTo))}
     >
@@ -124,9 +153,9 @@ export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: (
             <Button label="Try again" onPress={query.refresh} />
           </View>
         ) : query.data === null ? (
-          <AppText className="text-sm text-foreground-muted">Loading follow-ups…</AppText>
+          <AppText className="text-sm text-foreground-muted">Loading {noun}…</AppText>
         ) : items.length === 0 ? (
-          <AppText className="text-sm text-foreground-muted">No follow-ups in this chat.</AppText>
+          <AppText className="text-sm text-foreground-muted">No {noun} in this chat.</AppText>
         ) : (
           items.map((item) => (
             <View
@@ -144,19 +173,21 @@ export function ThreadFollowUpsSheet(props: ThreadTarget & { readonly onClose: (
                   <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
                 ) : null}
               </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={item.doneAt ? "Reopen follow-up" : "Mark follow-up done"}
-                disabled={changeDisabled}
-                className="size-11 items-center justify-center active:opacity-60"
-                onPress={() => void change(item, item.doneAt ? "reopen" : "done")}
-              >
-                <SymbolView
-                  name={item.doneAt ? "checkmark.circle.fill" : "circle"}
-                  size={21}
-                  tintColorClassName="accent-icon"
-                />
-              </Pressable>
+              {!bookmarks ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={item.doneAt ? "Reopen follow-up" : "Mark follow-up done"}
+                  disabled={changeDisabled}
+                  className="size-11 items-center justify-center active:opacity-60"
+                  onPress={() => void change(item, item.doneAt ? "reopen" : "done")}
+                >
+                  <SymbolView
+                    name={item.doneAt ? "checkmark.circle.fill" : "circle"}
+                    size={21}
+                    tintColorClassName="accent-icon"
+                  />
+                </Pressable>
+              ) : null}
             </View>
           ))
         )}
