@@ -31,6 +31,7 @@ const otherId = EnvironmentId.make("other");
 
 const state = vi.hoisted(() => ({
   primaryEnvironmentId: null as string | null,
+  pageServedOverNetwork: false,
   policies: new Map<string, unknown>(),
   connectPairing: vi.fn(),
   createPairingCredential: vi.fn(),
@@ -46,6 +47,14 @@ vi.mock(import("../../../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: (() => state.primaryEnvironmentId) as never,
 }));
+vi.mock(import("~/environments/primary"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    isLoopbackHostname: (hostname: string) =>
+      !state.pageServedOverNetwork && actual.isLoopbackHostname(hostname),
+  };
+});
 vi.mock(import("../../../state/entities"), async (original) => ({
   ...(await original()),
   useServerConfigs: (() =>
@@ -83,6 +92,7 @@ const remoteClientsOff: ManagedPolicySummary = {
 
 function setup(policies: ReadonlyArray<readonly [EnvironmentId, ManagedPolicySummary]>) {
   state.primaryEnvironmentId = localId;
+  state.pageServedOverNetwork = false;
   state.policies = new Map(policies);
   state.createPairingCredential.mockReset();
   state.revokePairingLink.mockReset();
@@ -268,12 +278,15 @@ describe("PairDeviceForm", () => {
     );
 
     await expect
+      .element(screen.getByText("https://service.example.test", { exact: true }))
+      .toBeVisible();
+    await expect
       .element(screen.getByText("http://100.84.12.7:3774", { exact: true }))
       .toBeVisible();
     await expect
       .element(screen.getByText("http://192.168.1.50:3774", { exact: true }))
       .toBeVisible();
-    // A single match also shows the Desktop peer carries no plain-address warning.
+    // A single match also shows the issuer and the Desktop peer carry no plain-address warning.
     await expect
       .element(screen.getByText("Only a plain local-network address", { exact: false }))
       .toBeVisible();
@@ -291,6 +304,73 @@ describe("PairDeviceForm", () => {
       "http://100.84.12.7:3774",
       "http://192.168.1.50:3774",
     ]);
+  });
+
+  it("shows the issuer's plain route and its warning before inviting from that address", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      issuedGrant(environmentId),
+    );
+    const laptop = connectedServer(serviceId, "Laptop", undefined, [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.60:3774/" },
+    ]);
+    const desktop = connectedServer(desktopId, "Desktop");
+    const servers = [laptop, desktop];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+
+    const issuerOrigin = screen.getByText("http://192.168.1.60:3774", { exact: true });
+    await expect.element(issuerOrigin).toBeVisible();
+    // A single match also shows the protected Desktop peer carries no warning.
+    await expect
+      .element(screen.getByText("Only a plain local-network address", { exact: false }))
+      .toBeVisible();
+    expect(state.createPairingCredential).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });
+    await expect.element(invitation).toBeVisible();
+    expect(
+      readTrustedPairingInvite((invitation.element() as HTMLInputElement).value)?.map(
+        (entry) => entry.origin,
+      ),
+    ).toEqual(["http://192.168.1.60:3774", "https://desktop.example.test"]);
+  });
+
+  it("shows this page's origin as the issuer's route when it advertises none", async () => {
+    setup([]);
+    state.pageServedOverNetwork = true;
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      issuedGrant(environmentId),
+    );
+    const primary = connectedServer(serviceId, "Laptop", undefined, []);
+    const servedHere = {
+      ...primary,
+      environment: { ...primary.environment, entry: { target: { _tag: "PrimaryConnectionTarget" } } },
+    } as unknown as ReachServer;
+    const desktop = connectedServer(desktopId, "Desktop");
+    const servers = [servedHere, desktop];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+
+    await expect
+      .element(screen.getByText(window.location.origin, { exact: true }))
+      .toBeVisible();
+    // The test page is plain HTTP, so the fallback route is unprotected.
+    await expect
+      .element(screen.getByText("Only a plain local-network address", { exact: false }))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });
+    await expect.element(invitation).toBeVisible();
+    expect(
+      readTrustedPairingInvite((invitation.element() as HTMLInputElement).value)?.[0]?.origin,
+    ).toBe(window.location.origin);
   });
 
   it("hides an open invitation at its earliest grant deadline across server clocks", async () => {

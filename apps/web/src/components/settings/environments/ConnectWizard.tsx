@@ -572,6 +572,10 @@ function PairDeviceFields({
     : servedHere
       ? window.location.origin
       : null;
+  // The page's own origin has no advertised reachability, so only HTTPS counts as protected.
+  const ownProtectedRoute = ownEndpoint
+    ? isProtectedPairingEndpoint(ownEndpoint)
+    : window.location.protocol === "https:";
   const eligiblePeers =
     ownOrigin === null
       ? []
@@ -826,6 +830,12 @@ function PairDeviceFields({
         {eligiblePeers.length > 0 ? (
           <fieldset className="space-y-2" disabled={busy}>
             <legend className="text-xs font-medium">Pair with trusted computers too</legend>
+            {ownOrigin === null ? null : (
+              <div className="ml-6">
+                <p className="text-sm">{server.input.label}</p>
+                <PairingRoute origin={ownOrigin} protectedRoute={ownProtectedRoute} />
+              </div>
+            )}
             {eligiblePeers.map((peer) => {
               const selected = includedPeers.has(peer.id);
               const issue =
@@ -850,15 +860,9 @@ function PairDeviceFields({
                     />
                     {peer.label}
                   </label>
-                  <p className="ml-6 font-mono text-xs break-all text-muted-foreground">
-                    {peer.origin}
-                  </p>
-                  {peer.protectedRoute ? null : (
-                    <p className="ml-6 text-xs text-warning-foreground">
-                      Only a plain local-network address, so the pairing code would cross the
-                      network unencrypted.
-                    </p>
-                  )}
+                  <div className="ml-6">
+                    <PairingRoute origin={peer.origin} protectedRoute={peer.protectedRoute} />
+                  </div>
                   {issue ? <p className="ml-6 text-xs text-muted-foreground">{issue}</p> : null}
                 </div>
               );
@@ -888,6 +892,26 @@ function PairDeviceFields({
         </Button>
       )}
     </div>
+  );
+}
+
+function PairingRoute({
+  origin,
+  protectedRoute,
+}: {
+  readonly origin: string;
+  readonly protectedRoute: boolean;
+}) {
+  return (
+    <>
+      <p className="font-mono text-xs break-all text-muted-foreground">{origin}</p>
+      {protectedRoute ? null : (
+        <p className="text-xs text-warning-foreground">
+          Only a plain local-network address, so the pairing code would cross the network
+          unencrypted.
+        </p>
+      )}
+    </>
   );
 }
 
