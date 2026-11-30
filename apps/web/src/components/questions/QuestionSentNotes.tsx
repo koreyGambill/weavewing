@@ -37,8 +37,15 @@ export function QuestionSentNotes({
           <SentNote
             key={entry.messageId}
             entry={entry}
-            onShow={() =>
-              revealItemReference(threadRef, { label: questionId, messageId: entry.messageId })
+            // A message that never went out is not in the timeline, so there is nothing to show.
+            onShow={
+              entry.delivery === "unsent"
+                ? null
+                : () =>
+                    revealItemReference(threadRef, {
+                      label: questionId,
+                      messageId: entry.messageId,
+                    })
             }
           />
         ))}
@@ -52,7 +59,7 @@ function SentNote({
   onShow,
 }: {
   readonly entry: ThreadQuestionSentNote;
-  readonly onShow: () => void;
+  readonly onShow: (() => void) | null;
 }) {
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [expanded, setExpanded] = useState(false);
@@ -86,9 +93,11 @@ function SentNote({
             {formatFullTimestamp(entry.sentAt, timestampFormat)}
           </TooltipPopup>
         </Tooltip>
-        <InlineButton tone="muted" onClick={onShow}>
-          Show message
-        </InlineButton>
+        {onShow === null ? null : (
+          <InlineButton tone="muted" onClick={onShow}>
+            Show message
+          </InlineButton>
+        )}
       </span>
     </li>
   );

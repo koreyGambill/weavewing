@@ -1,5 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type MessageId,
+  type ThreadQuestion,
+  ThreadId,
+} from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -337,4 +342,39 @@ it("turns Discuss off for a draft longer than a reference carries, and keeps the
   await expect.element(screen.getByRole("button", { name: "Discuss Q8" })).toBeDisabled();
   await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toHaveValue(long);
   await expect.element(screen.getByRole("button", { name: "Answer" })).toBeEnabled();
+});
+
+it("lists the notes sent about a question, linking only to messages that went out", async () => {
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  const sentNote = (messageId: string, note: string, delivery: "received" | "unsent") => ({
+    questionId: "Q8",
+    messageId: messageId as MessageId,
+    note,
+    sentAt: "2026-11-24T12:05:00.000Z",
+    delivery,
+  });
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard
+      question={open}
+      threadRef={threadRef}
+      sentNotes={[
+        sentNote("message-1", "Why the PC at all?", "received"),
+        sentNote("message-2", "Cancelled before it went out.", "unsent"),
+      ]}
+    />,
+    { router: false },
+  );
+  const sent = screen.getByRole("region", { name: "Notes sent about Q8" });
+  await expect.element(sent.getByText("Why the PC at all?")).toBeVisible();
+  await expect.element(sent.getByText("Received by the agent")).toBeVisible();
+  await expect.element(sent.getByText("Cancelled before it went out.")).toBeVisible();
+  await expect.element(sent.getByText("Not sent")).toBeVisible();
+  expect(sent.getByRole("button", { name: "Show message" }).elements()).toHaveLength(1);
 });

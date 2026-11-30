@@ -29,14 +29,22 @@ export function QuestionSentNotes(props: {
         <SentNote
           key={entry.messageId}
           entry={entry}
-          onShow={() => requestThreadMessageJump(threadKey, entry.messageId)}
+          // A message that never went out is not in the feed, so there is nothing to show.
+          onShow={
+            entry.delivery === "unsent"
+              ? null
+              : () => requestThreadMessageJump(threadKey, entry.messageId)
+          }
         />
       ))}
     </View>
   );
 }
 
-function SentNote(props: { readonly entry: ThreadQuestionSentNote; readonly onShow: () => void }) {
+function SentNote(props: {
+  readonly entry: ThreadQuestionSentNote;
+  readonly onShow: (() => void) | null;
+}) {
   const { entry } = props;
   // Tapping shows the whole note and the exact time, which have no hover on a phone.
   const [expanded, setExpanded] = useState(false);
@@ -60,9 +68,11 @@ function SentNote(props: { readonly entry: ThreadQuestionSentNote; readonly onSh
           {expanded ? new Date(entry.sentAt).toLocaleString() : `${relativeTime(entry.sentAt)} ago`}
         </Text>
       </Pressable>
-      <View className="flex-row">
-        <Button label="Show message" size="compact" onPress={props.onShow} />
-      </View>
+      {props.onShow === null ? null : (
+        <View className="flex-row">
+          <Button label="Show message" size="compact" onPress={props.onShow} />
+        </View>
+      )}
     </View>
   );
 }
