@@ -7,6 +7,7 @@ import {
   ChartGanttIcon,
   ClipboardCheckIcon,
   FilesIcon,
+  GaugeIcon,
   IdCardIcon,
   LinkIcon,
   ListChecksIcon,
@@ -32,4 +33,5 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   inbox: BellIcon,
   calendar: CalendarIcon,
   status: ActivityIcon,
+  throughput: GaugeIcon,
 };

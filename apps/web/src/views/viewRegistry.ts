@@ -1,4 +1,6 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import type { DraftId } from "../composerDraftStore";
 import type { LucideIcon } from "lucide-react";
 import { createElement, type ComponentType, type ReactNode } from "react";
@@ -20,6 +22,9 @@ import {
 } from "../components/ToolSidebar.logic";
 import { InboxGlobalView, InboxUnreadCount } from "./InboxGlobalView";
 import { StatusAlertCount, StatusView } from "./StatusView";
+import { throughputSummary } from "../state/throughput";
+import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
+import { ThroughputView } from "./throughput/ThroughputView";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { EvidenceView } from "../components/evidence/EvidenceView";
 import { GlobalViewBody } from "./GlobalViewBody";
@@ -79,6 +84,11 @@ export interface ViewDefinition {
    * The view's attention indicator, from data held by other readers. Hosts defer queries.
    */
   readonly PickerCount?: ComponentType<ViewCountProps>;
+  /**
+   * Whether a connection may use the view on an environment. Hosts, the picker and the command
+   * palette leave out a view this denies, so a client without the grant never offers it.
+   */
+  readonly permission?: (environmentId: EnvironmentId | null) => Atom.Atom<boolean>;
   /** The route that shows a global view full size; hosts narrower than `minWidthPx` link to it. */
   readonly page?: ViewPage;
   /**
@@ -233,6 +243,19 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     page: "/view/$viewId",
     render: () => createElement(StatusView),
   },
+  throughput: {
+    id: "throughput",
+    title: VIEW_TITLES.throughput,
+    icon: VIEW_ICONS.throughput,
+    about:
+      "Whether this server's machine is over its cores and how much of its busy CPU went through Sparkwing, how long admitted jobs wait and run, how often the project's default branch moves, and the health of Sparkwing's controller. A source it cannot read says why.",
+    scope: "global",
+    compactBelowPx: 520,
+    minWidthPx: 280,
+    page: "/view/$viewId",
+    permission: (environmentId) => throughputSummary.permissionAtom(environmentId),
+    render: ({ target, layout, width }) => createElement(ThroughputView, { target, layout, width }),
+  },
   "pull-requests": {
     id: "pull-requests",
     title: "Pull requests",
@@ -265,4 +288,19 @@ export function canPromoteToTile(definition: ViewDefinition): boolean {
 
 export function viewDefinition<Id extends RegisteredViewId>(id: Id) {
   return DEFINITIONS[id];
+}
+
+const unavailableViewsAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) =>
+    VIEW_DEFINITIONS.filter(
+      (definition) => definition.permission && !get(definition.permission(environmentId)),
+    ).map((definition) => definition.id),
+  ),
+);
+
+/** The views this connection may not use on the environment a global view beside `threadRef` reads. */
+export function useUnavailableViews(
+  threadRef: ScopedThreadRef | null,
+): ReadonlyArray<RegisteredViewId> {
+  return useAtomValue(unavailableViewsAtom(useGlobalViewEnvironmentId(threadRef)));
 }

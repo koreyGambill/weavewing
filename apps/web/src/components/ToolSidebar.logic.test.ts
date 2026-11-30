@@ -48,7 +48,7 @@ const basePanel = {
 };
 
 describe("side area", () => {
-  it.each(["waiting", "alerts"] as const)(
+  it.each(["waiting", "alerts", "throughput"] as const)(
     "downgrades %s to Inbox while preserving the base panel settings",
     (selected) => {
       const stored = { ...basePanel, ...storedSideAreaView(selected, null), stripVisible: false };
