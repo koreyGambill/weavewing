@@ -34,6 +34,7 @@ const provider = (overrides: Partial<ServerProvider> = {}): ServerProvider => ({
 
 const eligible = {
   connected: true,
+  threadStatus: "live",
   hasCompactableConversation: true,
   provider: provider(),
   projectCwd: "/workspace/project",
@@ -54,6 +55,8 @@ describe("canCompactThreadContext", () => {
 
   it.each([
     ["offline", { connected: false }],
+    ["cached thread", { threadStatus: "cached" }],
+    ["connected while the thread is catching up", { threadStatus: "synchronizing" }],
     ["nothing to compact", { hasCompactableConversation: false }],
     ["no selected provider", { provider: undefined }],
     ["provider without /compact", { provider: provider({ slashCommands: [] }) }],
@@ -92,6 +95,7 @@ describe("compactThreadContext", () => {
     createdAt: "2026-11-30T00:00:00.000Z",
     canStart: () => true,
     readAppliedSequence: () => 1,
+    onFailureWithComposerError: () => {},
   } as const;
 
   afterEach(() => {
@@ -172,18 +176,21 @@ describe("compactThreadContext", () => {
     expect(calls).toBe(2);
   });
 
-  it("does not dispatch when conditions changed after the button was offered", async () => {
-    const requests: unknown[] = [];
-    await compactThreadContext({
-      ...baseRequest,
-      canStart: () => canCompactThreadContext({ ...eligible, queuedMessageCount: 1 }),
-      startTurn: async (request) => {
-        requests.push(request);
-        return AsyncResult.success({ sequence: 1 });
-      },
-    });
-    expect(requests).toEqual([]);
-  });
+  it.each([{ queuedMessageCount: 1 }, { threadStatus: "synchronizing" }] as const)(
+    "does not dispatch when conditions changed after the button was offered: %j",
+    async (override) => {
+      const requests: unknown[] = [];
+      await compactThreadContext({
+        ...baseRequest,
+        canStart: () => canCompactThreadContext({ ...eligible, ...override }),
+        startTurn: async (request) => {
+          requests.push(request);
+          return AsyncResult.success({ sequence: 1 });
+        },
+      });
+      expect(requests).toEqual([]);
+    },
+  );
 
   it("clears its own error on retry and preserves another send's error", async () => {
     await compactThreadContext({
@@ -208,5 +215,16 @@ describe("compactThreadContext", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "Failed to send message.",
     );
+
+    const compactFailures: string[] = [];
+    await compactThreadContext({
+      ...baseRequest,
+      onFailureWithComposerError: (message: string) => compactFailures.push(message),
+      startTurn: async () => AsyncResult.failure(Cause.fail(new Error("Provider is still busy."))),
+    });
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
+      "Failed to send message.",
+    );
+    expect(compactFailures).toEqual(["Provider is still busy."]);
   });
 });
