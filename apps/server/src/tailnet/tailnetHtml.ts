@@ -144,7 +144,7 @@ export function renderEnvironmentsPage(input: {
   return shell(
     "Pair over Tailscale",
     `<h1>Pair over Tailscale</h1>
-    <p>${callerLine(input.caller)} Pair this device with any T3 Code server on your machines.</p>
+    <p>${callerLine(input.caller)} Pair this device with any Weavewing server on your machines.</p>
     <ul class="list">${rows}</ul>
     <p class="foot">Each server checks your Tailscale login itself, so a server whose tailnet pairing is off says so when you open it.</p>`,
   );
@@ -161,24 +161,24 @@ export function renderPairingPage(input: {
     `<h1>Pair with ${escapeHtml(pairing.environmentLabel)}</h1>
     <p>${callerLine(pairing.caller)} This link pairs one device, once, within ${input.expiresInMinutes} minutes.</p>
     <section class="card">
-      <h2>T3 Code on this phone</h2>
+      <h2>Weavewing on this phone</h2>
       <p>Copy the link, open the app, then paste it into Address under Add environment.</p>
       <div class="actions">
         <button type="button" class="button" data-copy="pairing-url">Copy link</button>
-        <a class="button secondary" href="${MOBILE_ADD_ENVIRONMENT_LINK}">Open T3 Code app</a>
+        <a class="button secondary" href="${MOBILE_ADD_ENVIRONMENT_LINK}">Open Weavewing app</a>
       </div>
       <div class="field"><input id="pairing-url" readonly value="${url}" aria-label="Pairing link" /></div>
     </section>
     <section class="card">
-      <h2>T3 Code desktop or this browser</h2>
+      <h2>Weavewing desktop or this browser</h2>
       <div class="actions">
-        <a class="button" href="${escapeHtml(pairing.appLink)}">Open in T3 Code desktop</a>
+        <a class="button" href="${escapeHtml(pairing.appLink)}">Open in Weavewing desktop</a>
         <a class="button secondary" href="${url}">Use this browser</a>
       </div>
     </section>
     <section class="card">
       <h2>Another device</h2>
-      <p>Scan with Add environment in the T3 Code app, or with a camera to pair a browser.</p>
+      <p>Scan with Add environment in the Weavewing app, or with a camera to pair a browser.</p>
       ${qrSvg(pairing.pairingUrl)}
     </section>
     <p class="foot"><a href="${TAILNET_PAGE_PATH}">All environments</a></p>`,
