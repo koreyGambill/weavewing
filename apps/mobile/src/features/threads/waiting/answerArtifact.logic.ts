@@ -24,8 +24,7 @@ export function answerArtifactView<A>(read: {
   /** The host answered without the read scope. */
   readonly denied: boolean;
 }): AnswerArtifactView<A> {
-  if (read.denied || isAuthorizationError(read.failure))
-    return { kind: "denied" };
+  if (read.denied || isAuthorizationError(read.failure)) return { kind: "denied" };
   if (read.error !== null) {
     if (isWorkspaceError(read.failure) && read.failure.code === "not_found")
       return { kind: "missing" };
