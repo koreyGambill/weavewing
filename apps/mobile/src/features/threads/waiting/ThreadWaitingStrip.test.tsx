@@ -73,8 +73,8 @@ function findButton(container: HTMLElement, text: string) {
 }
 
 it.each([
-  { isPending: false, note: "This connection cannot read answers.", absent: "Loading…" },
-  { isPending: true, note: "Loading…", absent: "This connection cannot read answers." },
+  { isPending: false, note: "Answer details are unavailable right now.", absent: "Loading…" },
+  { isPending: true, note: "Loading…", absent: "Answer details are unavailable right now." },
 ])("an expanded answer without its read shows $note", async ({ isPending, note, absent }) => {
   harness.rows = [{ ref: "A1", title: "Where is the cache?", state: "answered" }];
   harness.read = { error: null, isPending };
@@ -103,7 +103,7 @@ it.each([true, false])("offers retry on a read failure with waiting rows: %s", a
     }
     expect(container.textContent).toContain("The answers could not be read.");
     expect(container.textContent).not.toContain("Loading…");
-    expect(container.textContent).not.toContain("This connection cannot read answers.");
+    expect(container.textContent).not.toContain("Answer details are unavailable right now.");
     const retry = findButton(container, "Try again");
     await act(async () => retry?.click());
     expect(harness.refresh).toHaveBeenCalledOnce();

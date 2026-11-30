@@ -351,7 +351,9 @@ function WaitingSheet(
                   {isOpen && row.ask === null && answersRead.error === null ? (
                     <SlotNote
                       text={
-                        answersRead.isPending ? "Loading…" : "This connection cannot read answers."
+                        answersRead.isPending
+                          ? "Loading…"
+                          : "Answer details are unavailable right now."
                       }
                     />
                   ) : null}
