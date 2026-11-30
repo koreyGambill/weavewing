@@ -12,7 +12,7 @@ export const ANSWER_STATE_LABEL: Record<TrackedAsk["state"], string> = {
   withdrawn: "Withdrawn",
 };
 
-/** A tracked ask listed under Waiting on you; `ask` is null until the thread carries its asks. */
+/** A tracked ask listed under Waiting on you. The full ask is null until the read succeeds. */
 interface WaitingAnswerRow {
   readonly ref: string;
   readonly title: string;
@@ -21,7 +21,7 @@ interface WaitingAnswerRow {
 }
 
 /**
- * Every ask still waiting once the thread carries its asks, answers to read first and the newest
+ * Every ask still waiting once the read succeeds, answers to read first and the newest
  * first within each; before that, the thread's own rows, which are capped and carry no answer.
  */
 export function waitingAnswerRows(
@@ -53,7 +53,7 @@ export function closedAnswers(
 
 /**
  * The thread's asks with each one an update returned in its place while the returned copy is
- * newer, so Got it and Reopen show before the thread's subscription catches up.
+ * newer, so Got it and Reopen show before the query catches up.
  */
 export function withReturnedAsks(
   asks: ReadonlyArray<TrackedAsk> | undefined,
