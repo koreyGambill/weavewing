@@ -3,6 +3,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -2174,6 +2175,224 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         ["provider-turn.start"],
       );
     }),
+  );
+
+  it.effect.each(["runs on", "ends at the decline"] as const)(
+    "steers a discussion only after its decline, and follows up when the turn %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const ends = outcome === "ends at the decline";
+        const threadId = ThreadId.make(`runtime-discuss-${ends ? "ends" : "runs"}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-discuss-project"),
+          title: "Discuss",
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "Clean the build.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const initial = yield* orchestrator.getThreadProjection(threadId);
+        const run = initial.runs[0]!;
+        const providerThread = initial.providerThreads[0]!;
+        const now = yield* DateTime.now;
+        const providerSession = {
+          id: providerThread.providerSessionId!,
+          driver,
+          providerInstanceId: modelSelection.instanceId,
+          status: "running" as const,
+          cwd: process.cwd(),
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        };
+        const providerTurn = {
+          id: ProviderTurnId.make(`${threadId}:turn`),
+          providerThreadId: providerThread.id,
+          nodeId: run.rootNodeId!,
+          runAttemptId: run.activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running" as const,
+          startedAt: now,
+          completedAt: null,
+        };
+        const requestId = RuntimeRequestId.make(`${threadId}:approval`);
+        const approvalNodeId = NodeId.make(`${threadId}:approval-node`);
+        yield* eventSink.write({
+          commandId: CommandId.make(`${threadId}:running`),
+          events: [
+            {
+              id: EventId.make(`${threadId}:run-event`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "running", startedAt: now },
+            },
+            {
+              id: EventId.make(`${threadId}:session-event`),
+              type: "provider-session.attached",
+              threadId,
+              occurredAt: now,
+              payload: providerSession,
+            },
+            {
+              id: EventId.make(`${threadId}:turn-event`),
+              type: "provider-turn.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: providerTurn,
+            },
+            {
+              id: EventId.make(`${threadId}:request-event`),
+              type: "runtime-request.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: approvalNodeId,
+                providerTurnId: providerTurn.id,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: providerSession.id,
+                  supportsDiscuss: true,
+                },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:item-event`),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:approval-item`),
+                threadId,
+                runId: run.id,
+                nodeId: approvalNodeId,
+                providerThreadId: providerThread.id,
+                providerTurnId: providerTurn.id,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "waiting",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "approval_request",
+                requestId,
+                requestKind: "command",
+                prompt: "rm -rf build",
+              },
+            },
+          ],
+        });
+        const calls: Array<string> = [];
+        const steerTurn = vi.fn<ProviderAdapter.ProviderAdapterV2SessionRuntime["steerTurn"]>(
+          (input) => Effect.sync(() => calls.push(`steer: ${input.message.text}`)),
+        );
+        const respondToRuntimeRequest = vi.fn<
+          ProviderAdapter.ProviderAdapterV2SessionRuntime["respondToRuntimeRequest"]
+        >((input) =>
+          Effect.gen(function* () {
+            calls.push(`respond: ${input.decision}`);
+            if (!ends) return;
+            yield* eventSink.write({
+              commandId: CommandId.make(`${threadId}:ended`),
+              events: [
+                {
+                  id: EventId.make(`${threadId}:run-completed`),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+                },
+                {
+                  id: EventId.make(`${threadId}:turn-completed`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: { ...providerTurn, status: "completed", completedAt: now },
+                },
+              ],
+            });
+          }).pipe(Effect.orDie),
+        );
+        const sessionSpy = vi.spyOn(sessions, "get").mockReturnValue(
+          Effect.succeedSome({
+            instanceId: modelSelection.instanceId,
+            driver,
+            providerSessionId: providerSession.id,
+            providerSession,
+            events: Stream.empty,
+            steerTurn,
+            respondToRuntimeRequest,
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`${threadId}:discuss`),
+          threadId,
+          requestId,
+          decision: "discuss",
+        });
+        yield* worker.drain();
+
+        const text = approvalDiscussMessage({ action: "rm -rf build", feedback: undefined });
+        assert.include(text, "`rm -rf build`");
+        if (!ends) {
+          assert.deepEqual(calls, ["respond: decline", `steer: ${text}`]);
+          return;
+        }
+        // The turn ended at the decline, so the discussion starts the next run instead.
+        assert.deepEqual(calls, ["respond: decline"]);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const followUp = after.runs.find(
+          (candidate) => candidate.userMessageId === MessageId.make(`approval-discuss:${requestId}`),
+        );
+        assert.isDefined(followUp);
+        assert.notEqual(followUp?.id, run.id);
+        assert.equal(
+          after.messages.find((message) => message.id === followUp?.userMessageId)?.text,
+          text,
+        );
+      }),
   );
 
   // regression: #37412 one thread's busy lock held up every other thread's run-end reaction

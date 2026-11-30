@@ -53,6 +53,7 @@ export class CodexAppServerClient extends Context.Service<
       method: M,
       handler: (
         payload: CodexRpc.ServerRequestParamsByMethod[M],
+        request: CodexServerRequestContext,
       ) => Effect.Effect<
         CodexRpc.ServerRequestResponsesByMethod[M],
         CodexError.CodexAppServerError
@@ -79,8 +80,18 @@ export class CodexAppServerClient extends Context.Service<
   }
 >()("effect-codex-app-server/client/CodexAppServerClient") {}
 
+/** What a server-request handler can wait on beyond its own answer. */
+export interface CodexServerRequestContext {
+  /**
+   * Completes once the handler's reply is queued for Codex, or once the handler ends without one.
+   * A client request sent after it reaches Codex after the reply.
+   */
+  readonly replySettled: Effect.Effect<void>;
+}
+
 type ServerRequestHandler = (
   payload: unknown,
+  request: CodexServerRequestContext,
 ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
 type ServerNotificationHandler = (
   payload: unknown,
@@ -205,6 +216,7 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
 
   const dispatchRequest = (
     request: CodexProtocol.CodexAppServerIncomingRequest,
+    replySettled: Effect.Effect<void>,
   ): Effect.Effect<unknown, CodexError.CodexAppServerError> => {
     if (request.method in CodexRpc.SERVER_REQUEST_PARAMS) {
       const method = request.method as CodexRpc.ServerRequestMethod;
@@ -213,7 +225,13 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
       const handler = requestHandlers.get(method);
 
       return decodeOptionalPayload(method, payloadSchema, request.params).pipe(
-        Effect.flatMap((decoded) => runHandler(handler, decoded, method)),
+        Effect.flatMap((decoded) =>
+          runHandler(
+            handler && ((payload: unknown) => handler(payload, { replySettled })),
+            decoded,
+            method,
+          ),
+        ),
         Effect.flatMap((result) => encodeOptionalPayload(method, responseSchema, result)),
       );
     }

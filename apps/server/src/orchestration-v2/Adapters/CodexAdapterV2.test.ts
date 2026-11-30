@@ -2207,6 +2207,101 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("writes a declined approval's reply before a steer that follows it", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "discuss-thread";
+      const nativeTurnId = "discuss-turn";
+      const prompt = "Clean the build.";
+      const discussion = "Why delete the build folder?";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "decline-then-steer",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 100,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "discussed-command",
+                  command: "rm -rf build",
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "decline reply",
+              frame: { id: 100, result: { decision: "decline" } },
+            },
+            {
+              type: "expect_outbound",
+              label: "discussion steer",
+              frame: {
+                id: 4,
+                method: "turn/steer",
+                params: {
+                  threadId: nativeThreadId,
+                  expectedTurnId: nativeTurnId,
+                  input: [{ type: "text", text: discussion }],
+                },
+              },
+            },
+            { type: "emit_inbound", frame: { id: 4, result: { turnId: nativeTurnId } } },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("decline-then-steer-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      const request = () =>
+        harness.events.flatMap((event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? [event.runtimeRequest]
+            : [],
+        )[0];
+      yield* harness.until(() => request() !== undefined);
+      const pending = request()!;
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: pending.id,
+        decision: "decline",
+      });
+      yield* harness.runtime.steerTurn({
+        ...turnInput,
+        providerTurnId: pending.providerTurnId!,
+        message: { ...turnInput.message, text: discussion },
+      });
+      yield* harness.firstTerminal;
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("expires approvals and questions that Codex resolves without an answer", () =>
     Effect.gen(function* () {
       const nativeThreadId = "provider-resolved-thread";

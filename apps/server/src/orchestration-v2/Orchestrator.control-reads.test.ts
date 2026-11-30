@@ -405,7 +405,7 @@ it.effect(
 );
 
 it.effect(
-  "discusses an approval as a discussed decline, carried natively or followed by a message",
+  "discusses an approval as a discussed decline that a native provider carries itself",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -448,7 +448,6 @@ it.effect(
       });
       const capabilities = {
         native: { supportsFeedback: true, supportsDiscuss: true },
-        steered: { supportsDiscuss: true },
         plain: {},
       };
       for (const [name, capability] of Object.entries(capabilities)) {
@@ -506,37 +505,11 @@ it.effect(
         ],
       );
 
-      const steeredId = CommandId.make("discuss:steered");
-      yield* orchestrator.dispatch({
-        type: "runtime-request.respond",
-        commandId: steeredId,
-        threadId,
-        requestId: RuntimeRequestId.make("steered"),
-        decision: "discuss",
-        feedback: question,
-      });
-      assert.deepInclude(
-        (yield* outbox.listByCommandId(steeredId)).map((effect) => effect.request),
-        {
-          type: "runtime-request.respond",
-          providerSessionId: sessionId,
-          requestId: RuntimeRequestId.make("steered"),
-          decision: "decline",
-        },
-      );
       const projection = yield* projections.getThreadProjection(threadId);
-      for (const name of ["native", "steered"]) {
-        assert.deepInclude(
-          projection.runtimeRequests.find((request) => request.id === name),
-          { status: "resolved", decision: "decline", discussed: true },
-        );
-      }
-      const discussion = projection.messages.find(
-        (message) => message.id === MessageId.make("approval-discuss:steered"),
+      assert.deepInclude(
+        projection.runtimeRequests.find((request) => request.id === "native"),
+        { status: "resolved", decision: "decline", discussed: true },
       );
-      assert.equal(discussion?.role, "user");
-      assert.match(discussion?.text ?? "", /^I declined that tool call only to discuss it/);
-      assert.isTrue(discussion?.text.endsWith(`\n\n${question}`));
     }).pipe(Effect.provide(layerTest)),
 );
 

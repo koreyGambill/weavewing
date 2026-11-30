@@ -50,8 +50,13 @@ export interface CodexAppServerPatchedProtocolOptions {
   readonly onNotification?: (
     notification: CodexAppServerIncomingNotification,
   ) => Effect.Effect<void, never>;
+  /**
+   * `replySettled` completes once this request's reply is queued for writing, or once the handler
+   * ends without one. Replies are written in queue order, so a request sent after it follows it.
+   */
   readonly onRequest?: (
     request: CodexAppServerIncomingRequest,
+    replySettled: Effect.Effect<void>,
   ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
   readonly onTermination?: (error: CodexError.CodexAppServerError) => Effect.Effect<void, never>;
 }
@@ -347,7 +352,8 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
                 );
               }
 
-              return Effect.suspend(() => handler(request)).pipe(
+              const replySettled = Deferred.makeUnsafe<void>();
+              return Effect.suspend(() => handler(request, Deferred.await(replySettled))).pipe(
                 // Adapter handlers end in Effect.orDie; Codex waits for an answer regardless.
                 Effect.catchDefect(() =>
                   Effect.logError("Codex request handler failed").pipe(
@@ -373,6 +379,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
                     ),
                   onSuccess: (result) => respond(request.id, result),
                 }),
+                Effect.ensuring(Deferred.succeed(replySettled, undefined)),
                 Effect.ensuring(
                   Ref.update(activeRequestHandlers, (count) => Math.max(0, count - 1)),
                 ),
