@@ -10,6 +10,7 @@ import {
   WorkLogPressable,
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { ApprovalStatusChip } from "./PendingApprovalCard";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
   getQuestionAnswerPreview,
@@ -47,6 +48,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type RunId,
+  type RuntimeRequestId,
   type ThreadId,
   type ToolActivityIcon,
 } from "@t3tools/contracts";
@@ -865,6 +867,17 @@ function HighlightedCodeText({
   );
 }
 
+function ApprovalRowStatus(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly requestId: RuntimeRequestId;
+}) {
+  const status = useAtomValue(
+    environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  ).statuses.get(props.requestId);
+  return status ? <ApprovalStatusChip status={status} /> : null;
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1135,6 +1148,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         )}
 
         <View className="shrink-0 flex-row items-center gap-px">
+          {/* An inherited approval was answered in its source thread, which this feed does not load. */}
+          {failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
+            <ApprovalRowStatus
+              environmentId={props.environmentId}
+              threadId={failureItem.threadId}
+              requestId={failureItem.requestId}
+            />
+          ) : null}
           {props.copied ? (
             <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
               Copied

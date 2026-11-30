@@ -21,20 +21,23 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <View className="mx-3.5 my-2 gap-2">
-      <AppText className="font-t3-bold text-sm text-foreground">
-        Approval from {entry.title}
-      </AppText>
       <PendingApprovalCard
         canOperateThread={canRespond}
         approval={entry.approval}
+        source={entry.title}
         respondingApprovalId={responding ? entry.approval.requestId : null}
-        onRespond={async (requestId, decision) => {
+        onRespond={async (requestId, decision, feedback) => {
           if (!canRespond || responding) return;
           setResponding(true);
           setError(null);
           const result = await respond({
             environmentId: entry.thread.environmentId,
-            input: { threadId: entry.thread.threadId, requestId, decision },
+            input: {
+              threadId: entry.thread.threadId,
+              requestId,
+              decision,
+              ...(feedback === undefined ? {} : { feedback }),
+            },
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             const failure = squashAtomCommandFailure(result);

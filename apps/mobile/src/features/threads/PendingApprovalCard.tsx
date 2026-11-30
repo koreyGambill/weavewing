@@ -1,64 +1,153 @@
-import { Button } from "../../components/ui/Button";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
 } from "@t3tools/contracts";
 import {
+  APPROVAL_ANSWER_HELP,
+  APPROVAL_DISCUSS_HELP,
+  APPROVAL_KIND_COPY,
+  APPROVAL_STATUS_COPY,
+  approvalAnswers,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  type ThreadApprovalStatus,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { ControlPill } from "../../components/ui/ControlPill";
+import { Menu } from "../../components/ui/Menu";
+import { cn } from "../../lib/cn";
 import type { PendingApproval } from "../../lib/threadActivity";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
+  /** Who asked, such as a child thread's title, when it is not this thread's agent. */
+  readonly source?: string;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly onRespond: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
+    feedback?: string,
   ) => Promise<unknown>;
+  /** Tells the screen the Discuss box holds the keyboard, as other cards' inputs do. */
+  readonly onInputFocusChange?: (focused: boolean) => void;
 }
 
-const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
-  { decision: "accept", label: "Allow once" },
-  { decision: "acceptForSession", label: "Allow session" },
-  { decision: "decline", label: "Decline" },
-];
+const KIND_ICONS = {
+  command: { ios: "terminal", android: "terminal" },
+  "file-change": { ios: "square.and.pencil", android: "edit" },
+  "file-read": { ios: "eye", android: "visibility" },
+  permission: { ios: "wrench", android: "build" },
+  "mcp-elicitation": { ios: "hammer", android: "construction" },
+} satisfies Record<PendingApproval["requestKind"], AppSymbolName>;
 
-export function PendingApprovalCard(props: PendingApprovalCardProps) {
-  const options: ReadonlyArray<ProviderApprovalOption> =
-    props.approval.options ?? DEFAULT_APPROVAL_OPTIONS;
-  const warning = options.find((option) => option.warning)?.warning;
-  const canRespond = props.approval.responseCapability === "live";
-  const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
-  const [explanationOpen, setExplanationOpen] = useState(false);
+// The same hues as question status chips: amber waits on you, sky is in conversation.
+const STATUS_TONES = {
+  waiting: { pill: "bg-adaptive-amber-500-a12-a16", text: "text-adaptive-amber-700-300" },
+  approved: { pill: "bg-adaptive-emerald-500-a12-a16", text: "text-adaptive-emerald-700-300" },
+  discussing: { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
+  discussed: { pill: "bg-subtle", text: "text-foreground-secondary" },
+  declined: { pill: "bg-subtle", text: "text-foreground-muted" },
+  cancelled: { pill: "bg-subtle", text: "text-foreground-muted" },
+} satisfies Record<ThreadApprovalStatus, { readonly pill: string; readonly text: string }>;
+
+/** An approval's status chip, which reads out what the status means. */
+export function ApprovalStatusChip({ status }: { readonly status: ThreadApprovalStatus }) {
+  const tone = STATUS_TONES[status];
+  const copy = APPROVAL_STATUS_COPY[status];
   return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        Approval needed
-      </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
-        {props.approval.appName ?? props.approval.requestKind}
-      </Text>
-      {props.approval.detail ? (
-        <Text className="font-sans text-sm leading-normal text-foreground-secondary">
-          {props.approval.detail}
+    <View
+      accessible
+      accessibilityLabel={`${copy.label}. ${copy.help}`}
+      className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}
+    >
+      <Text className={cn("font-t3-bold text-2xs", tone.text)}>{copy.label}</Text>
+    </View>
+  );
+}
+
+/**
+ * A waiting approval: what it is, the agent's purpose, the full command, the provider's safety
+ * note, and Approve, Discuss and Decline. Rarer answers sit in the overflow menu.
+ */
+export function PendingApprovalCard(props: PendingApprovalCardProps) {
+  const { approval } = props;
+  const kind = APPROVAL_KIND_COPY[approval.requestKind];
+  const { approve, decline, prominent, menu } = approvalAnswers(approval);
+  const warnings = [approve, decline, ...prominent, ...menu].flatMap((option) =>
+    option?.warning ? [option.warning] : [],
+  );
+  const live = approval.responseCapability === "live";
+  const answerable = live && props.canOperateThread;
+  const blocked = !answerable || props.respondingApprovalId === approval.requestId;
+  const [explanationOpen, setExplanationOpen] = useState(false);
+  const [discussNote, setDiscussNote] = useState<string | null>(null);
+  const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
+    if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
+  };
+  const optionButton = (option: ProviderApprovalOption, primary = false) => (
+    <Button
+      key={option.decision}
+      label={option.label}
+      accessibilityHint={option.warning ?? APPROVAL_ANSWER_HELP[option.decision]}
+      icon={option.warning ? { ios: "exclamationmark.triangle", android: "error" } : undefined}
+      tone={primary ? "primary" : "secondary"}
+      size="compact"
+      disabled={blocked}
+      onPress={() => respond(option.decision)}
+    />
+  );
+
+  return (
+    <View
+      accessibilityLabel={props.source ? `${kind.label} from ${props.source}` : kind.label}
+      className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
+    >
+      <View className="flex-row items-center gap-2">
+        <SymbolView
+          name={KIND_ICONS[approval.requestKind]}
+          size={16}
+          tintColorClassName="accent-icon-muted"
+        />
+        <Text accessibilityRole="header" className="min-w-0 flex-1 font-t3-bold text-sm">
+          <Text className="text-foreground">{kind.label}</Text>
+          {props.source ? (
+            <Text className="font-sans text-foreground-muted"> · {props.source}</Text>
+          ) : null}
+        </Text>
+        <ApprovalStatusChip status="waiting" />
+      </View>
+      {approval.purpose ? (
+        <Text selectable className="font-sans text-sm leading-normal text-foreground">
+          {approval.purpose}
         </Text>
       ) : null}
-      {props.approval.reason ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">
-          {props.approval.reason}
+      <Text
+        selectable
+        accessibilityLabel={`${kind.detailLabel}: ${approval.detail || kind.label}`}
+        className="rounded-xl bg-subtle px-3 py-2 font-mono text-xs leading-5 text-foreground"
+      >
+        {approval.detail || kind.label}
+      </Text>
+      {approval.appName ? (
+        <Text className="font-sans text-xs text-foreground-muted">{approval.appName}</Text>
+      ) : null}
+      {approval.reason ? (
+        <Text selectable className="font-sans text-xs leading-normal text-foreground-muted">
+          {approval.reason}
         </Text>
       ) : null}
-      {props.approval.fullAccessOverride ? (
+      {approval.fullAccessOverride ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: explanationOpen }}
+          hitSlop={8}
           onPress={() => setExplanationOpen((open) => !open)}
         >
           <Text className="font-t3-bold text-xs text-foreground-secondary underline">
@@ -66,38 +155,94 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </Text>
           {explanationOpen ? (
             <Text className="mt-1 font-sans text-xs leading-normal text-foreground-muted">
-              {fullAccessOverrideExplanation(props.approval.fullAccessOverride)}
+              {fullAccessOverrideExplanation(approval.fullAccessOverride)}
             </Text>
           ) : null}
         </Pressable>
       ) : null}
-      {!canRespond ? (
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
-          The provider process for this request is no longer available. Interrupt or restart the run
-          to continue.
+      {warnings.map((warning) => (
+        <Text key={warning} className="font-sans text-xs leading-normal text-warning-foreground">
+          {warning}
+        </Text>
+      ))}
+      {!live ? (
+        <Text className="font-sans text-sm leading-5 text-warning-foreground">
+          Provider process is gone. Interrupt or restart the run to respond.
         </Text>
       ) : null}
-      {warning ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
-      ) : null}
-      <View className="gap-2">
-        {options.map((option) => (
-          <Button
-            key={option.decision}
-            label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
-            disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-            fullWidth
+      {answerable && discussNote !== null ? (
+        <View className="gap-2">
+          <TextInput
+            accessibilityLabel={`What to ask about this ${kind.detailLabel.toLowerCase()}`}
+            placeholder="What do you want to know? (optional)"
+            value={discussNote}
+            editable={!blocked}
+            autoFocus
+            multiline
+            className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
+            onChangeText={setDiscussNote}
+            onFocus={() => props.onInputFocusChange?.(true)}
+            onBlur={() => props.onInputFocusChange?.(false)}
           />
-        ))}
-      </View>
+          <View className="flex-row flex-wrap items-center gap-2">
+            <Button
+              label="Discuss"
+              accessibilityHint={APPROVAL_DISCUSS_HELP}
+              tone="primary"
+              size="compact"
+              disabled={blocked}
+              onPress={() => {
+                const note = discussNote.trim();
+                respond("discuss", note === "" ? undefined : note);
+                setDiscussNote(null);
+              }}
+            />
+            <Button
+              label="Cancel"
+              size="compact"
+              disabled={blocked}
+              onPress={() => setDiscussNote(null)}
+            />
+          </View>
+        </View>
+      ) : answerable ? (
+        <View className="flex-row flex-wrap items-center gap-2">
+          {approve ? optionButton(approve, true) : null}
+          {approval.supportsDiscuss ? (
+            <Button
+              label="Discuss"
+              accessibilityHint={APPROVAL_DISCUSS_HELP}
+              size="compact"
+              disabled={blocked}
+              onPress={() => setDiscussNote("")}
+            />
+          ) : null}
+          {decline ? optionButton(decline) : null}
+          {prominent.map((option) => optionButton(option))}
+          {menu.length > 0 ? (
+            <Menu
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel="More approval options"
+              actions={menu.map((option) => ({
+                id: option.decision,
+                title: option.label,
+                ...(option.warning ? { subtitle: option.warning } : {}),
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const option = menu.find((candidate) => candidate.decision === nativeEvent.event);
+                if (option) respond(option.decision);
+              }}
+            >
+              <ControlPill
+                icon="ellipsis"
+                accessibilityLabel="More approval options"
+                disabled={blocked}
+              />
+            </Menu>
+          ) : null}
+        </View>
+      ) : null}
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           This connection cannot respond to approvals.

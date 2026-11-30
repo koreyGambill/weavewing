@@ -2092,6 +2092,7 @@ function ThreadDetailBody(
                               approval={props.activePendingApproval}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
+                              onInputFocusChange={handleOwnedInputFocusChange}
                             />
                           </Animated.ScrollView>
                         ) : null}
