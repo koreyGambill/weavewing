@@ -333,6 +333,67 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "moves a legacy t3 symlink and a weavewing script to the same executable together",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" }),
+        );
+        const entry = (version: string) => path.join(root, "runtime/versions", version, "t3");
+        for (const version of ["1.0.0", "2.0.0"]) {
+          yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
+          yield* fs.writeFileString(entry(version), "", { mode: 0o755 });
+        }
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin);
+        yield* fs.symlink(entry("1.0.0"), path.join(bin, "t3"));
+        yield* fs.writeFileString(
+          path.join(bin, "weavewing"),
+          posixLauncherScript(entry("1.0.0")),
+          {
+            mode: 0o755,
+          },
+        );
+        // Started through the symlink, so argv0 names it rather than the executable.
+        const repointed = yield* repointLaunchers({
+          launchedAs: path.join(bin, "t3"),
+          baseDir: root,
+          targetEntryPath: entry("2.0.0"),
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: bin }));
+        assert.deepStrictEqual(repointed, [path.join(bin, "t3"), path.join(bin, "weavewing")]);
+        for (const name of ["t3", "weavewing"]) {
+          assert.equal(yield* readPosixLauncherTarget(path.join(bin, name)), entry("2.0.0"));
+        }
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("finds a recorded custom shim off PATH, but only one exactly as written", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const exe = path.join(root, "runtime/versions/2.0.0/t3.exe");
+      const custom = path.join(root, "tools/mytool.cmd");
+      const wrapper = path.join(root, "tools/wrapper.cmd");
+      yield* fs.makeDirectory(path.dirname(custom), { recursive: true });
+      yield* fs.writeFileString(custom, `@echo off\r\n"${exe}" %*`);
+      yield* fs.writeFileString(wrapper, `@echo off\r\nset X=1\r\n"${exe}" %*`);
+      yield* fs.makeDirectory(path.join(root, "runtime"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(root, "runtime/launchers"),
+        `${custom}\r\n${wrapper}\r\n`,
+      );
+
+      const found = yield* findWindowsShims(exe).pipe(
+        Effect.provideService(HostProcess.Environment, { Path: "" }),
+      );
+      assert.deepStrictEqual(found, [custom]);
+    }),
+  );
+
   it.effect("finds the weavewing.cmd and t3.cmd shims that run this executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

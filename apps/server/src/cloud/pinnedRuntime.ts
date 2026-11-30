@@ -548,21 +548,15 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 );
 
 /**
- * Every launcher on macOS or Linux that runs this executable: a legacy symlink into this home's
- * runtime/versions that argv0 names, or, since a script execs the executable and argv0 names it,
- * each unedited {@link posixLauncherScript} that runs it. A `weavewing` and a `t3` script that run
- * the same executable cannot be told apart, so both are returned, in the order the shell finds them.
+ * Every symlink to this executable and unedited {@link posixLauncherScript} that execs it, among
+ * argv0, PATH, the default bin dir and the recorded launchers. A script hides which launcher ran
+ * it, so all are returned, in the order the shell finds them.
  */
 export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_launchers")(
   function* (input: { readonly launchedAs: string; readonly versionsDir: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
-    const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
-    if (Option.isSome(linkTarget)) {
-      const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-      return isVersionExecutable(path, input.versionsDir, resolved) ? [input.launchedAs] : [];
-    }
     const realPath = (file: string) =>
       fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
     const executable = yield* realPath(input.launchedAs);
@@ -583,6 +577,7 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
       environment["T3CODE_INSTALL_BIN_DIR"] ||
       path.join(yield* HostProcess.HomeDirectory, ".local", "bin");
     const candidates = [
+      path.resolve(cwd, input.launchedAs),
       // PATH first, resolved like the shell does: it decides which command the user runs.
       ...(environment["PATH"] ?? "")
         .split(":")
@@ -593,14 +588,21 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
     ].filter((candidate) => path.isAbsolute(candidate));
     const found: Array<string> = [];
     for (const candidate of candidates) {
-      // The script itself, so an alias that links to it keeps working.
-      const script = yield* realPath(candidate);
-      if (script === undefined || found.includes(script)) continue;
+      const resolved = yield* realPath(candidate);
+      if (resolved === undefined) continue;
+      // A symlink straight to the executable is a legacy launcher; it is repointed itself.
+      if (resolved === executable) {
+        const isLink = Option.isSome(yield* fs.readLink(candidate).pipe(Effect.option));
+        if (isLink && !found.includes(candidate)) found.push(candidate);
+        continue;
+      }
+      // Otherwise the script itself, so an alias that links to it keeps working.
+      if (found.includes(resolved)) continue;
       // Like the shell, pass over a script nobody can execute.
-      const info = yield* fs.stat(script).pipe(Effect.option);
+      const info = yield* fs.stat(resolved).pipe(Effect.option);
       if (Option.isNone(info) || (info.value.mode & 0o111) === 0) continue;
-      const target = yield* readPosixLauncherTarget(script);
-      if (target !== undefined && (yield* realPath(target)) === executable) found.push(script);
+      const target = yield* readPosixLauncherTarget(resolved);
+      if (target !== undefined && (yield* realPath(target)) === executable) found.push(resolved);
     }
     return found;
   },
