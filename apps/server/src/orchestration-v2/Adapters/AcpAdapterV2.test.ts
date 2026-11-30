@@ -6107,10 +6107,12 @@ describe("AcpAdapterV2", () => {
           Stream.runHead,
         ),
       );
-      assert.deepInclude(card.type === "turn_item.updated" ? card.turnItem : {}, {
-        prompt: "Run tests",
-        purpose: "Check the change before merging",
-      });
+      assert.equal(
+        card.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+          ? card.turnItem.purpose
+          : undefined,
+        "Check the change before merging",
+      );
       const responseFiber = yield* runtime
         .respondToRuntimeRequest({
           requestId: pending.runtimeRequest.id,

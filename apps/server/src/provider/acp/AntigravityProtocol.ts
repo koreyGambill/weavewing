@@ -38,6 +38,7 @@ const NativeToolFields = Schema.Struct({
   exitCode: Schema.optional(Schema.Int),
   exit_code: Schema.optional(Schema.Int),
   imagePath: Schema.optional(Schema.String),
+  toolSummary: Schema.optional(Schema.String),
 });
 const decodeNativeToolFields = Schema.decodeUnknownOption(NativeToolFields);
 const decodeSingleAnswer = Schema.decodeUnknownOption(
@@ -72,6 +73,20 @@ function antigravitySecurityWarning(option: EffectAcpSchema.PermissionOption): s
   return text.length > WARNING_TEXT_LIMIT
     ? copyBoundedText(`${text.slice(0, WARNING_TEXT_LIMIT - 3)}...`)
     : text;
+}
+
+/** The agent's `toolSummary` for a tool it asks to run, such as "List directory contents". */
+export function antigravityApprovalPurpose(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): string | undefined {
+  if (isAntigravityUserInputRequest(request)) return undefined;
+  const summary = Option.getOrUndefined(
+    decodeNativeToolFields(request.toolCall.rawInput),
+  )?.toolSummary?.trim();
+  if (!summary) return undefined;
+  return summary.length > TOOL_TEXT_LIMIT
+    ? copyBoundedText(`${summary.slice(0, TOOL_TEXT_LIMIT - 3)}...`)
+    : summary;
 }
 
 export function antigravityApprovalOptions(
