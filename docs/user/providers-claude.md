@@ -87,7 +87,7 @@ default, which now reads as **Off**. A change applies when a thread's Claude pro
 The **Tools** control under the composer counts what a Claude thread leaves out, for example
 "Tools 8 off", or reads "Tools all on". Open it to switch a left-out tool on for this thread
 only. Each row shows an estimate of the context the item adds. Switches take effect when you
-choose **Reload session**. When the composer is too narrow for every control, Tools moves first
+choose **Restart agent session**. When the composer is too narrow for every control, Tools moves first
 into the thread menu (**⋯**), where its row shows the same count and opens the same popover.
 
 The popover also lists the MCP servers the thread's session can load, read when you open it, and
@@ -104,9 +104,9 @@ the description says so before you reload. A left-out server that the list no lo
 left out. Only the connectors as a whole have a token estimate, so the popover shows no total when
 some of them may be left out.
 
-**Reload session** saves the tools, and the thread's Claude session restarts before the next
+**Restart agent session** saves the tools, and the thread's Claude session restarts before the next
 message, keeping the conversation. The change applies from that message, which can carry more
-uncached input. The thread's timeline notes what changed. Choosing **Reload session** with
+uncached input. The thread's timeline notes what changed. Choosing **Restart agent session** with
 nothing changed restarts the session anyway, which picks up changed Claude settings, skills or
 MCP servers.
 

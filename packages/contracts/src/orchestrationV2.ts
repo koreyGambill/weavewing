@@ -4878,7 +4878,7 @@ export class OrchestrationV2SetThreadToolOverridesError extends Schema.TaggedErr
       case "invalid-mcp-server":
         return "An MCP server name with a double underscore cannot be left out on its own.";
       case "failed":
-        return "Failed to reload the session with the new tools.";
+        return "Failed to restart the agent session with the new tools.";
     }
   }
 }
