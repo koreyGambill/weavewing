@@ -1111,6 +1111,7 @@ function ThreadRouteContent(
             <ThreadHeader
               thread={selectedThread}
               title={selectedThread.title}
+              hasSavedThread={selectedThreadDetailRef !== null}
               projectName={selectedThreadProject?.title}
               computerName={selectedEnvironmentConnection?.environmentLabel}
               parentChat={

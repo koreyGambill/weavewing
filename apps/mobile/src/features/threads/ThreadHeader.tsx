@@ -33,6 +33,7 @@ export function ThreadHeader(props: {
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
+  readonly hasSavedThread?: boolean;
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
@@ -111,12 +112,14 @@ export function ThreadHeader(props: {
         onPress: () => setOpenSheet("bookmark"),
       });
     }
-    items.push({
-      id: "note",
-      title: "Personal note",
-      icon: "doc.text",
-      onPress: () => setOpenSheet("note"),
-    });
+    if (props.hasSavedThread) {
+      items.push({
+        id: "note",
+        title: "Personal note",
+        icon: "doc.text",
+        onPress: () => setOpenSheet("note"),
+      });
+    }
     items.push({
       id: "follow-ups",
       title: "Follow-ups",
@@ -169,11 +172,13 @@ export function ThreadHeader(props: {
           onClose={() => setOpenSheet(null)}
         />
       ) : openSheet === "note" ? (
-        <ThreadNoteSheet
-          environmentId={props.thread.environmentId}
-          threadId={props.thread.id}
-          onClose={() => setOpenSheet(null)}
-        />
+        props.hasSavedThread ? (
+          <ThreadNoteSheet
+            environmentId={props.thread.environmentId}
+            threadId={props.thread.id}
+            onClose={() => setOpenSheet(null)}
+          />
+        ) : null
       ) : openSheet === "automations" ? (
         <ThreadAutomationsSheet thread={props.thread} onClose={() => setOpenSheet(null)} />
       ) : openSheet ? (

@@ -86,20 +86,25 @@ describe("thread note drafts", () => {
     expect([draft?.text, draft?.saving, draft?.error?.kind]).toEqual(["mine", false, "denied"]);
   });
 
-  it("ignores a save outcome that arrives after its draft was replaced", async () => {
-    const pending = Promise.withResolvers<ThreadNote>();
-    startNoteDraft("env-1:race", note());
-    editNoteDraft("env-1:race", "old draft");
-    const saving = saveNoteDraft("env-1:race", () => pending.promise);
-    discardNoteDraft("env-1:race");
-    startNoteDraft("env-1:race", note());
-    editNoteDraft("env-1:race", "new draft");
+  it.each(["success", "failure"] as const)(
+    "ignores a late save %s after its draft was replaced",
+    async (outcome) => {
+      const pending = Promise.withResolvers<ThreadNote>();
+      const key = `env-1:race-${outcome}`;
+      startNoteDraft(key, note());
+      editNoteDraft(key, "old draft");
+      const saving = saveNoteDraft(key, () => pending.promise);
+      discardNoteDraft(key);
+      startNoteDraft(key, note());
+      editNoteDraft(key, "new draft");
 
-    pending.reject(new Error("offline"));
-    await saving;
+      if (outcome === "success") pending.resolve(note({ revision: "rev-2", text: "old draft" }));
+      else pending.reject(new Error("offline"));
+      expect(await saving).toBeNull();
 
-    expect(readNoteDraft("env-1:race")).toMatchObject({ text: "new draft", error: null });
-  });
+      expect(readNoteDraft(key)).toMatchObject({ text: "new draft", error: null });
+    },
+  );
 
   it("keeps drafts for the same thread in different environments apart", () => {
     startNoteDraft("env-1:shared", note());
