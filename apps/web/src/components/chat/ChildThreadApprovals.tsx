@@ -21,7 +21,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
     <div>
       <ApprovalCard
         approval={approval}
-        status="waiting"
+        status={entry.status}
         source={entry.title}
         disabled={!canRespond}
         isResponding={responding}

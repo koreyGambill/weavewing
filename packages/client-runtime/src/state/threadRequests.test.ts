@@ -38,6 +38,7 @@ import {
   userInputDraftKey,
   type ApprovalResponder,
   type ThreadRequestsResolved,
+  type ThreadApprovalCards,
   type ThreadPendingApproval,
 } from "./threadRequests.ts";
 
@@ -790,6 +791,54 @@ describe("question history through exact row replacements", () => {
       questionAnswer: { questionTextById: { next: "Now what?" } },
     });
   });
+});
+
+it("keeps a discussed child approval in the parent while the child's agent explains it", () => {
+  const environmentId = EnvironmentId.make("local");
+  const parent = { environmentId, threadId: ThreadId.make("parent") };
+  const approval: ThreadPendingApproval = {
+    requestId: RuntimeRequestId.make("child-approval"),
+    requestKind: "command",
+    createdAt: "2026-10-19T00:00:00Z",
+    detail: "rm -rf build",
+    responseCapability: "live",
+    supportsDiscuss: true,
+  };
+  const shell = (hasPendingApprovals: boolean) => ({
+    ...presentThreadShell(environmentId, v2ThreadShell),
+    id: ThreadId.make("child"),
+    title: "Cleanup",
+    hasPendingApprovals,
+  });
+  const children = Atom.make([shell(true)]);
+  const pending = Atom.make<PendingThreadRequests | null>({
+    approvals: [approval],
+    userInputs: [],
+  });
+  const cards = Atom.make<ThreadApprovalCards>({ statuses: new Map(), discussing: null });
+  const approvalsAtom = createChildThreadApprovalsAtom({
+    childThreadInputsAtom: () => children,
+    pendingRequestsAtom: () => pending,
+    approvalCardsAtom: () => cards,
+  });
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(approvalsAtom(parent));
+  const shown = () =>
+    registry.get(approvalsAtom(parent)).map((entry) => [entry.approval.requestId, entry.status]);
+  expect(shown()).toEqual([[approval.requestId, "waiting"]]);
+  // Discuss resolves the request, so the child no longer reports one pending.
+  registry.set(pending, { approvals: [], userInputs: [] });
+  registry.set(cards, {
+    statuses: new Map([[approval.requestId, "discussing"]]),
+    discussing: approval,
+  });
+  registry.set(children, [shell(false)]);
+  expect(shown()).toEqual([[approval.requestId, "discussing"]]);
+  registry.set(cards, { statuses: new Map([[approval.requestId, "discussed"]]), discussing: null });
+  expect(shown()).toEqual([]);
+  expect(registry.get(approvalsAtom(parent))).toEqual([]);
+  unmount();
+  registry.dispose();
 });
 
 it("loads only child approvals and retains their destination across environments", () => {

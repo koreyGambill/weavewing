@@ -601,6 +601,8 @@ export interface ChildThreadApproval {
   readonly thread: ScopedThreadRef;
   readonly title: string;
   readonly approval: ThreadPendingApproval;
+  /** `waiting`, or `discussing` while the child's agent explains an approval the user discussed. */
+  readonly status: ThreadApprovalStatus;
 }
 
 export function createChildThreadApprovalsAtom(input: {
@@ -608,26 +610,51 @@ export function createChildThreadApprovalsAtom(input: {
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
+  /** Without it, a discussed child approval leaves the parent once it stops waiting. */
+  readonly approvalCardsAtom?: (ref: ScopedThreadRef) => Atom.Atom<ThreadApprovalCards>;
 }) {
   const family = Atom.family((key: string) => {
     let previous: ReadonlyArray<ChildThreadApproval> = [];
+    // Children whose discussable approval the parent showed last time stay subscribed, so a
+    // discussion that resolves the request keeps its card.
+    let shown = new Set<string>();
     return Atom.make((get) => {
-      const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap((child) => {
-        if (!child.hasPendingApprovals) return [];
-        const thread = { environmentId: child.environmentId, threadId: child.id };
-        // Only children asking for approval need a detail subscription.
-        return (get(input.pendingRequestsAtom(thread))?.approvals ?? []).map((approval) => ({
-          thread,
-          title: child.title,
-          approval,
-        }));
-      });
+      const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap(
+        (child): ReadonlyArray<ChildThreadApproval> => {
+          const thread = { environmentId: child.environmentId, threadId: child.id };
+          // Only children asking for approval, or still discussing one, need a detail subscription.
+          if (!child.hasPendingApprovals && !shown.has(threadKey(thread))) return [];
+          const waiting = (get(input.pendingRequestsAtom(thread))?.approvals ?? []).map(
+            (approval) => ({ thread, title: child.title, approval, status: "waiting" as const }),
+          );
+          const discussing = input.approvalCardsAtom
+            ? get(input.approvalCardsAtom(thread)).discussing
+            : null;
+          return discussing === null ||
+            waiting.some((entry) => entry.approval.requestId === discussing.requestId)
+            ? waiting
+            : [
+                ...waiting,
+                { thread, title: child.title, approval: discussing, status: "discussing" as const },
+              ];
+        },
+      );
+      shown = new Set(
+        input.approvalCardsAtom === undefined
+          ? []
+          : next.flatMap((entry) =>
+              entry.status === "discussing" || entry.approval.supportsDiscuss
+                ? [threadKey(entry.thread)]
+                : [],
+            ),
+      );
       if (
         next.length === previous.length &&
         next.every((entry, index) => {
           const old = previous[index]!;
           return (
             old.approval === entry.approval &&
+            old.status === entry.status &&
             old.title === entry.title &&
             threadKey(old.thread) === threadKey(entry.thread)
           );
