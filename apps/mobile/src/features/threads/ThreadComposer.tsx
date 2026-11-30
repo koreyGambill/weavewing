@@ -74,6 +74,7 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerContextMeter } from "./ComposerContextMeter";
 import {
@@ -873,9 +874,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sideChatRefreshKey !== null && queuedEdit === null ? (
       <ComposerInlineControl
         size={usesLargeControls ? "large" : "regular"}
-        icon="arrow.clockwise"
         label="Newest context"
-        iconOnly={!sideChatRefreshArmed}
+        iconOnly
+        renderIcon={(size) => (
+          <View
+            className={`size-7 items-center justify-center rounded-full ${sideChatRefreshArmed ? "bg-primary/15" : ""}`}
+          >
+            <SymbolView
+              name="arrow.clockwise"
+              size={size}
+              tintColorClassName={
+                sideChatRefreshArmed ? "accent-primary-text" : "accent-icon-muted"
+              }
+              type="monochrome"
+            />
+          </View>
+        )}
         selected={sideChatRefreshArmed}
         showChevron={false}
         accessibilityLabel="Get newest context"
