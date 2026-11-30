@@ -307,6 +307,15 @@ it("offers bookmark note editing only where the server keeps notes", async () =>
   await using sheet = await renderSheet(threadId);
   expect(sheet.button("Edit note")).toBeNull();
   harness.notes = true;
+  await sheet.show(threadId);
+  await sheet.press("Edit note");
+  expect(sheet.editor()?.value).toBe("Kept");
+
+  harness.notes = false;
+  await sheet.show(threadId);
+  expect(sheet.editor()).toBeNull();
+  expect(sheet.button("Save")).toBeNull();
+  harness.notes = true;
 });
 
 it("keeps an unsaved note with its own thread across a thread switch", async () => {
