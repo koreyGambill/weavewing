@@ -204,7 +204,7 @@ export function reduceDesktopUpdateStateOnDownloadLost(
 ): DesktopUpdateState {
   if (state.downloadedVersion === null) return state;
   return {
-    ...withoutTrackMismatch(state),
+    ...state,
     status: "available",
     availableVersion: state.downloadedVersion,
     downloadedVersion: null,
