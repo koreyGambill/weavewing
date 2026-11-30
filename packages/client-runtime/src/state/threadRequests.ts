@@ -156,6 +156,8 @@ export interface ThreadApprovalCards {
   readonly discussing: ThreadPendingApproval | null;
 }
 
+export const NO_APPROVAL_CARDS: ThreadApprovalCards = { statuses: new Map(), discussing: null };
+
 /**
  * Projects a thread's approval statuses, returning the previous result while nothing it shows
  * changed, so timeline rows do not re-render on every streamed event.
@@ -226,6 +228,72 @@ function approvalStatus(
     case undefined:
       return "cancelled";
   }
+}
+
+/** What each approval status says, and what it means; clients choose its colour. */
+export const APPROVAL_STATUS_COPY = {
+  waiting: { label: "Waiting", help: "The agent is paused until you answer." },
+  approved: { label: "Approved", help: "You approved this." },
+  discussing: {
+    label: "Discussing",
+    help: "It did not run. The agent was asked to explain it and to ask again if it still needs it.",
+  },
+  discussed: {
+    label: "Discussed",
+    help: "It did not run. You asked the agent to explain it instead.",
+  },
+  declined: { label: "Declined", help: "You declined this, so it did not run." },
+  cancelled: { label: "Cancelled", help: "Closed without an answer, so it did not run." },
+} as const satisfies Record<
+  ThreadApprovalStatus,
+  { readonly label: string; readonly help: string }
+>;
+
+/** What each kind of approval is called, and what its detail holds. */
+export const APPROVAL_KIND_COPY = {
+  command: { label: "Command approval", detailLabel: "Command" },
+  "file-change": { label: "File change approval", detailLabel: "File change" },
+  "file-read": { label: "File read approval", detailLabel: "File to read" },
+  permission: { label: "App permission approval", detailLabel: "Permission request" },
+  "mcp-elicitation": { label: "App access approval", detailLabel: "App access request" },
+} as const satisfies Record<
+  ThreadPendingApproval["requestKind"],
+  { readonly label: string; readonly detailLabel: string }
+>;
+
+export const APPROVAL_DISCUSS_HELP =
+  "Ask the agent to explain this before you decide. It does not run, and the agent asks again if it still needs it.";
+
+export const APPROVAL_ANSWER_HELP: Partial<Record<ProviderApprovalDecision, string>> = {
+  accept: "Let the agent do this once.",
+  decline: "Refuse it. The agent carries on without it.",
+};
+
+const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
+  { decision: "accept", label: "Approve" },
+  { decision: "decline", label: "Decline" },
+  { decision: "acceptForSession", label: "Always allow this session" },
+  { decision: "cancel", label: "Cancel" },
+];
+
+/**
+ * Splits an approval's answers into its buttons and its overflow menu: Approve and Decline, then
+ * any answer the provider marks prominent, are buttons; the rest go in the menu.
+ */
+export function approvalAnswers(approval: Pick<ThreadPendingApproval, "options">) {
+  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
+  const approve = options.find((option) => option.decision === "accept");
+  const decline = options.find((option) => option.decision === "decline");
+  const isButton = (option: ProviderApprovalOption) =>
+    option.decision === "accept" || option.decision === "decline" || option.prominent === true;
+  return {
+    approve,
+    decline,
+    prominent: options.filter(
+      (option) => option.prominent === true && option !== approve && option !== decline,
+    ),
+    menu: options.filter((option) => !isButton(option)),
+  };
 }
 
 export const FULL_ACCESS_OVERRIDE_QUESTION = "Why am I being asked this?";

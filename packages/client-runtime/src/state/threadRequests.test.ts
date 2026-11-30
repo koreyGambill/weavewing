@@ -24,6 +24,7 @@ import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
+  approvalAnswers,
   createApprovalCardsProjector,
   derivePendingThreadRequests,
   declinePendingApprovals,
@@ -481,6 +482,25 @@ describe("approval cards", () => {
     expect(statuses(withTurn("completed", [discussed])).discussed).toBe("discussed");
     const askedAgain = approvalRequest("again", { createdAt: DateTime.add(v2Now, { seconds: 2 }) });
     expect(statuses(withTurn("running", [discussed, askedAgain])).discussed).toBe("discussed");
+  });
+
+  it("makes Approve, Decline and prominent answers buttons and puts the rest in the menu", () => {
+    const labels = (options: ReturnType<typeof approvalAnswers>["menu"]) =>
+      options.map((option) => option.label);
+    const defaults = approvalAnswers({});
+    expect([defaults.approve?.label, defaults.decline?.label]).toEqual(["Approve", "Decline"]);
+    expect(labels(defaults.menu)).toEqual(["Always allow this session", "Cancel"]);
+    const offered = approvalAnswers({
+      options: [
+        { decision: "acceptAlways", label: "Always", prominent: true },
+        { decision: "accept", label: "Yes" },
+        { decision: "acceptForSession", label: "This session", warning: "Applies to every file" },
+      ],
+    });
+    expect(offered.approve?.label).toBe("Yes");
+    expect(offered.decline).toBeUndefined();
+    expect(labels(offered.prominent)).toEqual(["Always"]);
+    expect(labels(offered.menu)).toEqual(["This session"]);
   });
 
   it("keeps the discussed card and its statuses while nothing they show changes", () => {

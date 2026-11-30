@@ -1,4 +1,9 @@
 import {
+  APPROVAL_ANSWER_HELP,
+  APPROVAL_DISCUSS_HELP,
+  APPROVAL_KIND_COPY,
+  APPROVAL_STATUS_COPY,
+  approvalAnswers,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   type ThreadApprovalStatus,
@@ -25,74 +30,26 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
 
-const APPROVAL_PRESENTATION = {
-  command: { icon: TerminalIcon, label: "Command approval", detailLabel: "Command" },
-  "file-change": { icon: SquarePenIcon, label: "File change approval", detailLabel: "File change" },
-  "file-read": { icon: EyeIcon, label: "File read approval", detailLabel: "File to read" },
-  permission: {
-    icon: WrenchIcon,
-    label: "App permission approval",
-    detailLabel: "Permission request",
-  },
-  "mcp-elicitation": {
-    icon: HammerIcon,
-    label: "App access approval",
-    detailLabel: "App access request",
-  },
-} satisfies Record<
-  PendingApproval["requestKind"],
-  { icon: LucideIcon; label: string; detailLabel: string }
->;
+const APPROVAL_ICONS = {
+  command: TerminalIcon,
+  "file-change": SquarePenIcon,
+  "file-read": EyeIcon,
+  permission: WrenchIcon,
+  "mcp-elicitation": HammerIcon,
+} satisfies Record<PendingApproval["requestKind"], LucideIcon>;
 
-const STATUS = {
-  waiting: {
-    label: "Waiting",
-    variant: "warning-outline",
-    help: "The agent is paused until you answer.",
-  },
-  approved: { label: "Approved", variant: "success-outline", help: "You approved this." },
-  discussing: {
-    label: "Discussing",
-    variant: "info-outline",
-    help: "It did not run. The agent was asked to explain it and to ask again if it still needs it.",
-  },
-  discussed: {
-    label: "Discussed",
-    variant: "outline",
-    help: "It did not run. You asked the agent to explain it instead.",
-  },
-  declined: {
-    label: "Declined",
-    variant: "outline",
-    help: "You declined this, so it did not run.",
-  },
-  cancelled: {
-    label: "Cancelled",
-    variant: "outline",
-    help: "Closed without an answer, so it did not run.",
-  },
-} satisfies Record<
-  ThreadApprovalStatus,
-  { readonly label: string; readonly variant: CardBadgeVariant; readonly help: string }
->;
-
-const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
-  { decision: "accept", label: "Approve" },
-  { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
-  { decision: "cancel", label: "Cancel" },
-];
-
-const HELP: Partial<Record<ProviderApprovalDecision, string>> = {
-  accept: "Let the agent do this once.",
-  decline: "Refuse it. The agent carries on without it.",
-};
-const DISCUSS_HELP =
-  "Ask the agent to explain this before you decide. It does not run, and the agent asks again if it still needs it.";
+const STATUS_VARIANTS = {
+  waiting: "warning-outline",
+  approved: "success-outline",
+  discussing: "info-outline",
+  discussed: "outline",
+  declined: "outline",
+  cancelled: "outline",
+} satisfies Record<ThreadApprovalStatus, CardBadgeVariant>;
 
 /** An approval's status chip, with what it means on hover; the same hue everywhere it shows. */
 export function ApprovalStatusBadge({ status }: { readonly status: ThreadApprovalStatus }) {
-  return <CardStatusBadge {...STATUS[status]} />;
+  return <CardStatusBadge {...APPROVAL_STATUS_COPY[status]} variant={STATUS_VARIANTS[status]} />;
 }
 
 /**
@@ -118,7 +75,8 @@ export function ApprovalCard({
     | ((decision: ProviderApprovalDecision, feedback?: string) => Promise<unknown>)
     | undefined;
 }) {
-  const presentation = APPROVAL_PRESENTATION[approval.requestKind];
+  const presentation = APPROVAL_KIND_COPY[approval.requestKind];
+  const KindIcon = APPROVAL_ICONS[approval.requestKind];
   const [discussNote, setDiscussNote] = useState<string | null>(null);
   // The form replaces the buttons, so closing it hands focus back to Discuss once it remounts.
   const refocusDiscuss = useRef(false);
@@ -130,15 +88,7 @@ export function ApprovalCard({
   const live = approval.responseCapability === "live";
   const answerable = status === "waiting" && live && onRespond !== undefined;
   const blocked = disabled || isResponding;
-  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
-  const isButton = (option: ProviderApprovalOption) =>
-    option.decision === "accept" || option.decision === "decline" || option.prominent === true;
-  const approve = options.find((option) => option.decision === "accept");
-  const decline = options.find((option) => option.decision === "decline");
-  const prominent = options.filter(
-    (option) => option.prominent === true && option !== approve && option !== decline,
-  );
-  const menuOptions = options.filter((option) => !isButton(option));
+  const { approve, decline, prominent, menu: menuOptions } = approvalAnswers(approval);
   const respond = (...answer: Parameters<NonNullable<typeof onRespond>>) => {
     if (!blocked) void onRespond?.(...answer);
   };
@@ -149,7 +99,7 @@ export function ApprovalCard({
   const optionButton = (option: ProviderApprovalOption, primary = false) => (
     <HelpButton
       key={option.decision}
-      help={option.warning ?? HELP[option.decision] ?? option.label}
+      help={option.warning ?? APPROVAL_ANSWER_HELP[option.decision] ?? option.label}
       variant={primary && !blocked ? "default" : "contrast-outline"}
       disabled={blocked}
       onClick={() => respond(option.decision)}
@@ -166,7 +116,7 @@ export function ApprovalCard({
       waiting={status === "waiting" || status === "discussing"}
       heading={
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <presentation.icon aria-hidden className="size-4 shrink-0 text-icon-muted" />
+          <KindIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
           <h3 className="min-w-0 font-medium leading-snug break-words">
             {presentation.label}
             {source ? <span className="font-normal text-muted-foreground"> · {source}</span> : null}
@@ -233,7 +183,7 @@ export function ApprovalCard({
           {approve ? optionButton(approve, true) : null}
           {approval.supportsDiscuss ? (
             <HelpButton
-              help={DISCUSS_HELP}
+              help={APPROVAL_DISCUSS_HELP}
               ref={discussButton}
               disabled={blocked}
               onClick={() => setDiscussNote("")}

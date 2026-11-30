@@ -38,9 +38,12 @@ import type {
 } from "./models.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import {
+  createApprovalCardsProjector,
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
+  NO_APPROVAL_CARDS,
   type PendingThreadRequests,
+  type ThreadApprovalCards,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
@@ -602,6 +605,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-requests:${key}`));
   });
 
+  const approvalCardsAtomFamily = Atom.family((key: string) => {
+    const project = createApprovalCardsProjector();
+    return Atom.make((get): ThreadApprovalCards => {
+      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      return projection === null ? NO_APPROVAL_CARDS : project(projection);
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-approval-cards:${key}`));
+  });
+
   const statusAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).status).pipe(
       Atom.setIdleTTL(0),
@@ -643,6 +654,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
+    /** Every approval's status, and the discussed approval whose card stays open. */
+    approvalCardsAtom: (ref: ScopedThreadRef) => approvalCardsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),

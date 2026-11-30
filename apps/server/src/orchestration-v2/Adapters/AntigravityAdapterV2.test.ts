@@ -95,6 +95,35 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.equal(launch?.prompt, "Read README.md");
   });
 
+  it("reads the agent's toolSummary as the approval purpose, apart from the command", () => {
+    // Shape captured from agy acp: the title repeats the command; toolSummary is the agent's reason.
+    const command: EffectAcpSchema.RequestPermissionRequest = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call_1934827809094709702",
+        status: "pending",
+        kind: "execute",
+        title: "ls -la .",
+        rawInput: {
+          CommandLine: "ls -la .",
+          WaitMsBeforeAsync: 5000,
+          toolSummary: "List directory contents",
+        },
+      },
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    };
+    assert.equal(flavor.approvalPurpose?.(command), "List directory contents");
+    assert.isUndefined(
+      flavor.approvalPurpose?.({
+        ...command,
+        toolCall: { ...command.toolCall, toolCallId: "interaction_1" },
+      }),
+    );
+  });
+
   it("routes interaction_* permission requests to the question card", () => {
     const question = flavor.extractPermissionQuestion?.(
       permissionRequest("interaction_1", [

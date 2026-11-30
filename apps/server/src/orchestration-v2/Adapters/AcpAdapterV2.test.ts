@@ -6033,6 +6033,7 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           interruptPromptOnCancel: true,
+          approvalPurpose: () => "Check the change before merging",
           makeRuntime: (input) =>
             Effect.sync(() => {
               runtimeInput = input;
@@ -6097,6 +6098,19 @@ describe("AcpAdapterV2", () => {
       ) {
         return yield* Effect.die("Expected an ACP approval request");
       }
+      const card = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          ),
+          Stream.runHead,
+        ),
+      );
+      assert.deepInclude(card.type === "turn_item.updated" ? card.turnItem : {}, {
+        prompt: "Run tests",
+        purpose: "Check the change before merging",
+      });
       const responseFiber = yield* runtime
         .respondToRuntimeRequest({
           requestId: pending.runtimeRequest.id,

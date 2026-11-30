@@ -11,7 +11,7 @@ import {
 import {
   createApprovalCardsProjector,
   derivePendingThreadRequests,
-  type ThreadApprovalCards,
+  NO_APPROVAL_CARDS,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -68,7 +68,6 @@ import type { ChatComposerHandle } from "./ChatComposer";
 
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PENDING_REQUESTS = { approvals: [], userInputs: [] } as const;
-const NO_APPROVAL_CARDS: ThreadApprovalCards = { statuses: new Map(), discussing: null };
 const NO_PENDING_APPROVALS: ReturnType<typeof derivePendingApprovals> = [];
 const NO_PENDING_USER_INPUTS: ReturnType<typeof derivePendingUserInputs> = [];
 
