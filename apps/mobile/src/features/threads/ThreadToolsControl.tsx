@@ -223,6 +223,11 @@ function ThreadToolsSheetContent(props: {
   });
   const blocked = footer.kind === "running" || footer.kind === "background";
   const reset = droppedUnsaved || connectorsResetPending(group, saved, staged);
+  const groupOn = connectorsOn(provider, staged);
+  const connectorResetBlocked =
+    groupOn &&
+    staged.omittedMcpServers.length > 0 &&
+    (!canList || inventory.data === null || inventory.isPending || inventory.error !== null);
   const switchServer = (row: McpServerRow) => (on: boolean) =>
     props.onStage(withMcpServerSwitched(staged, row.name, on, group));
 
@@ -343,9 +348,13 @@ function ThreadToolsSheetContent(props: {
       <ListSection title="claude.ai connectors">
         <ListToggleRow
           label="claude.ai connectors"
-          description={`${connectorsDescription(group, staged, reset)} · ~${formatTokenEstimate(CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS)} tokens`}
-          value={connectorsOn(provider, staged)}
-          disabled={sending}
+          description={
+            connectorResetBlocked
+              ? "Switching off requires the MCP server list to reset individual connector choices."
+              : `${connectorsDescription(group, staged, reset)} · ~${formatTokenEstimate(CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS)} tokens`
+          }
+          value={groupOn}
+          disabled={sending || connectorResetBlocked}
           onValueChange={(on) => {
             setDroppedUnsaved(!on && connectorsPartial(group, staged));
             props.onStage(withConnectorsMaster(staged, on, group));
