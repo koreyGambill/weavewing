@@ -38,8 +38,10 @@ import { SettingsSearchTarget } from "../settingsLayout";
 import { searchableSetting } from "../settingsSearch";
 import { PairingClientsList } from "../AuthorizedClientsSettings";
 import {
+  isProtectedPairingEndpoint,
   isQrShareableEndpoint,
   selectPairingEndpoint,
+  selectPeerPairingEndpoint,
   serverPairingEndpoints,
   togglePairingScopeSelection,
 } from "../ConnectionsSettings.logic";
@@ -469,12 +471,12 @@ function PairDeviceFields({
       ? []
       : trustedPeers.flatMap((peer) => {
           const id = peer.input.environmentId;
-          const endpoint = selectPairingEndpoint(
+          // This app's preferred-address key names its own routes, never a peer's.
+          const endpoint = selectPeerPairingEndpoint(
             serverPairingEndpoints(
               peer.environment.serverConfig?.directEndpoints ?? [],
               isDesktopLocalConnectionTarget(peer.environment.entry.target),
-            ).filter(isQrShareableEndpoint),
-            defaultEndpointKey,
+            ),
           );
           const denied = managedCapabilityDenial(
             serverConfigs.get(id)?.managedPolicy ?? peer.environment.serverConfig?.managedPolicy,
@@ -489,6 +491,7 @@ function PairDeviceFields({
                   id,
                   label: peer.input.label,
                   origin: new URL(endpoint.httpBaseUrl).origin,
+                  protectedRoute: isProtectedPairingEndpoint(endpoint),
                   issue: denied ?? scopeIssue,
                 },
               ]
@@ -746,6 +749,15 @@ function PairDeviceFields({
                     />
                     {peer.label}
                   </label>
+                  <p className="ml-6 font-mono text-xs break-all text-muted-foreground">
+                    {peer.origin}
+                  </p>
+                  {peer.protectedRoute ? null : (
+                    <p className="ml-6 text-xs text-warning-foreground">
+                      Only a plain local-network address, so the pairing code would cross the
+                      network unencrypted.
+                    </p>
+                  )}
                   {issue ? <p className="ml-6 text-xs text-muted-foreground">{issue}</p> : null}
                 </div>
               );

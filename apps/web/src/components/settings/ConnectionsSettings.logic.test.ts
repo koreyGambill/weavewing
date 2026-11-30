@@ -4,6 +4,7 @@ import {
   applyWslEnableSelection,
   connectDeviceName,
   describeConnectDeviceClient,
+  isProtectedPairingEndpoint,
   isServerNetworkAccessible,
   formatDesktopSshConnectionError,
   parseManualDesktopSshTarget,
@@ -11,6 +12,7 @@ import {
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
   selectPairingEndpoint,
+  selectPeerPairingEndpoint,
   serverPairingEndpoints,
   resolveAdvertisedEndpointPairingUrl,
   togglePairingScopeSelection,
@@ -57,6 +59,39 @@ it.each([
     expect(selected?.compatibility.hostedHttpsApp).toBe("mixed-content-blocked");
   }
   expect(serverPairingEndpoints([], desktopLocal)).toEqual([]);
+});
+
+it.each([
+  {
+    label: "a Tailscale route listed after a LAN route",
+    routes: [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.84.12.7:3774/" },
+    ],
+    expected: { origin: "http://100.84.12.7:3774", protected: true },
+  },
+  {
+    label: "an HTTPS route listed after a LAN route",
+    routes: [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "lan", httpBaseUrl: "https://peer.example.test/" },
+    ],
+    expected: { origin: "https://peer.example.test", protected: true },
+  },
+  {
+    label: "only a LAN route",
+    routes: [{ kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" }],
+    expected: { origin: "http://192.168.1.42:3774", protected: false },
+  },
+  { label: "no route", routes: [], expected: null },
+] as const)("picks a peer's pairing route with $label", ({ routes, expected }) => {
+  const selected = selectPeerPairingEndpoint(serverPairingEndpoints(routes, false));
+  expect(
+    selected && {
+      origin: new URL(selected.httpBaseUrl).origin,
+      protected: isProtectedPairingEndpoint(selected),
+    },
+  ).toEqual(expected);
 });
 
 describe("session client labels", () => {
