@@ -18,7 +18,10 @@ import {
   type CommandPaletteActionItem,
 } from "./CommandPalette.logic";
 import { CommandPaletteResults } from "./CommandPaletteResults";
-import { useCommandPaletteThreadItems } from "./CommandPaletteThreadItems";
+import {
+  CommandPaletteThreadQueryContext,
+  useCommandPaletteThreadItems,
+} from "./CommandPaletteThreadItems";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { Button } from "./ui/button";
 
@@ -55,9 +58,10 @@ export function SearchDialog(props: {
   const environmentSet = new Set(environmentIds);
   const projects = useProjects();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const threadSearchQuery = tab === "threads" ? query : "";
   const threadSearch = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
-    threadSearchQuery: tab === "threads" ? query : "",
+    threadSearchQuery,
     environmentIds: tab === "threads" ? environmentIds : [],
     messageLimit: 50,
     includeTitleMatches: true,
@@ -185,22 +189,24 @@ export function SearchDialog(props: {
             ) : null
           }
         >
-          <CommandPaletteResults
-            groups={items.length ? [{ value: tab, label: "", items: items.slice(0, shown) }] : []}
-            highlightedItemValue={highlighted}
-            isActionsOnly={false}
-            keybindings={keybindings}
-            onExecuteItem={(item) => {
-              if (item.kind !== "action") return;
-              props.setOpen(false);
-              void item.run();
-            }}
-            emptyStateMessage={
-              tab === "threads" && threadSearch.isSearchPending
-                ? "Searching thread messages…"
-                : "No matches."
-            }
-          />
+          <CommandPaletteThreadQueryContext value={threadSearchQuery}>
+            <CommandPaletteResults
+              groups={items.length ? [{ value: tab, label: "", items: items.slice(0, shown) }] : []}
+              highlightedItemValue={highlighted}
+              isActionsOnly={false}
+              keybindings={keybindings}
+              onExecuteItem={(item) => {
+                if (item.kind !== "action") return;
+                props.setOpen(false);
+                void item.run();
+              }}
+              emptyStateMessage={
+                tab === "threads" && threadSearch.isSearchPending
+                  ? "Searching thread messages…"
+                  : "No matches."
+              }
+            />
+          </CommandPaletteThreadQueryContext>
           {items.length > shown ? (
             <div className="flex justify-end px-3 py-2">
               <Button
