@@ -267,11 +267,15 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const existing = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
         if (existing !== null) {
-          return existing.deletedAt === null && existing.linkOrigin?.sessionId === origin.sessionId
-            ? { threadId }
-            : yield* refused(
-                "This conversation was already imported and is unavailable to this link.",
-              );
+          if (existing.deletedAt !== null || existing.linkOrigin?.sessionId !== origin.sessionId) {
+            return yield* refused(
+              "This conversation was already imported and is unavailable to this link.",
+            );
+          }
+          return {
+            targetThreadId: threadId,
+            sequence: yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable)),
+          };
         }
         const project = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
         if (
