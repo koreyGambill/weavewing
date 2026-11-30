@@ -29,7 +29,9 @@ export function Sheet(props: SheetProps) {
             <AppBar
               sheet
               title={props.title}
-              onBack={props.dismissDisabled ? undefined : () => setIsOpen(false)}
+              onBack={
+                props.dismissDisabled ? undefined : (props.onBack ?? (() => setIsOpen(false)))
+              }
               hideBottomBorder
             />
             <ScreenContent>{props.children}</ScreenContent>

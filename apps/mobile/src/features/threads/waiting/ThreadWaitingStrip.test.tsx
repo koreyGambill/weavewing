@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
+  platform: { OS: "ios" },
   rows: undefined as ReadonlyArray<TrackedAnswerWaitingRow> | undefined,
   refresh: vi.fn(),
   read: { error: null as string | null, isPending: false },
@@ -17,7 +18,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: harness.platform,
   Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
     <button type="button" onClick={onPress}>
       {children}
@@ -40,9 +41,28 @@ vi.mock("../../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../../components/ui/Sheet", () => ({
-  Sheet: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+vi.mock("react-native-screens", () => ({
+  FormSheet: ({ children, isOpen }: { children: ReactNode; isOpen: boolean }) =>
+    isOpen ? <div>{children}</div> : null,
 }));
+vi.mock("uniwind", () => ({ useResolveClassNames: () => ({}) }));
+vi.mock("../../../components/ui/AppBar", () => ({
+  AppBar: ({ onBack }: { onBack?: () => void }) => (
+    <button type="button" onClick={onBack}>
+      Header Back
+    </button>
+  ),
+}));
+vi.mock("../../../components/ui/ScreenContent", () => ({
+  ScreenContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../../components/ui/Sheet", async () => {
+  const { Sheet: AndroidSheet } = await import("../../../components/ui/Sheet.android");
+  return {
+    Sheet: (props: import("../../../components/ui/Sheet.types").SheetProps) =>
+      harness.platform.OS === "android" ? <AndroidSheet {...props} /> : <div>{props.children}</div>,
+  };
+});
 vi.mock("../../../state/entities", () => ({
   useThreadShell: () => ({ waitingAnswers: harness.rows }),
 }));
@@ -130,41 +150,51 @@ it.each([true, false])("offers retry on a read failure with waiting rows: %s", a
   }
 });
 
-it("returns from an answer's artifact to the same expanded answer in the still-mounted list", async () => {
-  harness.rows = [{ ref: "A1", title: "Where is the plan?", state: "answered" }];
-  harness.read = { error: null, isPending: false };
-  harness.asks = {
-    entries: [
-      {
-        ask: {
-          id: "A1",
-          question: "Where is the plan?",
-          askedInMessageId: MessageId.make("message-1"),
-          state: "answered",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          closedAt: null,
-          answers: [],
-          followUps: [],
+it.each([
+  { platform: "ios", back: "Waiting and history" },
+  { platform: "android", back: "Header Back" },
+])(
+  "returns from an artifact to the same expanded answer on $platform",
+  async ({ platform, back }) => {
+    harness.platform.OS = platform;
+    harness.rows = [{ ref: "A1", title: "Where is the plan?", state: "answered" }];
+    harness.read = { error: null, isPending: false };
+    harness.asks = {
+      entries: [
+        {
+          ask: {
+            id: "A1",
+            question: "Where is the plan?",
+            askedInMessageId: MessageId.make("message-1"),
+            state: "answered",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            closedAt: null,
+            answers: [],
+            followUps: [],
+          },
         },
-      },
-    ],
-  };
-  const { container, unmount } = await renderOpenSheet();
-  try {
-    await act(async () => findButton(container, "Where is the plan?")?.click());
-    const open = findButton(container, "Open artifact");
-    await act(async () => open?.click());
-    expect(container.textContent).toContain("Artifact artifact-1");
-    // The list stays mounted, hidden, so its scroll position and expanded answer survive.
-    expect(open !== undefined && container.contains(open)).toBe(true);
-    expect(open?.closest("[hidden]")).not.toBeNull();
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet();
+    try {
+      await act(async () => findButton(container, "Where is the plan?")?.click());
+      const open = findButton(container, "Open artifact");
+      await act(async () => open?.click());
+      expect(container.textContent).toContain("Artifact artifact-1");
+      // The list stays mounted, hidden, so its scroll position and expanded answer survive.
+      expect(open !== undefined && container.contains(open)).toBe(true);
+      expect(open?.closest("[hidden]")).not.toBeNull();
 
-    await act(async () => findButton(container, "Waiting and history")?.click());
-    expect(container.textContent).not.toContain("Artifact artifact-1");
-    expect(findButton(container, "Open artifact")).toBe(open);
-    expect(open?.closest("[hidden]")).toBeNull();
-  } finally {
-    harness.asks = null;
-    await unmount();
-  }
-});
+      const goBack = findButton(container, back);
+      expect(goBack).toBeDefined();
+      await act(async () => goBack?.click());
+      expect(container.textContent).not.toContain("Artifact artifact-1");
+      expect(findButton(container, "Open artifact")).toBe(open);
+      expect(open?.closest("[hidden]")).toBeNull();
+    } finally {
+      harness.asks = null;
+      harness.platform.OS = "ios";
+      await unmount();
+    }
+  },
+);
