@@ -273,7 +273,7 @@ describe("threadToolsProvider", () => {
   });
 
   it("offers Tools only on a Claude thread in an environment with per-thread tools", () => {
-    expect(threadToolsProvider(config(true), claude)?.omittedBuiltinTools).toEqual(ALL_SEVEN);
+    expect(threadToolsProvider(config(true), claude)?.omittedBuiltinTools).toEqual(ALL_REMOVABLE);
     expect(threadToolsProvider(config(true), ProviderInstanceId.make("codex"))).toBeNull();
     expect(threadToolsProvider(config(false), claude)).toBeNull();
     expect(threadToolsProvider(config(), claude)).toBeNull();
