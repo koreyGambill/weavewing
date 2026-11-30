@@ -38,6 +38,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -1414,9 +1415,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
   const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
   const detailsLocality = rowLayout.details.includes("machine") ? computerLocalityIcon : null;
+  const indefiniteWakeLabel =
+    variantAction === "unsnooze" && isIndefiniteThreadSnooze(thread.snoozedUntil)
+      ? props.snoozeWakeLabelText
+      : null;
   const detailsLine =
-    detailsItems.length === 0 && detailsAutomation === null && detailsWaiting === null ? null : (
+    detailsItems.length === 0 &&
+    detailsAutomation === null &&
+    detailsWaiting === null &&
+    indefiniteWakeLabel === null ? null : (
       <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+        {indefiniteWakeLabel !== null ? (
+          <span className="inline-flex min-w-0 shrink-0 items-center gap-1 text-info-foreground">
+            <AlarmClockIcon aria-hidden className="size-3 shrink-0" />
+            {indefiniteWakeLabel}
+          </span>
+        ) : null}
         <span className="-m-0.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden p-0.5">
           {detailsItems}
         </span>
@@ -1540,7 +1554,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
-                    {variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
+                    {indefiniteWakeLabel !== null ? null : variantAction === "unsnooze" &&
+                      props.snoozeWakeLabelText !== null ? (
                       <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                         {/* The clock tells a wake time from an age at a glance. */}
                         <AlarmClockIcon aria-hidden className="size-3" />
