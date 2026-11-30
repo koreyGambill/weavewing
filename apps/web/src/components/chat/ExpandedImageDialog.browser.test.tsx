@@ -84,7 +84,7 @@ describe("ExpandedImageDialog", () => {
     const save = vi.fn(async (_image: ComposerImageAttachment, edited: File | null) =>
       edited ? { ...image, file: edited, previewUrl: await readFileAsDataUrl(edited) } : null,
     );
-    await using screen = await render(
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{
           images: [

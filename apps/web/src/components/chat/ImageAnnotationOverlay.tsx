@@ -275,7 +275,7 @@ export function ImageAnnotationOverlay({
                   setTool("draw");
                 }}
                 className={cn(
-                  "grid size-7 place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                  "grid size-7 place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   color === value && "bg-accent",
                 )}
               >

@@ -271,6 +271,8 @@ const PersistedOriginalImage = Schema.Struct({
   dataUrl: Schema.String,
 });
 
+const decodePersistedOriginalImage = Schema.decodeUnknownOption(PersistedOriginalImage);
+
 export const PersistedComposerImageAttachment = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -1578,7 +1580,7 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
   ) {
     return null;
   }
-  const original = Schema.decodeUnknownOption(PersistedOriginalImage)(candidate.original);
+  const original = decodePersistedOriginalImage(candidate.original);
   return {
     id,
     name,
