@@ -831,6 +831,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         counts={waitingCounts}
         waiting={thread.waiting}
         answers={thread.waitingAnswers}
+        threadRef={threadRef}
       />
     ) : null;
   const topStatus =
