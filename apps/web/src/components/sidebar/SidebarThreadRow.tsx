@@ -1,7 +1,7 @@
 import { scratchThreadFolder } from "@t3tools/client-runtime/state/projects";
 import { fileBasename } from "@t3tools/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -38,16 +38,12 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
-import {
-  threadRowItemVisible,
-  type ThreadRowItem,
-} from "@t3tools/client-runtime/state/thread-row-items";
-import { useClientSettings } from "../../hooks/useSettings";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
+  BotIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -84,7 +80,12 @@ import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
-import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
+import {
+  checkoutDiffAtom,
+  NO_CHECKOUT_DIFF_ATOM,
+  vcsEnvironment,
+  vcsBranchRevalidation,
+} from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { formatRelativeTimeLabel, parseTimestampDate } from "../../timestampFormat";
@@ -128,7 +129,9 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
-import { useThreadShell } from "../../state/entities";
+import { useThreadShell, useWorkingChildAgentCount } from "../../state/entities";
+import { useClientSettings } from "../../hooks/useSettings";
+import { resolveSidebarRowLayout, type SidebarRowItemId } from "./sidebarRowItems";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -607,9 +610,9 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
-  // "folder" is a one-line row inside a project folder; "folder-multiline" adds a branch and
-  // PR line under it. "dense" is the folder row outside a folder, for the Dense rows view.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "dense";
+  // "folder" is a row inside a project folder. "dense" is the folder row outside a folder, for
+  // the Dense rows view. Any of them adds a details line when the sidebar row settings call for one.
+  variant: "card" | "slim" | "folder" | "dense";
   navigationParent?: string | undefined;
   familyDepth?: number | undefined;
   variantAction: SidebarSweepAction;
@@ -712,8 +715,6 @@ function ThreadRenameInput(props: {
 }
 
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
-  const rowItems = useClientSettings((settings) => settings.sidebarThreadRowItems);
-  const shows = (key: ThreadRowItem) => threadRowItemVisible(rowItems, key);
   const {
     isRenaming,
     onCancelRename,
@@ -764,6 +765,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds);
   const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !props.isRouteThread;
+  const rowLayout = useClientSettings(resolveSidebarRowLayout);
+  const rowVisibility = useClientSettings((settings) => settings.sidebarRowItems);
+  const wrapTitle = useClientSettings((settings) => settings.sidebarThreadTitleWrap);
+  const titleFit = wrapTitle
+    ? cn("whitespace-normal break-words", variant !== "card" && "leading-6")
+    : "truncate";
+  const showsAgents = rowLayout.title.includes("agents") || rowLayout.details.includes("agents");
+  const workingAgentCount = useWorkingChildAgentCount(showsAgents ? threadRef : null);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -796,6 +805,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     gitStatus.data,
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus);
+  // Only a thread with its own worktree owns its checkout's changes; others share one.
+  const showsChanges = rowLayout.title.includes("changes") || rowLayout.details.includes("changes");
+  const diff = useAtomValue(
+    showsChanges && leaseLiveStatus && checkoutThread.worktreePath !== null
+      ? checkoutDiffAtom(
+          vcsEnvironment.status({
+            environmentId: thread.environmentId,
+            input: { cwd: checkoutThread.worktreePath, includeRemote: false },
+          }),
+        )
+      : NO_CHECKOUT_DIFF_ATOM,
+  );
   const pr = linkedPullRequestStatus?.pr ?? null;
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const currentLinkedPr = supportsMultiplePullRequests
@@ -934,8 +955,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const scratchFolder = scratchThreadFolder(props.project, thread.worktreePath);
   const projectDisplayName =
     scratchFolder === null ? props.projectDisplayName : fileBasename(scratchFolder);
-  const showsScratchMachine =
-    shows("environment") && !checkoutThread.branch && props.scratchMachineLabel !== null;
+  const showsScratchMachine = !checkoutThread.branch && props.scratchMachineLabel !== null;
 
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1141,7 +1161,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         shouldRecede ? "font-normal" : "font-medium",
         variant !== "slim"
           ? cn(
-              "truncate",
+              titleFit,
               shouldRecede
                 ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
                 : status === "failed" && !isUnread && !isWoke
@@ -1149,7 +1169,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   : "text-foreground",
             )
           : cn(
-              "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+              titleFit,
+              "group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
               shouldRecede
                 ? "text-secondary-label"
                 : props.isActive || isWoke || status === "input" || status === "request"
@@ -1174,47 +1195,51 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     if (!props.isRouteThread) onThreadActivate(threadRef);
   };
   const providerStack = resolveThreadProviderStack(thread);
-  const hasTerminal = shows("terminals") && runningTerminalIds.length > 0;
-  const showsPrBadge =
-    shows("pullRequests") && (prBadgeShape?.kind === "stack" || pr || currentLinkedPr);
-  const prPresentation = showsPrBadge
-    ? resolveThreadPullRequestBadgePresentation({
-        badge: prBadgeShape,
-        number: pr?.number ?? currentLinkedPr?.number,
-        url: pr?.url ?? currentLinkedPr?.url,
-        status: prStatus,
-      })
-    : null;
+  const hasTerminal = runningTerminalIds.length > 0;
+  const prPresentation =
+    prBadgeShape?.kind === "stack" || pr || currentLinkedPr
+      ? resolveThreadPullRequestBadgePresentation({
+          badge: prBadgeShape,
+          number: pr?.number ?? currentLinkedPr?.number,
+          url: pr?.url ?? currentLinkedPr?.url,
+          status: prStatus,
+        })
+      : null;
   const cardTitleLine =
     variant === "card"
       ? resolveCardTitleLineLayout({
-          prText: prPresentation === null ? null : String(prPresentation.text),
-          hasTerminal,
-          hasAutomation: Boolean(thread.automationTaskId),
-          providerCount: shows("provider") ? providerStack.length : 0,
+          prText:
+            prPresentation === null || !rowLayout.title.includes("pullRequests")
+              ? null
+              : String(prPresentation.text),
+          hasTerminal: hasTerminal && rowLayout.title.includes("terminal"),
+          hasAutomation: Boolean(thread.automationTaskId) && rowLayout.title.includes("automation"),
+          providerCount: rowLayout.title.includes("provider") ? providerStack.length : 0,
+          hasMachine: rowLayout.title.includes("machine"),
         })
       : null;
-  const prBadge = showsPrBadge ? (
-    <ThreadPullRequestBadgeControl
-      presentation={prPresentation}
-      numberCollapse={cardTitleLine?.prNumber}
-      render={<InlineButton />}
-      badge={prBadgeShape}
-      pullRequests={thread.pullRequests}
-      number={pr?.number ?? currentLinkedPr?.number}
-      url={pr?.url ?? currentLinkedPr?.url}
-      status={prStatus}
-      onOpenList={handlePrListClick}
-      onOpenPullRequest={handlePrClick}
-    />
-  ) : null;
-  const terminalStatusIcon = shows("terminals") ? (
+  const prBadge =
+    prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
+      <ThreadPullRequestBadgeControl
+        presentation={prPresentation}
+        numberCollapse={cardTitleLine?.prNumber}
+        render={<InlineButton />}
+        badge={prBadgeShape}
+        pullRequests={thread.pullRequests}
+        number={pr?.number ?? currentLinkedPr?.number}
+        url={pr?.url ?? currentLinkedPr?.url}
+        status={prStatus}
+        onOpenList={handlePrListClick}
+        onOpenPullRequest={handlePrClick}
+      />
+    ) : null;
+  const terminalStatusIcon = (
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
       onThreadActivate={onThreadActivate}
     />
-  ) : null;
+  );
   const draftIndicator = hasUnsentDraft ? (
     <Tooltip>
       <TooltipTrigger
@@ -1273,118 +1298,141 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     )
   ) : null;
 
-  // Cards have no branch line, so the scratch machine label never names the machine there.
-  const machineIcon =
-    variant === "card" || !showsScratchMachine ? (
-      <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
-        <EnvironmentMachineIcon aria-hidden kind={props.environmentMachine} className="size-3.5" />
-      </span>
-    ) : null;
-  const computerLocalityIcon = shows("environment") ? (
+  const machineIcon = (
+    <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
+      <EnvironmentMachineIcon aria-hidden kind={props.environmentMachine} className="size-3.5" />
+    </span>
+  );
+  const computerLocalityIcon = (
     <SidebarComputerLocalityIcon onThisComputer={props.onThisComputer} label={localityLabel} />
-  ) : null;
-  const diff = latestRunDiff(thread);
-  // Only the trailing icons would remain, so the row moves them to the title line instead.
-  const metaLineEmpty =
-    !checkoutThread.branch &&
-    !showsScratchMachine &&
-    (scratchFolder === null || !shows("project")) &&
-    prBadge === null &&
-    diff === null &&
-    !hasTerminal;
-  // The marker is a button, so it sits outside the decorative, non-interactive icons.
-  const decorationIcons = (className?: string) =>
-    shows("environment") || shows("provider") ? (
-      <span
-        aria-hidden
-        className={cn("pointer-events-none inline-flex shrink-0 items-center gap-1", className)}
-      >
-        {shows("environment") ? machineIcon : null}
-        {shows("provider") ? (
-          <SidebarProviderStack
-            stack={providerStack}
-            providerEntryByInstanceId={props.providerEntryByInstanceId}
-          />
-        ) : null}
-      </span>
-    ) : null;
+  );
   // The 2px padding, cancelled by the margin, keeps focus outlines inside the clip.
   const clippedIndicators = (children: ReactNode) => (
     <span className="-m-0.5 flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-0.5">
       {children}
     </span>
   );
-  const metaLine = metaLineEmpty ? null : (
-    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-      {shows("project") && scratchFolder !== null ? (
-        <span className="min-w-0 flex-1 truncate">{projectDisplayName}</span>
-      ) : null}
-      {checkoutThread.branch ? (
-        <>
-          <ThreadWorktreeIndicator thread={checkoutThread} />
-          <span className="flex min-w-0 flex-1">
-            <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
-          </span>
-        </>
-      ) : showsScratchMachine ? (
-        <>
-          <EnvironmentMachineIcon
-            aria-hidden
-            kind={props.environmentMachine}
-            className="size-3 shrink-0"
-          />
-          <span className="min-w-0 flex-1 truncate">{props.scratchMachineLabel}</span>
-        </>
-      ) : scratchFolder === null ? (
-        <span className="flex-1" />
-      ) : null}
-      {clippedIndicators(
-        <>
-          {terminalStatusIcon}
-          {prBadge}
-          {diff ? (
-            <span className="shrink-0 font-mono">
-              <span className="text-diff-addition-foreground">
-                +{formatDiffCount(diff.insertions)}
-              </span>{" "}
-              <span className="text-diff-deletion-foreground">
-                −{formatDiffCount(diff.deletions)}
-              </span>
-            </span>
-          ) : null}
-          {decorationIcons()}
-        </>,
-      )}
-      {automationMarker}
-      {computerLocalityIcon}
-    </div>
-  );
-  const titleLineIcons = metaLineEmpty ? (
-    <>
-      {clippedIndicators(decorationIcons())}
-      {automationMarker}
-      {computerLocalityIcon}
-    </>
+  const branchItem = checkoutThread.branch ? (
+    <span key="branch" className="flex min-w-0 flex-1 items-center gap-1.5">
+      <ThreadWorktreeIndicator thread={checkoutThread} />
+      <span className="flex min-w-0 flex-1">
+        <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
+      </span>
+    </span>
+  ) : showsScratchMachine ? (
+    <span key="branch" className="flex min-w-0 flex-1 items-center gap-1.5">
+      <EnvironmentMachineIcon
+        aria-hidden
+        kind={props.environmentMachine}
+        className="size-3 shrink-0"
+      />
+      <span className="min-w-0 flex-1 truncate">{props.scratchMachineLabel}</span>
+    </span>
   ) : null;
+  // Each item as it renders on a line, or null when the thread has nothing to show for it. The
+  // card title line hides some by width, so those take their breakpoint class there.
+  const rowItem = (id: SidebarRowItemId, line: "title" | "details"): ReactNode => {
+    switch (id) {
+      case "pullRequests":
+        return prBadge === null ? null : (
+          <span key={id} className={cn("contents", line === "title" && cardTitleLine?.pr)}>
+            {prBadge}
+          </span>
+        );
+      case "agents":
+        return workingAgentCount === 0 ? null : (
+          <SidebarWorkingAgents key={id} count={workingAgentCount} />
+        );
+      case "changes":
+        return diff === null ? null : (
+          <span key={id} className="shrink-0 font-mono text-xs">
+            <span className="text-diff-addition-foreground">
+              +{formatDiffCount(diff.insertions)}
+            </span>{" "}
+            <span className="text-diff-deletion-foreground">
+              −{formatDiffCount(diff.deletions)}
+            </span>
+          </span>
+        );
+      case "branch":
+        return line === "details" || branchItem === null ? (
+          branchItem
+        ) : (
+          <span key={id} className="flex min-w-0 max-w-1/3 shrink text-secondary-label text-xs">
+            {branchItem}
+          </span>
+        );
+      case "terminal":
+        return hasTerminal ? (
+          <span key={id} className={cn("contents", line === "title" && cardTitleLine?.terminal)}>
+            {terminalStatusIcon}
+          </span>
+        ) : null;
+      case "provider":
+        return (
+          <span
+            key={id}
+            aria-hidden
+            className={cn(
+              "pointer-events-none inline-flex shrink-0 items-center",
+              line === "title" && cardTitleLine?.decoration,
+            )}
+          >
+            <SidebarProviderStack
+              stack={providerStack}
+              providerEntryByInstanceId={props.providerEntryByInstanceId}
+            />
+          </span>
+        );
+      case "machine":
+        // A scratch row's branch item already names its machine.
+        return showsScratchMachine && rowLayout.details.includes("branch") ? null : (
+          <span
+            key={id}
+            aria-hidden
+            className={cn(
+              "pointer-events-none inline-flex shrink-0 items-center",
+              line === "title" && cardTitleLine?.decoration,
+            )}
+          >
+            {machineIcon}
+          </span>
+        );
+      case "automation":
+      case "waiting":
+        return null;
+    }
+  };
+  const rowItems = (line: "title" | "details") =>
+    rowLayout[line].map((id) => rowItem(id, line)).filter((node) => node !== null);
+  const titleItems = rowItems("title");
+  const detailsItems = rowItems("details");
+  // Controls with a fixed slot on the title line, so they never move as other items come and go.
+  const titleAutomation = rowLayout.title.includes("automation") ? automationMarker : null;
+  const titleWaiting = rowLayout.title.includes("waiting") ? waitingChip : null;
+  const titleLocality = rowLayout.title.includes("machine") ? computerLocalityIcon : null;
+  const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
+  const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
+  const detailsLocality = rowLayout.details.includes("machine") ? computerLocalityIcon : null;
+  const detailsLine =
+    detailsItems.length === 0 && detailsAutomation === null && detailsWaiting === null ? null : (
+      <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+        <span className="-m-0.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden p-0.5">
+          {detailsItems}
+        </span>
+        {detailsWaiting}
+        {detailsAutomation}
+        {detailsLocality}
+      </div>
+    );
 
   // One cap for every row, so a narrow sidebar flattens deep forks evenly instead of leaving
   // any row too narrow for its title minimum, PR icon and markers.
   const familyIndent = `min(${Math.min(props.familyDepth ?? 0, 4) * 12}px, max(0px, 100% - ${ROW_MIN_WIDTH}px))`;
 
-  const glyph = shows("glyph") ? (
-    <ThreadGlyph
-      threadId={thread.id}
-      seed={thread.glyphSeed}
-      working={isThreadGlyphWorking(thread)}
-      attention={needsAttention}
-      className="size-5 shrink-0"
-    />
-  ) : null;
-  const cardBranch = shows("branchName") ? checkoutThread.branch : null;
-
   if (variant !== "card") {
-    const multiline = variant === "folder-multiline";
-    const inFolder = variant === "folder" || multiline || variant === "dense";
+    const multiline = detailsLine !== null;
+    const inFolder = variant === "folder" || variant === "dense";
     return (
       <li
         data-thread-item={threadKey}
@@ -1393,7 +1441,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1413,7 +1461,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
                   rowSurfaceClassName,
-                  multiline
+                  multiline || wrapTitle
                     ? "flex flex-col justify-center px-2.5 py-1.5"
                     : "flex h-9 items-center gap-2.5 px-2.5",
                   // Lines titles up with the folder name, past its chevron and icon.
@@ -1428,7 +1476,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             }
           >
             {/* `contents` keeps one-line rows a single flex row. */}
-            <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+            <div
+              className={
+                wrapTitle
+                  ? "flex min-h-6 min-w-0 items-start gap-2.5"
+                  : multiline
+                    ? "flex h-6 min-w-0 items-center gap-2.5"
+                    : "contents"
+              }
+            >
               {props.positionLabel !== null ? (
                 <span
                   aria-hidden
@@ -1438,20 +1494,31 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {props.positionLabel}
                 </span>
               ) : null}
-              {glyph}
-              {variant === "dense" && shows("project") && props.showProjectIcon && props.project ? (
+              {rowVisibility.glyph !== "hidden" ? (
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isThreadGlyphWorking(thread)}
+                  attention={needsAttention}
+                  className={cn("size-5 shrink-0", wrapTitle && "mt-0.5")}
+                />
+              ) : null}
+              {variant === "dense" &&
+              rowVisibility.project !== "hidden" &&
+              props.showProjectIcon &&
+              props.project ? (
                 <ProjectFavicon project={props.project} className="size-4 shrink-0" />
               ) : null}
               {draftIndicator}
               {title}
-              {!multiline && shows("project") && scratchFolder !== null ? (
+              {rowVisibility.project !== "hidden" && scratchFolder !== null ? (
                 <span className="max-w-1/4 shrink truncate text-secondary-label text-xs">
                   {projectDisplayName}
                 </span>
               ) : null}
-              {multiline ? titleLineIcons : automationMarker}
+              {titleItems.length > 0 ? clippedIndicators(titleItems) : null}
+              {titleAutomation}
               {pinIndicator}
-              {multiline ? null : terminalStatusIcon}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   Regenerating title
@@ -1507,7 +1574,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <TopStatusIcon icon={topStatus.icon} className="size-3" />
                         {topStatus.label}
                       </span>
-                    ) : shows("activityTime") ? (
+                    ) : rowVisibility.activityTime !== "hidden" ? (
                       <span className="text-xs">
                         <RelativeTimeLabel
                           timestamp={
@@ -1578,12 +1645,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
-              {showsDropVerb ? null : waitingChip}
+              {showsDropVerb ? null : titleWaiting}
               {props.sweepAction !== null ? dragDestination : null}
               {/* Last on the line, so the locality marker never moves as the status changes. */}
-              {multiline ? null : computerLocalityIcon}
+              {titleLocality}
             </div>
-            {multiline ? metaLine : null}
+            {detailsLine}
           </TooltipTrigger>
           {detailsTooltip}
         </Tooltip>
@@ -1601,7 +1668,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
-        cardBranch ? "[contain-intrinsic-size:auto_78px]" : "[contain-intrinsic-size:auto_60px]",
+        detailsLine === null
+          ? "[contain-intrinsic-size:auto_60px]"
+          : "[contain-intrinsic-size:auto_78px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1640,13 +1709,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               ) : null}
               {draftIndicator}
-              {shows("project") && props.project ? (
+              {rowVisibility.project !== "hidden" && props.project ? (
                 <ProjectFavicon project={props.project} className="size-4 shrink-0" />
               ) : null}
               {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
               {pinIndicator}
-              {shows("project") && projectDisplayName ? (
+              {rowVisibility.project !== "hidden" && projectDisplayName ? (
                 <span
                   className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                 >
@@ -1724,7 +1793,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           ) : null}
                         </span>
                       )
-                    ) : shows("activityTime") ? (
+                    ) : rowVisibility.activityTime !== "hidden" ? (
                       <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                     ) : null}
                   </span>
@@ -1787,11 +1856,25 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
-              {showsDropVerb ? null : waitingChip}
+              {showsDropVerb ? null : titleWaiting}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
-            <div className="@container/title-line mt-1 flex min-w-0 items-center gap-1.5">
-              {glyph}
+            <div
+              className={cn(
+                "@container/title-line mt-1 flex min-w-0 gap-1.5",
+                // Wrapped titles keep the glyph and markers beside their first line.
+                wrapTitle ? "items-start" : "items-center",
+              )}
+            >
+              {rowVisibility.glyph !== "hidden" ? (
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isThreadGlyphWorking(thread)}
+                  attention={needsAttention}
+                  className="size-5 shrink-0"
+                />
+              ) : null}
               {title}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
@@ -1800,28 +1883,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : null}
               {/* The breakpoints only choose what hides first; this group clips whatever they
                   miss, so the title minimum and the markers after it always fit. */}
-              {clippedIndicators(
-                <>
-                  {hasTerminal ? (
-                    <span className={cn("contents", cardTitleLine?.terminal)}>
-                      {terminalStatusIcon}
-                    </span>
-                  ) : null}
-                  {prBadge ? (
-                    <span className={cn("contents", cardTitleLine?.pr)}>{prBadge}</span>
-                  ) : null}
-                  {decorationIcons(cardTitleLine?.decoration)}
-                </>,
-              )}
-              {automationMarker}
-              {computerLocalityIcon}
+              {titleItems.length > 0 ? clippedIndicators(titleItems) : null}
+              {titleAutomation}
+              {titleLocality}
             </div>
-            {cardBranch ? (
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-                <ThreadWorktreeIndicator thread={checkoutThread} />
-                <MiddleTruncate value={cardBranch} showTitle={false} />
-              </div>
-            ) : null}
+            {detailsLine}
           </div>
         </TooltipTrigger>
         {detailsTooltip}
@@ -1872,15 +1938,18 @@ function cardTitleLineBreakpoint(width: number) {
 
 // Widths in px of what the card title line renders, from its icon sizes and a tabular digit width.
 // Each breakpoint is where an indicator stops fitting beside the 3rem title. They hide the machine
-// and provider icons, the PR label, the terminal, then the PR icon; misses only clip the group.
+// and provider icons, the PR label, the terminal, then the PR icon; misses, and items without a
+// breakpoint, only clip the group.
 function resolveCardTitleLineLayout(input: {
   prText: string | null;
   hasTerminal: boolean;
   hasAutomation: boolean;
   providerCount: number;
+  hasMachine: boolean;
 }) {
   const gap = 6;
-  const fixed = 20 + gap + 48 + (input.hasAutomation ? gap + 14 : 0) + gap + 14;
+  const fixed =
+    20 + gap + 48 + (input.hasAutomation ? gap + 14 : 0) + (input.hasMachine ? gap + 14 : 0);
   const group = (...items: ReadonlyArray<number | null>) => {
     const present = items.filter((item) => item !== null);
     if (present.length === 0) return 0;
@@ -1889,20 +1958,35 @@ function resolveCardTitleLineLayout(input: {
   const terminal = input.hasTerminal ? 14 : null;
   const prIcon = input.prText === null ? null : 12;
   const prFull = input.prText === null ? null : 12 + 2 + 8 * input.prText.length;
-  const decoration = 14 + 4 + 14 + 18 * (Math.max(input.providerCount, 1) - 1);
+  const machine = input.hasMachine ? 14 : null;
+  const provider = input.providerCount === 0 ? null : 14 + 18 * (input.providerCount - 1);
   return {
-    decoration: cardTitleLineBreakpoint(fixed + group(terminal, prFull, decoration)),
+    decoration: cardTitleLineBreakpoint(fixed + group(terminal, prFull, machine, provider)),
     prNumber: cardTitleLineBreakpoint(fixed + group(terminal, prFull)),
     terminal: cardTitleLineBreakpoint(fixed + group(terminal, prIcon)),
     pr: cardTitleLineBreakpoint(fixed + group(prIcon)),
   };
 }
 
-function latestRunDiff(
-  thread: SidebarThreadSummary,
-): { insertions: number; deletions: number } | null {
-  void thread;
-  return null;
+function SidebarWorkingAgents(props: { count: number }) {
+  const label = `${props.count} ${props.count === 1 ? "agent" : "agents"} working`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={label}
+            className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground tabular-nums"
+          />
+        }
+      >
+        <BotIcon aria-hidden className="size-3.5" />
+        {props.count}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
+  );
 }
 
 // Attached only to the highlighted result, so React calls it each time the

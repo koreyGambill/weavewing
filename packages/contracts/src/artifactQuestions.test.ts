@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseArtifactQuestions } from "./artifactQuestions.ts";
+import { artifactContentParts, parseArtifactQuestions } from "./artifactQuestions.ts";
 
 const question = {
   id: "mode",
@@ -16,6 +16,19 @@ describe("artifact question blocks", () => {
     expect(parseArtifactQuestions(`# Design\n\n${block(question)}\n\nText`)).toEqual([question]);
     expect(parseArtifactQuestions(block(question).replaceAll("\n", "\r\n"))).toEqual([question]);
     expect(parseArtifactQuestions("```json\n{}\n```")).toEqual([]);
+  });
+  it("splits Markdown around each question block, in order", () => {
+    const second = { ...question, id: "scope" };
+    expect(
+      artifactContentParts(`# Design\n${block(question)}\nBetween\n${block(second)}\nEnd`, [
+        question,
+        second,
+      ]),
+    ).toEqual([
+      { part: "# Design\n", question },
+      { part: "\nBetween\n", question: second },
+      { part: "\nEnd", question: undefined },
+    ]);
   });
   it.each([
     block({ ...question, prompt: "" }),

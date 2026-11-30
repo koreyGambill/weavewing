@@ -438,10 +438,10 @@ own placement in that section.
 
 ### Choose what thread rows show
 
-Open **Settings → Appearance → Sidebar thread rows** to choose which details appear on the rows.
-For example, turn off provider icons or show branch names on cards. On web and desktop,
-**Two-line folder rows** shows branch and work details under the title when you group by project.
-Each device keeps its own choices.
+On web and desktop, open **Settings → General → Thread row items** to choose which details
+appear and where they go. Turn on **Details line** to show items such as the branch and worktree
+below the title. On mobile, open **Settings → Appearance → Sidebar thread rows** to choose which
+details appear. Each device keeps its own choices.
 
 ### Group threads by project (beta)
 
