@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { readTrustedPairingInvite } from "@t3tools/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -87,6 +88,14 @@ function setup(policies: ReadonlyArray<readonly [EnvironmentId, ManagedPolicySum
   useUiStateStore.setState({ defaultAdvertisedEndpointKey: null });
 }
 
+function issuedGrant(prefix: string, expiresInMs = 5 * 60_000) {
+  return AsyncResult.success({
+    id: `${prefix}-grant`,
+    credential: `${prefix}-code`,
+    expiresAt: DateTime.makeUnsafe(Date.now() + expiresInMs),
+  });
+}
+
 const service = {
   environment: {
     environmentId: serviceId,
@@ -154,7 +163,7 @@ describe("PairDeviceForm", () => {
   it("pairs selected trusted computers and revokes unused grants if one refuses", async () => {
     setup([]);
     state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
-      AsyncResult.success({ id: `${environmentId}-grant`, credential: `${environmentId}-code` }),
+      issuedGrant(environmentId),
     );
     const servers = [
       connectedServer(serviceId, "Laptop"),
@@ -169,7 +178,7 @@ describe("PairDeviceForm", () => {
     expect(screen.getByRole("checkbox", { name: "Untrusted server" }).query()).toBeNull();
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
     state.createPairingCredential
-      .mockResolvedValueOnce(AsyncResult.success({ id: "unused-grant", credential: "unused-code" }))
+      .mockResolvedValueOnce(issuedGrant("unused"))
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Access denied"))));
     let finishRollback!: () => void;
     const rollback = new Promise<void>((resolve) => {
@@ -237,7 +246,7 @@ describe("PairDeviceForm", () => {
     setup([]);
     useUiStateStore.setState({ defaultAdvertisedEndpointKey: "tailscale:magicdns:https" });
     state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
-      AsyncResult.success({ id: `${environmentId}-grant`, credential: `${environmentId}-code` }),
+      issuedGrant(environmentId),
     );
     const laptop = connectedServer(serviceId, "Laptop");
     const desktop = connectedServer(desktopId, "Desktop", undefined, [
@@ -277,6 +286,85 @@ describe("PairDeviceForm", () => {
       "http://100.84.12.7:3774",
       "http://192.168.1.50:3774",
     ]);
+  });
+
+  it("shows an invitation's earliest grant expiry and hides it once that grant expires", async () => {
+    setup([]);
+    const laptop = connectedServer(serviceId, "Laptop");
+    const desktop = connectedServer(desktopId, "Desktop");
+    const servers = [laptop, desktop];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    state.createPairingCredential
+      .mockResolvedValueOnce(issuedGrant("service", 10 * 60_000))
+      .mockResolvedValueOnce(issuedGrant("desktop", 90_000));
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    await expect.element(screen.getByRole("textbox", { name: "Pairing invitation" })).toBeVisible();
+    await expect.element(screen.getByText(/^Expires in 1m/)).toBeVisible();
+
+    state.revokePairingLink.mockResolvedValue(AsyncResult.success({ revoked: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Revoke all" }));
+    state.createPairingCredential
+      .mockResolvedValueOnce(issuedGrant("service"))
+      .mockResolvedValueOnce(issuedGrant("desktop", -1_000));
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    await expect.element(screen.getByText("Expired", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByText("This invitation expired.", { exact: false }))
+      .toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Pairing invitation" }).query()).toBeNull();
+  });
+
+  it("revokes every grant an invitation issued and retries only the ones that failed", async () => {
+    setup([]);
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      issuedGrant(environmentId),
+    );
+    const servers = [
+      connectedServer(serviceId, "Laptop"),
+      connectedServer(desktopId, "Desktop"),
+      connectedServer(serverId, "Server"),
+    ];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr />,
+    );
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Server", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Create QR code" }));
+    const qrCode = screen.getByRole("img", { name: "Pair with these computers" });
+    await expect.element(qrCode).toBeVisible();
+    state.revokePairingLink.mockImplementation(async ({ environmentId }) =>
+      environmentId === desktopId
+        ? AsyncResult.failure(Cause.fail(new Error("Desktop went offline")))
+        : AsyncResult.success({ revoked: true }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Revoke all" }));
+
+    await expect
+      .element(
+        screen.getByText("Could not revoke unused pairing grants on Desktop.", { exact: false }),
+      )
+      .toBeVisible();
+    await expect.element(qrCode).not.toBeInTheDocument();
+    expect(state.revokePairingLink.mock.calls.map(([request]) => request)).toEqual([
+      { environmentId: serviceId, input: { id: "service-grant" } },
+      { environmentId: desktopId, input: { id: "desktop-grant" } },
+      { environmentId: serverId, input: { id: "server-grant" } },
+    ]);
+
+    state.revokePairingLink.mockClear();
+    state.revokePairingLink.mockResolvedValue(AsyncResult.success({ revoked: true }));
+    const retryCleanup = screen.getByRole("button", { name: "Retry revoking unused grants" });
+    await userEvent.click(retryCleanup);
+    await expect.element(retryCleanup).not.toBeInTheDocument();
+    expect(state.revokePairingLink).toHaveBeenCalledExactlyOnceWith({
+      environmentId: desktopId,
+      input: { id: "desktop-grant" },
+    });
   });
 
   it("keeps one trust group and checks each peer's pairing policy and permissions", async () => {

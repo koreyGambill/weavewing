@@ -66,6 +66,10 @@ invitation into **Address**. Check the computer names and addresses, then tap
 the phone's access independently. A computer already saved on the phone keeps
 its existing grant.
 
+The invitation screen shows when the first of its grants expires, and hides the
+invitation after that. **Revoke all** cancels every grant the invitation issued.
+If a computer cannot revoke its grant, the screen names it and offers a retry.
+
 ### Reach one machine several ways
 
 A machine can have more than one route: LAN, Tailscale, another VPN, a public
