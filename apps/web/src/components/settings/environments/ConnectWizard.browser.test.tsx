@@ -288,7 +288,9 @@ describe("PairDeviceForm", () => {
       .toBeVisible();
     // A single match also shows the issuer and the Desktop peer carry no plain-address warning.
     await expect
-      .element(screen.getByText("Only a plain local-network address", { exact: false }))
+      .element(
+        screen.getByText("The pairing code may cross the network unencrypted", { exact: false }),
+      )
       .toBeVisible();
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Server", exact: true }));
@@ -325,7 +327,9 @@ describe("PairDeviceForm", () => {
     await expect.element(issuerOrigin).toBeVisible();
     // A single match also shows the protected Desktop peer carries no warning.
     await expect
-      .element(screen.getByText("Only a plain local-network address", { exact: false }))
+      .element(
+        screen.getByText("The pairing code may cross the network unencrypted", { exact: false }),
+      )
       .toBeVisible();
     expect(state.createPairingCredential).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
@@ -363,7 +367,9 @@ describe("PairDeviceForm", () => {
     await expect.element(screen.getByText(window.location.origin, { exact: true })).toBeVisible();
     // The test page is plain HTTP, so the fallback route is unprotected.
     await expect
-      .element(screen.getByText("Only a plain local-network address", { exact: false }))
+      .element(
+        screen.getByText("The pairing code may cross the network unencrypted", { exact: false }),
+      )
       .toBeVisible();
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
     await userEvent.click(screen.getByRole("button", { name: "Create link" }));

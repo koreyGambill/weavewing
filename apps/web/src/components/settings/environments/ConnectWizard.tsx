@@ -875,8 +875,7 @@ function PairingRoute({
       <p className="font-mono text-xs break-all text-muted-foreground">{origin}</p>
       {protectedRoute ? null : (
         <p className="text-xs text-warning-foreground">
-          Only a plain local-network address, so the pairing code would cross the network
-          unencrypted.
+          The pairing code may cross the network unencrypted at this address.
         </p>
       )}
     </>
