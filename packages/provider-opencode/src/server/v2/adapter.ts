@@ -3813,11 +3813,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               exited.pipe(Effect.andThen(Effect.fail(new OpenCode2ServerExitedError()))),
             ),
           );
-      // Keep registrations across a stream reconnect; identical adds restore an evicted location.
-      for (const state of threads.values()) {
-        state.mcp = undefined;
-      }
-      yield* lock.withPermit(reconcile).pipe(Effect.timeout(RECONCILE_TIMEOUT));
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
@@ -4016,16 +4011,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? []
           : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
       // Only a thread with servers of its own gets the allow rule for them.
-      const hasUserMcp =
-        appThreadId !== null &&
-        ((yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools?.servers.length ?? 0) > 0;
+      const tools =
+        appThreadId === null
+          ? undefined
+          : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
       return sessionRules(
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
-        hasUserMcp ? yield* userMcpPrefixFor(appThreadId) : null,
-        appThreadId === null ? [] : (yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills,
+        appThreadId !== null && (tools?.servers.length ?? 0) > 0
+          ? yield* userMcpPrefixFor(appThreadId)
+          : null,
+        tools?.disabledSkills,
       );
     });
 
@@ -5350,6 +5348,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return;
         }
         yield* removeUserMcp(state).pipe(
+          Effect.andThen(state.mcp === undefined ? Effect.void : removeMcp(state.mcp)),
           Effect.mapError(
             () =>
               new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5358,7 +5357,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }),
           ),
         );
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
