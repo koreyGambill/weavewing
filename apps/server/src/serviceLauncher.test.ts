@@ -1152,6 +1152,87 @@ process.exit(0);
     }),
   );
 
+  // A supervisor from before the private store runs from runtime/versions, and its children stage
+  // there; one installed since runs from runtime/weavewing-versions. Each keeps its store across
+  // updates, since a remote update never replaces the supervisor or moves the unit's store.
+  it.effect.each(["versions", "weavewing-versions"] as const)(
+    "commits consecutive updates from the %s store and keeps the unit in that store",
+    (store) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-store-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const databasePath = path.join(root, "userdata", "state.sqlite");
+        const committedPath = path.join(root, "committed.log");
+        yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+        yield* fs.writeFileString(databasePath, "before trial");
+        const plan = {
+          ...unitPlan(root, "1.0.0"),
+          program: [`${root}/runtime/${store}/1.0.0/t3`, "__service-launcher"],
+        };
+        yield* fs.makeDirectory(path.dirname(plan.unitPath), { recursive: true });
+        yield* fs.writeFileString(plan.unitPath, renderBootServiceUnit(plan));
+        const unit = { path: plan.unitPath, reload: async () => {} };
+        const childSource = `
+const fs = require("node:fs");
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+const next = { "1.0.0": "1.1.0", "1.1.0": "1.2.0" }[context.childVersion];
+const request = () =>
+  process.send({ type: "request-update", targetVersion: next, dbPath: ${JSON.stringify(databasePath)} });
+if (context.update?.status === "pending") {
+  process.on("message", (message) => {
+    if (message.type !== "committed") return;
+    fs.appendFileSync(${JSON.stringify(committedPath)}, process.argv[1] + "\\n");
+    if (next === undefined) process.exit(0);
+    request();
+  });
+  process.send({ type: "prepared", updateId: context.update.id });
+} else {
+  request();
+}
+setInterval(() => {}, 1_000);
+`;
+        for (const version of ["1.0.0", "1.1.0", "1.2.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", store, version),
+            childSource,
+          );
+        }
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+          }),
+        );
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+          { serviceUnit: unit },
+        );
+        const failure = yield* Effect.promise(() =>
+          launcher.run().then(
+            () => "launcher unexpectedly completed",
+            (cause: unknown) => String(cause),
+          ),
+        );
+        assert.include(failure, "Active child exited unexpectedly (0)");
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.activeVersion, "1.2.0");
+        assert.equal(state.update?.status, "committed");
+        assert.deepStrictEqual(
+          (yield* fs.readFileString(committedPath)).trim().split("\n"),
+          ["1.1.0", "1.2.0"].map((version) => path.join(root, "runtime", store, version, "t3")),
+        );
+        assert.include(
+          yield* fs.readFileString(plan.unitPath),
+          `${root}/runtime/${store}/1.2.0/t3`,
+        );
+      }),
+  );
+
   const commitUpdate = (
     render = renderBootServiceUnit,
     missingUnit = false,

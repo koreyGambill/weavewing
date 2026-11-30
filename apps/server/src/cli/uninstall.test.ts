@@ -17,6 +17,7 @@ import * as BootService from "../cloud/bootService.ts";
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import {
   findOwnedLaunchers,
+  findOwnedRuntimes,
   findRecordedLaunchers,
   spawnWindowsRemoval,
   uninstallCommand,
@@ -84,9 +85,10 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       const root = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-uninstall-" })
         .pipe(Effect.flatMap(fs.realPath));
-      const versionsDir = path.join(root, "runtime/versions");
+      const versionsDir = path.join(root, "runtime/weavewing-versions");
+      const owned = yield* findOwnedRuntimes(root);
       const exe = path.join(versionsDir, "1.0.0/t3");
-      const otherExe = path.join(root, "other/runtime/versions/1.0.0/t3");
+      const otherExe = path.join(root, "other/runtime/weavewing-versions/1.0.0/t3");
       const copy = path.join(root, "copy/t3");
       for (const file of [exe, otherExe, copy]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -99,17 +101,17 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       yield* fs.symlink(exe, ours);
       yield* fs.symlink(otherExe, theirs);
 
-      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: ours, versionsDir }), [ours]);
-      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: theirs, versionsDir }), []);
-      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: copy, versionsDir }), []);
-      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: undefined, versionsDir }), []);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: ours, owned }), [ours]);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: theirs, owned }), []);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: copy, owned }), []);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: undefined, owned }), []);
       // A script launcher execs by absolute path, so argv0 names the executable.
       const scriptDir = path.join(root, "script-bin");
       const script = path.join(scriptDir, "t3");
       yield* fs.makeDirectory(scriptDir);
       yield* fs.writeFileString(script, posixLauncherScript(exe), { mode: 0o755 });
       assert.deepStrictEqual(
-        yield* findOwnedLaunchers({ launchedAs: exe, versionsDir }).pipe(
+        yield* findOwnedLaunchers({ launchedAs: exe, owned }).pipe(
           Effect.provideService(HostProcess.Environment, { PATH: scriptDir }),
         ),
         [script],
@@ -125,7 +127,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
         fs
           .writeFileString(shim, contents)
           .pipe(
-            Effect.andThen(findOwnedLaunchers({ launchedAs: exe, versionsDir })),
+            Effect.andThen(findOwnedLaunchers({ launchedAs: exe, owned })),
             Effect.provideService(HostProcess.Platform, "win32"),
             Effect.provideService(HostProcess.Environment, { PATH: shimDir }),
           );
@@ -137,7 +139,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       const throughAlias = path.join(root, "bin/t3-alias");
       const pruned = path.join(root, "bin/t3-pruned");
       yield* fs.symlink(root, path.join(root, "alias"));
-      yield* fs.symlink(path.join(root, "alias/runtime/versions/1.0.0/t3"), throughAlias);
+      yield* fs.symlink(path.join(root, "alias/runtime/weavewing-versions/1.0.0/t3"), throughAlias);
       yield* fs.symlink(path.join(versionsDir, "0.9.0/t3"), pruned);
       // Another program inside a version is not a launcher.
       const sibling = path.join(root, "bin/t3-sibling");
@@ -156,8 +158,8 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
           path.join(root, "missing"),
         ].join("\n") + "\n",
       );
-      for (const dir of [versionsDir, path.join(root, "alias/runtime/versions")]) {
-        assert.deepStrictEqual(yield* findRecordedLaunchers(dir), [
+      for (const home of [root, path.join(root, "alias")]) {
+        assert.deepStrictEqual(yield* findRecordedLaunchers(yield* findOwnedRuntimes(home)), [
           ours,
           throughAlias,
           pruned,
@@ -172,7 +174,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       yield* fs.writeFileString(edited, `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${exe}" %*`);
       yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${cmd}\r\n${edited}\r\n`);
       assert.deepStrictEqual(
-        yield* findRecordedLaunchers(versionsDir).pipe(
+        yield* findRecordedLaunchers(owned).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
         ),
         [cmd],
@@ -180,6 +182,94 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
+  "t3 uninstall in a home shared with upstream",
+  (it) => {
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "removes the private store and its own legacy runtimes, never upstream's or a t3 into them",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs
+            .makeTempDirectoryScoped({ prefix: "t3-uninstall-" })
+            .pipe(Effect.flatMap(fs.realPath));
+          const runtime = (store: string, version: string, record?: string) =>
+            Effect.gen(function* () {
+              const dir = path.join(root, "runtime", store, version);
+              yield* fs.makeDirectory(dir, { recursive: true });
+              yield* fs.writeFileString(path.join(dir, "t3"), "", { mode: 0o755 });
+              yield* fs.writeFileString(path.join(dir, ".install-complete"), `${version}\n`);
+              if (record !== undefined) {
+                yield* fs.writeFileString(path.join(dir, ".install-source"), `${record}\n`);
+              }
+              return path.join(dir, "t3");
+            });
+          const current = yield* runtime("weavewing-versions", "2.0.0");
+          const ownLegacy = yield* runtime(
+            "versions",
+            "1.5.0",
+            "koreyGambill/weavewing weavewing-v1.5.0",
+          );
+          const upstream = yield* runtime("versions", "1.2.3", "pingdotgg/t3code v1.2.3");
+          const bin = path.join(root, "bin");
+          yield* fs.makeDirectory(bin);
+          yield* fs.writeFileString(path.join(bin, "weavewing"), posixLauncherScript(current), {
+            mode: 0o755,
+          });
+          yield* fs.symlink(ownLegacy, path.join(bin, "t3-old"));
+          // Upstream's own `t3`, recorded in the shared launchers file.
+          yield* fs.symlink(upstream, path.join(bin, "t3"));
+          yield* fs.writeFileString(
+            path.join(root, "runtime/launchers"),
+            ["weavewing", "t3-old", "t3"].map((name) => path.join(bin, name)).join("\n") + "\n",
+          );
+          vi.spyOn(BootService, "layer").mockReturnValue(
+            Layer.succeed(
+              BootService.BootService,
+              BootService.BootService.of({
+                status: Effect.succeed({
+                  supported: true,
+                  installed: false,
+                  current: true,
+                  unitPath: path.join(root, "unit"),
+                  logPath: path.join(root, "log"),
+                }),
+                withStopped: (operation) => operation,
+                restart: Effect.die("unexpected restart"),
+                install: () => Effect.die("unexpected install"),
+                uninstall: Effect.die("unexpected uninstall"),
+              }),
+            ),
+          );
+
+          const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })(
+            ["--base-dir", root, "--yes"],
+          ).pipe(
+            Effect.andThen(TestConsole.logLines),
+            Effect.map((lines) => lines.join("\n")),
+            Effect.provideService(HostProcess.Environment, { PATH: "" }),
+            Effect.provideService(HostProcess.IsExecutable, false),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+                Layer.fresh(TestConsole.layer),
+              ),
+            ),
+          );
+
+          assert.isFalse(yield* fs.exists(path.join(root, "runtime/weavewing-versions")));
+          assert.isFalse(yield* fs.exists(path.dirname(ownLegacy)));
+          assert.isFalse(yield* fs.exists(path.join(bin, "weavewing")));
+          assert.isFalse(yield* fs.exists(path.join(bin, "t3-old")));
+          assert.equal(yield* fs.readLink(path.join(bin, "t3")), upstream);
+          assert.isTrue(yield* fs.exists(upstream));
+          assert.include(output, `but not ${path.dirname(upstream)}`);
+        }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+    );
+  },
+);
 
 it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(
   "t3 uninstall has cmd.exe remove the runtime directory, preserving spaces and literal environment-variable syntax",

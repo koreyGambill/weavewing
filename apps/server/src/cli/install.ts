@@ -16,6 +16,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
+  PINNED_RUNTIME_STORES,
+  pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
   recordPinnedRuntimeLauncher,
   writePosixLauncher,
@@ -31,14 +33,17 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   }
 }
 
-/** `<T3 home>/runtime/versions/<version>/t3`: the layout the install scripts and npm launcher share. */
+/** `<T3 home>/runtime/<store>/<version>/t3`, where the install scripts and npm launcher unpack, in either store. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
   const executable = yield* HostProcess.ExecutablePath;
   const versionsDir = path.dirname(path.dirname(executable));
   const runtimeDir = path.dirname(versionsDir);
-  if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") {
+  if (
+    !["weavewing-versions", "versions"].includes(path.basename(versionsDir)) ||
+    path.basename(runtimeDir) !== "runtime"
+  ) {
     return Option.none();
   }
   return Option.some({ executable, versionsDir, runtimeDir });
@@ -61,7 +66,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       reason: `Only a ${CLI_COMMAND_NAME} the install script set up can install itself. Run the install script (${CLI_INSTALL_GUIDE_URL}), or use Settings in the Weavewing desktop app. A release archive unpacked anywhere else runs in place as its \`t3\` executable.`,
     });
   }
-  const { executable, versionsDir, runtimeDir } = runtime.value;
+  const { executable, runtimeDir } = runtime.value;
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
@@ -78,9 +83,12 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
 
   // Resolve fully so a link through a symlinked T3 home still counts as ours; a dangling one
   // (a pruned version) falls back to its own text.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
+  // Either store: only this command's own launchers are named weavewing, in a store or not.
+  const storeDirs: Array<string> = [];
+  for (const store of PINNED_RUNTIME_STORES) {
+    const spelled = pinnedRuntimeVersionsDir(path, path.dirname(runtimeDir), store);
+    storeDirs.push(spelled, yield* fs.realPath(spelled).pipe(Effect.orElseSucceed(() => spelled)));
+  }
   const current = windows
     ? yield* fs.readFileString(link).pipe(Effect.map(generatedWindowsShimTarget), Effect.option)
     : yield* fs.readLink(link).pipe(
@@ -102,8 +110,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     !(
       Option.isSome(current) &&
       current.value !== undefined &&
-      (isVersionExecutable(path, versionsDir, current.value) ||
-        isVersionExecutable(path, realVersionsDir, current.value) ||
+      (storeDirs.some((storeDir) => isVersionExecutable(path, storeDir, current.value!)) ||
         // This home's desktop command, which install.sh also replaces.
         current.value === path.join(path.dirname(runtimeDir), "command", name))
     )

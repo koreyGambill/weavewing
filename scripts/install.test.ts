@@ -42,7 +42,7 @@ describe.skipIf(!linuxX64)("installer home", () => {
     const homeName = "-custom home\\home\n";
     const home = NodePath.join(root, homeName);
     const version = "1.2.3";
-    const target = NodePath.join(home, "runtime/versions", version);
+    const target = NodePath.join(home, "runtime/weavewing-versions", version);
     const launcher = NodePath.join(root, "bin/weavewing");
     try {
       await NodeFSP.mkdir(target, { recursive: true });
@@ -92,7 +92,7 @@ describe.skipIf(!linuxX64)("installer channel lookup", () => {
     ["preview", "1.2.4-preview.20261019.50", 0],
   ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
-    const target = NodePath.join(root, "home/runtime/versions", version);
+    const target = NodePath.join(root, "home/runtime/weavewing-versions", version);
     const server = NodeHttp.createServer((request, response) => {
       if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
@@ -211,7 +211,7 @@ async function installOver(input: {
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
 }) {
-  const target = NodePath.join(input.home, "runtime", "versions", "1.2.3");
+  const target = NodePath.join(input.home, "runtime", "weavewing-versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
   await markInstalled(target, "1.2.3");
   const installer = NodePath.resolve(import.meta.dirname, input.script);
@@ -279,7 +279,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
 
       // An upgrade over an older version's link, written through a symlinked T3 home.
       await NodeFSP.rm(link);
-      await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/t3"), link);
+      await NodeFSP.symlink(NodePath.join(home, "runtime/weavewing-versions/1.0.0/t3"), link);
       await NodeFSP.symlink(home, NodePath.join(root, "alias"));
       const upgrade = await installOver({
         script: "install.sh",
@@ -289,7 +289,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       });
       expect(upgrade.code, upgrade.output).toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
-        launcherScript(NodePath.join(root, "alias/runtime/versions/1.2.3/t3")),
+        launcherScript(NodePath.join(root, "alias/runtime/weavewing-versions/1.2.3/t3")),
       );
       expect(upgrade.output).toContain(
         `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/bin"' >> ~/.zshrc`,
@@ -327,7 +327,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
       // A launcher script someone edited is theirs now.
-      const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3"))}# mine\n`;
+      const edited = `${launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3"))}# mine\n`;
       await NodeFSP.writeFile(link, edited);
       const overEdited = await installOver({ script: "install.sh", home, binDir });
       expect(overEdited.code).not.toBe(0);
@@ -342,7 +342,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       });
       expect(overDesktop.code, overDesktop.output).toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3")),
       );
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
@@ -369,7 +369,7 @@ describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
       expect(installed.code, installed.output).toBe(0);
       expect(await NodeFSP.readFile(legacy, "utf8")).toBe(legacyScript);
       expect(await NodeFSP.readFile(NodePath.join(binDir, "weavewing"), "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3")),
       );
       expect(installed.output).toContain("Run weavewing to use Weavewing here");
       expect(installed.output).not.toContain("runs first");
@@ -560,7 +560,7 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
               child.on("close", (code) => resolve({ code, output }));
             },
           );
-          const versions = NodePath.join(home, "runtime/versions");
+          const versions = NodePath.join(home, "runtime/weavewing-versions");
           if (validChecksum) {
             expect(code, `${checksumTool}: ${output}`).toBe(0);
             expect(
@@ -644,17 +644,17 @@ const installFrom = (input: {
 
 describe.skipIf(!linuxX64)("installer cache provenance", () => {
   it.each([
-    ["a bare marker on a build that names itself weavewing", undefined, "weavewing v1.2.3"],
-    ["both markers but no executable", "koreyGambill/weavewing weavewing-v1.2.3\n", undefined],
-  ])("replaces a same-version folder with %s", async (_name, sourceRecord, prints) => {
+    ["a bare version marker", undefined, true],
+    ["both markers but no executable", "koreyGambill/weavewing weavewing-v1.2.3\n", false],
+  ])("replaces a same-version folder with %s", async (_name, sourceRecord, withExecutable) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-source-"));
     const home = NodePath.join(root, "home");
-    const target = NodePath.join(home, "runtime/versions/1.2.3");
+    const target = NodePath.join(home, "runtime/weavewing-versions/1.2.3");
     const { server, requests, origin } = await serveRelease(root, "1.2.3", "fork");
     try {
       await NodeFSP.mkdir(target, { recursive: true });
-      if (prints !== undefined)
-        await NodeFSP.writeFile(NodePath.join(target, "t3"), `#!/bin/sh\necho '${prints}'\n`, {
+      if (withExecutable)
+        await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\necho 't3 v1.2.3 old'\n", {
           mode: 0o755,
         });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
@@ -687,51 +687,41 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
     }
   });
 
-  it.each([
-    ["an upstream release record", "pingdotgg/t3code v1.2.3\n"],
-    ["no record, from a build that does not name itself", undefined],
-  ])(
-    "never replaces the runtime under an upstream t3 in a shared home, with %s",
-    async (_name, sourceRecord) => {
-      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-source-"));
-      const home = NodePath.join(root, "home");
-      const target = NodePath.join(home, "runtime/versions/1.2.3");
-      const bin = NodePath.join(root, "bin");
-      const { server, requests, origin } = await serveRelease(root, "1.2.3", "fork");
-      try {
-        await NodeFSP.mkdir(target, { recursive: true });
-        const upstream = "#!/bin/sh\necho 't3 v1.2.3'\n";
-        await NodeFSP.writeFile(NodePath.join(target, "t3"), upstream, { mode: 0o755 });
-        await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
-        if (sourceRecord !== undefined)
-          await NodeFSP.writeFile(NodePath.join(target, ".install-source"), sourceRecord);
-        await NodeFSP.mkdir(bin);
-        const upstreamLauncher = launcherScript(NodePath.join(target, "t3"));
-        await NodeFSP.writeFile(NodePath.join(bin, "t3"), upstreamLauncher, { mode: 0o755 });
+  it("installs beside upstream's same version in a shared home, never replacing it", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-source-"));
+    const home = NodePath.join(root, "home");
+    const upstreamDir = NodePath.join(home, "runtime/versions/1.2.3");
+    const bin = NodePath.join(root, "bin");
+    const { server, origin } = await serveRelease(root, "1.2.3", "fork");
+    try {
+      await NodeFSP.mkdir(upstreamDir, { recursive: true });
+      const upstream = "#!/bin/sh\necho 't3 v1.2.3'\n";
+      await NodeFSP.writeFile(NodePath.join(upstreamDir, "t3"), upstream, { mode: 0o755 });
+      await NodeFSP.writeFile(NodePath.join(upstreamDir, ".install-complete"), "1.2.3\n");
+      await NodeFSP.writeFile(
+        NodePath.join(upstreamDir, ".install-source"),
+        "pingdotgg/t3code v1.2.3\n",
+      );
+      await NodeFSP.mkdir(bin);
+      const upstreamLauncher = launcherScript(NodePath.join(upstreamDir, "t3"));
+      await NodeFSP.writeFile(NodePath.join(bin, "t3"), upstreamLauncher, { mode: 0o755 });
 
-        const result = await installFrom({ home, bin, origin });
-        expect(result.status).not.toBe(0);
-        expect(result.stderr).toContain("T3CODE_HOME=<directory>");
-        expect(requests).toEqual([]);
-        expect(await NodeFSP.readFile(NodePath.join(target, "t3"), "utf8")).toBe(upstream);
-        expect(await NodeFSP.readFile(NodePath.join(bin, "t3"), "utf8")).toBe(upstreamLauncher);
-        expect(await NodeFSP.readdir(bin)).toEqual(["t3"]);
-
-        // A separate home installs beside it.
-        const separate = await installFrom({
-          home: NodePath.join(root, "weavewing-home"),
-          bin,
-          origin,
-        });
-        expect(separate.status, separate.stderr).toBe(0);
-        expect(await NodeFSP.readFile(NodePath.join(target, "t3"), "utf8")).toBe(upstream);
-      } finally {
-        server.closeAllConnections();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      }
-    },
-  );
+      const result = await installFrom({ home, bin, origin });
+      expect(result.status, result.stderr).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(upstreamDir, "t3"), "utf8")).toBe(upstream);
+      expect(await NodeFSP.readFile(NodePath.join(bin, "t3"), "utf8")).toBe(upstreamLauncher);
+      expect(await NodeFSP.readFile(NodePath.join(bin, "weavewing"), "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/t3")),
+      );
+      expect(
+        NodeChildProcess.execFileSync(NodePath.join(bin, "t3"), { encoding: "utf8" }).trim(),
+      ).toBe("t3 v1.2.3");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer platforms", () => {

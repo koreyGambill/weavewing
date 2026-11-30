@@ -11,11 +11,11 @@
 #   T3CODE_INSTALL_BIN_DIR   where the weavewing.cmd shim goes (default: ~\.local\bin)
 #   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
-# The archive is unpacked into $T3CODE_HOME\runtime\versions\<version>, the
-# same layout `weavewing service install` uses, so the service reuses this download. The
+# The archive is unpacked into $T3CODE_HOME\runtime\weavewing-versions\<version>, the
+# store `weavewing service install` uses, so the service reuses this download. Upstream T3 Code
+# and installs from before the rename use runtime\versions, which this script never writes. The
 # archive keeps its t3-<version>-<platform> name and its t3.exe, because installs from before
-# the rename update from it. A t3.cmd already in the bin folder, ours or upstream's, is never
-# written.
+# the rename update from it. A t3.cmd in the bin folder, ours or upstream's, is never written.
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -182,11 +182,12 @@ if ($version -match '-preview\.') {
 
 $stem = "t3-$version-win32-$arch"
 $archive = "$stem.zip"
-$versionsDir = Join-Path $t3Home "runtime\versions"
+$versionsDir = Join-Path $t3Home "runtime\weavewing-versions"
+$legacyVersionsDir = Join-Path $t3Home "runtime\versions"
 $targetDir = Join-Path $versionsDir $version
 $marker = Join-Path $targetDir ".install-complete"
-# Upstream publishes archives with the same names and versions, so a folder is reused only when it
-# records this repository's release. The service reads .install-complete as the bare version.
+# A folder is reused only when it records this repository's release. The service reads
+# .install-complete as the bare version.
 $sourceMarker = Join-Path $targetDir ".install-source"
 $sourceRecord = "$repo $tagPrefix$version"
 
@@ -195,19 +196,6 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version) -a
   (Test-Path -PathType Leaf (Join-Path $targetDir "t3.exe"))) {
   Step "Version $version is already downloaded."
 } else {
-  # A complete folder this repository did not record may be upstream's same version, which an
-  # upstream t3.cmd runs. Only a build that names itself weavewing is ours to replace.
-  $existingExe = Join-Path $targetDir "t3.exe"
-  if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version) -and
-    (Test-Path -PathType Leaf $existingExe)) {
-    $savedPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $existingBrand = try { (& $existingExe --version 2>$null | Select-Object -Last 1) } catch { "" }
-    $ErrorActionPreference = $savedPreference
-    if ("$existingBrand".Trim() -ne "weavewing v$version") {
-      Fail "$targetDir already holds another build of $version, such as upstream T3 Code's, which a t3 command may run. Install into a separate home with T3CODE_HOME=<directory>, or remove that folder if nothing runs it."
-    }
-  }
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $staging | Out-Null
@@ -271,7 +259,8 @@ $commandName = "weavewing"
 Step "Setting up the $commandName command..."
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $shim = Join-Path $binDir "$commandName.cmd"
-# Replace only a shim that runs a version in this home; never the desktop app's or another one.
+# Replace only a shim that runs a version in either of this home's stores; only Weavewing names a
+# shim weavewing.cmd. Never the desktop app's or another one.
 if (Test-Path -LiteralPath $shim) {
   $existingTarget = ""
   # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
@@ -279,11 +268,14 @@ if (Test-Path -LiteralPath $shim) {
   $existing = [System.IO.File]::ReadAllText($shim, [System.Text.Encoding]::UTF8)
   if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
   # Full paths, so a target like versions\..\other cannot pass as ours.
-  $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
   if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
-  # Exactly <version>\t3.exe, never another program inside a version.
-  $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-    ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')
+  $owned = $false
+  foreach ($store in @($versionsDir, $legacyVersionsDir)) {
+    $ownedPrefix = [System.IO.Path]::GetFullPath($store).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    # Exactly <version>\t3.exe, never another program inside a version.
+    if ($existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+      ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')) { $owned = $true }
+  }
   if (-not $owned) {
     Fail "another $commandName is already at $shim. Remove it and run this again, or run $(Join-Path $targetDir 't3.exe') directly."
   }

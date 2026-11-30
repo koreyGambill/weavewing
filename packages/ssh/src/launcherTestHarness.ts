@@ -233,7 +233,7 @@ esac
         NodeFS.writeFileSync(NodePath.join(directory, name), fakeT3, { mode: 0o755 });
       };
       if (!options.archiveMissing) {
-        const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
+        const version = NodePath.join(home, ".t3/runtime/weavewing-versions/1.2.3");
         installT3(version);
         NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
       }

@@ -115,7 +115,10 @@ interface: `t3-<version>-<platform>-<arch>` archives, `SHA256SUMS`, and a `t3`
 before the rename run `t3 update`, which downloads exactly them, and the
 background service, the WSL runtime, and SSH launches run `t3` by path. The
 install scripts and the desktop app write only a `weavewing` launcher and never
-create or rewrite a `t3`.
+create or rewrite a `t3`. Downloaded runtimes go to `<home>/runtime/weavewing-versions`,
+because upstream's `runtime/versions` can hold its own build of the same version.
+Only a service installed before that change stages updates in `runtime/versions`,
+since its launcher starts nothing else.
 
 The Sparkwing release builds the npm package `t3` only to copy its migration
 number into `release-metadata.json`, and never publishes it, because `t3` on npm is

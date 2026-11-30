@@ -32,6 +32,8 @@ import {
   isUnpublishedRelease,
   PinnedRuntimeInstallError,
   pinnedRuntimePaths,
+  PINNED_RUNTIME_STORES,
+  pinnedRuntimeStoreOf,
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
@@ -158,8 +160,23 @@ export const repointLaunchers = Effect.fn("cli.update.repoint_launchers")(functi
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   if (input.launchedAs === undefined) return [];
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const ownsTarget = (candidate: string) => launcherOwnsVersionsDir(path, versionsDir, candidate);
+  // Launchers run the executable that was started, in whichever store holds it.
+  const executable = yield* fs
+    .realPath(input.launchedAs)
+    .pipe(Effect.orElseSucceed(() => input.launchedAs!));
+  const versionsDir = pinnedRuntimeVersionsDir(
+    path,
+    input.baseDir,
+    yield* pinnedRuntimeStoreOf(input.baseDir, executable),
+  );
+  const ownsTarget = (candidate: string) =>
+    PINNED_RUNTIME_STORES.some((store) =>
+      launcherOwnsVersionsDir(
+        path,
+        pinnedRuntimeVersionsDir(path, input.baseDir, store),
+        candidate,
+      ),
+    );
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(

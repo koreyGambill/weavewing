@@ -204,8 +204,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
-      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+      const oldExe = path.join(root, "runtime/weavewing-versions/1.0.0/t3");
+      const newExe = path.join(root, "runtime/weavewing-versions/2.0.0/t3");
       const launcher = path.join(root, "bin/t3");
       for (const file of [oldExe, newExe]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -239,7 +239,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         );
         // A quote and a space in the home path exercise the script's quoting.
         const home = path.join(root, "it's home");
-        const entry = (version: string) => path.join(home, "runtime/versions", version, "t3");
+        const entry = (version: string) =>
+          path.join(home, "runtime/weavewing-versions", version, "t3");
         for (const version of ["1.0.0", "2.0.0"]) {
           yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
           yield* fs.writeFileString(entry(version), '#!/bin/sh\nprintf \'[%s]\\n\' "$0" "$@"\n', {
@@ -304,7 +305,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const root = yield* fs.realPath(
           yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" }),
         );
-        const entry = (version: string) => path.join(root, "runtime/versions", version, "t3");
+        const entry = (version: string) =>
+          path.join(root, "runtime/weavewing-versions", version, "t3");
         for (const version of ["1.0.0", "2.0.0", "3.0.0"]) {
           yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
           yield* fs.writeFileString(entry(version), "", { mode: 0o755 });
@@ -342,7 +344,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const root = yield* fs.realPath(
           yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" }),
         );
-        const entry = (version: string) => path.join(root, "runtime/versions", version, "t3");
+        const entry = (version: string) =>
+          path.join(root, "runtime/weavewing-versions", version, "t3");
         for (const version of ["1.0.0", "2.0.0"]) {
           yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
           yield* fs.writeFileString(entry(version), "", { mode: 0o755 });
@@ -375,7 +378,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const exe = path.join(root, "runtime/versions/2.0.0/t3.exe");
+      const exe = path.join(root, "runtime/weavewing-versions/2.0.0/t3.exe");
       const custom = path.join(root, "tools/mytool.cmd");
       const wrapper = path.join(root, "tools/wrapper.cmd");
       yield* fs.makeDirectory(path.dirname(custom), { recursive: true });
@@ -399,8 +402,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const exe = path.join(root, "runtime/versions/2.0.0/t3.exe");
-      const other = path.join(root, "runtime/versions/1.0.0/t3.exe");
+      const exe = path.join(root, "runtime/weavewing-versions/2.0.0/t3.exe");
+      const other = path.join(root, "runtime/weavewing-versions/1.0.0/t3.exe");
       const shim = (target: string) => `@echo off\r\n"${target}" %*`;
       const bin = path.join(root, "bin");
       const elsewhere = path.join(root, "elsewhere");
@@ -418,6 +421,43 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
     }),
   );
 
+  it.effect("prunes unused legacy runtimes it recorded, never upstream's or unrecorded ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
+      for (const [store, version, record] of [
+        ["weavewing-versions", "2.0.0", undefined],
+        ["versions", "1.5.0", "koreyGambill/weavewing weavewing-v1.5.0"],
+        ["versions", "1.2.3", "pingdotgg/t3code v1.2.3"],
+        ["versions", "1.1.0", undefined],
+      ] as const) {
+        const directory = path.join(root, "runtime", store, version);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "t3"), "");
+        if (record !== undefined) {
+          yield* fs.writeFileString(path.join(directory, ".install-source"), `${record}\n`);
+        }
+        yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
+        yield* fs.utimes(path.join(directory, ".install-complete"), 0, 0);
+      }
+
+      const removed = yield* prunePinnedRuntimes({ baseDir: root, keep: ["2.0.0"] }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, unrelatedLsof),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+        Effect.provideService(HostProcess.HomeDirectory, root),
+      );
+
+      assert.deepStrictEqual(removed, ["1.5.0"]);
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(path.join(root, "runtime/versions"))).toSorted(),
+        ["1.1.0", "1.2.3"],
+      );
+    }),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "keeps the runtime an unrecorded weavewing script on PATH runs",
     () =>
@@ -429,7 +469,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         );
         yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
         for (const version of ["1.0.0", "2.0.0", "3.0.0"]) {
-          const directory = path.join(root, "runtime/versions", version);
+          const directory = path.join(root, "runtime/weavewing-versions", version);
           yield* fs.makeDirectory(directory, { recursive: true });
           yield* fs.writeFileString(path.join(directory, "t3"), "");
           yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
@@ -438,7 +478,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const bin = path.join(root, "bin");
         yield* fs.makeDirectory(bin);
         const script = (version: string) =>
-          posixLauncherScript(path.join(root, "runtime/versions", version, "t3"));
+          posixLauncherScript(path.join(root, "runtime/weavewing-versions", version, "t3"));
         yield* fs.writeFileString(path.join(bin, "weavewing"), script("1.0.0"), { mode: 0o755 });
         yield* fs.writeFileString(path.join(bin, "t3"), script("2.0.0"), { mode: 0o755 });
 
@@ -469,7 +509,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
       for (const version of ["1.0.0", "2.0.0"]) {
-        const directory = path.join(root, "runtime/versions", version);
+        const directory = path.join(root, "runtime/weavewing-versions", version);
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(path.join(directory, "t3"), "");
         yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
@@ -480,13 +520,13 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }
       // A launcher in the T3 home itself, which neither PATH nor the default bin dir reaches.
       const launcher = path.join(root, "t3");
-      yield* fs.symlink(path.join(root, "runtime/versions/1.0.0/t3"), launcher);
+      yield* fs.symlink(path.join(root, "runtime/weavewing-versions/1.0.0/t3"), launcher);
 
       const launchersFile = path.join(root, "runtime/launchers");
       yield* repointLaunchers({
         launchedAs: launcher,
         baseDir: root,
-        targetEntryPath: path.join(root, "runtime/versions/2.0.0/t3"),
+        targetEntryPath: path.join(root, "runtime/weavewing-versions/2.0.0/t3"),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -513,7 +553,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       assert.deepStrictEqual(removed, ["1.0.0"]);
       assert.equal(
         yield* readPosixLauncherTarget(launcher),
-        path.join(root, "runtime/versions/2.0.0/t3"),
+        path.join(root, "runtime/weavewing-versions/2.0.0/t3"),
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
@@ -522,8 +562,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-    const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
-    const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+    const oldExe = path.join(root, "runtime/weavewing-versions/1.0.0/t3");
+    const newExe = path.join(root, "runtime/weavewing-versions/2.0.0/t3");
     const launcher = path.join(root, "t3");
     for (const file of [oldExe, newExe]) {
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -608,11 +648,11 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+      const newExe = path.join(root, "runtime/weavewing-versions/2.0.0/t3");
       const copy = path.join(root, "copy/t3");
       const foreign = path.join(root, "foreign/t3");
       const elsewhere = path.join(root, "elsewhere/t3");
-      const otherHome = path.join(root, "other/runtime/versions/1.0.0/t3");
+      const otherHome = path.join(root, "other/runtime/weavewing-versions/1.0.0/t3");
       const otherLauncher = path.join(root, "other/bin/t3");
       for (const file of [newExe, copy, elsewhere, otherHome]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });

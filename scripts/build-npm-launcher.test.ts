@@ -416,7 +416,7 @@ syncBuiltinESMExports();
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "builds a weavewing package that runs this repository's release and never replaces an upstream one",
+    "builds a weavewing package that runs this repository's release from its own store",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -457,28 +457,24 @@ syncBuiltinESMExports();
           });
 
         // Upstream's npm launcher left the same version in a shared home, where its t3 runs it.
-        const shared = path.join(root, "shared");
-        const sharedDir = path.join(shared, "runtime/versions", VERSION);
+        // The fork's package runs its own build from its own store and leaves that one alone.
+        const home = path.join(root, "home");
+        const sharedDir = path.join(home, "runtime/versions", VERSION);
         const upstream = "#!/bin/sh\necho t3 v1.2.3\n";
         yield* fs.makeDirectory(sharedDir, { recursive: true });
         yield* fs.writeFileString(path.join(sharedDir, ".install-complete"), `${VERSION}\n`);
         yield* fs.writeFileString(path.join(sharedDir, "t3"), upstream, { mode: 0o755 });
-        const refused = yield* runIn(shared);
-        assert.equal(refused.exitCode, 1);
-        assert.include(refused.stderr, "T3CODE_HOME=<directory>");
-        assert.equal(yield* fs.readFileString(path.join(sharedDir, "t3")), upstream);
-        assert.deepStrictEqual(release.requests, []);
-
-        const home = path.join(root, "home");
         const result = yield* runIn(home);
         assert.equal(result.stdout.trim(), `stub serve launcher=${launcher}`, result.stderr);
+        assert.equal(yield* fs.readFileString(path.join(sharedDir, "t3")), upstream);
+        assert.isFalse(yield* fs.exists(path.join(sharedDir, ".install-source")));
         const legacy = yield* runIn(home, path.join(installed, "package/dist/bin.mjs"));
         assert.equal(legacy.exitCode, result.exitCode, legacy.stderr);
         assert.equal(legacy.stdout, result.stdout);
         assert.include(release.requests, `/${RELEASE_TAG_PREFIX}${VERSION}/SHA256SUMS`);
         assert.equal(
           (yield* fs.readFileString(
-            path.join(home, "runtime/versions", VERSION, ".install-source"),
+            path.join(home, "runtime/weavewing-versions", VERSION, ".install-source"),
           )).trim(),
           `${RELEASE_REPOSITORY} ${RELEASE_TAG_PREFIX}${VERSION}`,
         );

@@ -70,8 +70,14 @@ interface ManagedChild {
   readonly process: NodeChildProcess.ChildProcess;
 }
 
-const runtimePaths = (baseDir: string, version: string) => {
-  const versionDir = NodePath.join(baseDir, "runtime", "versions", version);
+/**
+ * Weavewing's own runtime store first, then `runtime/versions`: runtimes from before the private
+ * store, and those a supervisor from before it had its children stage, are only there.
+ */
+const RUNTIME_STORE_DIRS = ["weavewing-versions", "versions"] as const;
+
+const runtimePathsIn = (baseDir: string, version: string, storeDir: string) => {
+  const versionDir = NodePath.join(baseDir, "runtime", storeDir, version);
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const executableName = process.platform === "win32" ? "t3.exe" : "t3";
   return {
@@ -79,6 +85,16 @@ const runtimePaths = (baseDir: string, version: string) => {
     entryPath: NodePath.join(versionDir, executableName),
     sentinelPath: NodePath.join(versionDir, ".install-complete"),
   };
+};
+
+const runtimePaths = (baseDir: string, version: string) => {
+  for (const storeDir of RUNTIME_STORE_DIRS) {
+    const paths = runtimePathsIn(baseDir, version, storeDir);
+    try {
+      if (NodeFS.readFileSync(paths.sentinelPath, "utf8").trim() === version) return paths;
+    } catch {}
+  }
+  return runtimePathsIn(baseDir, version, RUNTIME_STORE_DIRS[0]);
 };
 
 const runtimeSpawnArguments = (paths: ReturnType<typeof runtimePaths>) => ({
@@ -203,28 +219,28 @@ async function serviceUnitFromEnvironment(
 }
 
 // systemd's ExecStart value, or the plist string or task argument before __service-launcher.
-// Only the version segment changes, so quoted or escaped paths stay as rendered.
+// Only the store and version segments change, so quoted or escaped paths stay as rendered.
 // The launch agent's PATH names a versions directory without the executable; leave it.
 const SERVICE_UNIT_PROGRAMS = [
-  /^(ExecStart=.*?[\\/]runtime[\\/]versions[\\/])([^\\/\s"]+)([\\/]t3)(?=["\s])/m,
-  /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
-  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
+  /^(ExecStart=.*?[\\/]runtime[\\/])((?:weavewing-)?versions)([\\/])([^\\/\s"]+)([\\/]t3)(?=["\s])/m,
+  /(<string>[^<]*?[\\/]runtime[\\/])((?:weavewing-)?versions)([\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
+  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/])((?:weavewing-)?versions)([\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
 ] as const;
 
 /**
- * The unit contents with their program pointed at `version`'s runtime. A unit
- * already at that version or a newer one is returned unchanged: `t3 update`
- * may have repointed it to a later version while this commit was in flight.
+ * The unit contents with their program pointed at `version`'s runtime in `storeDir`. A unit
+ * already at that version or a newer one is returned unchanged: `update` may have repointed it to
+ * a later version while this commit was in flight.
  */
-function repointServiceUnit(contents: string, version: string): string {
+function repointServiceUnit(contents: string, version: string, storeDir: string): string {
   for (const program of SERVICE_UNIT_PROGRAMS) {
     const match = program.exec(contents);
     if (match === null) continue;
-    const [, prefix = "", current = "", suffix = ""] = match;
+    const [, prefix = "", , separator = "", current = "", suffix = ""] = match;
     if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) {
       return contents;
     }
-    return contents.replace(program, () => `${prefix}${version}${suffix}`);
+    return contents.replace(program, () => `${prefix}${storeDir}${separator}${version}${suffix}`);
   }
   return contents;
 }
@@ -1368,7 +1384,11 @@ export class Launcher {
         ) {
           return;
         }
-        const repointed = repointServiceUnit(contents, version);
+        const repointed = repointServiceUnit(
+          contents,
+          version,
+          NodePath.basename(NodePath.dirname(runtimePaths(this.#baseDir, version).versionDir)),
+        );
         if (repointed !== contents) await replaceFileDurably(unit.path, repointed);
         // A previous rename may have succeeded before reload failed.
         await unit.reload();

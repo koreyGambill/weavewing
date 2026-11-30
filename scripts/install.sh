@@ -12,11 +12,12 @@
 #   T3CODE_INSTALL_BIN_DIR   where the `weavewing` command goes (default: ~/.local/bin)
 #   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
-# The archive is unpacked into $T3CODE_HOME/runtime/versions/<version>, the
-# same layout `weavewing service install` uses, so the service reuses this download
-# instead of fetching the release again. The archive keeps its t3-<version>-<platform>
-# name and its `t3` executable, because installs from before the rename update from it.
-# A `t3` command already in the bin folder, ours or upstream's, is never written.
+# The archive is unpacked into $T3CODE_HOME/runtime/weavewing-versions/<version>, the
+# store `weavewing service install` uses, so the service reuses this download instead of
+# fetching the release again. Upstream T3 Code and installs from before the rename use
+# runtime/versions, which this script never writes. The archive keeps its
+# t3-<version>-<platform> name and its `t3` executable, because installs from before the
+# rename update from it. A `t3` command in the bin folder, ours or upstream's, is never written.
 set -eu
 
 repo="koreyGambill/weavewing"
@@ -228,22 +229,17 @@ esac
 
 stem="t3-${version}-${platform}-${arch}"
 archive="${stem}.tar.gz"
-versions_dir="${t3_home}/runtime/versions"
+versions_dir="${t3_home}/runtime/weavewing-versions"
+legacy_versions_dir="${t3_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
-# Upstream publishes archives with the same names and versions, so a folder is reused only when it
-# records this repository's release. The service reads .install-complete as the bare version.
+# A folder is reused only when it records this repository's release. The service reads
+# .install-complete as the bare version.
 source_record="${repo} ${tag_prefix}${version}"
 
 if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ] &&
   [ "$(cat "${target_dir}/.install-source" 2>/dev/null)" = "$source_record" ] && [ -f "${target_dir}/t3" ] && [ -x "${target_dir}/t3" ]; then
   step "Version ${version} is already downloaded."
 else
-  # A complete folder this repository did not record may be upstream's same version, which an
-  # upstream `t3` launcher runs. Only a build that names itself weavewing is ours to replace.
-  if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ] &&
-    [ -x "${target_dir}/t3" ] && [ "$("${target_dir}/t3" --version 2>/dev/null | tail -n 1)" != "weavewing v${version}" ]; then
-    fail "${target_dir} already holds another build of ${version}, such as upstream T3 Code's, which a t3 command may run. Install into a separate home with T3CODE_HOME=<directory>, or remove that folder if nothing runs it."
-  fi
   mkdir -p "$versions_dir"
   staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
   download_pid=
@@ -307,7 +303,8 @@ script_t3() {
   [ -n "$unquoted" ] && [ "$(launcher_script "$unquoted"; printf x)" = "${contents}x" ] && printf '%s' "$unquoted"
   return 0
 }
-# Replace only this home's own launchers: into its versions, or the desktop app's command.
+# Replace only this home's own launchers: into either runtime store, since only Weavewing names a
+# launcher weavewing, or the desktop app's command.
 # Anything else (a user's script, a copied binary) belongs to someone else.
 # Exactly <versions>/<version>/t3 ($1 under $2), never another program inside a version.
 version_t3() {
@@ -320,6 +317,7 @@ if [ -e "$launcher_path" ] || [ -L "$launcher_path" ]; then
   slot_empty=false
   owned=false
   real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" && pwd)"
+  real_legacy_versions_dir="$(CDPATH='' cd -P -- "$legacy_versions_dir" 2>/dev/null && pwd || true)"
   if [ -L "$launcher_path" ]; then
     existing="$(readlink "$launcher_path" 2>/dev/null || true)"
     case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac
@@ -334,10 +332,13 @@ if [ -e "$launcher_path" ] || [ -L "$launcher_path" ]; then
       */./* | */../* | */. | */..) ;;
       *)
         if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
+          version_t3 "$existing" "$legacy_versions_dir" ||
+          { [ -n "$real_legacy_versions_dir" ] && version_t3 "$existing" "$real_legacy_versions_dir"; } ||
           [ "$existing" = "${t3_home}/command/${command_name}" ]; then owned=true; fi
         ;;
     esac
-    if [ -n "$existing_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
+    if [ -n "$existing_dir" ] && { version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir" ||
+      { [ -n "$real_legacy_versions_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_legacy_versions_dir"; }; }; then
       owned=true
     fi
   fi

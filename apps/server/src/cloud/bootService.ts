@@ -29,6 +29,7 @@ import {
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
+  PINNED_RUNTIME_STORES,
   pinnedRuntimeVersionsDir,
   PinnedRuntimeInstallError,
 } from "./pinnedRuntime.ts";
@@ -841,7 +842,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         };
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const versionsDirs = PINNED_RUNTIME_STORES.map((store) =>
+    pinnedRuntimeVersionsDir(path, input.baseDir, store),
+  );
   const xmlSafeInstallerDirectories = installerPath.split(":").filter(
     (directory) =>
       directory.length > 0 &&
@@ -864,7 +867,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         "/usr/sbin",
         "/sbin",
       ].map((directory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ? runtimePaths.versionDir : directory,
+        versionsDirs.some((versionsDir) => launcherOwnsVersionsDir(path, versionsDir, directory))
+          ? runtimePaths.versionDir
+          : directory,
       ),
     ),
   ).join(":");

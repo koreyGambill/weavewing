@@ -53,7 +53,7 @@ irm https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/instal
 ```
 
 The script downloads the release archive for your platform, checks it against
-`SHA256SUMS`, unpacks it under `~/.t3/runtime/versions/<version>`, and writes a
+`SHA256SUMS`, unpacks it under `~/.t3/runtime/weavewing-versions/<version>`, and writes a
 small `weavewing` launcher (`weavewing.cmd` on Windows) to `~/.local/bin`. Set
 `T3CODE_INSTALL_BIN_DIR` to put it elsewhere. Run `weavewing --version` to check it.
 
@@ -85,19 +85,32 @@ executable (`t3.exe` on Windows). Installs from before the rename update by
 downloading exactly those names, and the background service, WSL, and SSH
 launches run that executable by path.
 
+Weavewing keeps its downloaded versions in `~/.t3/runtime/weavewing-versions`.
+Upstream T3 Code and Weavewing installs from before the rename use
+`~/.t3/runtime/versions`, where the same version number can be upstream's build, so
+new installs and updates never write there. The one exception is a background
+service installed before this change: its service launcher starts versions only
+from `runtime/versions`, so its in-app updates stage there. They stop when a version
+of upstream's is already in the way, and say to use a separate home. Run
+`weavewing service install` once to move the service to Weavewing's own folder.
+
 If an earlier install left a `t3` command, it keeps working:
 
-- `t3 update` still updates the `t3` launcher, and `weavewing update` updates the
-  `weavewing` launcher. When both run the same version, either command moves both,
-  because the update cannot tell which one started it.
+- `t3 update` still updates the `t3` launcher in its own `runtime/versions`, and
+  `weavewing update` updates the `weavewing` launcher. When both run the same version,
+  either command moves both, because the update cannot tell which one started it.
 - Rerunning the install script adds `weavewing` and leaves every `t3` as it is,
-  including one that runs this install. Remove the old `t3` yourself once you no
-  longer use it, or run `weavewing uninstall` to remove both launchers and every
-  downloaded version.
-- Cleanup keeps every version that either launcher runs.
-- If the shared `~/.t3` already holds upstream T3 Code's copy of the same version,
-  the install script stops instead of replacing it, because an upstream `t3` may run
-  it. Install into a separate home with `T3CODE_HOME=<directory>`.
+  including one that runs this install.
+- `weavewing uninstall` removes Weavewing's launchers, its own folder, and the
+  versions in `runtime/versions` that record this repository's release. It leaves
+  any other version there, and any `t3` that runs one, because it may be upstream's.
+- Cleanup keeps every version that either launcher runs, and removes from
+  `runtime/versions` only versions that record this repository's release.
+
+On Windows, a `weavewing.cmd` that runs a version from before the rename is not
+moved by that version's `update`, which looks only for `t3.cmd`. If you installed
+such a version with the new install script, run the install script again once a
+newer release is out.
 
 To run a release without the script, download the archive for your platform from
 [Weavewing Releases](https://github.com/koreyGambill/weavewing/releases), check it

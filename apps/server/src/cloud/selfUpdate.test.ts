@@ -213,7 +213,9 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(order).toEqual([]);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
+      expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "weavewing-versions"))).toEqual(
+        [],
+      );
       failDownload = false;
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["extract", "preflight", "accept"]);
@@ -357,6 +359,72 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect(
+    "stages in the legacy store only for a child that runs from it, and never over upstream's",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { selfUpdate, order, baseDir } = yield* makeHarness();
+        const legacy = path.join(baseDir, "runtime", "versions");
+        // A supervisor from before the private store started this child from runtime/versions.
+        const fromLegacy = HostProcess.ExecutablePath.pipe(
+          Effect.as(path.join(legacy, "1.0.0", "t3")),
+        );
+        const stage = selfUpdate
+          .update({ targetVersion: "1.1.0", stageOnly: true })
+          .pipe(Effect.provideService(HostProcess.ExecutablePath, yield* fromLegacy));
+
+        // Upstream's 1.1.0 is already there: it is neither reused nor replaced.
+        const upstream = path.join(legacy, "1.1.0");
+        yield* fs.makeDirectory(upstream, { recursive: true });
+        yield* fs.writeFileString(path.join(upstream, "t3"), "upstream");
+        yield* fs.writeFileString(path.join(upstream, ".install-complete"), "1.1.0\n");
+        yield* fs.writeFileString(
+          path.join(upstream, ".install-source"),
+          "pingdotgg/t3code v1.1.0\n",
+        );
+        const refused = yield* Effect.flip(stage);
+        expect(refused.message).toContain("--base-dir <directory>");
+        expect(order).toEqual([]);
+        expect(yield* fs.readFileString(path.join(upstream, "t3"))).toBe("upstream");
+
+        yield* fs.remove(upstream, { recursive: true });
+        yield* stage;
+        expect(yield* fs.readFileString(path.join(upstream, ".install-source"))).toBe(
+          "koreyGambill/weavewing weavewing-v1.1.0\n",
+        );
+        expect(yield* fs.exists(path.join(baseDir, "runtime", "weavewing-versions", "1.1.0"))).toBe(
+          false,
+        );
+        // Its own record makes the folder reusable for the next request.
+        yield* stage;
+        expect(order).toEqual(["download", "extract", "preflight", "preflight"]);
+      }),
+  );
+
+  it.effect("stages in the private store for a child that runs from it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { selfUpdate, baseDir } = yield* makeHarness();
+      yield* selfUpdate
+        .update({ targetVersion: "1.1.0", stageOnly: true })
+        .pipe(
+          Effect.provideService(
+            HostProcess.ExecutablePath,
+            path.join(baseDir, "runtime", "weavewing-versions", "1.0.0", "t3"),
+          ),
+        );
+      expect(
+        yield* fs.readFileString(
+          path.join(baseDir, "runtime", "weavewing-versions", "1.1.0", ".install-source"),
+        ),
+      ).toBe("koreyGambill/weavewing weavewing-v1.1.0\n");
+      expect(yield* fs.exists(path.join(baseDir, "runtime", "versions"))).toBe(false);
+    }),
+  );
+
   it.effect("stages the runtime without asking the launcher to restart", () =>
     Effect.gen(function* () {
       const { selfUpdate, order } = yield* makeHarness();
@@ -460,10 +528,10 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prune-on-start-" });
     const realHome = path.join(tempDir, "home");
     const baseDir = input.symlinkedHome ? path.join(tempDir, "linked-home") : realHome;
-    const versionsDir = path.join(baseDir, "runtime", "versions");
+    const versionsDir = path.join(baseDir, "runtime", "weavewing-versions");
     yield* TestClock.setTime(24 * 60 * 60 * 1000);
     for (const version of [staleVersion, packageJson.version]) {
-      const directory = path.join(realHome, "runtime", "versions", version);
+      const directory = path.join(realHome, "runtime", "weavewing-versions", version);
       yield* fs.makeDirectory(directory, { recursive: true });
       yield* fs.writeFileString(path.join(directory, "t3"), "");
       const sentinel = path.join(directory, ".install-complete");
@@ -479,7 +547,13 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
         ? path.join(tempDir, "alias-home")
         : baseDir;
       if (input.servicePlistThroughLink) yield* fs.symlink(realHome, programHome);
-      const program = path.join(programHome, "runtime", "versions", input.servicePlistStarts, "t3");
+      const program = path.join(
+        programHome,
+        "runtime",
+        "weavewing-versions",
+        input.servicePlistStarts,
+        "t3",
+      );
       yield* fs.writeFileString(
         path.join(agentsDir, "com.t3tools.t3code.service.plist"),
         `<plist><dict>\n<key>ProgramArguments</key>\n<array>\n<string>${program}</string>\n<string>__service-launcher</string>\n</array>\n</dict></plist>\n`,

@@ -17,7 +17,7 @@ import {
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
 
-const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
+const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/((?:weavewing-)?versions)\/[^/]+\/t3$/;
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
@@ -84,7 +84,10 @@ export const resolveServerInstallation = Effect.gen(function* () {
   // executable is the launcher; `update` needs it by its full path.
   if (platform === "win32") {
     const versionsDir = path.dirname(path.dirname(entry));
-    if (!/^t3\.exe$/i.test(path.basename(entry)) || path.basename(versionsDir) !== "versions") {
+    if (
+      !/^t3\.exe$/i.test(path.basename(entry)) ||
+      !/^(?:weavewing-)?versions$/.test(path.basename(versionsDir))
+    ) {
       return null;
     }
     const launcher = (yield* findWindowsShims(entry))[0];
@@ -105,7 +108,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
       ? launchedAs
       : yield* findPosixLauncher({
           launchedAs,
-          versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
+          versionsDir: path.join(runtime[1] || "/", "runtime", runtime[2]!),
         });
     // None for a runtime started directly, as SSH launches do, or through a copy.
     if (launcher === undefined) return null;

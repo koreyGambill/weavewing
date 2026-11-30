@@ -23,7 +23,12 @@ import {
 } from "@t3tools/shared/cliRelease";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
+import {
+  CLI_COMMAND_NAME,
+  LEGACY_CLI_COMMAND_NAME,
+  RELEASE_REPOSITORY,
+  releaseTag,
+} from "@t3tools/shared/releaseIdentity";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
@@ -48,17 +53,65 @@ export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): {
   return { command: paths.entryPath, args: [] };
 }
 
-export function pinnedRuntimeVersionsDir(path: Path.Path, baseDir: string): string {
-  return path.join(baseDir, PINNED_RUNTIME_DIR, "versions");
+/**
+ * Where a home's runtimes live. `private` is Weavewing's own. `legacy` is `runtime/versions`, which
+ * installs from before the rename used and upstream T3 Code shares: there a runtime can be
+ * upstream's under the same version, so Weavewing writes there only for a service supervisor that
+ * can start nothing else, and touches only runtimes it can prove are its own.
+ */
+export type PinnedRuntimeStore = "private" | "legacy";
+export const PINNED_RUNTIME_STORES: ReadonlyArray<PinnedRuntimeStore> = ["private", "legacy"];
+const PINNED_RUNTIME_STORE_DIRS = { private: "weavewing-versions", legacy: "versions" } as const;
+
+export function pinnedRuntimeVersionsDir(
+  path: Path.Path,
+  baseDir: string,
+  store: PinnedRuntimeStore = "private",
+): string {
+  return path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_STORE_DIRS[store]);
 }
+
+/** The record the install scripts and downloads leave beside `.install-complete`. */
+const PINNED_RUNTIME_SOURCE_FILE = ".install-source";
+const pinnedRuntimeSourceRecord = (version: string) =>
+  `${RELEASE_REPOSITORY} ${releaseTag(version)}`;
+
+/** Whether a runtime folder records this repository's release of `version`. */
+export const recordsOwnRelease = Effect.fn("cloud.pinned_runtime.records_own_release")(function* (
+  versionDir: string,
+  version: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const record = yield* fs
+    .readFileString(path.join(versionDir, PINNED_RUNTIME_SOURCE_FILE))
+    .pipe(Effect.option);
+  return Option.isSome(record) && record.value.trim() === pinnedRuntimeSourceRecord(version);
+});
+
+/** The store holding `executable`, in this home's spelling or its real path. */
+export const pinnedRuntimeStoreOf = Effect.fn("cloud.pinned_runtime.store_of")(function* (
+  baseDir: string,
+  executable: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const legacy = pinnedRuntimeVersionsDir(path, baseDir, "legacy");
+  const realLegacy = yield* fs.realPath(legacy).pipe(Effect.orElseSucceed(() => legacy));
+  return isVersionExecutable(path, legacy, executable) ||
+    isVersionExecutable(path, realLegacy, executable)
+    ? ("legacy" as const)
+    : ("private" as const);
+});
 
 export function pinnedRuntimePaths(
   path: Path.Path,
   baseDir: string,
   version: string,
   platform: NodeJS.Platform,
+  store: PinnedRuntimeStore = "private",
 ): PinnedRuntimePaths {
-  const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir), version);
+  const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir, store), version);
   return {
     versionDir,
     entryPath: path.join(versionDir, platform === "win32" ? "t3.exe" : "t3"),
@@ -82,6 +135,19 @@ export class PinnedRuntimeInstallError extends Schema.TaggedError<PinnedRuntimeI
     return this.exitCode === undefined
       ? `Pinned runtime install failed while ${this.step}.`
       : `Pinned runtime install failed while ${this.step} (exit code ${this.exitCode}).`;
+  }
+}
+
+/**
+ * The legacy store already holds `version` that this repository cannot prove it installed, such as
+ * upstream T3 Code's, which an upstream `t3` may run. It is never reused or replaced.
+ */
+export class PinnedRuntimeForeignError extends Schema.TaggedError<PinnedRuntimeForeignError>()(
+  "PinnedRuntimeForeignError",
+  { versionDir: Schema.String, version: Schema.String },
+) {
+  override get message(): string {
+    return `${this.versionDir} already holds another build of ${this.version}, such as upstream T3 Code's, which a t3 command may run, so it was left alone. Install Weavewing into a separate home with \`weavewing service install --base-dir <directory>\` (or T3CODE_HOME=<directory>), or remove that folder if nothing runs it.`;
   }
 }
 
@@ -118,6 +184,8 @@ interface PinnedRuntimeInstallInput {
   readonly releaseBaseUrl?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
+  /** Defaults to the private store; only a supervisor that starts legacy runtimes needs `legacy`. */
+  readonly store?: PinnedRuntimeStore;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
 }
 
@@ -298,7 +366,16 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   input: PinnedRuntimeInstallInput,
 ) {
   const { fs } = input;
-  const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
+  const store = input.store ?? "private";
+  const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform, store);
+  const foreign = new PinnedRuntimeForeignError({
+    versionDir: paths.versionDir,
+    version: input.version,
+  });
+  const recordsOwn = recordsOwnRelease(paths.versionDir, input.version).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, input.path),
+  );
   const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
     fs.exists(paths.versionDir),
     fs.exists(paths.entryPath),
@@ -311,6 +388,28 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const alreadyPinned =
     entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
   if (alreadyPinned) {
+    // A pre-rename build left no record but names itself; anything else may be upstream's.
+    if (store === "legacy" && !(yield* recordsOwn)) {
+      if (
+        yield* fs
+          .exists(input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE))
+          .pipe(Effect.orElseSucceed(() => true))
+      ) {
+        return yield* foreign;
+      }
+      const version = yield* input.runner
+        .run({
+          command: pinnedRuntimeCommand(paths).command,
+          args: ["--version"],
+          timeout: Duration.seconds(30),
+        })
+        .pipe(Effect.option);
+      const names =
+        Option.isSome(version) &&
+        version.value.code === 0 &&
+        version.value.stdout.trim().split("\n").at(-1) === `${CLI_COMMAND_NAME} v${input.version}`;
+      if (!names) return yield* foreign;
+    }
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
       if (platformKey === undefined) {
@@ -325,6 +424,14 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     return paths;
   }
   if (versionDirExists) {
+    // An unfinished folder with another release's record may be one upstream is installing.
+    const recordsOther =
+      store === "legacy" &&
+      (yield* fs
+        .exists(input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE))
+        .pipe(Effect.orElseSucceed(() => true))) &&
+      !(yield* recordsOwn);
+    if (recordsOther) return yield* foreign;
     yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
       Effect.mapError(
         (cause) =>
@@ -371,6 +478,16 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
 
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);
+    yield* fs
+      .writeFileString(
+        input.path.join(stagingDir, PINNED_RUNTIME_SOURCE_FILE),
+        `${pinnedRuntimeSourceRecord(input.version)}\n`,
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) => new PinnedRuntimeInstallError({ step: "recording the release source", cause }),
+        ),
+      );
     yield* fs
       .writeFileString(stagingPaths.sentinelPath, `${input.version}\n`)
       .pipe(
@@ -626,15 +743,14 @@ export const findWindowsShims = Effect.fn("cloud.pinned_runtime.find_windows_shi
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ].filter((entry) => entry.trim().length > 0);
   const versionsDir = path.dirname(path.dirname(executablePath));
-  const recorded =
-    path.basename(versionsDir) === "versions"
-      ? (yield* fs
-          .readFileString(path.join(path.dirname(versionsDir), "launchers"))
-          .pipe(Effect.orElseSucceed(() => "")))
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => path.isAbsolute(line))
-      : [];
+  const recorded = /^(?:weavewing-)?versions$/.test(path.basename(versionsDir))
+    ? (yield* fs
+        .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+        .pipe(Effect.orElseSucceed(() => "")))
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => path.isAbsolute(line))
+    : [];
   const candidates = [
     ...directories.flatMap((directory) =>
       launcherFileNames("win32").map((name) => ({
@@ -704,13 +820,20 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   ]
     .filter((directory) => path.isAbsolute(directory))
     .flatMap((directory) => launcherFileNames(platform).map((name) => path.join(directory, name)));
-  const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
+  const stores: Array<{ readonly spelled: string; readonly real: string }> = [];
+  for (const store of PINNED_RUNTIME_STORES) {
+    const spelled = pinnedRuntimeVersionsDir(path, baseDir, store);
+    stores.push({
+      spelled,
+      real: yield* fs.realPath(spelled).pipe(Effect.orElseSucceed(() => spelled)),
+    });
+  }
   const inVersionsDir = (candidate: string) =>
-    launcherOwnsVersionsDir(path, versionsDir, candidate) ||
-    launcherOwnsVersionsDir(path, realVersionsDir, candidate);
+    stores.some(
+      ({ spelled, real }) =>
+        launcherOwnsVersionsDir(path, spelled, candidate) ||
+        launcherOwnsVersionsDir(path, real, candidate),
+    );
   const unrecorded: Array<string> = [];
   const targets: Array<string> = [];
   for (const launcher of [...recorded, ...found]) {
@@ -736,8 +859,11 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
     if (
       platform !== "win32" &&
       scriptTarget === undefined &&
-      (parent === versionsDir || parent === realVersionsDir) &&
-      target === path.join(realVersionsDir, path.basename(entryDir), path.basename(launcher))
+      stores.some(
+        ({ spelled, real }) =>
+          (parent === spelled || parent === real) &&
+          target === path.join(real, path.basename(entryDir), path.basename(launcher)),
+      )
     ) {
       continue;
     }
@@ -805,36 +931,38 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const entries = yield* fs.readDirectory(versionsDir).pipe(Effect.orElseSucceed(() => []));
-  // An interrupted prune has already renamed its runtime out of the way.
-  const pruned = new Set(
-    entries
-      .filter((entry) => entry.startsWith(PINNED_RUNTIME_PRUNED_PREFIX))
-      .map((entry) => path.join(versionsDir, entry)),
-  );
-
   const settledBefore =
     (yield* Clock.currentTimeMillis) - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
-  const completed: Array<string> = [];
-  for (const version of entries) {
-    if (!isExactServiceVersion(version)) continue;
-    const versionDir = path.join(versionsDir, version);
-    const sentinelPath = path.join(versionDir, ".install-complete");
-    const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
-    const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
-    const completedAt = yield* fs.stat(sentinelPath).pipe(
-      Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (
-      !isLink &&
-      Option.isSome(sentinel) &&
-      sentinel.value.trim() === version &&
-      completedAt !== undefined &&
-      completedAt < settledBefore
-    ) {
-      completed.push(version);
+  const pruned = new Set<string>();
+  const completed: Array<{ readonly versionsDir: string; readonly version: string }> = [];
+  for (const store of PINNED_RUNTIME_STORES) {
+    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir, store);
+    const entries = yield* fs.readDirectory(versionsDir).pipe(Effect.orElseSucceed(() => []));
+    // An interrupted prune has already renamed its runtime out of the way.
+    for (const entry of entries) {
+      if (entry.startsWith(PINNED_RUNTIME_PRUNED_PREFIX)) pruned.add(path.join(versionsDir, entry));
+    }
+    for (const version of entries) {
+      if (!isExactServiceVersion(version)) continue;
+      const versionDir = path.join(versionsDir, version);
+      const sentinelPath = path.join(versionDir, ".install-complete");
+      const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
+      const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
+      const completedAt = yield* fs.stat(sentinelPath).pipe(
+        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (
+        !isLink &&
+        Option.isSome(sentinel) &&
+        sentinel.value.trim() === version &&
+        completedAt !== undefined &&
+        completedAt < settledBefore &&
+        // The legacy store may hold upstream's runtimes; only provably own ones are pruned.
+        (store === "private" || (yield* recordsOwnRelease(versionDir, version)))
+      ) {
+        completed.push({ versionsDir, version });
+      }
     }
   }
   if (completed.length === 0) return pruned;
@@ -870,12 +998,11 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     ...(yield* shellLauncherTargets(input.baseDir)),
     ...input.references,
   ].map(foldCase);
-  // Process executables are resolved, so they name the real path of a symlinked T3 home.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
-
-  for (const version of completed) {
+  for (const { versionsDir, version } of completed) {
+    // Process executables are resolved, so they name the real path of a symlinked T3 home.
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
     const versionDir = path.join(versionsDir, version);
     const prefixes = [versionDir, path.join(realVersionsDir, version)].map((dir) =>
       foldCase(dir + path.sep),
