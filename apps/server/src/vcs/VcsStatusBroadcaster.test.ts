@@ -1,6 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -92,6 +93,7 @@ function layerTestFor(state: {
   pullCurrentBranch?: GitWorkflowService.GitWorkflowService["Service"]["pullCurrentBranch"];
   headPath?: string;
   headPathCalls?: number;
+  beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
   onLocalStatusFailure?: Effect.Effect<void>;
 }) {
@@ -183,10 +185,14 @@ function layerTestFor(state: {
           }),
         ...(state.pullCurrentBranch ? { pullCurrentBranch: state.pullCurrentBranch } : {}),
         headPath: () =>
-          Effect.sync(() => {
-            state.headPathCalls = (state.headPathCalls ?? 0) + 1;
-            return state.headPath ?? null;
-          }),
+          (state.beforeHeadPath ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                state.headPathCalls = (state.headPathCalls ?? 0) + 1;
+                return state.headPath ?? null;
+              }),
+            ),
+          ),
       }),
     ),
   );
@@ -1680,6 +1686,73 @@ describe("VcsStatusBroadcaster", () => {
         assert.deepStrictEqual(state.remoteStatusRefreshUpstreamValues.slice(1), [false]);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refreshes Changes after terminal ref moves without reacting to index rewrites", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent, Cause.Done>();
+      const watcher = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      const clean = { ...baseLocalStatus, refName: "main" };
+      const dirty = {
+        ...clean,
+        hasWorkingTreeChanges: true,
+        workingTree: {
+          files: [{ path: "lib.txt", insertions: 40, deletions: 0 }],
+          insertions: 40,
+          deletions: 0,
+        },
+      };
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: dirty,
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: "/repo/.git/HEAD",
+        beforeHeadPath: Effect.withFiber((fiber) =>
+          Deferred.succeed(watcher, fiber).pipe(Effect.asVoid),
+        ),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+        // Model a read that refreshes index metadata. Bound the writes so a loop fails by count.
+        beforeLocalStatus: Effect.suspend(() =>
+          state.localStatusCalls <= 3
+            ? Queue.offer(events, { _tag: "Update", path: "index" }).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const totals = yield* Queue.unbounded<number>();
+        let latest: VcsStatusResult | null = null;
+        yield* Stream.runForEach(
+          broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+          (event) =>
+            Effect.gen(function* () {
+              latest = applyGitStatusStreamEvent(latest, event);
+              yield* Queue.offer(totals, latest.workingTree.insertions);
+            }),
+        ).pipe(Effect.forkScoped);
+        assert.strictEqual(yield* Queue.take(totals), 40);
+
+        state.currentLocalStatus = clean;
+        yield* Queue.offer(events, { _tag: "Remove", path: "HEAD.lock" });
+        assert.strictEqual(yield* Queue.take(totals), 0);
+        state.currentLocalStatus = dirty;
+        yield* Queue.offer(events, { _tag: "Remove", path: "HEAD.lock" });
+        assert.strictEqual(yield* Queue.take(totals), 40);
+
+        yield* Queue.end(events);
+        yield* Fiber.await(yield* Deferred.await(watcher));
+        assert.strictEqual(state.localStatusCalls, 3);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
   );
 
   it.effect("a terminal checkout updates branch-only subscribers without full status", () =>
