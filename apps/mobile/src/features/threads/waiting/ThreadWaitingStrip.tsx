@@ -263,8 +263,13 @@ function WaitingSheet(
   }
 
   const hidden = artifactId !== null;
+  const closeArtifact = () => setArtifactId(null);
   return (
-    <Sheet title={hidden ? "Artifact" : "Waiting and history"} onClose={props.onClose}>
+    <Sheet
+      title={hidden ? "Artifact" : "Waiting and history"}
+      onClose={props.onClose}
+      {...(hidden ? { onBack: closeArtifact } : {})}
+    >
       <ScrollView
         style={hidden ? { display: "none" } : undefined}
         accessibilityElementsHidden={hidden}
@@ -445,7 +450,7 @@ function WaitingSheet(
             paddingBottom: Math.max(20, insets.bottom),
           }}
         >
-          <BackToList onPress={() => setArtifactId(null)} />
+          {Platform.OS === "android" ? null : <BackToList onPress={closeArtifact} />}
           <AnswerArtifact
             threadRef={props.threadRef}
             artifactId={artifactId}

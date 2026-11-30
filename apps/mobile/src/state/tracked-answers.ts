@@ -69,6 +69,9 @@ const readArtifact = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, 
 export function useAnswerArtifact(ref: ScopedThreadRef, artifactId: string) {
   const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
   const denied = useEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationReadScope);
+  const session = useEnvironmentQuery(
+    !canRead && !denied ? environmentSession.sessionStateAtom(ref.environmentId) : null,
+  );
   const query = useEnvironmentQuery(
     canRead
       ? readArtifact({
@@ -77,5 +80,11 @@ export function useAnswerArtifact(ref: ScopedThreadRef, artifactId: string) {
         })
       : null,
   );
-  return { ...query, denied };
+  return {
+    ...query,
+    error: query.error ?? session.error,
+    isPending: query.isPending || session.isPending,
+    refresh: canRead ? query.refresh : session.refresh,
+    denied,
+  };
 }
