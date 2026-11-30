@@ -1,5 +1,6 @@
 import { startPaletteThreadDrag } from "./CommandPalette.drag";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
@@ -48,6 +49,7 @@ function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActions
 }
 
 export function CommandPaletteResults(props: CommandPaletteResultsProps) {
+  const onExecuteItem = useStableCallback(props.onExecuteItem);
   if (props.groups.length === 0) {
     return <CommandPaletteEmptyState {...props} />;
   }
@@ -67,7 +69,7 @@ export function CommandPaletteResults(props: CommandPaletteResultsProps) {
                   key={item.value}
                   keybindings={props.keybindings}
                   isActive={props.highlightedItemValue === item.value}
-                  onExecuteItem={props.onExecuteItem}
+                  onExecuteItem={onExecuteItem}
                 />
               )
             }
@@ -99,10 +101,24 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResul
   listRef: RefObject<LegendListRef | null>;
 }
 
+function rowsAreEqual(previous: CommandPaletteRow, next: CommandPaletteRow) {
+  if (previous.kind === "label") {
+    return next.kind === "label" && previous.label === next.label && previous.first === next.first;
+  }
+  return (
+    next.kind === "item" && previous.item === next.item && previous.itemIndex === next.itemIndex
+  );
+}
+
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
  * unmounted rows. */
 export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualizedResultsProps) {
   const { listRef } = props;
+  const onExecuteItem = useStableCallback(props.onExecuteItem);
+  const rowInputs = {
+    highlightedItemValue: props.highlightedItemValue,
+    keybindings: props.keybindings,
+  };
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
@@ -126,8 +142,9 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         data={props.rows}
         initialScrollOffset={0}
         keyExtractor={(row) => row.key}
+        itemsAreEqual={rowsAreEqual}
         getItemType={(row) => row.kind}
-        extraData={props.highlightedItemValue}
+        extraData={rowInputs}
         renderItem={({ item: row }) =>
           row.kind === "label" ? (
             <div className={row.first ? undefined : "pt-1.5"}>
@@ -141,7 +158,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               item={row.item}
               keybindings={props.keybindings}
               isActive={props.highlightedItemValue === row.item.value}
-              onExecuteItem={props.onExecuteItem}
+              onExecuteItem={onExecuteItem}
             />
           )
         }
