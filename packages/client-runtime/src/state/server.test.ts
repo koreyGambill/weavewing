@@ -449,6 +449,51 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
 });
 
 describe("server state projection", () => {
+  it.effect("skips cache writes for provider rechecks while publishing live status", () =>
+    Effect.gen(function* () {
+      const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
+      const h = yield* makeConfigPersistenceHarness((_id, config) =>
+        Ref.update(saved, (values) => [...values, config]),
+      );
+      const sendStatus = (checkedAt: string, enabled = true) =>
+        h.send(
+          snapshotEvent({
+            ...CONFIG,
+            providers: [
+              {
+                instanceId: ProviderInstanceId.make("codex"),
+                enabled,
+                checkedAt,
+              } as ServerConfig["providers"][number],
+            ],
+          }),
+        );
+      const start = "2026-11-28T00:00:00.000Z";
+      yield* sendStatus(start);
+      yield* TestClock.adjust("1 second");
+
+      for (let second = 10; second < 300; second += 10) {
+        const stamp = new Date(Date.parse(start) + second * 1000).toISOString();
+        const live = yield* sendStatus(stamp);
+        expect(live.config.providers[0]?.checkedAt).toBe(stamp);
+        yield* TestClock.adjust("10 seconds");
+      }
+      expect((yield* Ref.get(saved)).map((config) => config.providers[0]?.checkedAt)).toEqual([
+        start,
+      ]);
+
+      const refresh = "2026-11-28T00:05:10.000Z";
+      yield* TestClock.adjust("20 seconds");
+      yield* sendStatus(refresh);
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Ref.get(saved)).at(-1)?.providers[0]?.checkedAt).toBe(refresh);
+
+      yield* sendStatus("2026-11-28T00:05:20.000Z", false);
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Ref.get(saved)).at(-1)?.providers[0]?.enabled).toBe(false);
+    }),
+  );
+
   it.effect("skips duplicate keybinding saves but persists changed keybindings", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
