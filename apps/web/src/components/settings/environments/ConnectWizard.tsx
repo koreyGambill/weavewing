@@ -429,9 +429,9 @@ export function PairDeviceForm({
     unrevokedGrants.length > 0 ? (
       <div className="space-y-2">
         <p role="status" className="text-xs text-warning-foreground">
-          No unused grant was left to revoke on {grantLabels(unrevokedGrants)}. A device may already
-          have used it, or it was revoked earlier. Remove any device that should not have access in
-          Settings → Environments.
+          No unused grant was left to revoke on {grantLabels(unrevokedGrants)}. To check or remove a
+          device's access, open Settings → Environments from a connection that can view and manage
+          access on those computers.
         </p>
         <Button type="button" size="sm" variant="outline" onClick={() => setUnrevokedGrants([])}>
           Dismiss

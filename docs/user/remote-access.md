@@ -66,12 +66,12 @@ invitation into **Address**. Check the computer names and addresses, then tap
 the phone's access independently. A computer already saved on the phone keeps
 its existing grant.
 
-The invitation screen shows when the first of its grants expires, and hides the
-invitation after that. **Revoke all** cancels every unused grant the
-invitation issued. If a computer has no unused grant left, because a device
-already used it or it was revoked earlier, the screen names that computer.
-Remove any device that should not have access in **Settings → Environments**. If a computer
-cannot revoke its grant, the screen names it and offers a retry.
+The invitation screen shows when the first of its grants expires and hides the
+invitation at that point. **Revoke all** asks each computer to cancel its unused
+grant. If a computer reports that it had no unused grant left, the screen names
+it. To check or remove a device's access, open **Settings → Environments** from
+a connection that can view and manage access on those computers. If a revoke
+request fails, the screen names the computer and offers a retry.
 
 ### Reach one machine several ways
 

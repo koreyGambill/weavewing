@@ -422,7 +422,7 @@ describe("PairDeviceForm", () => {
     });
     await expect.element(notRevoked).toBeVisible();
     const removeAdvice = screen.getByText(
-      "Remove any device that should not have access in Settings → Environments.",
+      "open Settings → Environments from a connection that can view and manage access on those computers.",
       { exact: false },
     );
     await expect.element(removeAdvice).toBeVisible();
