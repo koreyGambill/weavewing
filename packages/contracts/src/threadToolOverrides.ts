@@ -136,6 +136,19 @@ export type ClaudeRemovableBuiltinTool = typeof ClaudeRemovableBuiltinTool.Type;
 /** Estimated context the claude.ai connectors add as a whole; individual connectors are unmeasured. */
 export const CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS = 3_200;
 
+const isClaudeRemovableBuiltinTool = Schema.is(ClaudeRemovableBuiltinTool);
+
+// The tools the first builds with thread tool overrides accept in `enabledBuiltinTools`.
+const FIRST_ENABLED_BUILTIN_TOOLS: ReadonlyArray<string> = [
+  "Artifact",
+  "ArtifactData",
+  "ArtifactComments",
+  "Task",
+  "Workflow",
+  "ScheduleWakeup",
+  "ReportFindings",
+];
+
 /** A thread's claude.ai connectors: the provider's default, or on or off for this thread. */
 export const ThreadClaudeAiConnectors = Schema.Literals(["default", "on", "off"]);
 export type ThreadClaudeAiConnectors = typeof ThreadClaudeAiConnectors.Type;
@@ -160,12 +173,44 @@ const ThreadClaudeAiConnectorsField = Schema.Union([Schema.Boolean, ThreadClaude
  * thread only. An absent field on a thread means no override.
  */
 export const ThreadToolOverrides = Schema.Struct({
-  enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+  enabledBuiltinTools: Schema.Array(Schema.String),
+  enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(Schema.String)),
   claudeAiConnectors: ThreadClaudeAiConnectorsField,
   omittedMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
-});
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+      claudeAiConnectors: ThreadClaudeAiConnectors,
+      omittedMcpServers: Schema.Array(Schema.String),
+    }),
+    SchemaTransformation.transform({
+      // Names this build does not know, such as a newer build's, are dropped rather than refused.
+      decode: ({ enabledBuiltinTools, enabledLaterBuiltinTools, ...rest }) => ({
+        ...rest,
+        enabledBuiltinTools: [
+          ...new Set([...enabledBuiltinTools, ...(enabledLaterBuiltinTools ?? [])]),
+        ].filter(isClaudeRemovableBuiltinTool),
+      }),
+      // Builds that predate `enabledLaterBuiltinTools` refuse any other name in
+      // `enabledBuiltinTools`, so later tools go in the field those builds ignore.
+      encode: ({ enabledBuiltinTools, ...rest }) => {
+        const later = enabledBuiltinTools.filter(
+          (tool) => !FIRST_ENABLED_BUILTIN_TOOLS.includes(tool),
+        );
+        return {
+          ...rest,
+          enabledBuiltinTools: enabledBuiltinTools.filter((tool) =>
+            FIRST_ENABLED_BUILTIN_TOOLS.includes(tool),
+          ),
+          ...(later.length === 0 ? {} : { enabledLaterBuiltinTools: later }),
+        };
+      },
+    }),
+  ),
+);
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
 /** The MCP server that carries a thread's T3 tools; a thread can never leave it out. */

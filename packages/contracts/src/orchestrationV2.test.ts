@@ -37,6 +37,26 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
 
+const encodeToolOverrides = Schema.encodeSync(ThreadToolOverrides);
+const decodeToolOverrides = Schema.decodeUnknownSync(ThreadToolOverrides);
+// The schema the first builds with thread tool overrides shipped, which ignores extra keys.
+const decodeFirstBuildToolOverrides = Schema.decodeUnknownSync(
+  Schema.Struct({
+    enabledBuiltinTools: Schema.Array(
+      Schema.Literals([
+        "Artifact",
+        "ArtifactData",
+        "ArtifactComments",
+        "Task",
+        "Workflow",
+        "ScheduleWakeup",
+        "ReportFindings",
+      ]),
+    ),
+    claudeAiConnectors: Schema.Literals(["default", "on", "off"]),
+  }),
+);
+
 describe("orchestration V2 contracts", () => {
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
@@ -562,17 +582,53 @@ describe("thread tool overrides", () => {
     expect(() => connectors({ claudeAiConnectors: "inherit" })).toThrow();
   });
 
-  it("refuses to switch on ToolSearch, Skill or an unknown tool", () => {
+  it("never switches on ToolSearch, Skill or an unknown tool", () => {
     for (const tool of ["ToolSearch", "Skill", "Bash"]) {
-      expect(() =>
-        decodeCommand({
-          type: "thread.tool-overrides.set",
-          commandId: "command-test",
-          threadId: "thread-test",
-          toolOverrides: { enabledBuiltinTools: [tool], claudeAiConnectors: false },
-        }),
-      ).toThrow();
+      const command = decodeCommand({
+        type: "thread.tool-overrides.set",
+        commandId: "command-test",
+        threadId: "thread-test",
+        toolOverrides: { enabledBuiltinTools: [tool, "Task"], claudeAiConnectors: false },
+      });
+      expect(command.type === "thread.tool-overrides.set" && command.toolOverrides).toEqual({
+        enabledBuiltinTools: ["Task"],
+        claudeAiConnectors: "default",
+        omittedMcpServers: [],
+      });
     }
+  });
+
+  it("stores later tools where builds that predate them still read the thread", () => {
+    const encoded = encodeToolOverrides({
+      enabledBuiltinTools: ["Task", "SendMessage", "AskUserQuestion"],
+      claudeAiConnectors: "on",
+      omittedMcpServers: [],
+    });
+    expect(encoded).toEqual({
+      enabledBuiltinTools: ["Task"],
+      enabledLaterBuiltinTools: ["SendMessage", "AskUserQuestion"],
+      claudeAiConnectors: "on",
+      omittedMcpServers: [],
+    });
+    expect(decodeFirstBuildToolOverrides(encoded)).toEqual({
+      enabledBuiltinTools: ["Task"],
+      claudeAiConnectors: "on",
+    });
+    expect(decodeToolOverrides(encoded).enabledBuiltinTools).toEqual([
+      "Task",
+      "SendMessage",
+      "AskUserQuestion",
+    ]);
+  });
+
+  it("drops tool names a newer build stored that this build does not know", () => {
+    expect(
+      decodeToolOverrides({
+        enabledBuiltinTools: ["Workflow", "FutureTool"],
+        enabledLaterBuiltinTools: ["ListAgents", "AnotherFutureTool"],
+        claudeAiConnectors: "default",
+      }).enabledBuiltinTools,
+    ).toEqual(["Workflow", "ListAgents"]);
   });
 });
 
