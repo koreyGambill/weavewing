@@ -590,6 +590,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("stages the repo-root LICENSE into every platform's resources", () =>
+    Effect.gen(function* () {
+      for (const platform of ["mac", "win", "linux"] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          platform === "win" ? "nsis" : platform === "linux" ? "AppImage" : "dmg",
+          "1.0.0",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const extraResources = config.extraResources as ReadonlyArray<{
+          readonly from: string;
+          readonly to: string;
+        }>;
+        const licenseResource = extraResources.find((resource) => resource.to === "LICENSE");
+        assert.isDefined(licenseResource, `${platform} must stage the LICENSE resource`);
+        assert.isTrue(
+          licenseResource!.from.endsWith("/LICENSE"),
+          `${platform} LICENSE must come from the repo root`,
+        );
+      }
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: localDesktopBuildEnvironment({
+              T3CODE_DESKTOP_UPDATE_REPOSITORY: "koreyGambill/weavewing",
+              GITHUB_REPOSITORY: "koreyGambill/weavewing",
+            }),
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("preserves base entitlements for signed macOS builds without Clerk", () =>
     Effect.gen(function* () {
       for (const signed of [false, true]) {

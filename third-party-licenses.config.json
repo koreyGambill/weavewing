@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "name": "Weavewing",
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/koreyGambill/weavewing",
+      "noticeFile": "LICENSE"
+    },
+    {
       "name": "opencode Office viewers",
       "bundles": ["web"],
       "license": "MIT",

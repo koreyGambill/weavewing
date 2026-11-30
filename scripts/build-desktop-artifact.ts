@@ -2830,6 +2830,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
+      // MIT clause 2 requires the copyright and permission notice to ship in every copy, so stage the
+      // repo-root LICENSE into Resources for the mac .app, Windows NSIS, and Linux AppImage artifacts.
+      { from: (yield* Path.Path).join(yield* RepoRoot, "LICENSE"), to: "LICENSE" },
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
