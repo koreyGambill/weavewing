@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type EnvironmentId,
@@ -26,6 +27,7 @@ import {
 /** Whether the Compact action can run now; the selected provider must itself offer `/compact`. */
 export function canCompactThreadContext(input: {
   readonly connected: boolean;
+  readonly threadStatus: EnvironmentThreadStatus;
   readonly hasCompactableConversation: boolean;
   readonly provider: ServerProvider | undefined;
   readonly projectCwd: string | null;
@@ -44,6 +46,7 @@ export function canCompactThreadContext(input: {
   const { provider } = input;
   return (
     input.connected &&
+    input.threadStatus === "live" &&
     input.hasCompactableConversation &&
     provider !== undefined &&
     provider.enabled &&
@@ -69,7 +72,7 @@ const pendingCompactions = new Map<string, number | null>();
 
 /**
  * Sends `/compact` as its own turn, outside the outbox, so the composer draft is never sent,
- * cleared, or restored into. A failure lands in the thread's composer error.
+ * cleared, or restored into. Keep a different command's composer error visible.
  */
 export async function compactThreadContext<E>(input: {
   readonly thread: {
@@ -82,6 +85,7 @@ export async function compactThreadContext<E>(input: {
   readonly createdAt: string;
   readonly canStart: () => boolean;
   readonly readAppliedSequence: () => number;
+  readonly onFailureWithComposerError: (message: string) => void;
   readonly startTurn: (request: {
     readonly environmentId: EnvironmentId;
     readonly input: StartThreadTurnInput;
@@ -119,12 +123,13 @@ export async function compactThreadContext<E>(input: {
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      setThreadComposerError(
-        threadKey,
-        error instanceof Error ? error.message : "Failed to compact context.",
-        input.messageId,
-        "compaction",
-      );
+      const message = error instanceof Error ? error.message : "Failed to compact context.";
+      const visibleError = appAtomRegistry.get(threadComposerErrorsAtom)[threadKey];
+      if (visibleError && visibleError.source !== "compaction") {
+        input.onFailureWithComposerError(message);
+      } else {
+        setThreadComposerError(threadKey, message, input.messageId, "compaction");
+      }
     }
     if (
       result._tag === "Success" &&

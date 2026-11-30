@@ -412,6 +412,7 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
 const NO_COMPACTION_QUEUE_ATOM = Atom.make(null);
+const NO_COMPACTION_THREAD_STATUS_ATOM = Atom.make("empty" as const);
 
 // Connection failures survive retries and app suspension.
 const RECONNECT_ERROR_DELAY_MS = 5_000;
@@ -1038,6 +1039,11 @@ function ThreadDetailBody(
       ? NO_COMPACTION_QUEUE_ATOM
       : environmentThreadDetails.queueWorkflowAtom(compactThreadRef),
   );
+  const compactionThreadStatus = useAtomValue(
+    compactThreadRef === null
+      ? NO_COMPACTION_THREAD_STATUS_ATOM
+      : environmentThreadDetails.statusAtom(compactThreadRef),
+  );
   const startCompaction = useAtomCommand(threadEnvironment.startTurn, {
     label: "compact thread context",
     reportFailure: false,
@@ -1059,6 +1065,7 @@ function ThreadDetailBody(
   });
   const compactionEligibility = {
     connected: props.connectionStateLabel === "connected",
+    threadStatus: compactionThreadStatus,
     hasCompactableConversation,
     ...compactProviderEligibility(
       props.serverConfig,
@@ -1083,6 +1090,7 @@ function ThreadDetailBody(
           disabled: !canCompactThreadContext(compactionEligibility),
           onCompact: () => {
             const { environmentId, threadId } = compactThreadRef;
+            const scope = threadScope.current.signal;
             const thread = appAtomRegistry.get(
               environmentThreadShells.threadShellAtom(compactThreadRef),
             );
@@ -1099,9 +1107,12 @@ function ThreadDetailBody(
               startTurn: startCompaction,
               readAppliedSequence: () =>
                 appAtomRegistry.get(environmentThreadDetails.sequenceAtom(compactThreadRef)),
+              onFailureWithComposerError: (message) => {
+                if (!scope.aborted) Dialog.alert("Could not compact context", message);
+              },
               canStart: () => {
                 if (
-                  threadScope.current.signal.aborted ||
+                  scope.aborted ||
                   !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
                 )
                   return false;
@@ -1131,6 +1142,7 @@ function ThreadDetailBody(
                     thread.worktreePath ?? compactProjectCwd,
                   ),
                   connected: appAtomRegistry.get(environmentConnectedAtom(environmentId)),
+                  threadStatus: detail.status,
                   working:
                     compactionEligibility.working ||
                     queue?.activeRun != null ||
