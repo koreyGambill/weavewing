@@ -71,7 +71,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { useProjectImport } from "../../onboarding/useProjectImport";
-import { ImportCandidateList, IMPORT_SOURCES_LABEL } from "./ImportCandidateList";
+import { ImportCandidateList } from "./ImportCandidateList";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
@@ -178,7 +178,8 @@ export function WelcomePage({
     canShare: canReadAccess && canWriteAccess,
     policy: useManagedPolicy(environmentId),
   });
-  const scans = useProjectScans(importEnvironmentIds);
+  const [scanRequested, setScanRequested] = useState(false);
+  const scans = useProjectScans(scanRequested ? importEnvironmentIds : []);
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
     null,
@@ -424,11 +425,22 @@ export function WelcomePage({
                 isPrimary={isPrimary}
                 onImportSourceEnabled={() => scans.forEach((scan) => scan.refresh())}
               />
-              <ProjectsSection
-                scans={scans}
-                projectImport={projectImport}
-                isImporting={isImporting}
-              />
+              {scanRequested ? (
+                <ProjectsSection
+                  scans={scans}
+                  projectImport={projectImport}
+                  isImporting={isImporting}
+                />
+              ) : (
+                <WelcomeSection title="Projects">
+                  <p className="mb-2 text-sm text-muted-foreground">
+                    Look for projects in your enabled agents’ local session history.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setScanRequested(true)}>
+                    Find my projects
+                  </Button>
+                </WelcomeSection>
+              )}
               {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -961,7 +973,7 @@ function ProjectsSection({
     return (
       <WelcomeSection title="Projects">
         <p className="text-sm leading-10 text-muted-foreground">
-          Looking for projects in your {IMPORT_SOURCES_LABEL} history…
+          Looking for projects in your agents’ session history…
         </p>
       </WelcomeSection>
     );
@@ -1025,7 +1037,7 @@ function ProjectsSection({
                 : "Import projects and their threads"}
             </span>
             <span className="block text-xs text-muted-foreground">
-              From your {IMPORT_SOURCES_LABEL} history
+              From your agents’ session history
             </span>
           </span>
         </label>

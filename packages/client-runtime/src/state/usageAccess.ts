@@ -2,6 +2,9 @@ import {
   AuthDiagnosticsReadScope,
   sessionGrantsScope,
   type SessionGrantInput,
+  type ServerConfig,
+  type UsageAccessRequest,
+  type UsageSummary,
 } from "@t3tools/contracts";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -39,4 +42,39 @@ export function resolveUsageAccess(input: {
       ? null
       : "This connection does not have access to diagnostics and usage.",
   };
+}
+
+export function unansweredUsageAccessRequests(input: {
+  readonly canAnswer: boolean;
+  readonly summary: Pick<UsageSummary, "accessRequests"> | null;
+  readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
+}): readonly UsageAccessRequest[] {
+  const { config } = input;
+  if (!input.canAnswer || config === null) return [];
+  return (input.summary?.accessRequests ?? []).filter(
+    (request) =>
+      config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
+      config.providers.some(
+        (provider) =>
+          provider.instanceId === request.instanceId &&
+          provider.driver === request.driver &&
+          provider.enabled,
+      ),
+  );
+}
+
+export function usageAccessReadsLabel(driver: string): string {
+  switch (driver) {
+    case "claudeAgent":
+    case "grok":
+      return "Session history and sign-in";
+    case "opencode":
+      return "Usage database and Go key";
+    case "antigravity":
+      return "Conversation history";
+    case "cursor":
+      return "Cursor account usage and sign-in";
+    default:
+      return "Session history";
+  }
 }

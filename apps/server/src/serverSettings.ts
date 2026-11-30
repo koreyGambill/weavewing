@@ -9,6 +9,7 @@ import {
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
+  isUnconfiguredDefaultInstanceEnabled,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -187,8 +188,18 @@ export function applyProviderInstanceMutation(
   mutation: ProviderInstanceMutation,
 ): ServerSettings {
   const providerInstances = { ...settings.providerInstances };
-  if (mutation.operation === "upsert" || mutation.operation === "create") {
-    providerInstances[mutation.instanceId] = mutation.instance;
+  if (mutation.operation === "setUsageAccess") {
+    providerInstances[mutation.instanceId] = {
+      ...(providerInstances[mutation.instanceId] ?? { driver: mutation.driver }),
+      usageAccess: mutation.usageAccess,
+    };
+  } else if (mutation.operation === "upsert" || mutation.operation === "create") {
+    const current = providerInstances[mutation.instanceId];
+    const { usageAccess: _usageAccess, ...next } = mutation.instance;
+    providerInstances[mutation.instanceId] =
+      current?.driver === next.driver && current.usageAccess !== undefined
+        ? { ...next, usageAccess: current.usageAccess }
+        : next;
   } else {
     delete providerInstances[mutation.instanceId];
   }
@@ -234,6 +245,21 @@ function ensureProviderInstanceMutationAllowed(
   mutation: ProviderInstanceMutation,
   settingsPath: string,
 ): Effect.Effect<void, ServerSettingsError> {
+  if (mutation.operation === "setUsageAccess") {
+    const current = settings.providerInstances[mutation.instanceId];
+    const isDefault =
+      isUnconfiguredDefaultInstanceEnabled(mutation.instanceId) &&
+      mutation.instanceId === defaultInstanceIdForDriver(mutation.driver);
+    if (current ? current.driver !== mutation.driver : !isDefault) {
+      return Effect.fail(
+        new ServerSettingsError({
+          settingsPath,
+          operation: "set-provider-usage-access",
+          providerInstanceId: mutation.instanceId,
+        }),
+      );
+    }
+  }
   if (
     mutation.operation === "create" &&
     Object.hasOwn(settings.providerInstances, mutation.instanceId)

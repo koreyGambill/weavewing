@@ -1,15 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthDiagnosticsReadScope,
+  AuthProvidersManageScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
+  type UsageAccessRequest,
   type UsageBucket,
   type UsageSummary,
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
-import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
+import {
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "@t3tools/client-runtime/state/usage-access";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
@@ -17,7 +22,7 @@ import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/sh
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
-import { environmentSession, readEnvironmentScope } from "./session";
+import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -27,6 +32,7 @@ export interface EnvironmentUsageStatus {
   readonly isConnected: boolean;
   readonly error: string | null;
   readonly summary: UsageSummary | null;
+  readonly accessRequests?: readonly UsageAccessRequest[];
 }
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
@@ -71,6 +77,11 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         isConnected,
         error: result._tag === "Failure" ? "This environment could not report usage." : null,
         summary,
+        accessRequests: unansweredUsageAccessRequests({
+          canAnswer: isConnected && sessionHasScope(sessionResult, AuthProvidersManageScope),
+          summary,
+          config: get(serverEnvironment.configValueAtom(environmentId)),
+        }),
       });
     }
     return statuses;

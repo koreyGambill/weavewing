@@ -1,5 +1,7 @@
 # Usage and limits
 
+The first time you open Usage after updating, choose which agents Weavewing may read usage from. The choice is saved per agent and environment. You can change it in **Settings → Providers**. Your thread API cost comes from turns already recorded in Weavewing and is available independently of this choice.
+
 Open **Usage** from the sidebar or the command palette, or press `mod+u` on web and
 desktop when the terminal is not focused. Customize `usage.open` in
 **Settings → Keybindings**.

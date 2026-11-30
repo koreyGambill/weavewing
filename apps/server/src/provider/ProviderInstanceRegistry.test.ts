@@ -629,6 +629,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         configMap: {
           [claudeId]: {
             driver: ProviderDriverKind.make("claudeAgent"),
+            usageAccess: "allowed",
             enabled: true,
             config: makeClaudeConfig({
               enabled: true,
@@ -730,9 +731,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         path.join(fixtures.claudeHomePath, ".claude.json"),
         '{"oauthAccount":{"organizationUuid":"fake-org"}}',
       );
+      let creditReads = 0;
       const client = HttpClient.make((request) =>
         Effect.gen(function* () {
           if (request.url.endsWith("/api/oauth/usage")) {
+            creditReads++;
             return HttpClientResponse.fromWeb(
               request,
               Response.json({
@@ -752,28 +755,33 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         }),
       );
       const instanceId = ProviderInstanceId.make("claude_reset");
-      const { registry } = yield* makeProviderInstanceRegistry({
+      const entry = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        environment: [
+          { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
+          ...(claim.usageFailsAfterClaim
+            ? [{ name: "T3_CLAUDE_USAGE_FAILS_AFTER_CLAIM", value: "1", sensitive: false }]
+            : []),
+        ],
+        config: makeClaudeConfig({
+          enabled: true,
+          binaryPath: fixtures.claudeBinaryPath,
+          homePath: fixtures.claudeHomePath,
+        }),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [ClaudeDriver],
-        configMap: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            environment: [
-              { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
-              ...(claim.usageFailsAfterClaim
-                ? [{ name: "T3_CLAUDE_USAGE_FAILS_AFTER_CLAIM", value: "1", sensitive: false }]
-                : []),
-            ],
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
-        },
+        configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
       const instance = yield* registry.getInstance(instanceId);
       expect(instance).toBeDefined();
+      const unanswered = yield* instance!.snapshot.refresh;
+      expect(unanswered.usageLimits?.windows[0]?.usedPercent).toBe(100);
+      expect(unanswered.usageLimits?.resetCredits).toBeUndefined();
+      expect(creditReads).toBe(0);
+      yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "allowed" } });
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
       const before = yield* instance!.snapshot.refresh;
       expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
       expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
@@ -822,6 +830,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       configMap: {
         [instanceId]: {
           driver: ProviderDriverKind.make("claudeAgent"),
+          usageAccess: "allowed",
           enabled: true,
           environment: [
             { name: "T3_CLAUDE_PROBE_LOG", value: probeLog, sensitive: false },

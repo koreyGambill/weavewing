@@ -1,5 +1,7 @@
 import {
-  type ProviderInstanceConfig,
+  defaultInstanceIdForDriver,
+  isManagedDriverAllowed,
+  resolveProviderInstanceEnabled,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
@@ -341,23 +343,37 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const enabledUsageEntries = (
+    driver: Pick<ProviderDriver<unknown, unknown, unknown>, "driverKind" | "metadata">,
+    settings: ServerSettingsValue,
+  ) => {
+    if (!isManagedDriverAllowed(settingsService.managedPolicy, driver.driverKind)) return [];
+    const entries = Object.entries(settings.providerInstances).filter(
+      ([, instance]) => instance.driver === driver.driverKind,
+    );
+    const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+    if (
+      driver.metadata.hasDefaultInstance !== false &&
+      !Object.hasOwn(settings.providerInstances, defaultId)
+    ) {
+      entries.push([defaultId, { driver: driver.driverKind }]);
+    }
+    return entries.filter(([, instance]) => resolveProviderInstanceEnabled(instance));
+  };
+
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
   ) {
-    const entries: Array<
-      readonly [ProviderInstanceId, Pick<ProviderInstanceConfig, "config" | "environment">, boolean]
-    > = Object.entries(settings.providerInstances)
-      .filter(([, instance]) => instance.driver === driver.driverKind)
-      .map(([id, instance]) => [ProviderInstanceId.make(id), instance, true] as const);
-    // History in the driver's default home stays counted after every instance moves elsewhere; readers dedupe shared directories.
-    entries.push([ProviderInstanceId.make(driver.driverKind), {}, false]);
+    const entries = enabledUsageEntries(driver, settings).filter(
+      ([, instance]) => instance.usageAccess === "allowed",
+    );
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries,
-      Effect.fnUntraced(function* ([instanceId, instance, configured]) {
+      Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
-          instanceId,
+          instanceId: ProviderInstanceId.make(id),
           config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
           environment: yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -365,7 +381,7 @@ export const make = Effect.gen(function* () {
             driver.driverKind,
             "probe",
           ),
-          configured,
+          configured: Object.hasOwn(settings.providerInstances, id),
         };
         return instanceConfig;
       }),
@@ -773,7 +789,15 @@ export const make = Effect.gen(function* () {
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
           Effect.flatMap((instances) =>
-            reader.scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }),
+            instances.length === 0
+              ? Effect.succeed([])
+              : reader.scan({
+                  instances,
+                  settings,
+                  windowStartMs,
+                  retentionCutoffMs,
+                  awaitRefresh,
+                }),
           ),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>
@@ -1138,6 +1162,13 @@ export const make = Effect.gen(function* () {
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      accessRequests: BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
+        enabledUsageEntries(driver, settings).flatMap(([id, instance]) =>
+          instance.usageAccess === undefined
+            ? [{ instanceId: ProviderInstanceId.make(id), driver: driver.driverKind }]
+            : [],
+        ),
+      ),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
     } satisfies UsageSummary;
     return { summary, fromMemory };

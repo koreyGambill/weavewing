@@ -181,10 +181,37 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
     };
   });
 
+function usageFixtureInstances(settings: Parameters<typeof ServerSettings.layerTest>[0]) {
+  const instances = settings?.providerInstances ?? {};
+  const defaults = [
+    "claudeAgent",
+    "codex",
+    "cursor",
+    "grok",
+    "opencode",
+    "antigravity",
+    "pi",
+    "muse",
+  ];
+  return Object.fromEntries([
+    ...defaults
+      .filter((id) => !Object.hasOwn(instances, id))
+      .map((id) => [
+        id,
+        { driver: ProviderDriverKind.make(id), enabled: true, usageAccess: "allowed" },
+      ]),
+    ...Object.entries(instances).map(([id, instance]) => [
+      id,
+      { enabled: true, ...instance, usageAccess: "allowed" },
+    ]),
+  ]) as NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>["providerInstances"];
+}
+
 const layerService = (input: {
   readonly prefix: string;
   readonly home: string;
   readonly settings: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly requireConsent?: boolean;
   readonly onRatesFetch?: (request: HttpClientRequest.HttpClientRequest) => void;
   readonly ratesDocument?: unknown;
   readonly ratesStatus?: () => number;
@@ -215,7 +242,13 @@ const layerService = (input: {
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
     Layer.provideMerge(Layer.succeed(HostProcess.Hostname, input.hostname ?? "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
-    Layer.provideMerge(ServerSettings.layerTest(input.settings)),
+    Layer.provideMerge(
+      ServerSettings.layerTest(
+        input.requireConsent
+          ? input.settings
+          : { ...input.settings, providerInstances: usageFixtureInstances(input.settings) },
+      ),
+    ),
     Layer.provideMerge(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -1787,7 +1820,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("reads shared managed default and disabled extra account history once", () =>
+  it.effect("counts a shared managed home once through an enabled account", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
       const summary = yield* Effect.gen(function* () {
@@ -1902,6 +1935,66 @@ describe("UsageService", () => {
             prefix: "usage-service-cursor-restart",
             home,
             settings,
+            environment: { CURSOR_API_KEY: "test-key" },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("waits for consent before reading local transcripts and Cursor credentials", () =>
+    Effect.gen(function* () {
+      const { settings, home, transcript } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const cursor = makeFakeCursor();
+      yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor(cursor.read);
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const read = service.readSummary({ ...WINDOW, awaitRefresh: true });
+        const before = yield* read;
+        assert.strictEqual(totalOutputTokens(before), 0);
+        assert.deepStrictEqual(cursor.state.credentials, []);
+        assert.includeMembers(before.accessRequests?.map(({ instanceId }) => instanceId) ?? [], [
+          "claudeAgent",
+          "cursor",
+        ]);
+        assert.notInclude(before.accessRequests?.map(({ instanceId }) => instanceId) ?? [], "pi");
+
+        yield* settingsService.updateProviderInstance({
+          operation: "setUsageAccess",
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageAccess: "allowed",
+        });
+        const allowed = yield* read;
+        assert.strictEqual(totalOutputTokens(allowed), 5);
+        assert.deepStrictEqual(cursor.state.credentials, []);
+
+        yield* settingsService.updateProviderInstance({
+          operation: "setUsageAccess",
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageAccess: "denied",
+        });
+        const denied = yield* read;
+        assert.strictEqual(totalOutputTokens(denied), 0);
+        assert.notInclude(
+          denied.accessRequests?.map(({ instanceId }) => instanceId) ?? [],
+          "claudeAgent",
+        );
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-consent",
+            home,
+            requireConsent: true,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                cursor: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+              },
+            },
             environment: { CURSOR_API_KEY: "test-key" },
           }),
         ),
@@ -2448,7 +2541,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("reads configured and disabled accounts once across shared and aliased homes", () =>
+  it.effect("skips disabled accounts and deduplicates shared and aliased homes", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const codexHome = NodePath.join(home, "codex-account");
@@ -2539,7 +2632,7 @@ describe("UsageService", () => {
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
-      assert.strictEqual(totalOutputTokens(summary), 59);
+      assert.strictEqual(totalOutputTokens(summary), 52);
       yield* Effect.promise(() =>
         NodeFSP.rename(
           NodePath.join(codexHome, "sessions", "rollout.jsonl"),
@@ -2555,10 +2648,10 @@ describe("UsageService", () => {
       assert.deepStrictEqual(removed.buckets, summary.buckets);
 
       const sources = summary.sources.filter((source) => source.status === "ok");
-      assert.strictEqual(sources.length, 4);
+      assert.strictEqual(sources.length, 3);
       assert.strictEqual(
         sources.reduce((sum, source) => sum + source.scannedFiles, 0),
-        4,
+        3,
       );
       assert.strictEqual(
         sources.filter((source) => source.fingerprint.provider === "codex").length,
@@ -2567,7 +2660,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("keeps default-home history after the default account moves to a custom home", () =>
+  it.effect("only reads the configured home of an allowed default account", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const defaultHome = NodePath.join(home, "default-claude");
@@ -2591,7 +2684,7 @@ describe("UsageService", () => {
           }),
         ),
       );
-      assert.strictEqual(totalOutputTokens(summary), 12);
+      assert.strictEqual(totalOutputTokens(summary), 5);
     }),
   );
 
@@ -2636,6 +2729,7 @@ describe("UsageService", () => {
               ...settings.providerInstances,
               [ProviderInstanceId.make("claudeAgent")]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
+                usageAccess: "allowed",
                 config: { homePath: "" },
                 environment: [
                   { name: "CLAUDE_CONFIG_DIR", value: environmentHome, sensitive: false },

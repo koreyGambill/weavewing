@@ -1,3 +1,4 @@
+import { UsageAccessCard } from "./UsageAccessCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -109,6 +110,13 @@ function UsageScreen(props: {
     window,
     selectedEnvironmentIds,
     !headerOnly,
+  );
+  const accessPrompts = selectedEnvironments.flatMap(({ accessRequests, environmentId, label }) =>
+    (accessRequests ?? []).map((request) => ({
+      ...request,
+      environmentId,
+      environmentLabel: label,
+    })),
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
@@ -273,7 +281,9 @@ function UsageScreen(props: {
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-6"
             >
-              {showingLimits ? (
+              {accessPrompts.length > 0 ? (
+                <UsageAccessCard prompts={accessPrompts} />
+              ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}
                   failedLabels={limits.failedLabels}

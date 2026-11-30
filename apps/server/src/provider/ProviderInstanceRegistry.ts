@@ -55,6 +55,7 @@ interface LiveEntry {
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
+  readonly usageAccess: Ref.Ref<boolean>;
 }
 
 interface RegistryState {
@@ -68,6 +69,9 @@ interface RegistryState {
 
 const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(a, b);
+
+const withoutUsageAccess = ({ usageAccess: _usageAccess, ...entry }: ProviderInstanceConfig) =>
+  entry;
 
 const secretReferencesIn = (environment: ProviderInstanceEnvironment): Array<SecretReference> =>
   environment.flatMap((variable) => (typeof variable.value === "string" ? [] : [variable.value]));
@@ -317,6 +321,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   }
 
   const childScope = yield* Scope.fork(parentScope);
+  const usageAccess = yield* Ref.make(entry.usageAccess === "allowed");
 
   const createResult = yield* driver
     .create({
@@ -325,6 +330,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       accentColor: entry.accentColor,
       environment: secrets.environment,
       enabled,
+      usageAccess: Ref.get(usageAccess),
       config:
         secrets.config.length === 0
           ? typedConfig
@@ -355,6 +361,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     live: {
       instance: createResult.success,
       scope: childScope,
+      usageAccess,
       entry,
       secrets,
     },
@@ -394,7 +401,8 @@ const makeReconcile = <R>(input: {
         const nextEntry = configMap[instanceId];
         if (
           rebuild.has(instanceId) ||
-          (nextEntry !== undefined && !entryEqual(live.entry, nextEntry))
+          (nextEntry !== undefined &&
+            !Equal.equals(withoutUsageAccess(live.entry), withoutUsageAccess(nextEntry)))
         ) {
           replacedIds.add(instanceId);
         }
@@ -449,7 +457,12 @@ const makeReconcile = <R>(input: {
 
         const existing = previousEntries.get(instanceId);
         if (existing !== undefined && !replacedIds.has(instanceId)) {
-          builtEntries.set(instanceId, existing);
+          if (existing.entry.usageAccess !== entry.usageAccess) {
+            yield* Ref.set(existing.usageAccess, entry.usageAccess === "allowed");
+            const { snapshot } = existing.instance;
+            yield* snapshot.refresh.pipe(Effect.ignore, Effect.forkIn(existing.scope));
+          }
+          builtEntries.set(instanceId, { ...existing, entry });
           continue;
         }
         const parked = parkedSnapshot(instanceId, entry);

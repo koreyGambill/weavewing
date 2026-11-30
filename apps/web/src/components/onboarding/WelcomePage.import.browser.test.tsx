@@ -316,11 +316,17 @@ async function click(label: string) {
 }
 
 async function mountWelcome() {
-  return render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <WelcomePage environmentId={primaryId} onDone={state.onDone} />
-    </RegistryContext.Provider>,
+  await using stack = new AsyncDisposableStack();
+  const screen = stack.use(
+    await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <WelcomePage environmentId={primaryId} onDone={state.onDone} />
+      </RegistryContext.Provider>,
+    ),
   );
+  await click("Find my projects");
+  stack.move();
+  return screen;
 }
 
 // The mocked modules read `state`, so every test starts by replacing all of it.
@@ -439,6 +445,7 @@ it.each(["web", "desktop"] as const)(
     await click("Import conversations and projects");
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/welcome"));
     if (surface === "desktop") expect(window.location.hash).toBe("#/welcome");
+    await click("Find my projects");
     await click("Review all 2");
     await click("Select all");
     await click("Import 1 project and start");
@@ -476,6 +483,7 @@ it("enables WSL alongside Windows and imports from both environments", async () 
   await vi.waitFor(() => expect(button("Enable WSL alongside Windows").disabled).toBe(false));
   await page.getByRole("combobox", { name: "WSL distro" }).click();
   await page.getByRole("option", { name: "Debian", exact: true }).click();
+  await click("Find my projects");
   await click("Enable WSL alongside Windows");
   expect(button("Import 2 projects and start").disabled).toBe(true);
   await act(async () => {
@@ -511,6 +519,7 @@ it("keeps Windows setup usable after WSL enable fails and allows retry", async (
     </RegistryContext.Provider>,
   );
   await vi.waitFor(() => expect(button("Enable WSL alongside Windows").disabled).toBe(false));
+  await click("Find my projects");
   await click("Enable WSL alongside Windows");
   await vi.waitFor(() => expect(pageText()).toContain("WSL could not start"));
   expect(button("Import 2 projects and start").disabled).toBe(false);
@@ -557,6 +566,8 @@ it("sets up a remote environment without probing WSL when local environments are
       <WelcomePage environmentId={remoteId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
+  expect(state.scan).not.toHaveBeenCalled();
+  await click("Find my projects");
   expect(new Set(state.scan.mock.calls.map(([call]) => call.environmentId))).toEqual(
     new Set([remoteId]),
   );
