@@ -12,10 +12,13 @@ const INERT = [
   /^LICENSE$/,
 ];
 
-// Shared test setup and vendored mobile dependencies affect every package.
+// Shared test setup and the vendored mobile deps affect every package. The web archive
+// does not, but repinning it must run release smoke, which stages the archive in the
+// release lockfile fixture; routing it through this every-package path matches mobile.
 const RUNS_EVERYTHING = [
   /^packages\/shared\/src\/(HostProcess|testing\/(longTempDir|providerEnv))\.ts$/,
   /^apps\/mobile\/deps\//,
+  /^apps\/web\/deps\//,
 ];
 
 // Includes cross-package reads absent from package.json dependencies.

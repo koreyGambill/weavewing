@@ -112,7 +112,10 @@ cp "$build_dir/next/libheif.js" "$package_dir/src/lib/libheif.js"
 cp "$build_dir/csp/libheif.js" "$package_dir/src/lib/libheif-without-unsafe-eval.js"
 npm install --prefix "$build_dir/tools" --no-save --ignore-scripts esbuild@0.28.2
 ln -s "$build_dir/tools/node_modules" "$package_dir/node_modules"
-env -C "$package_dir" node esbuild.mjs
+# The extracted package pins .tool-versions to a Node the host may not have, and an
+# asdf-style shim resolves that ahead of $PATH. Bundle with the pinned SDK's Node by
+# absolute path, which emsdk_env.sh exposes as $EMSDK_NODE, so it never hits the shim.
+env -C "$package_dir" "$EMSDK_NODE" esbuild.mjs
 ```
 
 `esbuild.mjs` bundles each decoder blob into its `dist` entry point, so the pinned decoder
@@ -142,13 +145,20 @@ tar --sort=name --format=gnu --mtime='2020-01-01 00:00:00Z' \
   --owner=0 --group=0 --numeric-owner -cf "$build_dir/heic-to.tar" -C "$pack_dir" package
 gzip -n -9 -c "$build_dir/heic-to.tar" > "$build_dir/heic-to.tgz"
 digest=$(sha256sum "$build_dir/heic-to.tgz")
+# Fail unless the rebuild reproduces the committed archive byte for byte. This is the
+# check that matters: it accepts the build only when the output archive is identical, so
+# any drift that changes the bytes stops the build here.
+test "${digest%% *}" = 9f37f5543151e8ff08ef5dac41536461ef9e8033ab9fbfa36b035800457a9e65
 mv "$build_dir/heic-to.tgz" "$build_dir/heic-to-1.5.2-pinned-${digest:0:8}.tgz"
 ```
 
 The committed tarball `heic-to-1.5.2-pinned-9f37f554.tgz` is 3,686,810 bytes,
 SHA-256 `9f37f5543151e8ff08ef5dac41536461ef9e8033ab9fbfa36b035800457a9e65`,
 integrity `sha512-a/SUP3qAUdWEhMoGNKIpX21LYOrbpfLINvatbrlEv6x3+qWaPINx29fltsJ25ET7z1wzWfPf/u9sez0+GaO/cQ==`.
-The 8-hex suffix in the filename is the first 8 characters of that SHA-256.
+The 8-hex suffix in the filename is the first 8 characters of that SHA-256. `npm` verifies
+the published integrity of `esbuild@0.28.2` on install, and the archive check above accepts
+the rebuild only when its bytes match the committed archive, so any esbuild or platform-binary
+drift that changes the output is caught here.
 
 ## Verifying the decode
 
