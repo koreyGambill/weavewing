@@ -65,7 +65,7 @@ describe("watchAntigravityPromptOutcome", () => {
       ) =>
         Effect.gen(function* () {
           const check = yield* watchAntigravityPromptOutcome(
-            path.join(profileDirectory, "antigravity-acp"),
+            [path.join(profileDirectory, "antigravity-acp")],
             sessionId,
           );
           appendSteps(steps);
@@ -194,7 +194,7 @@ describe("watchAntigravityPromptOutcome", () => {
         path.join(conversations, `${own}.db`),
       );
       const linked = yield* watchAntigravityPromptOutcome(
-        path.join(profileDirectory, "antigravity-acp"),
+        [path.join(profileDirectory, "antigravity-acp")],
         own,
       );
       append(peer, ERROR_MESSAGE, QUOTA_ERROR);
@@ -205,7 +205,7 @@ describe("watchAntigravityPromptOutcome", () => {
       yield* fs.remove(path.join(conversations, `${own}.db`));
       yield* fs.writeFileString(path.join(conversations, `${own}.db`), "not a database");
       const corrupt = yield* watchAntigravityPromptOutcome(
-        path.join(profileDirectory, "antigravity-acp"),
+        [path.join(profileDirectory, "antigravity-acp")],
         own,
       );
       assert.isUndefined(yield* corrupt({ stopReason: "end_turn" }));
@@ -215,6 +215,38 @@ describe("watchAntigravityPromptOutcome", () => {
         code: "QUOTA_EXHAUSTED",
         retryable: true,
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads a session kept in an older profile after the instance moved to a new one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const current = path.join(root, "home", ".gemini", "antigravity-cli");
+      const legacy = path.join(root, "providers", "antigravity", "instance", "antigravity-acp");
+      yield* fs.makeDirectory(path.join(current, "conversations"), { recursive: true });
+      yield* fs.makeDirectory(path.join(legacy, "conversations"), { recursive: true });
+      const sessionId = "e6aba774-5472-4277-b6ee-27b2e05570a7";
+      const append = (type: number, payload: Uint8Array) => {
+        const database = new NodeSqlite.DatabaseSync(
+          path.join(legacy, "conversations", `${sessionId}.db`),
+        );
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps (step_type, step_payload) VALUES (?, ?)")
+            .run(type, payload);
+        } finally {
+          database.close();
+        }
+      };
+      append(USER_INPUT, Buffer.from("earlier turn"));
+      const check = yield* watchAntigravityPromptOutcome([current, legacy], sessionId);
+      append(ERROR_MESSAGE, QUOTA_ERROR);
+      assert.equal((yield* check({ stopReason: "end_turn" }))?.class, "usage_limit");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

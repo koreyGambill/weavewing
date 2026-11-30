@@ -36,8 +36,8 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
-  resolveAntigravityInstanceDirectories,
-  resolveAntigravityProfileLocation,
+  antigravityProfileForRuntime,
+  resolveAntigravityProfiles,
   startAntigravityLogin,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -150,20 +150,12 @@ export const AntigravityDriver: ProviderDriver<
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
-    const location = resolveAntigravityProfileLocation(path, {
-      homePath: settings.homePath,
-      userHome,
-    });
-    // The shared CLI profile signs in with Google through the CLI and keeps the CLI's own method.
-    const authConfigIssue = location.isPrivate ? antigravityAuthConfigIssue(auth) : null;
-    const usesBrowser = !location.isPrivate || antigravityAuthUsesBrowser(auth.authMethod);
-    const authLabel = location.isPrivate
-      ? antigravityAuthLabel(auth.authMethod)
-      : "Antigravity CLI account";
-    const directories = yield* resolveAntigravityInstanceDirectories(
-      host.paths.stateDir,
+    const profiles = yield* resolveAntigravityProfiles({
+      stateDir: host.paths.stateDir,
       instanceId,
-    ).pipe(
+      settings,
+      userHome,
+    }).pipe(
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(Path.Path, path),
       Effect.mapError(
@@ -176,9 +168,12 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    const authConfigIssue = antigravityAuthConfigIssue(auth);
+    const usesBrowser = antigravityAuthUsesBrowser(auth.authMethod);
+    const sharesCliSignIn = !profiles.cli.isPrivate;
     for (const directory of [
-      directories.runtimeTemp,
-      path.join(directories.profile, "antigravity-acp", "tmp"),
+      profiles.runtimeTemp,
+      path.join(profiles.legacyProfile, "antigravity-acp", "tmp"),
     ]) {
       const removeRetired = yield* retireAntigravityRuntimeTempDirs(directory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -222,11 +217,11 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       const profile = yield* prepareAntigravityProfile({
-        location,
+        location: antigravityProfileForRuntime(profiles, executable),
         baseEnv: processEnvironment,
         auth,
         userHome,
-        tempDirectory: directories.runtimeTemp,
+        tempDirectory: profiles.runtimeTemp,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -348,7 +343,7 @@ export const AntigravityDriver: ProviderDriver<
         let sessionId: string | undefined;
         yield* Effect.addFinalizer(() =>
           removeAntigravitySessionFiles({
-            appDataDirectory: location.appDataDirectory,
+            appDataDirectories: profiles.sessionDirectories,
             sessionId,
             cwd,
           }).pipe(
@@ -412,7 +407,9 @@ export const AntigravityDriver: ProviderDriver<
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       startLogin,
       usesBrowser,
-      canLogout: location.isPrivate,
+      canLogout: !sharesCliSignIn,
+      credentialBinding: { owner: "provider", key: `antigravity:${profiles.cli.appDataDirectory}` },
+      onInvalidated: Effect.suspend(() => provider.onSignedIn),
     });
 
     // The probe must not spawn. The agent is a PyInstaller one-file bundle
@@ -455,8 +452,14 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const usage = yield* makeAntigravityUsageProbe({
-      appDataDirectory: location.appDataDirectory,
-      authMethod: location.isPrivate ? auth.authMethod : "oauth-personal",
+      // The token belongs to whichever profile the installed runtime signs in with.
+      appDataDirectory: installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.map(
+          (executable) => antigravityProfileForRuntime(profiles, executable).appDataDirectory,
+        ),
+        Effect.option,
+      ),
+      authMethod: auth.authMethod,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -470,11 +473,11 @@ export const AntigravityDriver: ProviderDriver<
       probeUsage: usage.probe,
       clearUsage: usage.clear,
       auth: {
-        type: location.isPrivate ? auth.authMethod : "oauth-personal",
-        label: authLabel,
-        canLogout: location.isPrivate,
+        type: auth.authMethod,
+        label: sharesCliSignIn ? "Antigravity CLI account" : antigravityAuthLabel(auth.authMethod),
+        canLogout: !sharesCliSignIn,
       },
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(location.geminiHome).pipe(
+      supportsTextGeneration: isAntigravityTextGenerationAvailable(profiles.geminiHomes).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
@@ -502,7 +505,7 @@ export const AntigravityDriver: ProviderDriver<
           (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
         ),
       ),
-      appDataDirectory: location.appDataDirectory,
+      appDataDirectories: profiles.sessionDirectories,
       onSessionStarted: provider.onSessionStarted,
       onSessionEvent: (event) => {
         if (event._tag === "ConfigOptionsUpdated") {
@@ -521,7 +524,7 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
     const textGeneration = yield* makeAntigravityTextGeneration({
-      profile: location,
+      profile: profiles,
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>

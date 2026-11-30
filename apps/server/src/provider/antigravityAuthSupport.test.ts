@@ -19,15 +19,14 @@ import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
-  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  antigravityProfileForRuntime,
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   parseAntigravityLoginUrl,
   prepareAntigravityProfile,
-  resolveAntigravityInstanceDirectories,
-  resolveAntigravityProfileLocation,
+  resolveAntigravityProfiles,
   startAntigravityLogin,
 } from "./antigravityAuthSupport.ts";
 
@@ -43,6 +42,20 @@ const loginPrompt =
   "Then paste the authorization code, or the full URL of the page you land on, and press Enter:\n";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const signInRequiredMessage = "Sign in to Antigravity in Settings before you continue.";
+const posixHost = HostProcess.Platform.defaultValue() !== "win32";
+const personal = { homePath: "", authMethod: "oauth-personal" as const };
+const resolveProfiles = (
+  settings: { readonly homePath: string; readonly authMethod: AntigravityAuthConfig["authMethod"] },
+  instanceId = "antigravity",
+  stateDir = "/userdata",
+) =>
+  resolveAntigravityProfiles({
+    stateDir,
+    instanceId: ProviderInstanceId.make(instanceId),
+    settings,
+    userHome: "/home/dev",
+  });
 
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
@@ -126,17 +139,10 @@ describe("Antigravity process environment", () => {
   });
 
   it("shares the CLI sign-in with the CLI's own app data and storage, still without ambient credentials", () => {
-    const auth: AntigravityAuthConfig = {
-      authMethod: "gemini-api-key",
-      apiKey: "configured-but-unused",
-      gcpProject: "",
-      gcpLocation: "",
-    };
     const spawn = buildAntigravityAcpSpawnInput({
       installation: { executablePath: "/usr/bin/agy", harnessPath: null },
       profile: shared,
       cwd: "/project",
-      auth,
       baseEnv: {
         PATH: "/usr/bin",
         GEMINI_API_KEY: "ambient",
@@ -240,18 +246,12 @@ describe("Antigravity process environment", () => {
   });
   it.effect("keeps accounts separate even when instance IDs differ only by case", () =>
     Effect.gen(function* () {
-      const first = yield* resolveAntigravityInstanceDirectories(
-        "/userdata",
-        ProviderInstanceId.make("antigravity"),
-      );
-      const second = yield* resolveAntigravityInstanceDirectories(
-        "/userdata",
-        ProviderInstanceId.make("Antigravity"),
-      );
-      expect(first.profile).toBe(
+      const first = yield* resolveProfiles(personal, "antigravity");
+      const second = yield* resolveProfiles(personal, "Antigravity");
+      expect(first.legacyProfile).toBe(
         "/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
       );
-      expect(first.profile.toLowerCase()).not.toBe(second.profile.toLowerCase());
+      expect(first.legacyProfile.toLowerCase()).not.toBe(second.legacyProfile.toLowerCase());
       expect(first.runtimeTemp.toLowerCase()).not.toBe(second.runtimeTemp.toLowerCase());
     }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, NodePath.layerPosix))),
   );
@@ -262,41 +262,88 @@ describe("Antigravity process environment", () => {
       // Deepest member of the official agy_acp_server_1.1.1 windows-x86_64 bundle.
       const deepestMember =
         "google3\\cloud\\developer_experience\\antigravity_extensions\\acp_server\\_private__agy_acp_server_bin.lazy_imports_info.json";
-      const directories = yield* resolveAntigravityInstanceDirectories(
+      const profiles = yield* resolveProfiles(
+        personal,
+        "antigravity",
         "C:\\Users\\a-twenty-char-person\\.t3\\userdata",
-        ProviderInstanceId.make("antigravity"),
       );
       const extracted = (tempDirectory: string) =>
         path.join(tempDirectory, "run-AbC123", "_MEI000012ab2", deepestMember);
       // MAX_PATH is 260 including the terminating NUL.
-      expect(extracted(directories.runtimeTemp).length).toBeLessThan(260);
+      expect(extracted(profiles.runtimeTemp).length).toBeLessThan(260);
       expect(
-        extracted(path.join(directories.profile, "antigravity-acp", "tmp")).length,
+        extracted(path.join(profiles.legacyProfile, "antigravity-acp", "tmp")).length,
       ).toBeGreaterThanOrEqual(260);
     }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, NodePath.layerWin32))),
   );
+});
 
-  it.effect("defaults to the CLI's ~/.gemini and expands a private profile path", () =>
+it.layer(Layer.mergeAll(NodeCrypto.layer, NodePath.layerPosix))("Antigravity profiles", (it) => {
+  it.effect("shares the CLI's ~/.gemini only for a Google account on the agy CLI", () =>
     Effect.gen(function* () {
-      const path = yield* Path.Path;
-      expect(
-        resolveAntigravityProfileLocation(path, { homePath: " ", userHome: "/home/dev" }),
-      ).toEqual({
+      const profiles = yield* resolveProfiles({ homePath: " ", authMethod: "oauth-personal" });
+      const legacy = `${profiles.legacyProfile}/antigravity-acp`;
+      expect(antigravityProfileForRuntime(profiles, { harnessPath: null })).toEqual({
         geminiHome: "/home/dev/.gemini",
         appDataDirectory: "/home/dev/.gemini/antigravity-cli",
         isPrivate: false,
       });
-      expect(
-        resolveAntigravityProfileLocation(path, {
-          homePath: "~/agy-work",
-          userHome: "/home/dev",
-        }),
-      ).toEqual({
+      // The 1.4.5 harness has no CLI sign-in to share, so it keeps its own profile.
+      expect(antigravityProfileForRuntime(profiles, { harnessPath: "/release/harness" })).toEqual({
+        geminiHome: profiles.legacyProfile,
+        appDataDirectory: legacy,
+        isPrivate: true,
+      });
+      expect(profiles.sessionDirectories).toEqual(["/home/dev/.gemini/antigravity-cli", legacy]);
+      expect(profiles.geminiHomes).toEqual(["/home/dev/.gemini", profiles.legacyProfile]);
+    }),
+  );
+
+  it.effect("keeps every other sign-in method on the instance's own profile", () =>
+    Effect.gen(function* () {
+      for (const authMethod of ["gemini-api-key", "agent-platform", "oauth-business"] as const) {
+        const profiles = yield* resolveProfiles({ homePath: "", authMethod });
+        for (const harnessPath of [null, "/release/harness"]) {
+          const location = antigravityProfileForRuntime(profiles, { harnessPath });
+          expect(location.geminiHome).toBe(profiles.legacyProfile);
+          expect(location.isPrivate).toBe(true);
+        }
+        expect(profiles.sessionDirectories.join()).not.toContain("/home/dev/.gemini");
+      }
+    }),
+  );
+
+  it.effect("uses an explicit profile path for every runtime and still finds legacy sessions", () =>
+    Effect.gen(function* () {
+      const profiles = yield* resolveProfiles({
+        homePath: "~/agy-work",
+        authMethod: "gemini-api-key",
+      });
+      const explicit = {
         geminiHome: "/home/dev/agy-work",
         appDataDirectory: "/home/dev/agy-work/antigravity-acp",
         isPrivate: true,
-      });
-    }).pipe(Effect.provide(NodePath.layerPosix)),
+      };
+      expect(profiles.cli).toEqual(explicit);
+      expect(profiles.harness).toEqual(explicit);
+      expect(profiles.sessionDirectories).toEqual([
+        explicit.appDataDirectory,
+        `${profiles.legacyProfile}/antigravity-acp`,
+      ]);
+    }),
+  );
+
+  it.effect("gives shared Google-account instances one credential store and others their own", () =>
+    Effect.gen(function* () {
+      const first = yield* resolveProfiles(personal, "antigravity");
+      const second = yield* resolveProfiles(personal, "antigravity-work");
+      const keyed = yield* resolveProfiles(
+        { homePath: "", authMethod: "gemini-api-key" },
+        "antigravity-key",
+      );
+      expect(first.cli.appDataDirectory).toBe(second.cli.appDataDirectory);
+      expect(keyed.cli.appDataDirectory).not.toBe(first.cli.appDataDirectory);
+    }),
   );
 });
 
@@ -309,13 +356,13 @@ describe("Antigravity sign-in errors", () => {
     const otherErrors = [
       new AcpErrors.AcpTransportError({ detail: "The process stopped.", cause: undefined }),
       new AcpErrors.AcpTransportError({
-        detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+        detail: signInRequiredMessage,
         cause: undefined,
       }),
-      AcpErrors.AcpRequestError.internalError(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE),
-      new Error(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE),
-      { detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE },
-      ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+      AcpErrors.AcpRequestError.internalError(signInRequiredMessage),
+      new Error(signInRequiredMessage),
+      { detail: signInRequiredMessage },
+      signInRequiredMessage,
       undefined,
     ];
     for (const error of otherErrors) expect(isAntigravitySignInRequiredError(error)).toBe(false);
@@ -323,8 +370,11 @@ describe("Antigravity sign-in errors", () => {
 });
 
 it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
-  const privateLocation = (path: Path.Path, directory: string) =>
-    resolveAntigravityProfileLocation(path, { homePath: directory, userHome: "/unused-home" });
+  const privateLocation = (path: Path.Path, geminiHome: string) => ({
+    geminiHome,
+    appDataDirectory: path.join(geminiHome, "antigravity-acp"),
+    isPrivate: true,
+  });
 
   const prepareSpawn = Effect.fn(function* (
     bundles: ReadonlyArray<string>,
@@ -421,7 +471,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       const path = yield* Path.Path;
       const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
       const userHome = path.join(temporaryDirectory, "home");
-      const location = resolveAntigravityProfileLocation(path, { homePath: "", userHome });
+      const geminiHome = path.join(userHome, ".gemini");
+      const location = {
+        geminiHome,
+        appDataDirectory: path.join(geminiHome, "antigravity-cli"),
+        isPrivate: false,
+      };
       const cliSettings = path.join(location.appDataDirectory, "settings.json");
       yield* fs.makeDirectory(path.join(location.geminiHome, "config", "skills", "review"), {
         recursive: true,
@@ -567,7 +622,7 @@ describe("Antigravity paste-code sign-in", () => {
   });
 
   const instanceId = ProviderInstanceId.make("antigravity-login-test");
-  const fakeLogin = (output: string, outcome: { readonly exitCode: number }) =>
+  const fakeLogin = (output: (code: string) => string, outcome: { readonly exitCode: number }) =>
     Effect.gen(function* () {
       const codeReceived = yield* Deferred.make<string>();
       const written: Array<string> = [];
@@ -591,8 +646,8 @@ describe("Antigravity paste-code sign-in", () => {
             ),
             stdout: Stream.encodeText(Stream.make(loginPrompt)).pipe(
               Stream.concat(
-                Stream.fromEffectDrain(Deferred.await(codeReceived)).pipe(
-                  Stream.concat(Stream.encodeText(Stream.make(output))),
+                Stream.fromEffect(Deferred.await(codeReceived)).pipe(
+                  Stream.flatMap((code) => Stream.encodeText(Stream.make(output(code.trim())))),
                 ),
               ),
             ),
@@ -617,7 +672,7 @@ describe("Antigravity paste-code sign-in", () => {
 
   it.effect("shows the printed link and writes the pasted code to the CLI's stdin", () =>
     Effect.gen(function* () {
-      const harness = yield* fakeLogin("", { exitCode: 0 });
+      const harness = yield* fakeLogin(() => "", { exitCode: 0 });
       expect(yield* harness.login.authorizationUrl).toBe(loginUrl);
       yield* harness.login.submit("4/0Ab-pasted-code");
       expect(yield* Deferred.await(harness.codeReceived)).toBe("4/0Ab-pasted-code\n");
@@ -626,15 +681,16 @@ describe("Antigravity paste-code sign-in", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("surfaces and logs a rejected code without the link or the code", () =>
+  it.effect("surfaces a rejected code and logs only its class, never CLI output", () =>
     Effect.gen(function* () {
       const warnings: Array<unknown> = [];
       const logger = Logger.make(({ message, logLevel }) => {
         if (logLevel === "Warn") warnings.push(message);
       });
       const result = yield* Effect.gen(function* () {
+        // The CLI's error line can echo what was pasted, so none of its output may be logged.
         const harness = yield* fakeLogin(
-          `\ncouldn't log in: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."\n`,
+          (code) => `\ncouldn't log in: oauth2: "invalid_grant" for code ${code}\n`,
           { exitCode: 1 },
         );
         yield* harness.login.authorizationUrl;
@@ -649,7 +705,8 @@ describe("Antigravity paste-code sign-in", () => {
         );
       }
       const logged = JSON.stringify(warnings);
-      expect(logged).toContain("invalid_grant");
+      expect(logged).toContain("code rejected");
+      expect(logged).not.toContain("invalid_grant");
       expect(logged).not.toContain("bad-pasted-code");
       expect(logged).not.toContain("test-opaque-state");
     }),
@@ -690,7 +747,47 @@ describe("Antigravity paste-code sign-in", () => {
       if (Result.isFailure(url)) {
         expect(url.failure.detail).toBe("Antigravity did not show a Google sign-in link.");
       }
-      expect(JSON.stringify(warnings)).toContain("unknown flag: --login");
+      const logged = JSON.stringify(warnings);
+      expect(logged).toContain("no link");
+      expect(logged).not.toContain("unknown flag");
     }),
+  );
+});
+
+describe("Antigravity paste-code sign-in process", () => {
+  const instanceId = ProviderInstanceId.make("antigravity-login-process-test");
+  const runScript = (script: string) =>
+    startAntigravityLogin({
+      instanceId,
+      spawn: { command: "/bin/sh", args: ["-c", script], env: {}, extendEnv: false },
+    });
+
+  it.live.skipIf(!posixHost)("fails the link waiter as soon as the CLI dies by signal", () =>
+    Effect.gen(function* () {
+      const url = yield* runScript("kill -KILL $$").pipe(
+        Effect.flatMap((login) => login.authorizationUrl),
+        Effect.result,
+        Effect.scoped,
+        Effect.timeout("10 seconds"),
+      );
+      expect(Result.isFailure(url)).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(!posixHost)("kills a login that ignores SIGTERM when sign-in stops", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const pidFile = path.join(directory, "pid");
+      yield* Effect.gen(function* () {
+        const login = yield* runScript(
+          `trap '' TERM; echo $$ > '${pidFile}'; printf '%s\\n' '${loginUrl}'; while :; do sleep 1; done`,
+        );
+        expect(yield* login.authorizationUrl).toBe(loginUrl);
+      }).pipe(Effect.scoped, Effect.timeout("15 seconds"));
+      const pid = (yield* fs.readFileString(pidFile)).trim();
+      expect(yield* fs.exists(`/proc/${pid}`)).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

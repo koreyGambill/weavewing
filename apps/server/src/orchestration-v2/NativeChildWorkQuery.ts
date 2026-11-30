@@ -8,6 +8,7 @@ import {
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -15,7 +16,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { readAntigravityChildWork } from "../provider/acp/AntigravityChildWork.ts";
-import { resolveAntigravityProfileLocation } from "../provider/antigravityAuthSupport.ts";
+import * as ServerConfig from "../config.ts";
+import { resolveAntigravityProfiles } from "../provider/antigravityAuthSupport.ts";
 import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkills.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -40,6 +42,8 @@ const NO_CHILDREN: OrchestrationV2GetNativeChildWorkResult = { children: [] };
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const settings = yield* ServerSettingsService;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
 
   const getNativeChildWork = Effect.fn("NativeChildWorkQuery.getNativeChildWork")(
@@ -93,19 +97,21 @@ const make = Effect.gen(function* () {
         entry?.environment,
         yield* HostProcess.Environment,
       );
-      const location = resolveAntigravityProfileLocation(path, {
-        homePath: Option.match(decodeAntigravitySettings(entry?.config ?? {}), {
-          onNone: () => "",
-          onSome: (config) => config.homePath,
-        }),
+      const profiles = yield* resolveAntigravityProfiles({
+        stateDir,
+        instanceId: subagent.providerInstanceId,
+        settings: Option.getOrElse(decodeAntigravitySettings(entry?.config ?? {}), () => ({
+          homePath: "",
+          authMethod: "oauth-personal" as const,
+        })),
         userHome: resolveAntigravityUserHome(
           yield* HostProcess.Platform,
           environment,
           yield* HostProcess.HomeDirectory,
         ),
-      });
+      }).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
       const children = yield* readAntigravityChildWork({
-        appDataDirectory: location.appDataDirectory,
+        appDataDirectories: profiles.sessionDirectories,
         rootSessionId,
         nativeTaskId,
         launch: { title: subagent.title, prompt: subagent.prompt },

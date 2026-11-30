@@ -24,7 +24,20 @@ import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
-import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
+import { resolveAntigravityProfiles } from "../antigravityAuthSupport.ts";
+
+const legacyDirectories = (stateDir: string, instanceId: ProviderInstanceId) =>
+  resolveAntigravityProfiles({
+    stateDir,
+    instanceId,
+    settings: { homePath: "", authMethod: "oauth-personal" },
+    userHome: "/unused",
+  }).pipe(
+    Effect.map((profiles) => ({
+      profile: profiles.legacyProfile,
+      runtimeTemp: profiles.runtimeTemp,
+    })),
+  );
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -78,7 +91,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
   const requestLog = path.join(root, "requests.jsonl");
-  const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+  const directories = yield* legacyDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   const userHome = path.join(root, "home");
   const loginCodePath = path.join(root, "login-code.txt");
@@ -620,6 +633,51 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "keeps an API-key instance without a profile path on its own profile, never ~/.gemini",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          shared: true,
+          config: { authMethod: "gemini-api-key", apiKey: "instance-gemini-key" },
+        });
+        h.controls.selected = { ...h.first, harnessPath: null };
+        yield* h.refresh();
+        const launch = h.launches.at(-1);
+        expect(launch?.args).toEqual([
+          "acp",
+          "--gemini-dir",
+          h.profileDirectory,
+          "--app-data-dir",
+          "antigravity-acp",
+        ]);
+        expect(launch?.geminiApiKey).toBe("instance-gemini-key");
+        expect(yield* h.fs.exists(h.path.join(h.userHome, ".gemini"))).toBe(false);
+        expect(h.instance.auth?.credentialBinding?.key).toBe(
+          `antigravity:${h.path.join(h.profileDirectory, "antigravity-acp")}`,
+        );
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "launches the 1.4.5 harness on the instance's own profile while the CLI would share ~/.gemini",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ shared: true });
+        yield* h.refresh();
+        const launch = h.launches.at(-1);
+        expect(launch?.harnessPath).toBe(h.first.harnessPath);
+        expect(launch?.profileDirectory).toBe(h.profileDirectory);
+        expect(launch?.forceFileStorage).toBe("1");
+        expect(yield* h.fs.exists(h.path.join(h.userHome, ".gemini"))).toBe(false);
+        expect(h.instance.auth?.credentialBinding?.key).toBe(
+          `antigravity:${h.path.join(h.userHome, ".gemini", "antigravity-cli")}`,
+        );
+        yield* h.assertClosed;
+      }),
+  );
+
   it.effect.skipIf(windowsHost)("refuses in-app sign-in on the 1.4.5 harness runtime", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
@@ -644,10 +702,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const path = yield* Path.Path;
         const config = yield* ServerConfig.ServerConfig;
         const instanceId = ProviderInstanceId.make("antigravity-orphan-sweep");
-        const directories = yield* resolveAntigravityInstanceDirectories(
-          config.stateDir,
-          instanceId,
-        );
+        const directories = yield* legacyDirectories(config.stateDir, instanceId);
         const legacyRoot = path.join(directories.profile, "antigravity-acp", "tmp");
         for (const root of [directories.runtimeTemp, legacyRoot]) {
           const orphan = path.join(root, "run-orphan", "_MEI123", "google3");

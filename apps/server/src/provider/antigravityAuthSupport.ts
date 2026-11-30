@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import {
   ProviderSetupError,
   type AntigravityAuthMethod,
+  type AntigravitySettings,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -27,9 +28,6 @@ import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
-
-export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
-  "Sign in to Antigravity in Settings before you continue.";
 
 const maxAuthorizationUrlLength = 16_384;
 const ProfileSettingsFile = Schema.Struct({
@@ -73,27 +71,84 @@ export interface AntigravityProfileLocation {
   readonly isPrivate: boolean;
 }
 
-/** An empty `homePath` shares ~/.gemini with the user's `agy` CLI, as Claude and Codex share theirs. */
-export function resolveAntigravityProfileLocation(
-  path: Path.Path,
-  input: { readonly homePath: string; readonly userHome: string },
-): AntigravityProfileLocation {
-  const homePath = input.homePath.trim();
-  if (homePath.length === 0) {
-    const geminiHome = path.join(input.userHome, ".gemini");
-    return {
-      geminiHome,
-      appDataDirectory: path.join(geminiHome, "antigravity-cli"),
-      isPrivate: false,
-    };
-  }
-  const geminiHome = path.resolve(expandHomePath(homePath, input.userHome));
+function privateLocation(path: Path.Path, geminiHome: string): AntigravityProfileLocation {
   return {
     geminiHome,
     appDataDirectory: path.join(geminiHome, "antigravity-acp"),
     isPrivate: true,
   };
 }
+
+/** Every folder an Antigravity instance uses, so launches, sign-in and readers agree. */
+export interface AntigravityProfiles {
+  /** Where `agy` keeps the sign-in; Settings sign-in writes here. */
+  readonly cli: AntigravityProfileLocation;
+  /** The 1.4.5 harness cannot share the CLI sign-in, so it keeps a private profile. */
+  readonly harness: AntigravityProfileLocation;
+  /** The profile every instance used before instances could share the CLI sign-in. */
+  readonly legacyProfile: string;
+  /** Folders that can hold this instance's native sessions, checked in order. */
+  readonly sessionDirectories: ReadonlyArray<string>;
+  /** Profiles whose global hooks or MCP servers could run before a helper prompt. */
+  readonly geminiHomes: ReadonlyArray<string>;
+  /** Keep short: 120-character archive members under a longer name would exceed Windows' 260-character limit. */
+  readonly runtimeTemp: string;
+}
+
+export function antigravityProfileForRuntime(
+  profiles: AntigravityProfiles,
+  runtime: { readonly harnessPath: string | null },
+): AntigravityProfileLocation {
+  return runtime.harnessPath === null ? profiles.cli : profiles.harness;
+}
+
+/**
+ * A Google-account instance without a profile path shares ~/.gemini with the user's `agy`, as
+ * Claude and Codex share theirs. Any other method keeps a private profile, so it never inherits
+ * whichever account and billing ~/.gemini holds. Nothing deletes the legacy profile, and a
+ * session missing from the current profile is looked up there.
+ */
+export const resolveAntigravityProfiles = Effect.fn("resolveAntigravityProfiles")(
+  function* (input: {
+    readonly stateDir: string;
+    readonly instanceId: ProviderInstanceId;
+    readonly settings: Pick<AntigravitySettings, "homePath" | "authMethod">;
+    readonly userHome: string;
+  }) {
+    const path = yield* Path.Path;
+    const directories = yield* resolveAntigravityInstanceDirectories(
+      input.stateDir,
+      input.instanceId,
+    );
+    const legacy = privateLocation(path, directories.profile);
+    const homePath = input.settings.homePath.trim();
+    const explicit =
+      homePath.length === 0
+        ? undefined
+        : privateLocation(path, path.resolve(expandHomePath(homePath, input.userHome)));
+    const sharedHome = path.join(input.userHome, ".gemini");
+    const cli =
+      explicit ??
+      (input.settings.authMethod === "oauth-personal"
+        ? {
+            geminiHome: sharedHome,
+            appDataDirectory: path.join(sharedHome, "antigravity-cli"),
+            isPrivate: false,
+          }
+        : legacy);
+    const harness = explicit ?? legacy;
+    return {
+      cli,
+      harness,
+      legacyProfile: directories.profile,
+      sessionDirectories: [
+        ...new Set([cli.appDataDirectory, harness.appDataDirectory, legacy.appDataDirectory]),
+      ],
+      geminiHomes: [...new Set([cli.geminiHome, harness.geminiHome])],
+      runtimeTemp: directories.runtimeTemp,
+    } satisfies AntigravityProfiles;
+  },
+);
 
 export interface AntigravityProfile extends AntigravityProfileLocation {
   readonly platform: NodeJS.Platform;
@@ -172,29 +227,20 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return isAcpRequestError(error) && error.code === -32000;
 }
 
-export interface AntigravityInstanceDirectories {
-  /**
-   * The private profile every instance used before instances shared the CLI sign-in. Nothing
-   * deletes it: setting it as the instance's private profile path restores that sign-in, and the
-   * usage scan still reads its history.
-   */
-  readonly profile: string;
-  /** Keep short: 120-character archive members under a longer name would exceed Windows' 260-character limit. */
-  readonly runtimeTemp: string;
-}
-
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
-export const resolveAntigravityInstanceDirectories = Effect.fn(
-  "resolveAntigravityInstanceDirectories",
-)(function* (stateDir: string, instanceId: ProviderInstanceId) {
-  const digest = yield* Digest.Digest;
-  const path = yield* Path.Path;
-  const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
-  return {
-    profile: path.join(stateDir, "providers", "antigravity", key),
-    runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
-  } satisfies AntigravityInstanceDirectories;
-});
+const resolveAntigravityInstanceDirectories = Effect.fn("resolveAntigravityInstanceDirectories")(
+  function* (stateDir: string, instanceId: ProviderInstanceId) {
+    const digest = yield* Digest.Digest;
+    const path = yield* Path.Path;
+    const key = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)),
+    );
+    return {
+      profile: path.join(stateDir, "providers", "antigravity", key),
+      runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
+    };
+  },
+);
 
 function antigravityEnvironment(
   profile: AntigravityProfile,
@@ -208,9 +254,8 @@ function antigravityEnvironment(
     if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
   }
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
-  const credential = !profile.isPrivate
-    ? {}
-    : auth.authMethod === "gemini-api-key" && auth.apiKey
+  const credential =
+    auth.authMethod === "gemini-api-key" && auth.apiKey
       ? { GEMINI_API_KEY: auth.apiKey }
       : auth.authMethod === "agent-platform" && auth.apiKey
         ? { GOOGLE_API_KEY: auth.apiKey }
@@ -463,15 +508,15 @@ export function parseAntigravityLoginUrl(line: string): string | undefined {
     : undefined;
 }
 
-function loginFailureMessage(output: string): string {
-  if (/invalid_grant/i.test(output)) {
-    return "Google did not accept that code. Start sign-in again and paste the new code.";
-  }
-  if (/access_denied/i.test(output)) {
-    return "Google sign-in was not approved. Start sign-in again.";
-  }
-  return "Google sign-in failed. Start sign-in again.";
-}
+type LoginFailure = "code rejected" | "not approved" | "no link" | "exited" | "stopped";
+
+const loginFailureMessages: Record<LoginFailure, string> = {
+  "code rejected": "Google did not accept that code. Start sign-in again and paste the new code.",
+  "not approved": "Google sign-in was not approved. Start sign-in again.",
+  "no link": "Antigravity did not show a Google sign-in link.",
+  exited: "Google sign-in failed. Start sign-in again.",
+  stopped: "Antigravity sign-in stopped unexpectedly.",
+};
 
 /** A running `agy acp --login`, which prints a Google link and reads the resulting code from stdin. */
 export interface AntigravityLogin {
@@ -489,11 +534,11 @@ export const startAntigravityLogin = Effect.fn("startAntigravityLogin")(function
   ProviderSetupError,
   ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
-  const failure = (detail: string, cause?: unknown) =>
+  const failure = (failureClass: LoginFailure, cause?: unknown) =>
     new ProviderSetupError({
       instanceId: input.instanceId,
       operation: "start",
-      detail,
+      detail: loginFailureMessages[failureClass],
       ...(cause === undefined ? {} : { cause }),
     });
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -505,21 +550,23 @@ export const startAntigravityLogin = Effect.fn("startAntigravityLogin")(function
         extendEnv: input.spawn.extendEnv ?? false,
         shell: false,
         stdin: "pipe",
+        // Cancel and timeout close the scope; a login that ignores SIGTERM must not outlive them.
+        forceKillAfter: "3 seconds",
       }),
     )
-    .pipe(Effect.mapError((cause) => failure("Could not start Antigravity sign-in.", cause)));
+    .pipe(Effect.mapError((cause) => failure("stopped", cause)));
   const authorizationUrl = yield* Deferred.make<string, ProviderSetupError>();
-  // Only text without a URL is kept, so the log never holds the sign-in link or its state.
-  let lastMessage = "";
-  const output = yield* Stream.merge(child.stdout, child.stderr).pipe(
-    Stream.decodeText(),
-    Stream.splitLines,
+  // Output stays in memory to classify a failure. It can echo the pasted code, so it is never logged.
+  let rejectedCode = false;
+  let notApproved = false;
+  const lines = (stream: typeof child.stdout) =>
+    stream.pipe(Stream.decodeText(), Stream.splitLines);
+  const output = yield* Stream.merge(lines(child.stdout), lines(child.stderr)).pipe(
     Stream.runForEach((line) => {
       const url = parseAntigravityLoginUrl(line);
       if (url !== undefined) return Deferred.succeed(authorizationUrl, url).pipe(Effect.asVoid);
-      if (line.trim().length > 0 && !line.includes("://")) {
-        lastMessage = line.trim().slice(0, 500);
-      }
+      if (/invalid_grant/i.test(line)) rejectedCode = true;
+      if (/access_denied/i.test(line)) notApproved = true;
       return Effect.void;
     }),
     Effect.forkScoped,
@@ -527,33 +574,44 @@ export const startAntigravityLogin = Effect.fn("startAntigravityLogin")(function
   const result = yield* Effect.gen(function* () {
     const exitCode = Number(yield* child.exitCode);
     yield* Fiber.join(output).pipe(Effect.timeout("2 seconds"), Effect.ignore);
-    // Log before failing the link, whose waiter may close this scope as soon as it fails.
-    if (!(yield* Deferred.isDone(authorizationUrl))) {
-      yield* Effect.logWarning("Antigravity sign-in exited without a Google link.", {
-        exitCode,
-        detail: lastMessage,
-      });
-      yield* Deferred.fail(
-        authorizationUrl,
-        failure("Antigravity did not show a Google sign-in link."),
-      );
-    }
-    if (exitCode === 0) return;
-    yield* Effect.logWarning("Antigravity sign-in failed.", { exitCode, detail: lastMessage });
-    return yield* failure(loginFailureMessage(lastMessage));
+    if (!(yield* Deferred.isDone(authorizationUrl)))
+      return { exitCode, failure: "no link" } as const;
+    if (exitCode === 0) return { exitCode, failure: undefined };
+    return {
+      exitCode,
+      failure: rejectedCode ? "code rejected" : notApproved ? "not approved" : "exited",
+    } as const;
   }).pipe(
     Effect.catchTags({
       PlatformError: (cause) =>
-        Effect.fail(failure("Antigravity sign-in stopped unexpectedly.", cause)),
+        Effect.succeed({ exitCode: undefined, failure: "stopped" as const, cause }),
     }),
+    Effect.flatMap((outcome) =>
+      Effect.gen(function* () {
+        if (outcome.failure === undefined) return;
+        yield* Effect.logWarning("Antigravity sign-in failed.", {
+          exitCode: outcome.exitCode,
+          failure: outcome.failure,
+        });
+        const error = failure(outcome.failure, "cause" in outcome ? outcome.cause : undefined);
+        // Any exit, including one by signal, settles the link waiter instead of leaving it waiting.
+        yield* Deferred.fail(authorizationUrl, error);
+        return yield* error;
+      }),
+    ),
     Effect.forkScoped,
   );
   return {
     authorizationUrl: Deferred.await(authorizationUrl),
     submit: (code) =>
       Stream.run(Stream.encodeText(Stream.make(`${code}\n`)), child.stdin).pipe(
-        Effect.mapError((cause) =>
-          failure("Could not send the code to Antigravity. Start sign-in again.", cause),
+        Effect.mapError(
+          () =>
+            new ProviderSetupError({
+              instanceId: input.instanceId,
+              operation: "start",
+              detail: "Could not send the code to Antigravity. Start sign-in again.",
+            }),
         ),
       ),
     result: Fiber.join(result),

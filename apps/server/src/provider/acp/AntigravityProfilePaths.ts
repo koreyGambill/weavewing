@@ -33,5 +33,30 @@ export async function antigravityManagedPath(
     : undefined;
 }
 
-export const antigravityProfileRoot = (appDataDirectory: string) =>
+const antigravityProfileRoot = (appDataDirectory: string) =>
   NodeFSP.realpath(appDataDirectory).catch(() => undefined);
+
+/**
+ * The canonical app data directory that holds a native session, checked in order, or the first
+ * existing one when none does yet. Sessions from before an instance changed profile stay where
+ * they were written.
+ */
+export async function antigravitySessionRoot(
+  appDataDirectories: ReadonlyArray<string>,
+  sessionId: string,
+): Promise<string | undefined> {
+  let fallback: string | undefined;
+  for (const directory of appDataDirectories) {
+    const root = await antigravityProfileRoot(directory);
+    if (root === undefined) continue;
+    fallback ??= root;
+    const present = await NodeFSP.lstat(
+      NodePath.join(root, "conversations", `${sessionId}.db`),
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (present) return root;
+  }
+  return fallback;
+}

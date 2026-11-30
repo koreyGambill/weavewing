@@ -14,15 +14,15 @@ import { type AcpError, AcpRequestError } from "effect-acp/errors";
 import { applyAntigravityAcpModelSelection } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
-  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
-  type AntigravityProfileLocation,
+  type AntigravityProfiles,
 } from "../provider/antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 128_000;
+const SIGN_IN_REQUIRED_MESSAGE = "Sign in to Antigravity in Settings before you continue.";
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
@@ -54,7 +54,7 @@ type AntigravityTextRuntime = Pick<
 >;
 
 export interface AntigravityTextGenerationOptions {
-  readonly profile: Pick<AntigravityProfileLocation, "geminiHome" | "appDataDirectory">;
+  readonly profile: Pick<AntigravityProfiles, "geminiHomes" | "sessionDirectories">;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -68,11 +68,13 @@ export interface AntigravityTextGenerationOptions {
 /** Global hooks and MCP servers can run before a helper can deny a tool request. */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
-)(function* (geminiHome: string) {
+)(function* (geminiHomes: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const name of ["hooks.json", "mcp_config.json"]) {
-    const configurationPath = path.join(geminiHome, "config", name);
+  for (const configurationPath of geminiHomes.flatMap((geminiHome) =>
+    ["hooks.json", "mcp_config.json"].map((name) => path.join(geminiHome, "config", name)),
+  )) {
+    const name = path.basename(configurationPath);
     if (!(yield* fs.exists(configurationPath))) {
       continue;
     }
@@ -134,7 +136,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profile.geminiHome).pipe(
+  const available = isAntigravityTextGenerationAvailable(options.profile.geminiHomes).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
@@ -157,7 +159,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
         let sessionId: string | undefined;
         yield* Effect.addFinalizer(() =>
           removeAntigravitySessionFiles({
-            appDataDirectory: options.profile.appDataDirectory,
+            appDataDirectories: options.profile.sessionDirectories,
             sessionId,
             cwd,
           }).pipe(
@@ -337,7 +339,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 detail: isProviderSetupError(cause)
                   ? cause.detail
                   : isAntigravitySignInRequiredError(cause)
-                    ? ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE
+                    ? SIGN_IN_REQUIRED_MESSAGE
                     : "Antigravity text generation failed.",
                 cause,
               }),

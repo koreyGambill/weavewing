@@ -97,6 +97,10 @@ export interface AntigravityAuthOptions<
   readonly usesBrowser?: boolean;
   /** False when the instance shares the user's own CLI sign-in, which sign-out would also end. */
   readonly canLogout?: boolean;
+  /** The credential store sign-in writes; instances sharing it change credentials one at a time. */
+  readonly credentialBinding?: ProviderAuthController["credentialBinding"];
+  /** Another instance changed the shared sign-in; drop what this one knew about the account. */
+  readonly onInvalidated?: Effect.Effect<void>;
 }
 
 function visibleSnapshot(snapshot: AuthSnapshot, ownerSessionId: string): ProviderAuthState {
@@ -231,10 +235,11 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
   const finishFlow = (flow: AuthFlow, result: Exit.Exit<void, unknown>) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
+        // Only the fixed failure text is logged; native errors can carry agent output.
         if (Exit.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
           yield* Effect.logWarning("Antigravity sign-in failed.", {
             instanceId: options.instanceId,
-            cause: Cause.pretty(result.cause),
+            failure: safeAuthFailure(result.cause, usesBrowser),
           });
         }
         if (activeFlow !== flow) return;
@@ -426,7 +431,6 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
     if (Exit.isFailure(sent)) {
       yield* Effect.logWarning("Could not send the Antigravity sign-in code.", {
         instanceId: options.instanceId,
-        cause: Cause.pretty(sent.cause),
       });
       yield* stopFlow(pending.flow, "failed", SUBMIT_FAILED_MESSAGE);
       return yield* setupError(name, SUBMIT_FAILED_MESSAGE);
@@ -435,6 +439,19 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
   });
 
   const controller: ProviderAuthController = {
+    ...(options.credentialBinding === undefined
+      ? {}
+      : { credentialBinding: options.credentialBinding }),
+    isChangingCredentials: Effect.sync(() => operation === "auth" || operation === "logout"),
+    invalidate: lock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          if (operation !== "idle") return;
+          yield* stopOwnedProcesses;
+          yield* SubscriptionRef.set(snapshot, { ownerSessionId: null, state: emptyState });
+        }),
+      )
+      .pipe(Effect.andThen(options.onInvalidated ?? Effect.void)),
     start: (ownerSessionId, stopSessions = Effect.void) =>
       lock.withPermits(1)(
         Effect.uninterruptible(

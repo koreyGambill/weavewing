@@ -1129,8 +1129,8 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Private profile path",
         description:
-          "Leave empty to share the Antigravity CLI sign-in in ~/.gemini. Set a folder to give this instance its own sign-in and use the sign-in method below.",
-        providerSettingsForm: { placeholder: "Shared with the CLI", clearWhenEmpty: "omit" },
+          "Leave empty to share the Antigravity CLI sign-in in ~/.gemini when the sign-in method is Google account; other methods then keep this instance's own profile. Set a folder to give this instance its own sign-in there.",
+        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "omit" },
       }),
     ),
     authMethod: AntigravityAuthMethod.pipe(
@@ -1138,7 +1138,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Sign-in method",
         description:
-          "Applies only with a private profile path; otherwise the Antigravity CLI's own settings decide. Google accounts use your subscription; API keys and Agent Platform bill usage.",
+          "A Google account without a private profile path uses the Antigravity CLI sign-in. Google accounts use your subscription; API keys and Agent Platform bill usage.",
         providerSettingsForm: {
           control: "select",
           options: ANTIGRAVITY_AUTH_METHODS,

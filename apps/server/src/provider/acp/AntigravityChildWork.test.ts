@@ -41,7 +41,7 @@ const read = (
   Effect.gen(function* () {
     const path = yield* Path.Path;
     return yield* readAntigravityChildWork({
-      appDataDirectory: path.join(profile, "antigravity-acp"),
+      appDataDirectories: [path.join(profile, "antigravity-acp")],
       rootSessionId: ROOT,
       nativeTaskId,
       launch,

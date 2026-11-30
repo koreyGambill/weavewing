@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -13,12 +13,17 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AcpErrors from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/compat";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   makeAntigravityAuth,
   type AntigravityAuth,
   type AntigravityAuthRuntime,
 } from "./AntigravityAuth.ts";
+import { startAntigravityLogin } from "./antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const instanceId = ProviderInstanceId.make("antigravity-auth-test");
@@ -68,6 +73,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly supportsLogout?: boolean;
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly submit?: Effect.Effect<void, ProviderSetupError>;
+    readonly onInvalidated?: Effect.Effect<void>;
   } = {},
 ) {
   const loginFinished = yield* Deferred.make<void, ProviderSetupError>();
@@ -82,6 +88,8 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     instanceId,
     ...(options.usesBrowser === undefined ? {} : { usesBrowser: options.usesBrowser }),
     ...(options.canLogout === undefined ? {} : { canLogout: options.canLogout }),
+    ...(options.onInvalidated === undefined ? {} : { onInvalidated: options.onInvalidated }),
+    credentialBinding: { owner: "provider", key: "antigravity:/home/dev/.gemini/antigravity-cli" },
     startLogin: Effect.gen(function* () {
       events.push("login-open");
       yield* Effect.addFinalizer(() =>
@@ -505,6 +513,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
     }),
   );
 
+  it.effect("reports its credential store and blocks it while a sign-in is changing it", () =>
+    Effect.gen(function* () {
+      let invalidated = 0;
+      const harness = yield* makeHarness({
+        onInvalidated: Effect.sync(() => {
+          invalidated += 1;
+        }),
+      });
+      const controller = harness.auth.controller;
+      assert.deepEqual(controller.credentialBinding, {
+        owner: "provider",
+        key: "antigravity:/home/dev/.gemini/antigravity-cli",
+      });
+      assert.isFalse(yield* controller.isChangingCredentials!);
+      const state = yield* controller.start(owner);
+      yield* phase(harness.auth, "waiting");
+      assert.isTrue(yield* controller.isChangingCredentials!);
+      yield* controller.cancel(owner, state.flowId!);
+      assert.isFalse(yield* controller.isChangingCredentials!);
+      yield* controller.invalidate!;
+      assert.equal(invalidated, 1);
+    }),
+  );
+
   it.effect("refuses sign-out of a shared CLI sign-in before stopping anything", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ canLogout: false });
@@ -643,5 +675,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.deepEqual(harness.events, ["process-open", "initialize", "process-close"]);
       assert.deepEqual(harness.catalog(), ["previous-account-model"]);
     }),
+  );
+});
+
+describe("AntigravityAuth with a real CLI process", () => {
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "cancel kills a CLI sign-in that ignores SIGTERM",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const pidFile = path.join(directory, "pid");
+        const script = `trap '' TERM; echo $$ > '${pidFile}'; printf '%s\\n' '${authorizationUrl}'; while :; do sleep 1; done`;
+        const auth = yield* makeAntigravityAuth({
+          instanceId,
+          startLogin: startAntigravityLogin({
+            instanceId,
+            spawn: { command: "/bin/sh", args: ["-c", script], env: {}, extendEnv: false },
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+          makeRuntime: () => Effect.die("The sign-in never reaches a session."),
+          onAuthenticated: () => Effect.void,
+          onSignedOut: Effect.void,
+        });
+        const state = yield* auth.controller.start(owner);
+        yield* phase(auth, "waiting");
+        const cancelled = yield* auth.controller
+          .cancel(owner, state.flowId!)
+          .pipe(Effect.timeout("15 seconds"));
+        assert.equal(cancelled.phase, "cancelled");
+        const pid = (yield* fs.readFileString(pidFile)).trim();
+        assert.isFalse(yield* fs.exists(`/proc/${pid}`));
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

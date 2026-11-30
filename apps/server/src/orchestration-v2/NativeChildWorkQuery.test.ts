@@ -1,9 +1,12 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
+import { resolveAntigravityProfiles } from "../provider/antigravityAuthSupport.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
@@ -69,7 +72,7 @@ const records = (olderRun: string) => ({
   ],
 });
 
-const readChildren = (olderRun: string, profile: string) =>
+const readChildren = (olderRun: string, homePath: string) =>
   Effect.gen(function* () {
     const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
     return (yield* query.getNativeChildWork({ threadId: childThreadId })).children;
@@ -83,7 +86,12 @@ const readChildren = (olderRun: string, profile: string) =>
             }),
             ServerSettings.layerTest({
               providerInstances: {
-                [instanceId]: { driver: "antigravity", config: { homePath: profile } },
+                [instanceId]: {
+                  driver: "antigravity",
+                  // Keeps the shared-profile lookup away from the developer's real ~/.gemini.
+                  environment: [{ name: "HOME", value: "/nonexistent-home", sensitive: false }],
+                  config: { homePath },
+                },
               },
             }),
           ),
@@ -92,7 +100,15 @@ const readChildren = (olderRun: string, profile: string) =>
     ),
   );
 
-it.layer(NodeServices.layer)("NativeChildWorkQuery", (it) => {
+it.layer(
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    ServerConfig.layerTest(process.cwd(), { prefix: "native-child-work-" }).pipe(
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
+)("NativeChildWorkQuery", (it) => {
   it.effect("reads batches from the instance's own profile, only from the same agent session", () =>
     Effect.gen(function* () {
       const { profile } = yield* makeProfile({
@@ -108,6 +124,30 @@ it.layer(NodeServices.layer)("NativeChildWorkQuery", (it) => {
       expect(fromOtherSession.map((child) => child.conversationId)).toEqual([CHILD]);
       // An earlier run in the same session may own the only record.
       expect(yield* readChildren("run-root-earlier", profile)).toEqual([]);
+    }),
+  );
+
+  it.effect("still reads a session kept in the per-instance profile after an upgrade", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const { legacyProfile } = yield* resolveAntigravityProfiles({
+        stateDir,
+        instanceId,
+        settings: { homePath: "", authMethod: "oauth-personal" },
+        userHome: "/unused",
+      });
+      yield* makeProfile({
+        profile: legacyProfile,
+        steps: (logUri) => [
+          [
+            2,
+            127,
+            invokeStep({ callId: "x", launches: [LAUNCH], children: [{ id: CHILD, logUri }] }),
+          ],
+        ],
+      });
+      const children = yield* readChildren("run-other", "");
+      expect(children.map((child) => child.conversationId)).toEqual([CHILD]);
     }),
   );
 });
