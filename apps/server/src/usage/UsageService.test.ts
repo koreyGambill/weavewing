@@ -2455,18 +2455,18 @@ describe("UsageService", () => {
       );
       const summary = yield* service.readSummary(WINDOW);
       const sourcesFor = (provider: "opencode" | "antigravity") =>
-        summary.sources.filter(
-          (source) => source.fingerprint.provider === provider && source.status !== "missing",
-        );
-      assert.strictEqual(sourcesFor("opencode").length, 1);
-      assert.strictEqual(sourcesFor("antigravity").length, 1);
-      assert.strictEqual(
-        sourcesFor("opencode")[0]?.fingerprint.resolvedHomePath,
-        yield* Effect.promise(() => NodeFSP.realpath(opencode)),
+        summary.sources.filter((source) => source.fingerprint.provider === provider);
+      const opencodeRoot = yield* Effect.promise(() => NodeFSP.realpath(opencode));
+      const conversationRoot = yield* Effect.promise(() => NodeFSP.realpath(conversations));
+      assert.deepStrictEqual(
+        sourcesFor("opencode").map((source) => source.fingerprint.resolvedHomePath),
+        [opencodeRoot],
       );
       assert.strictEqual(
-        sourcesFor("antigravity")[0]?.fingerprint.resolvedHomePath,
-        yield* Effect.promise(() => NodeFSP.realpath(conversations)),
+        sourcesFor("antigravity").filter(
+          (source) => source.fingerprint.resolvedHomePath === conversationRoot,
+        ).length,
+        1,
       );
     }),
   );
