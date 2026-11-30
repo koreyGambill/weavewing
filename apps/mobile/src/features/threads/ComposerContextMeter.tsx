@@ -4,9 +4,21 @@ import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { formatCount } from "@t3tools/shared/usageFormat";
-import { useState } from "react";
+import {
+  apiKeyThreadCost,
+  threadApiCostQuery,
+  threadCostLedgerRevision,
+  threadCostNotes,
+} from "@t3tools/client-runtime/state/thread-cost";
+import {
+  AuthOrchestrationReadScope,
+  type OrchestrationV2ThreadProjection,
+  type ProviderInstanceId,
+  type ScopedThreadRef,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
+import { useMemo, useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { withUniwind } from "uniwind";
@@ -15,6 +27,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails } from "../../state/threads";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 
@@ -22,7 +37,17 @@ const ThemedCircle = withUniwind(Circle);
 const RING_RADIUS = 7;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-export function ComposerContextMeter({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function ComposerContextMeter({
+  threadRef,
+  providerInstanceId,
+  providers,
+  working,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly working: boolean;
+}) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const entries = useAtomValue(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
   const [open, setOpen] = useState(false);
@@ -114,9 +139,69 @@ export function ComposerContextMeter({ threadRef }: { readonly threadRef: Scoped
                 </View>
               ))}
             </View>
+            <ThreadApiCostSection
+              threadRef={threadRef}
+              providerInstanceId={providerInstanceId}
+              providers={providers}
+              providerTurns={projection?.providerTurns}
+              working={working}
+            />
           </FitSheet>
         </Sheet>
       ) : null}
     </>
+  );
+}
+
+/** Mounted only while the sheet is open, so the cost is read on demand. */
+function ThreadApiCostSection({
+  threadRef,
+  providerInstanceId,
+  providers,
+  providerTurns,
+  working,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly providerTurns: OrchestrationV2ThreadProjection["providerTurns"] | undefined;
+  readonly working: boolean;
+}) {
+  const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
+  const revision = useMemo(
+    () => (working || !canRead ? undefined : threadCostLedgerRevision(providerTurns)),
+    [working, canRead, providerTurns],
+  );
+  const query = useEnvironmentQuery(
+    threadApiCostQuery(serverEnvironment.threadCost, {
+      environmentId: threadRef.environmentId,
+      threadId: canRead ? threadRef.threadId : null,
+      providerInstanceId,
+      providers,
+      revision,
+    }),
+  );
+  const cost = query.data === null ? null : apiKeyThreadCost(query.data, providers);
+  if (cost === null) return null;
+  return (
+    <View className="gap-1.5 border-t border-border pt-3">
+      <View className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+        <Text className="font-t3-medium text-sm">API cost</Text>
+        <Text className="text-sm tabular-nums">
+          {cost.costUsd === null ? "Unavailable" : formatUsd(cost.costUsd)}
+        </Text>
+      </View>
+      {cost.costUsd === null ? (
+        <Text className="text-xs text-foreground-muted">
+          No saved list price covers this model. Set one in Model prices on the desktop Usage page.
+        </Text>
+      ) : (
+        threadCostNotes(cost).map((note) => (
+          <Text key={note} className="text-xs text-foreground-muted">
+            {note}
+          </Text>
+        ))
+      )}
+    </View>
   );
 }

@@ -508,6 +508,14 @@ describe("PairDeviceForm", () => {
       exact: false,
     });
     await expect.element(notRevoked).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "It may already have been used to pair a device, and revoking a grant does not sign that device out.",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
     const removeAdvice = screen.getByText(
       "open Settings → Environments from a connection that can view and manage access on those computers.",
       { exact: false },

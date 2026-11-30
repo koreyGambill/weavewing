@@ -21,6 +21,7 @@ import {
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
+import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -41,10 +42,12 @@ export function ThreadHeader(props: {
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
-  const [openSheet, setOpenSheet] = useState<MessageMarkKind | "details" | null>(null);
-  const supportsBookmarks =
-    useEnvironmentServerConfig(props.thread.environmentId)?.environment.capabilities
-      .messageBookmarks === true;
+  const [openSheet, setOpenSheet] = useState<MessageMarkKind | "details" | "automations" | null>(
+    null,
+  );
+  const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
+    .capabilities;
+  const supportsBookmarks = capabilities?.messageBookmarks === true;
   const canReadFollowUps = useEnvironmentScope(
     props.thread.environmentId,
     AuthOrchestrationReadScope,
@@ -113,6 +116,14 @@ export function ThreadHeader(props: {
       icon: "flag",
       onPress: () => setOpenSheet("todo"),
     });
+    if (supportsThreadAutomations(capabilities?.eventTriggers, props.thread.lineage)) {
+      items.push({
+        id: "automations",
+        title: "Automations",
+        icon: "calendar.badge.clock",
+        onPress: () => setOpenSheet("automations"),
+      });
+    }
   }
   const menu: AppBarMenu = { title: "Thread actions and details", icon: "ellipsis", items };
 
@@ -150,6 +161,8 @@ export function ThreadHeader(props: {
           parentChat={props.parentChat}
           onClose={() => setOpenSheet(null)}
         />
+      ) : openSheet === "automations" ? (
+        <ThreadAutomationsSheet thread={props.thread} onClose={() => setOpenSheet(null)} />
       ) : openSheet ? (
         <ThreadFollowUpsSheet
           kind={openSheet}

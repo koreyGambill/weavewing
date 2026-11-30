@@ -1,0 +1,93 @@
+import { AuthOrchestrationReadScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
+
+const harness = vi.hoisted(() => ({
+  session: null as unknown,
+  canRead: false,
+  revision: 1 as number | undefined,
+  mounted: [] as Array<unknown>,
+}));
+
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: unknown, select?: (value: unknown) => unknown) => {
+    const value = atom === "session" ? harness.session : harness.revision;
+    return select === undefined ? value : select(value);
+  },
+}));
+vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+  createEnvironmentRpcCommand: () => null,
+  createEnvironmentRpcQueryAtomFamily: () => (target: unknown) => target,
+}));
+vi.mock("effect/reactivity", async (importOriginal) => {
+  const original = await importOriginal<typeof import("effect/reactivity")>();
+  return {
+    ...original,
+    Atom: { ...original.Atom, family: () => () => "revision", map: () => "revision" },
+  };
+});
+vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("./threads", () => ({ environmentThreads: { stateAtom: () => "thread" } }));
+vi.mock("./session", () => ({
+  environmentSession: { sessionStateAtom: () => "session" },
+  useEnvironmentScope: () => harness.canRead,
+}));
+vi.mock("./query", () => ({
+  useEnvironmentQuery: (atom: unknown) => {
+    harness.mounted.push(atom);
+    return { data: null, error: null, isPending: atom !== null, refresh: () => {} };
+  },
+}));
+
+import { useTrackedAnswers } from "./tracked-answers";
+
+const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
+
+beforeEach(() => {
+  harness.mounted = [];
+  harness.revision = 1;
+});
+
+it("stays pending while the session has not answered whether answers are readable", () => {
+  harness.session = AsyncResult.initial(true);
+  harness.canRead = false;
+  expect(useTrackedAnswers(ref, true).isPending).toBe(true);
+  expect(harness.mounted).toEqual([null]);
+});
+
+it("stops pending once the session answers without the read scope", () => {
+  harness.session = AsyncResult.success({ authenticated: true, scopes: [] });
+  harness.canRead = false;
+  expect(useTrackedAnswers(ref, true).isPending).toBe(false);
+  expect(harness.mounted).toEqual([null]);
+});
+
+it("reads an answer revision even without waiting rows", () => {
+  harness.session = AsyncResult.success({
+    authenticated: true,
+    scopes: [AuthOrchestrationReadScope],
+  });
+  harness.canRead = true;
+  expect(useTrackedAnswers(ref, false).isPending).toBe(true);
+  expect(harness.mounted).toEqual([
+    { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+  ]);
+});
+
+it("resumes reading answers when the session recovers from a transient failure", () => {
+  harness.session = AsyncResult.failure(Cause.fail(new Error("Session lookup failed")));
+  harness.canRead = false;
+  expect(useTrackedAnswers(ref, true).isPending).toBe(false);
+
+  harness.session = AsyncResult.success({
+    authenticated: true,
+    scopes: [AuthOrchestrationReadScope],
+  });
+  harness.canRead = true;
+  expect(useTrackedAnswers(ref, true).isPending).toBe(true);
+  expect(harness.mounted).toEqual([
+    null,
+    { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+  ]);
+});

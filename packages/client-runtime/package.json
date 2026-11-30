@@ -419,6 +419,14 @@
       "types": "./src/state/contextWindow.ts",
       "default": "./src/state/contextWindow.ts"
     },
+    "./state/thread-cost": {
+      "types": "./src/state/threadCost.ts",
+      "default": "./src/state/threadCost.ts"
+    },
+    "./state/revisioned-query": {
+      "types": "./src/state/revisionedQuery.ts",
+      "default": "./src/state/revisionedQuery.ts"
+    },
     "./state/thread-subagents": {
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"

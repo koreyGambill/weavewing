@@ -11,7 +11,10 @@ import {
   ProjectId,
   ThreadId,
   EvidenceChange,
+  waitingMirror,
+  waitingTotalWithAnswers,
 } from "@t3tools/contracts";
+import { t3WaitingContext } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
@@ -42,8 +45,10 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { waitingContextInput } from "../waitingItems/waitingContext.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as Service from "./EvidenceService.ts";
+import { QaPaused } from "./QaPaused.ts";
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-evidence-test-",
@@ -77,6 +82,7 @@ const layerGitProbe = Layer.effect(
 ).pipe(Layer.provide(GitVcsDriver.layer.pipe(Layer.provideMerge(VcsProcess.layer))));
 
 const testLayer = Service.layer.pipe(
+  Layer.provide(Layer.succeed(QaPaused, false)),
   Layer.provideMerge(NotificationService.layer),
   Layer.provideMerge(layerGitProbe),
   Layer.provideMerge(ProjectionStore.layer),
@@ -1900,6 +1906,65 @@ it.effect(
         ]);
         assert.deepStrictEqual(yield* evidence.waitingQa(child), []);
         assert.deepStrictEqual(yield* evidence.waitingQaThreads(), [lead]);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "while QA is paused nothing waits on QA or reaches a turn, and resuming shows the same changes",
+  () =>
+    withHome(() =>
+      Effect.gen(function* () {
+        const evidence = yield* Service.EvidenceService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedThread({ id: "lead" });
+        yield* evidence.record(
+          recordInput("landing", [change("a"), change("b"), change("c")], { landedAt }),
+        );
+        yield* evidence.setQa({ landingId: "landing", changeId: "b", state: "confirmed" });
+        yield* sql`UPDATE evidence_qa SET state = 'problem', by = 'agent'
+          WHERE landing_id = 'landing' AND change_id = 'c'`;
+        const stored = sql`SELECT * FROM evidence_qa ORDER BY change_id`;
+        const before = yield* stored;
+
+        const look = Effect.gen(function* () {
+          const service = yield* Service.EvidenceService;
+          const waiting = yield* service.waitingQa(lead);
+          return {
+            waitingThreads: yield* service.waitingQaThreads(),
+            // Settlement holds a thread while this is above zero.
+            heldBy: waitingTotalWithAnswers(waitingMirror(waiting).waitingCounts),
+            turn: t3WaitingContext(
+              waitingContextInput({
+                questions: [],
+                tasks: [],
+                qa: yield* service.qaForTurn(lead, null),
+                userTurn: true,
+                sinceMs: null,
+              }),
+            ),
+          };
+        });
+        const withPause = (paused: boolean) =>
+          look.pipe(
+            Effect.provide(Layer.fresh(Service.layer)),
+            Effect.provideService(QaPaused, paused),
+          );
+
+        assert.deepStrictEqual(yield* withPause(true), {
+          waitingThreads: [],
+          heldBy: 0,
+          turn: "",
+        });
+        assert.deepStrictEqual(yield* stored, before);
+
+        const resumed = yield* withPause(false);
+        assert.deepStrictEqual(resumed.waitingThreads, [lead]);
+        assert.strictEqual(resumed.heldBy, 1);
+        assert.include(resumed.turn, "the user confirmed QA2");
+        assert.include(resumed.turn, "this message is about one: QA1 Changed a");
+        assert.include(resumed.turn, "QA problems you owe a fix for: QA3 Changed c");
+        assert.deepStrictEqual(yield* stored, before);
       }),
     ).pipe(Effect.provide(testLayer)),
 );

@@ -110,6 +110,9 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
+import * as EvidenceService from "../evidence/EvidenceService.ts";
+import { QaPaused } from "../evidence/QaPaused.ts";
+import * as WaitingItems from "../waitingItems/WaitingItems.ts";
 
 const layerPlatformTest = Layer.merge(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -13325,3 +13328,153 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+// The waiting mirror as the server composes it: its own evidence store at the default pause,
+// over the real orchestrator and thread workspaces.
+const layerEvidenceTest = EvidenceService.layer.pipe(
+  Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+);
+const layerWaitingItemsTest = WaitingItems.layer.pipe(
+  Layer.provideMerge(layerEvidenceTest),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerRuntime,
+      RuntimeLayer.layerThreadWorkspaceProvided,
+      ProjectStore.layer,
+      ProjectionStore.layer,
+    ),
+  ),
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(layerCheckpointStoreTest),
+  Layer.provideMerge(layerServerConfig),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(layerGitWorkflowTest),
+  Layer.provide(layerProjectServiceTest),
+  Layer.provideMerge(layerPlatformTest),
+);
+
+it.layer(layerWaitingItemsTest)("waiting mirror while QA is paused", (it) => {
+  it.effect(
+    "the startup rebuild clears QA a mirror already holds and leaves the stored QA alone",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const workspaces = yield* ThreadWorkspace;
+        const waitingItems = yield* WaitingItems.WaitingItems;
+        const sql = yield* SqlClient.SqlClient;
+        const projectId = ProjectId.make("waiting-pause-project");
+        yield* seedProject({
+          projectId,
+          title: "Waiting project",
+          workspaceRoot: "/workspace/waiting",
+          defaultModelSelection: null,
+          createdAt: "2026-11-20T00:00:00.000Z",
+        });
+        const qaOnly = ThreadId.make("waiting-pause-qa-only");
+        const withQuestion = ThreadId.make("waiting-pause-with-question");
+        for (const threadId of [qaOnly, withQuestion]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: "Waiting thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+        }
+        yield* workspaces.questionAsk({
+          threadId: withQuestion,
+          questions: [{ prompt: "Which database?" }],
+        });
+
+        // A database from before the pause: recorded QA, and mirrors that list it.
+        const record = Effect.gen(function* () {
+          const evidence = yield* EvidenceService.EvidenceService;
+          for (const threadId of [qaOnly, withQuestion]) {
+            yield* evidence.record({
+              id: `landing:${threadId}`,
+              title: "Landing",
+              target: { branch: "main", sha: "abc1234" },
+              verifications: [{ label: "gate", result: "pass" }],
+              changes: [
+                {
+                  id: "a",
+                  ask: "Ask for a",
+                  commits: ["a1b2c3d"],
+                  summary: "Changed a",
+                  review: { verdict: "approved", by: "opus" },
+                  captures: [],
+                  gaps: ["Not tried on a slow network."],
+                  attention: "needs_you",
+                },
+              ],
+              threadId,
+              projectId,
+            });
+          }
+        });
+        yield* record.pipe(
+          Effect.provide(Layer.fresh(layerEvidenceTest)),
+          Effect.provideService(QaPaused, false),
+        );
+        const staleQa = {
+          kind: "qa" as const,
+          ref: "QA1",
+          key: "landing/a",
+          title: "Changed a",
+          state: "open" as const,
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.waiting.sync",
+          commandId: CommandId.make("waiting-pause-stale-qa-only"),
+          threadId: qaOnly,
+          items: [staleQa],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.waiting.sync",
+          commandId: CommandId.make("waiting-pause-stale-with-question"),
+          threadId: withQuestion,
+          items: [
+            { kind: "question", ref: "Q1", key: "Q1", title: "Which database?", state: "open" },
+            staleQa,
+          ],
+        });
+        const shells = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
+          Object.fromEntries(
+            snapshot.threads.map((thread) => [
+              thread.id,
+              {
+                refs: (thread.waiting ?? []).map((item) => item.ref),
+                question: thread.waitingCounts?.question,
+                qa: thread.waitingCounts?.qa,
+              },
+            ]),
+          ),
+        );
+        assert.deepStrictEqual(yield* shells, {
+          [qaOnly]: { refs: ["QA1"], question: 0, qa: 1 },
+          [withQuestion]: { refs: ["Q1", "QA1"], question: 1, qa: 1 },
+        });
+        const storedQa = sql`SELECT * FROM evidence_qa ORDER BY landing_id, change_id`;
+        const before = yield* storedQa;
+        assert.lengthOf(before, 2);
+
+        yield* waitingItems.reconcile;
+
+        assert.deepStrictEqual(yield* shells, {
+          [qaOnly]: { refs: [], question: 0, qa: 0 },
+          [withQuestion]: { refs: ["Q1"], question: 1, qa: 0 },
+        });
+        assert.deepStrictEqual(yield* storedQa, before);
+      }),
+  );
+});

@@ -302,7 +302,7 @@ import {
 } from "./preparingComposerImages";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerContextRing } from "./ComposerContextRing";
-import type { ThreadApiCost } from "./threadCost.logic";
+import type { ThreadApiCost } from "@t3tools/client-runtime/state/thread-cost";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { usePromptSuggestion } from "./usePromptSuggestion";

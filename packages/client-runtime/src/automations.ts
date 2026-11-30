@@ -11,6 +11,34 @@ export interface AutomationThreadContext {
   readonly lineage: ReadonlyArray<string>;
 }
 
+interface AutomationLineageShell {
+  readonly id: string;
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly lineage: { readonly parentThreadId: string | null };
+  readonly delegatedFrom?: { readonly threadId: string } | null | undefined;
+}
+
+/**
+ * A thread's project and ancestors available in the client for event filters. A delegated task
+ * counts its delegating thread as its parent; the walk stops at a cycle or 32 threads.
+ */
+export function automationThreadContext(
+  shell: AutomationLineageShell,
+  shells: ReadonlyArray<AutomationLineageShell>,
+): AutomationThreadContext {
+  const lineage: string[] = [shell.id];
+  let parent = shell.lineage.parentThreadId ?? shell.delegatedFrom?.threadId ?? null;
+  while (parent !== null && lineage.length < 32 && !lineage.includes(parent)) {
+    lineage.push(parent);
+    const next = shells.find(
+      (entry) => entry.environmentId === shell.environmentId && entry.id === parent,
+    );
+    parent = next?.lineage.parentThreadId ?? next?.delegatedFrom?.threadId ?? null;
+  }
+  return { threadId: shell.id, projectId: shell.projectId, lineage };
+}
+
 /**
  * How an automation reaches a thread: bound to it, or through its event filter. Mirrors the
  * server's event matching; status events and unbound schedules belong to no thread.

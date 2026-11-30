@@ -12,7 +12,7 @@ import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popov
 import { ComposerControl } from "./ComposerControl";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ComposerContextSources } from "./ComposerContextSources";
-import type { ThreadApiCost } from "./threadCost.logic";
+import type { ThreadApiCost } from "@t3tools/client-runtime/state/thread-cost";
 import { ThreadCostDetails } from "./ThreadDetailsUsage";
 
 const RING_RADIUS = 6;
