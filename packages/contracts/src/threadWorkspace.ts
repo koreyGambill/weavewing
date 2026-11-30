@@ -88,7 +88,7 @@ export function artifactHtmlDocument(
 ): string {
   const fonts = options?.allowEmbeddedFonts === false ? "'none'" : "data:";
   const policy = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src ${fonts}; form-action 'none'; base-uri 'none'`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${colorScheme};background:Canvas}body{font:14px system-ui;color:CanvasText;margin:16px}${options?.stylesheet ?? ""}</style></head><body>${content}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html{color-scheme:${colorScheme};background:Canvas}body{font:14px system-ui;color:CanvasText;margin:16px}${options?.stylesheet ?? ""}</style></head><body>${content}</body></html>`;
 }
 export const ThreadArtifact = Schema.Struct({
   id: TrimmedNonEmptyString,
