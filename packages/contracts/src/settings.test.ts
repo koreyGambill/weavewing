@@ -59,6 +59,7 @@ it.each(["sidebarRowItems", "threadRowItems"] as const)(
           terminals: false,
           environment: true,
           branchName: true,
+          pullRequests: true,
           glyph: false,
           unknown: true,
         },
@@ -67,7 +68,7 @@ it.each(["sidebarRowItems", "threadRowItems"] as const)(
       key,
     );
     expect(migrated).toEqual({
-      [key]: { terminal: "hidden", machine: "details", branch: "title", glyph: "hidden" },
+      [key]: { terminal: "hidden", machine: "details", glyph: "hidden" },
     });
     expect(migrateSidebarRowItems(migrated, key)).toBe(migrated);
   },
