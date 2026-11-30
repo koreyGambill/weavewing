@@ -19,6 +19,7 @@ import {
   questionPointers,
   trackedAnswerPointers,
   waitingItemDiscussRecord,
+  saveDiscussedNotes,
   waitingItemReferenceIndex,
   withDiscussNotes,
 } from "./waitingItemReferences.ts";
@@ -270,5 +271,29 @@ describe("withDiscussNotes", () => {
       pendingNote: () => undefined,
     });
     expect(imageOnly).not.toHaveProperty("note");
+  });
+});
+
+describe("saveDiscussedNotes", () => {
+  it("waits for a discussed card's note to save before the message goes, and keeps its text", async () => {
+    let finishSave = () => {};
+    const saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const saved: string[] = [];
+    let done = false;
+    const result = saveDiscussedNotes([discuss("question", "Q1"), discuss("question", "Q2")], {
+      pendingNote: (id) => (id === "Q1" ? "typed just before Send" : undefined),
+      save: (id) => saving.then(() => void saved.push(id)),
+    }).then((notes) => {
+      done = true;
+      return notes;
+    });
+    // The save is still in flight, so the send has not gone yet.
+    await Promise.resolve();
+    expect(done).toBe(false);
+    finishSave();
+    expect(await result).toEqual(new Map([["Q1", "typed just before Send"]]));
+    expect(saved).toEqual(["Q1"]);
   });
 });

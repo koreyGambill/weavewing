@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   /** The thread's questions as the cards read them, and edits still waiting to save. */
   questions: [] as Array<Pick<ThreadQuestion, "id" | "answer">>,
   pendingNotes: {} as Record<string, string>,
+  saveDraft: async () => ({ saved: null }) as unknown,
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
@@ -149,7 +150,7 @@ vi.mock("../features/threads/questions/questionDrafts", () => ({
       const notes = state.pendingNotes[questionId];
       return notes === undefined ? null : { chosenOptionIds: [], notes };
     },
-    flush: async () => ({ saved: null }),
+    flush: () => state.saveDraft(),
   }),
 }));
 vi.mock("./composer-attachment-uploads", async () => {
@@ -220,6 +221,7 @@ beforeEach(() => {
   };
   state.questions = [];
   state.pendingNotes = {};
+  state.saveDraft = async () => ({ saved: null });
   state.freshPending = false;
   state.thread.latestRun = null;
   state.projection = null;
@@ -277,6 +279,44 @@ describe("mobile Discuss notes", () => {
     expect(state.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({
         context: { version: 1, records: [{ ...reference, note: "why the proxy, really?" }] },
+      }),
+    );
+  });
+
+  it("waits for a discussed card's note to save before queueing the message", async () => {
+    state.grantedEnvironments.add("secondary");
+    const reference = waitingItemDiscussRecord({
+      itemKind: "question",
+      key: "Q19",
+      ref: "Q19",
+      title: "Set up the proxy",
+    });
+    state.draft = {
+      ...state.draft,
+      text: `${formatComposerContextReference(reference)} Thoughts?`,
+      context: { version: 1, records: [reference] },
+    };
+    state.questions = [
+      { id: "Q19", answer: { chosenOptionIds: [], notes: "an older note", submittedAt: null } },
+    ];
+    state.pendingNotes = { Q19: "typed just before Send" };
+    let finishSave = () => {};
+    state.saveDraft = () =>
+      new Promise((resolve) => {
+        finishSave = () => {
+          state.pendingNotes = {};
+          resolve({ saved: null });
+        };
+      });
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    const sending = composer.onSendMessage();
+    await Promise.resolve();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    finishSave();
+    expect(await sending).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        context: { version: 1, records: [{ ...reference, note: "typed just before Send" }] },
       }),
     );
   });

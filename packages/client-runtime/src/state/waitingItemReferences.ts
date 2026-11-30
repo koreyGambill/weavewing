@@ -242,3 +242,25 @@ export function withDiscussNotes<R extends ComposerContextRecord>(
     return note.trim() === "" ? reference : { ...reference, note };
   });
 }
+
+/**
+ * Saves each discussed question's waiting note edit before the message goes, so the server
+ * compares the note the message cites with the draft it saved. Resolves with the notes those
+ * edits held, which the message cites even when a save failed and the note stays on the card.
+ */
+export async function saveDiscussedNotes(
+  records: ReadonlyArray<ComposerContextRecord>,
+  drafts: {
+    readonly pendingNote: (questionId: string) => string | undefined;
+    readonly save: (questionId: string) => Promise<unknown>;
+  },
+): Promise<ReadonlyMap<string, string>> {
+  const held = new Map<string, string>();
+  for (const record of records) {
+    if (!isQuestionDiscuss(record)) continue;
+    const note = drafts.pendingNote(record.key);
+    if (note !== undefined) held.set(record.key, note);
+  }
+  await Promise.all([...held.keys()].map((questionId) => drafts.save(questionId)));
+  return held;
+}
