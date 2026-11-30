@@ -14,7 +14,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SidebarThreadRowItems, ToolCallVisibility } from "@t3tools/contracts/settings";
 import { SidebarGroupBy, SidebarThreadOrder } from "@t3tools/client-runtime/state/sidebar-grouping";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -141,6 +141,7 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly sidebarGroupBy?: SidebarGroupBy;
   readonly sidebarThreadOrder?: SidebarThreadOrder;
+  readonly sidebarThreadRowItems?: SidebarThreadRowItems;
   readonly sidebarCollapsedSections?: readonly string[];
   readonly sidebarNamedOrder?: readonly string[];
   readonly sidebarNamedGroups?: readonly string[];
@@ -229,6 +230,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     sidebarGroupBy?: SidebarGroupBy;
     sidebarThreadOrder?: SidebarThreadOrder;
+    sidebarThreadRowItems?: SidebarThreadRowItems;
     sidebarCollapsedSections?: readonly string[];
     sidebarNamedOrder?: readonly string[];
     sidebarNamedGroups?: readonly string[];
@@ -378,6 +380,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isSidebarGroupBy(parsed.sidebarGroupBy)) {
     preferences.sidebarGroupBy = parsed.sidebarGroupBy;
+  }
+  if (Schema.is(SidebarThreadRowItems)(parsed.sidebarThreadRowItems)) {
+    preferences.sidebarThreadRowItems = parsed.sidebarThreadRowItems;
   }
   if (isSidebarThreadOrder(parsed.sidebarThreadOrder)) {
     preferences.sidebarThreadOrder = parsed.sidebarThreadOrder;

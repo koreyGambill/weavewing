@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { threadRowItemVisible } from "@t3tools/client-runtime/state/thread-row-items";
+import { sidebarThreadRowItemsAtom } from "../../state/preferences";
 import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -643,6 +646,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly searchQuery?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
+  const rowItems = useAtomValue(sidebarThreadRowItemsAtom);
+  const showActivityTime = threadRowItemVisible(rowItems, "activityTime");
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const metadataTypography = useScaledTextRole("label");
   const machineIconSize = metadataTypography.fontSize * fontScale;
@@ -1197,7 +1202,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? `Opens the thread. Swipe left to ${primaryAction.label.toLowerCase()}.`
       : `Opens the thread. Swipe left for ${primaryAction.label.toLowerCase()} and snooze actions.`;
 
-  const glyph = (
+  const glyph = threadRowItemVisible(rowItems, "glyph") ? (
     <ThreadGlyph
       threadId={thread.id}
       seed={thread.glyphSeed}
@@ -1213,7 +1218,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         status === "limited"
       }
     />
-  );
+  ) : null;
   const familyInset = Math.min(props.familyDepth ?? 0, 3) * 12;
   const failureText =
     (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
@@ -1234,10 +1239,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const rowMetadata = (
     <ThreadRowMetadata
       thread={thread}
-      project={props.project}
-      environmentLabel={props.environmentLabel}
+      branchName={
+        variant === "card" && threadRowItemVisible(rowItems, "branchName") ? thread.branch : null
+      }
+      project={threadRowItemVisible(rowItems, "project") ? props.project : null}
+      environmentLabel={
+        threadRowItemVisible(rowItems, "environment") ? props.environmentLabel : null
+      }
       environmentMachine={props.environmentMachine}
-      providerInstance={providerInstance}
+      providerInstance={threadRowItemVisible(rowItems, "provider") ? providerInstance : null}
       appearance={rowAppearance}
       selected={selected}
       machineIconSize={machineIconSize}
@@ -1245,8 +1255,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       providerIconUrl={providerIconUrl}
       providerNameLabel={providerNameLabel}
       hasDraft={hasDraft}
-      runningTerminalCount={runningTerminalCount}
-      pr={pr}
+      runningTerminalCount={threadRowItemVisible(rowItems, "terminals") ? runningTerminalCount : 0}
+      pr={threadRowItemVisible(rowItems, "pullRequests") ? pr : null}
       prBadgeLabel={prBadgeLabel}
       handleOpenPullRequests={handleOpenPullRequests}
     />
@@ -1368,7 +1378,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   ) : null}
                 </Text>
               </View>
-            ) : (
+            ) : showActivityTime ? (
               <Text
                 className={cn(
                   "text-xs tabular-nums",
@@ -1379,7 +1389,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               >
                 {timeLabel}
               </Text>
-            )}
+            ) : null}
           </View>
         </View>
         {failureText}
@@ -1483,21 +1493,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                       }
                     : {})}
                 />
-                <Text
-                  className={cn(
-                    "text-xs tabular-nums",
-                    selected
-                      ? selectedThreadRowColors.mutedForegroundClassName
-                      : snoozedRow
-                        ? rowAppearance.mutedForegroundClassName
-                        : rowAppearance.tertiaryForegroundClassName,
-                  )}
-                  style={{ fontFamily: MONO_FONT }}
-                >
-                  {snoozedRow && props.snoozeWakeLabelText !== undefined
-                    ? props.snoozeWakeLabelText
-                    : timeLabel}
-                </Text>
+                {snoozedRow || showActivityTime ? (
+                  <Text
+                    className={cn(
+                      "text-xs tabular-nums",
+                      selected
+                        ? selectedThreadRowColors.mutedForegroundClassName
+                        : snoozedRow
+                          ? rowAppearance.mutedForegroundClassName
+                          : rowAppearance.tertiaryForegroundClassName,
+                    )}
+                    style={{ fontFamily: MONO_FONT }}
+                  >
+                    {snoozedRow && props.snoozeWakeLabelText !== undefined
+                      ? props.snoozeWakeLabelText
+                      : timeLabel}
+                  </Text>
+                ) : null}
               </View>
             </View>
             {failureText}
@@ -1706,6 +1718,7 @@ export function RecentThreadRow(
 
 function ThreadRowMetadata({
   thread,
+  branchName,
   project,
   environmentLabel,
   environmentMachine,
@@ -1722,6 +1735,7 @@ function ThreadRowMetadata({
   prBadgeLabel,
   handleOpenPullRequests,
 }: Omit<ThreadRowSources, "providers"> & {
+  readonly branchName?: string | null;
   readonly appearance: ReturnType<typeof getThreadListV2RowAppearance>;
   readonly selected: boolean;
   readonly machineIconSize: number;
@@ -1794,12 +1808,21 @@ function ThreadRowMetadata({
           </Text>
         </View>
       ) : null}
-      {thread.worktreePath ? (
+      {thread.worktreePath || branchName ? (
         <SymbolView
-          name="square.on.square"
+          name={thread.worktreePath ? "square.on.square" : "arrow.triangle.branch"}
           size={machineIconSize}
           tintColorClassName={metadataTint}
         />
+      ) : null}
+      {branchName ? (
+        <Text
+          className={cn("shrink text-xs", metadataText)}
+          ellipsizeMode="middle"
+          numberOfLines={1}
+        >
+          {branchName}
+        </Text>
       ) : null}
       {hasDraft ? (
         <SymbolView

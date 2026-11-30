@@ -522,9 +522,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["hide fold running monitoring threads inbox sidebar shelf"],
   },
   {
+    id: "sidebar-thread-rows",
+    title: "Sidebar thread rows",
+    to: "/settings/appearance",
+    searchTerms: ["customize row display glyph branch time provider terminals pull requests"],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: "Two-line folder rows",
-    to: "/settings/labs",
+    to: "/settings/appearance",
     searchTerms: ["beta boring sidebar folder rows multiline branch pull request group project"],
   },
   {

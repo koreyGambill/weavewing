@@ -7,6 +7,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
+  isIndefiniteThreadSnooze,
   CommandId,
   isOrchestrationV2WorkActive,
   type ThreadId,
@@ -196,6 +197,7 @@ export function isSnoozed(
   >,
   nowMs: number,
 ): boolean {
+  if (isIndefiniteThreadSnooze(thread.snoozedUntil)) return true;
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
   // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.

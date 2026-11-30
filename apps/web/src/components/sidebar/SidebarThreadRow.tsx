@@ -38,6 +38,11 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import {
+  threadRowItemVisible,
+  type ThreadRowItem,
+} from "@t3tools/client-runtime/state/thread-row-items";
+import { useClientSettings } from "../../hooks/useSettings";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -707,6 +712,8 @@ function ThreadRenameInput(props: {
 }
 
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
+  const rowItems = useClientSettings((settings) => settings.sidebarThreadRowItems);
+  const shows = (key: ThreadRowItem) => threadRowItemVisible(rowItems, key);
   const {
     isRenaming,
     onCancelRename,
@@ -927,7 +934,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const scratchFolder = scratchThreadFolder(props.project, thread.worktreePath);
   const projectDisplayName =
     scratchFolder === null ? props.projectDisplayName : fileBasename(scratchFolder);
-  const showsScratchMachine = !checkoutThread.branch && props.scratchMachineLabel !== null;
+  const showsScratchMachine =
+    shows("environment") && !checkoutThread.branch && props.scratchMachineLabel !== null;
 
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1166,47 +1174,47 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     if (!props.isRouteThread) onThreadActivate(threadRef);
   };
   const providerStack = resolveThreadProviderStack(thread);
-  const hasTerminal = runningTerminalIds.length > 0;
-  const prPresentation =
-    prBadgeShape?.kind === "stack" || pr || currentLinkedPr
-      ? resolveThreadPullRequestBadgePresentation({
-          badge: prBadgeShape,
-          number: pr?.number ?? currentLinkedPr?.number,
-          url: pr?.url ?? currentLinkedPr?.url,
-          status: prStatus,
-        })
-      : null;
+  const hasTerminal = shows("terminals") && runningTerminalIds.length > 0;
+  const showsPrBadge =
+    shows("pullRequests") && (prBadgeShape?.kind === "stack" || pr || currentLinkedPr);
+  const prPresentation = showsPrBadge
+    ? resolveThreadPullRequestBadgePresentation({
+        badge: prBadgeShape,
+        number: pr?.number ?? currentLinkedPr?.number,
+        url: pr?.url ?? currentLinkedPr?.url,
+        status: prStatus,
+      })
+    : null;
   const cardTitleLine =
     variant === "card"
       ? resolveCardTitleLineLayout({
           prText: prPresentation === null ? null : String(prPresentation.text),
           hasTerminal,
           hasAutomation: Boolean(thread.automationTaskId),
-          providerCount: providerStack.length,
+          providerCount: shows("provider") ? providerStack.length : 0,
         })
       : null;
-  const prBadge =
-    prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
-      <ThreadPullRequestBadgeControl
-        presentation={prPresentation}
-        numberCollapse={cardTitleLine?.prNumber}
-        render={<InlineButton />}
-        badge={prBadgeShape}
-        pullRequests={thread.pullRequests}
-        number={pr?.number ?? currentLinkedPr?.number}
-        url={pr?.url ?? currentLinkedPr?.url}
-        status={prStatus}
-        onOpenList={handlePrListClick}
-        onOpenPullRequest={handlePrClick}
-      />
-    ) : null;
-  const terminalStatusIcon = (
+  const prBadge = showsPrBadge ? (
+    <ThreadPullRequestBadgeControl
+      presentation={prPresentation}
+      numberCollapse={cardTitleLine?.prNumber}
+      render={<InlineButton />}
+      badge={prBadgeShape}
+      pullRequests={thread.pullRequests}
+      number={pr?.number ?? currentLinkedPr?.number}
+      url={pr?.url ?? currentLinkedPr?.url}
+      status={prStatus}
+      onOpenList={handlePrListClick}
+      onOpenPullRequest={handlePrClick}
+    />
+  ) : null;
+  const terminalStatusIcon = shows("terminals") ? (
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
       onThreadActivate={onThreadActivate}
     />
-  );
+  ) : null;
   const draftIndicator = hasUnsentDraft ? (
     <Tooltip>
       <TooltipTrigger
@@ -1272,31 +1280,34 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         <EnvironmentMachineIcon aria-hidden kind={props.environmentMachine} className="size-3.5" />
       </span>
     ) : null;
-  const computerLocalityIcon = (
+  const computerLocalityIcon = shows("environment") ? (
     <SidebarComputerLocalityIcon onThisComputer={props.onThisComputer} label={localityLabel} />
-  );
+  ) : null;
   const diff = latestRunDiff(thread);
   // Only the trailing icons would remain, so the row moves them to the title line instead.
   const metaLineEmpty =
     !checkoutThread.branch &&
     !showsScratchMachine &&
-    scratchFolder === null &&
+    (scratchFolder === null || !shows("project")) &&
     prBadge === null &&
     diff === null &&
-    runningTerminalIds.length === 0;
+    !hasTerminal;
   // The marker is a button, so it sits outside the decorative, non-interactive icons.
-  const decorationIcons = (className?: string) => (
-    <span
-      aria-hidden
-      className={cn("pointer-events-none inline-flex shrink-0 items-center gap-1", className)}
-    >
-      {machineIcon}
-      <SidebarProviderStack
-        stack={providerStack}
-        providerEntryByInstanceId={props.providerEntryByInstanceId}
-      />
-    </span>
-  );
+  const decorationIcons = (className?: string) =>
+    shows("environment") || shows("provider") ? (
+      <span
+        aria-hidden
+        className={cn("pointer-events-none inline-flex shrink-0 items-center gap-1", className)}
+      >
+        {shows("environment") ? machineIcon : null}
+        {shows("provider") ? (
+          <SidebarProviderStack
+            stack={providerStack}
+            providerEntryByInstanceId={props.providerEntryByInstanceId}
+          />
+        ) : null}
+      </span>
+    ) : null;
   // The 2px padding, cancelled by the margin, keeps focus outlines inside the clip.
   const clippedIndicators = (children: ReactNode) => (
     <span className="-m-0.5 flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-0.5">
@@ -1305,7 +1316,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const metaLine = metaLineEmpty ? null : (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-      {scratchFolder !== null ? (
+      {shows("project") && scratchFolder !== null ? (
         <span className="min-w-0 flex-1 truncate">{projectDisplayName}</span>
       ) : null}
       {checkoutThread.branch ? (
@@ -1359,6 +1370,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   // One cap for every row, so a narrow sidebar flattens deep forks evenly instead of leaving
   // any row too narrow for its title minimum, PR icon and markers.
   const familyIndent = `min(${Math.min(props.familyDepth ?? 0, 4) * 12}px, max(0px, 100% - ${ROW_MIN_WIDTH}px))`;
+
+  const glyph = shows("glyph") ? (
+    <ThreadGlyph
+      threadId={thread.id}
+      seed={thread.glyphSeed}
+      working={isThreadGlyphWorking(thread)}
+      attention={needsAttention}
+      className="size-5 shrink-0"
+    />
+  ) : null;
+  const cardBranch = shows("branchName") ? checkoutThread.branch : null;
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1416,19 +1438,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {props.positionLabel}
                 </span>
               ) : null}
-              <ThreadGlyph
-                threadId={thread.id}
-                seed={thread.glyphSeed}
-                working={isThreadGlyphWorking(thread)}
-                attention={needsAttention}
-                className="size-5 shrink-0"
-              />
-              {variant === "dense" && props.showProjectIcon && props.project ? (
+              {glyph}
+              {variant === "dense" && shows("project") && props.showProjectIcon && props.project ? (
                 <ProjectFavicon project={props.project} className="size-4 shrink-0" />
               ) : null}
               {draftIndicator}
               {title}
-              {!multiline && scratchFolder !== null ? (
+              {!multiline && shows("project") && scratchFolder !== null ? (
                 <span className="max-w-1/4 shrink truncate text-secondary-label text-xs">
                   {projectDisplayName}
                 </span>
@@ -1491,7 +1507,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <TopStatusIcon icon={topStatus.icon} className="size-3" />
                         {topStatus.label}
                       </span>
-                    ) : (
+                    ) : shows("activityTime") ? (
                       <span className="text-xs">
                         <RelativeTimeLabel
                           timestamp={
@@ -1501,7 +1517,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           }
                         />
                       </span>
-                    )}
+                    ) : null}
                   </span>
                   {variantAction === "unsnooze" ? (
                     !props.snoozeSupported ? null : (
@@ -1584,7 +1600,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // The hint is the rendered height inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_60px]",
+        "list-none py-0.5 [content-visibility:auto]",
+        cardBranch ? "[contain-intrinsic-size:auto_78px]" : "[contain-intrinsic-size:auto_60px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1623,13 +1640,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               ) : null}
               {draftIndicator}
-              {props.project ? (
+              {shows("project") && props.project ? (
                 <ProjectFavicon project={props.project} className="size-4 shrink-0" />
               ) : null}
               {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
               {pinIndicator}
-              {projectDisplayName ? (
+              {shows("project") && projectDisplayName ? (
                 <span
                   className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                 >
@@ -1707,9 +1724,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           ) : null}
                         </span>
                       )
-                    ) : (
+                    ) : shows("activityTime") ? (
                       <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                    )}
+                    ) : null}
                   </span>
                   {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
                     <span
@@ -1774,13 +1791,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             <div className="@container/title-line mt-1 flex min-w-0 items-center gap-1.5">
-              <ThreadGlyph
-                threadId={thread.id}
-                seed={thread.glyphSeed}
-                working={isThreadGlyphWorking(thread)}
-                attention={needsAttention}
-                className="size-5 shrink-0"
-              />
+              {glyph}
               {title}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
@@ -1805,6 +1816,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {automationMarker}
               {computerLocalityIcon}
             </div>
+            {cardBranch ? (
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+                <ThreadWorktreeIndicator thread={checkoutThread} />
+                <MiddleTruncate value={cardBranch} showTitle={false} />
+              </div>
+            ) : null}
           </div>
         </TooltipTrigger>
         {detailsTooltip}

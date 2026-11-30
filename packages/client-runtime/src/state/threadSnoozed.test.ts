@@ -405,9 +405,26 @@ describe("resolveSnoozePresets", () => {
   const formatTime = (date: Date) =>
     `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
   const menu = (now: Date, presets?: ReadonlyArray<SnoozePresetSetting>) =>
-    resolveSnoozePresets(now, { formatTime, ...(presets ? { presets } : {}) }).map(
-      (preset) => `${preset.label} ${preset.whenLabel}`,
-    );
+    resolveSnoozePresets(now, { formatTime, ...(presets ? { presets } : {}) })
+      .filter((preset) => preset.id !== "indefinite")
+      .map((preset) => `${preset.label} ${preset.whenLabel}`);
+
+  it("offers an indefinite snooze without timed presets and keeps it snoozed after a new question", () => {
+    const now = new Date(NOW);
+    const shown = resolveSnoozePresets(now, { presets: [] });
+    const choice = pickSnoozePreset({ shown, id: "indefinite", now, presets: [] });
+    expect(choice?.whenLabel).toBe("");
+    expect(choice?.snoozedUntil).toBe("9999-12-31T23:59:59.000Z");
+    if (!choice) return;
+    const shell = makeShell({
+      snoozedUntil: choice.snoozedUntil,
+      pending: "user-input",
+      pendingUserInputAt: "2026-04-10T11:00:00.000Z",
+    });
+    expect(effectiveSnoozed(shell, { now: NOW })).toBe(true);
+    expect(threadWokeAt(shell, { now: NOW })).toBeNull();
+    expect(snoozeWakeLabel(choice.snoozedUntil, { now: NOW })).toBe("∞");
+  });
 
   it("lists custom presets soonest first and names the day when the label does not", () => {
     // Wednesday 20:00.
@@ -430,7 +447,7 @@ describe("resolveSnoozePresets", () => {
         { kind: "at", day: "monday", time: "09:00" },
       ],
     });
-    expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00"]);
+    expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00", "indefinite"]);
     expect(new Date(presets[0]!.snoozedUntil)).toEqual(localDate(2026, 4, 20, 9));
   });
 

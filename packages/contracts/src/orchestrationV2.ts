@@ -621,6 +621,19 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+/** The reserved wake timestamp for threads with no scheduled wake. */
+export const INDEFINITE_THREAD_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+const indefiniteThreadSnoozeMs = Date.parse(INDEFINITE_THREAD_SNOOZE_UNTIL);
+
+/** Identify the manual-wake choice in persisted or serialized thread state. */
+export function isIndefiniteThreadSnooze(until: string | DateTime.Utc | null | undefined): boolean {
+  if (until == null) return false;
+  return (
+    (typeof until === "string" ? Date.parse(until) : DateTime.toEpochMillis(until)) ===
+    indefiniteThreadSnoozeMs
+  );
+}
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,

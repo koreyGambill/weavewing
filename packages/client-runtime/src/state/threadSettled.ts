@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off -- UI snooze presets use local calendar boundaries and Intl labels.
 import * as DateTime from "effect/DateTime";
+import { INDEFINITE_THREAD_SNOOZE_UNTIL, isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import { DEFAULT_SNOOZE_PRESETS, type SnoozePresetSetting } from "@t3tools/contracts/settings";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
@@ -158,6 +159,7 @@ export function effectiveSnoozed(
   options: { readonly now: string },
 ): boolean {
   if (shell.snoozedUntil == null) return false;
+  if (isIndefiniteThreadSnooze(shell.snoozedUntil)) return true;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
   if (Number.isNaN(wakeAtMs)) return false;
   if (wakeAtMs <= Date.parse(options.now)) return false;
@@ -168,7 +170,7 @@ export function threadWokeAt(
   shell: ThreadSnoozeShell,
   options: { readonly now: string },
 ): string | null {
-  if (shell.snoozedUntil == null) return null;
+  if (shell.snoozedUntil == null || isIndefiniteThreadSnooze(shell.snoozedUntil)) return null;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
   if (Number.isNaN(wakeAtMs)) return null;
   // An early hand-raise wake stays authoritative even after the scheduled
@@ -324,6 +326,12 @@ export function resolveSnoozePresets(
         seen.add(wakeMinute(preset));
         return true;
       })
+      .concat({
+        id: "indefinite",
+        label: "Until I unsnooze",
+        whenLabel: "",
+        snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
+      })
   );
 }
 
@@ -348,6 +356,7 @@ export function pickSnoozePreset(input: {
 }
 
 export function snoozeWakeLabel(snoozedUntil: string, options: { readonly now: string }): string {
+  if (isIndefiniteThreadSnooze(snoozedUntil)) return "∞";
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return "now";

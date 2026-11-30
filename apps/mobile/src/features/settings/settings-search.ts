@@ -32,6 +32,7 @@ const SETTINGS_SEARCH_TERMS = {
     "work log",
     "zen",
     "final answers only",
+    "sidebar thread rows glyph project provider branch terminals pull requests activity time",
   ],
   SettingsNavigation: ["tabs", "tab order", "reorder", "hide tabs"],
   SettingsKeyboard: ["return key", "send message", "new line", "hardware keyboard"],

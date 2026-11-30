@@ -455,6 +455,10 @@
       "types": "./src/state/threadQuestions.ts",
       "default": "./src/state/threadQuestions.ts"
     },
+    "./state/thread-row-items": {
+      "types": "./src/state/threadRowItems.ts",
+      "default": "./src/state/threadRowItems.ts"
+    },
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"

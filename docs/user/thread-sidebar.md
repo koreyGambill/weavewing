@@ -436,6 +436,13 @@ conversation, including nested forks. A family's most recent message determines
 its place in the active list. Pinning, snoozing, or settling a fork gives it its
 own placement in that section.
 
+### Choose what thread rows show
+
+Open **Settings → Appearance → Sidebar thread rows** to choose which details appear on the rows.
+For example, turn off provider icons or show branch names on cards. On web and desktop,
+**Two-line folder rows** shows branch and work details under the title when you group by project.
+Each device keeps its own choices.
+
 ### Group threads by project (beta)
 
 Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
@@ -710,7 +717,9 @@ local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
 several selected threads together. Choose **Wake thread** to bring a thread back early.
 
-A snoozed thread keeps working and stays hidden until its wake time, even while
-its agent wakes itself for background work. It comes back early for an approval,
-a new question, a failed run, or a message or answer you send. You can snooze an existing
-question and answer when the thread wakes; the question stays unanswered.
+Choose **Snooze → Until I unsnooze** to skip the wake timer. Find the thread in **Snoozed**
+with an infinity symbol and choose **Wake thread** to bring it back.
+
+Snoozed threads can keep working in the background. A timed snooze can end early
+for an approval, a new question, a failed run, or a message or answer you send.
+You can snooze an existing question and answer it when the thread wakes.
