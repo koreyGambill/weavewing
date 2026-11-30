@@ -15,7 +15,11 @@ import { useComposerArtifactAnswers } from "../../composerDraftStore";
 import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { serverEnvironment } from "../../state/server";
-import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import {
+  useSaveQuestionDraft,
+  useThreadQuestionsRefresh,
+  useThreadQuestionsWorkspace,
+} from "../../state/threadQuestions";
 import { removeWaitingItemDiscusses, syncWaitingItemDiscusses } from "./waitingItemComposer";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import {
@@ -54,7 +58,7 @@ export function useWaitingOnYouStrip(input: {
 }): ComposerBannerStackItem | null {
   const { threadRef, enabled } = input;
   const legacyWorkspaceEnabled = enabled && (input.waiting?.length ?? 0) > 0;
-  const { workspace, refresh } = useThreadQuestionsWorkspace(threadRef, legacyWorkspaceEnabled);
+  const { workspace } = useThreadQuestionsWorkspace(threadRef, legacyWorkspaceEnabled);
   const threadKey = threadRef === null ? "" : scopedThreadKey(threadRef);
   const [openForThread, setOpenForThread] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -62,10 +66,13 @@ export function useWaitingOnYouStrip(input: {
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
   const composerAnswers = useComposerArtifactAnswers(threadRef);
+  // Refreshes even once nothing waits, as when the agent withdraws the last question: the
+  // timeline's cards read the same query and would otherwise keep the state it left.
+  const refreshQuestions = useThreadQuestionsRefresh(threadRef);
   useWorkspaceMutationRefresh({
-    enabled: legacyWorkspaceEnabled && threadRef !== null,
+    enabled: enabled && threadRef !== null,
     mutationId: input.refreshKey,
-    refresh,
+    refresh: refreshQuestions,
     resourceKey:
       threadRef === null ? "" : `${threadRef.environmentId}:${threadRef.threadId}:questions`,
   });

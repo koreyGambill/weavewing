@@ -6,13 +6,16 @@ import {
   type ScopedThreadRef,
   type ThreadWorkspace,
 } from "@t3tools/contracts";
-import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
-import { useEnvironmentQuery } from "./query";
+import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 import { serverEnvironment } from "./server";
 import { useEnvironmentScope } from "./session";
@@ -70,11 +73,31 @@ export const threadQuestionDraft = createEnvironmentRpcCommand(connectionAtomRun
 });
 
 /**
- * Saves one question's draft through the thread's draft writer; null when the save failed or
- * there is no thread.
+ * Refetches the thread's questions for every reader without subscribing, so a caller that shows
+ * none of them still keeps the cards that do current.
  */
-export function useSaveQuestionDraft(threadRef: ScopedThreadRef | null) {
+export function useThreadQuestionsRefresh(threadRef: ScopedThreadRef | null) {
+  return useEnvironmentQueryRefresh(
+    threadRef === null
+      ? null
+      : threadWorkspaceGet({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        }),
+  ).refresh;
+}
+
+/**
+ * Saves one question's draft through the thread's draft writer; null when the save failed or
+ * there is no thread. A refused save refetches the questions, since the card that sent it may
+ * show a state the server has left, and passes the reason to `onRefused`.
+ */
+export function useSaveQuestionDraft(
+  threadRef: ScopedThreadRef | null,
+  onRefused?: (questionId: string, reason: string) => void,
+) {
   const saveDraft = useAtomCommand(threadQuestionDraft);
+  const refresh = useThreadQuestionsRefresh(threadRef);
   return async (
     id: string,
     draft: { readonly chosenOptionIds: ReadonlyArray<string>; readonly notes: string },
@@ -87,7 +110,11 @@ export function useSaveQuestionDraft(threadRef: ScopedThreadRef | null) {
         answers: { [id]: { chosenOptionIds: [...draft.chosenOptionIds], notes: draft.notes } },
       },
     });
-    return result._tag === "Success" ? result.value : null;
+    if (result._tag === "Success") return result.value;
+    refresh();
+    const error = squashAtomCommandFailure(result);
+    onRefused?.(id, error instanceof Error ? error.message : "The server refused it.");
+    return null;
   };
 }
 

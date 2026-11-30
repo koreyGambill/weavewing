@@ -62,6 +62,19 @@ export const threadQuestionDraft = createEnvironmentRpcCommand(connectionAtomRun
 
 const NO_ENVIRONMENT_SETTINGS = Atom.make(null);
 
+/** Refetches the thread's questions for every reader, as after a refused write. */
+export function refreshThreadQuestions(
+  registry: AtomRegistry.AtomRegistry,
+  threadRef: QuestionThreadRef,
+) {
+  registry.refresh(
+    threadWorkspaceGet({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId },
+    }),
+  );
+}
+
 /** Null while the environment's settings load, so only a setting known to be off reads false. */
 export function useWaitingCardsEnabled(environmentId: EnvironmentId | null): boolean | null {
   const settings = useAtomValue(
