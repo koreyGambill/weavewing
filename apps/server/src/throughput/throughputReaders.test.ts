@@ -6,8 +6,11 @@ import {
   parseControllerLogLine,
   parseProcCpuTicks,
   parseSchedulerQueue,
+  parseJournal,
   percentile,
+  summarizeDispatch,
   summarizeGates,
+  type Journal,
   summarizeLatency,
 } from "./throughputReaders.ts";
 
@@ -89,20 +92,29 @@ describe("parseSchedulerQueue", () => {
   });
 });
 
+/** Parses a synthetic journal, failing the test when it does not parse. */
+function read(stdout: string): Journal {
+  const parsed = parseJournal(stdout, false);
+  if (parsed === null) throw new Error("the synthetic journal did not parse");
+  return parsed;
+}
+
 describe("summarizeGates", () => {
   it("counts admitted jobs with their waits and the run time of each released lease", () => {
-    const stdout = journal([
-      grant(600, "a", 0),
-      release(590, "a"),
-      grant(300, "b", 400_000),
-      release(280, "b"),
-      grant(10, "c", 30_000),
-      // A lease granted before the window: its release alone counts nothing.
-      release(5, "old"),
-      // Outside the 24-hour window.
-      grant(2_000, "d", 900_000),
-    ]);
-    expect(summarizeGates(stdout, { now: NOW, windowMs: 24 * HOUR, truncated: false })).toEqual({
+    const records = read(
+      journal([
+        grant(600, "a", 0),
+        release(590, "a"),
+        grant(300, "b", 400_000),
+        release(280, "b"),
+        grant(10, "c", 30_000),
+        // A lease granted before the window: its release alone counts nothing.
+        release(5, "old"),
+        // Outside the 24-hour window.
+        grant(2_000, "d", 900_000),
+      ]),
+    );
+    expect(summarizeGates(records, { now: NOW, windowMs: 24 * HOUR })).toEqual({
       windowMs: 24 * HOUR,
       admitted: 3,
       waitP50Ms: 30_000,
@@ -116,22 +128,49 @@ describe("summarizeGates", () => {
   });
 
   it("reports the span a capped read covers instead of the full day", () => {
-    const stdout = journal([grant(120, "a", 0), grant(60, "b", 0)], {
-      kind: "page",
-      truncated: true,
-    });
-    const gates = summarizeGates(stdout, { now: NOW, windowMs: 24 * HOUR, truncated: false });
-    expect(gates?.truncated).toBe(true);
-    expect(gates?.windowMs).toBe(2 * HOUR);
+    const records = read(
+      journal([grant(120, "a", 0), grant(60, "b", 0)], { kind: "page", truncated: true }),
+    );
+    const gates = summarizeGates(records, { now: NOW, windowMs: 24 * HOUR });
+    expect(gates.truncated).toBe(true);
+    expect(gates.windowMs).toBe(2 * HOUR);
   });
 
   it("measures an empty journal as no admissions and rejects unrecognized output", () => {
-    expect(
-      summarizeGates(journal([]), { now: NOW, windowMs: 24 * HOUR, truncated: false })?.admitted,
-    ).toBe(0);
-    expect(
-      summarizeGates("garbage\nmore garbage", { now: NOW, windowMs: 24 * HOUR, truncated: false }),
-    ).toBeNull();
+    expect(summarizeGates(read(journal([])), { now: NOW, windowMs: 24 * HOUR }).admitted).toBe(0);
+    expect(parseJournal("garbage\nmore garbage", false)).toBeNull();
+  });
+});
+
+describe("summarizeDispatch", () => {
+  const window = 15 * 60_000;
+
+  it("is the grants per minute over the last 15 minutes", () => {
+    const records = read(
+      journal([
+        grant(30, "old", 0),
+        grant(14, "a", 0),
+        release(13, "a"),
+        grant(9, "b", 0),
+        grant(1, "c", 0),
+      ]),
+    );
+    expect(summarizeDispatch(records, { now: NOW, windowMs: window })).toEqual({
+      windowMs: window,
+      grants: 3,
+      perMinute: 0.2,
+    });
+  });
+
+  it("is not measured when a capped read does not reach back 15 minutes", () => {
+    const capped = read(
+      journal([grant(10, "a", 0), grant(2, "b", 0)], { kind: "page", truncated: true }),
+    );
+    expect(summarizeDispatch(capped, { now: NOW, windowMs: window })).toBeNull();
+    const reaching = read(
+      journal([grant(20, "a", 0), grant(2, "b", 0)], { kind: "page", truncated: true }),
+    );
+    expect(summarizeDispatch(reaching, { now: NOW, windowMs: window })?.grants).toBe(1);
   });
 });
 

@@ -243,7 +243,11 @@ its place.
 - **Scheduler's controller**: Sparkwing's controller process's CPU over one second
   (Linux only), and its API latency, mean and 90th percentile, from the last 15
   minutes of its request log, read at most every 30 seconds. The 24-hour latency
-  is not measured: the log grows by about 130 MB a day, more than one read may take.
+  is not measured: the log grows by about 130 MB a day, more than one read may take. **Dispatch**
+  is how many jobs the scheduler admitted per minute over the last 15 minutes, from
+  the same journal read, beside the jobs now waiting for admission in its queue. Those
+  are jobs that asked for cores, not every step a run has yet to start. Dispatch is not
+  measured when the journal read does not reach back 15 minutes.
 
 Load history and other machines are not in this version. The view needs the
 **diagnostics:read** permission. The desktop app and browsers or phones paired with

@@ -11,6 +11,11 @@ export function formatCores(cores: number): string {
   return cores >= 10 ? cores.toFixed(0) : cores.toFixed(1);
 }
 
+/** A rate per minute with one decimal below ten, whole above. */
+export function formatRate(perMinute: number): string {
+  return perMinute >= 10 ? perMinute.toFixed(0) : perMinute.toFixed(1);
+}
+
 /** A duration as seconds, minutes or hours, rounded for reading at a glance. */
 export function formatDurationMs(ms: number): string {
   if (ms < 1_000) return `${Math.round(ms)} ms`;

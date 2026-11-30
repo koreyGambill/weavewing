@@ -38,6 +38,7 @@ function summary(overrides: Partial<ThroughputSummary> = {}): ThroughputSummary 
     gates: missing("g"),
     landings: missing("l"),
     controllerCpu: missing("c"),
+    dispatch: missing("d"),
     controllerLatency15m: missing("c"),
     controllerLatency24h: missing("c"),
     ...overrides,
