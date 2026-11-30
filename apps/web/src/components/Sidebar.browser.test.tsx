@@ -207,9 +207,11 @@ it("opens the detail stream on row intent and releases it after leaving", async 
   const release = vi.fn();
   const mount = appAtomRegistry.mount.bind(appAtomRegistry);
   const detailMount = vi.fn(() => release);
-  using _mount = vi.spyOn(appAtomRegistry, "mount").mockImplementation((atom) =>
-    atom.label?.[0].startsWith("environment-thread-state:") ? detailMount() : mount(atom),
-  );
+  using _mount = vi
+    .spyOn(appAtomRegistry, "mount")
+    .mockImplementation((atom) =>
+      atom.label?.[0].startsWith("environment-thread-state:") ? detailMount() : mount(atom),
+    );
   const pointer = (type: string) =>
     act(() => row.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" })));
 
