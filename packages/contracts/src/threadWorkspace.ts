@@ -284,6 +284,20 @@ export const ThreadQuestionDraftInput = Schema.Struct({
 });
 export type ThreadQuestionDraftInput = typeof ThreadQuestionDraftInput.Type;
 /** A question's short title: its prompt's first eight words, at most 80 characters. */
+/** Withdrawn by the agent rather than dismissed by the user, which records `userChangedAt`. */
+export const threadQuestionAgentWithdrew = (
+  question: Pick<ThreadQuestion, "state" | "userChangedAt">,
+): boolean => question.state === "withdrawn" && question.userChangedAt === undefined;
+/**
+ * The user can still draft and send an answer: the question waits on them, or the agent withdrew
+ * it. A replaced question is answered on its replacement instead.
+ */
+export const threadQuestionAnswerable = (
+  question: Pick<ThreadQuestion, "state" | "userChangedAt">,
+): boolean =>
+  question.state === "open" ||
+  question.state === "deferred" ||
+  threadQuestionAgentWithdrew(question);
 /** A question's card label: its id, and "Task" for work only the user can do. */
 export const threadQuestionRefLabel = (question: Pick<ThreadQuestion, "id" | "kind">): string =>
   question.kind === "task" ? `${question.id} · Task` : question.id;

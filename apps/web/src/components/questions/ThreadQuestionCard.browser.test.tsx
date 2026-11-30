@@ -11,18 +11,26 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
-const writes = vi.hoisted(() => ({ refuseNext: false, sent: [] as unknown[] }));
-vi.mock(import("../../state/use-atom-command"), () => ({
-  useAtomCommand: (() =>
-    async ({ input }: { input: unknown }) => {
-      writes.sent.push(input);
-      if (writes.refuseNext) {
-        writes.refuseNext = false;
-        return { _tag: "Failure", cause: new Error("Connection lost.") };
-      }
-      return { _tag: "Success", value: null };
-    }) as never,
+const writes = vi.hoisted(() => ({
+  refuseNext: null as string | null,
+  sent: [] as unknown[],
+  refreshes: 0,
 }));
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const Cause = await import("effect/Cause");
+  return {
+    useAtomCommand: (() =>
+      async ({ input }: { input: unknown }) => {
+        writes.sent.push(input);
+        const reason = writes.refuseNext;
+        if (reason !== null) {
+          writes.refuseNext = null;
+          return { _tag: "Failure", cause: Cause.fail(new Error(reason)) };
+        }
+        return { _tag: "Success", value: null };
+      }) as never,
+  };
+});
 vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -34,6 +42,15 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     } as never,
   };
 });
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQueryRefresh: () => ({
+    refresh: () => {
+      writes.refreshes += 1;
+    },
+    isPending: () => false,
+  }),
+}));
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
 
@@ -206,7 +223,7 @@ it("keeps a question's Discuss reference when the server refuses its dismissal",
   await using screen = await render(<Card />, { router: false });
   await userEvent.click(screen.getByRole("button", { name: "Discuss Q8" }));
   await vi.waitFor(() => expect(records()).toHaveLength(1));
-  writes.refuseNext = true;
+  writes.refuseNext = "Connection lost.";
   await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   await vi.waitFor(() =>
     expect(writes.sent.at(-1)).toMatchObject({ id: "Q8", state: "withdrawn" }),
@@ -243,4 +260,47 @@ it("copies the replaced question's note into the replacement's draft", async () 
       answers: { Q8: { chosenOptionIds: [], notes: "Why the PC at all?" } },
     }),
   );
+});
+
+it("keeps what was typed and refetches the questions when the server refuses the draft", async () => {
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(<ThreadQuestionCard question={open} threadRef={threadRef} />, {
+    router: false,
+  });
+  const refreshesBefore = writes.refreshes;
+  writes.refuseNext = "Q8 is withdrawn; reopen it to answer.";
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.type(note, "Still needed");
+  await userEvent.tab();
+  await vi.waitFor(() => expect(writes.refreshes).toBe(refreshesBefore + 1));
+  await expect.element(note).toHaveValue("Still needed");
+});
+
+it("keeps a question the agent withdrew answerable, and says it was withdrawn", async () => {
+  const withdrawn: ThreadQuestion = {
+    ...answered,
+    state: "withdrawn",
+    closedAt: "2026-11-24T12:10:00.000Z",
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={withdrawn} threadRef={threadRef} />,
+    { router: false },
+  );
+  await expect
+    .element(screen.getByText("The agent withdrew this. You can still answer it."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toBeEnabled();
+  await expect.element(screen.getByRole("radio", { name: /Mac only/ })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
 });

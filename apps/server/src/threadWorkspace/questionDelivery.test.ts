@@ -165,8 +165,19 @@ describe("questionDeliveries", () => {
       {},
     );
     expect(reach([question("Q1")], [message("m1", [record("Q1")], "agent")], runs)).toEqual({});
+    // A question the user dismissed takes no answer; one the agent withdrew still does.
+    expect(
+      reach(
+        [question("Q1", { state: "withdrawn", userChangedAt: "2026-11-05T12:01:00.000Z" })],
+        [message("m1", [record("Q1")])],
+        runs,
+      ),
+    ).toEqual({});
     expect(
       reach([question("Q1", { state: "withdrawn" })], [message("m1", [record("Q1")])], runs),
+    ).toEqual({ Q1: "m1:sent" });
+    expect(
+      reach([question("Q1", { state: "replaced" })], [message("m1", [record("Q1")])], runs),
     ).toEqual({});
     expect(
       reach([question("Q1", { answer: null })], [message("m1", [record("Q1", 0)])], runs),

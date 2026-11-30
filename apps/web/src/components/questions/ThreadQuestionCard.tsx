@@ -13,6 +13,8 @@ import {
   waitingItemDiscussRecord,
 } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
+  threadQuestionAgentWithdrew,
+  threadQuestionAnswerable,
   threadQuestionRefLabel,
   threadQuestionTitle,
   type ScopedThreadRef,
@@ -112,7 +114,13 @@ export function ThreadQuestionCard({
   readonly onReveal?: (questionId: string) => void;
 }) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
-  const saveDraft = useSaveQuestionDraft(threadRef);
+  const saveDraft = useSaveQuestionDraft(threadRef, (id, reason) =>
+    toastManager.add({
+      type: "error",
+      title: `${id}'s draft did not save`,
+      description: `${reason} What you typed stays on the card.`,
+    }),
+  );
   const writer = questionDraftWriter(scopedThreadKey(threadRef));
   const update = useAtomCommand(threadQuestionUpdate);
   // The composer holds this question's answer, or a Discuss reference to it, or both.
@@ -130,7 +138,8 @@ export function ThreadQuestionCard({
     question,
     answerInComposer ? "answer" : discussing ? "discuss" : undefined,
   );
-  const waiting = question.state === "open" || question.state === "deferred";
+  const agentWithdrew = threadQuestionAgentWithdrew(question);
+  const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
@@ -157,7 +166,9 @@ export function ThreadQuestionCard({
         saveDraft,
         delayMs,
       )
-      .then(() => {
+      .then((saved) => {
+        // A refused write keeps what was typed on the card, so nothing the user wrote is lost.
+        if (!saved) return;
         // A later edit keeps its own pending value; this write only clears what it carried.
         setPendingChoice((current) => (current === change.chosenOptionIds ? null : current));
         setPendingNotes((current) => (current === change.notes ? null : current));
@@ -367,6 +378,11 @@ export function ThreadQuestionCard({
           }}
         />
       ) : null}
+      {agentWithdrew ? (
+        <p className="text-xs text-muted-foreground">
+          The agent withdrew this. You can still answer it.
+        </p>
+      ) : null}
       {closed ? (
         <QuestionNoteBox
           text={shown.unsent ? `Unsent note: ${shown.notes}` : shown.notes || "No note"}
@@ -420,7 +436,7 @@ export function ThreadQuestionCard({
           }
           actions={
             <>
-              {question.state === "deferred" ? (
+              {agentWithdrew ? null : question.state === "deferred" ? (
                 <HelpButton
                   help={editable ? HELP.reopen : HELP.sent}
                   disabled={!usable}
@@ -437,33 +453,37 @@ export function ThreadQuestionCard({
                   Not yet
                 </HelpButton>
               )}
-              <HelpButton
-                help={editable ? HELP.dismiss : HELP.sent}
-                disabled={!usable}
-                onClick={() => void changeState("withdrawn")}
-              >
-                Dismiss
-              </HelpButton>
-              <HelpButton
-                help={!editable ? HELP.sent : discussing ? HELP.discussOff : HELP.discuss}
-                aria-label={`Discuss ${question.id}`}
-                aria-pressed={discussing}
-                disabled={!canAct || !editable}
-                onClick={(event) =>
-                  toggleWaitingItemDiscuss(
-                    threadRef,
-                    waitingItemDiscussRecord({
-                      itemKind: "question",
-                      key: question.id,
-                      ref: question.id,
-                      title: threadQuestionTitle(question.prompt),
-                    }),
-                    event.currentTarget,
-                  )
-                }
-              >
-                Discuss
-              </HelpButton>
+              {agentWithdrew ? null : (
+                <HelpButton
+                  help={editable ? HELP.dismiss : HELP.sent}
+                  disabled={!usable}
+                  onClick={() => void changeState("withdrawn")}
+                >
+                  Dismiss
+                </HelpButton>
+              )}
+              {agentWithdrew ? null : (
+                <HelpButton
+                  help={!editable ? HELP.sent : discussing ? HELP.discussOff : HELP.discuss}
+                  aria-label={`Discuss ${question.id}`}
+                  aria-pressed={discussing}
+                  disabled={!canAct || !editable}
+                  onClick={(event) =>
+                    toggleWaitingItemDiscuss(
+                      threadRef,
+                      waitingItemDiscussRecord({
+                        itemKind: "question",
+                        key: question.id,
+                        ref: question.id,
+                        title: threadQuestionTitle(question.prompt),
+                      }),
+                      event.currentTarget,
+                    )
+                  }
+                >
+                  Discuss
+                </HelpButton>
+              )}
               <HelpButton
                 help={
                   !editable

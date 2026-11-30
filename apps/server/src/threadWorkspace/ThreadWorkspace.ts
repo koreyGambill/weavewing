@@ -13,6 +13,7 @@ import {
   artifactQuestionIsConsistent,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  threadQuestionAnswerable,
   threadQuestionTitle,
   questionWaitingItems,
   taskWaitingItems,
@@ -460,7 +461,7 @@ const make = Effect.gen(function* () {
     if (
       !workspace.questions.some(
         (question) =>
-          isWaiting(question) &&
+          threadQuestionAnswerable(question) &&
           (question.sentInMessageId !== undefined ||
             question.discussedInMessageId !== undefined ||
             // A Discuss reference may have delivered the note; no marker records that.
@@ -492,7 +493,7 @@ const make = Effect.gen(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
     let changed = false;
     const questions = workspace.questions.map((waiting): ThreadQuestion => {
-      if (!isWaiting(waiting)) return waiting;
+      if (!threadQuestionAnswerable(waiting)) return waiting;
       const question = discussedAs(
         waiting,
         discussions.get(waiting.id),
@@ -1637,7 +1638,7 @@ const make = Effect.gen(function* () {
       const questions = [...current.questions];
       for (const [id, answer] of Object.entries(input.answers)) {
         const { index, question } = yield* findQuestion(current, id);
-        if (!isWaiting(question))
+        if (!threadQuestionAnswerable(question))
           return yield* invalid(`${id} is ${question.state}; reopen it to answer.`);
         if (question.sentInMessageId !== undefined)
           return yield* invalid(

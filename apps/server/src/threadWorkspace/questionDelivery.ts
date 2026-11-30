@@ -1,6 +1,7 @@
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  threadQuestionAnswerable,
   type ComposerContextRecord,
   type MessageId,
   type OrchestrationV2ConversationMessage,
@@ -127,7 +128,7 @@ function messageReach(
 }
 
 /**
- * Where each waiting question's current draft has gone: the user message carrying an answer
+ * Where each answerable question's current draft has gone: the user message carrying an answer
  * record for that draft revision and content, and whether a provider accepted that message's turn. A question whose
  * message was cancelled or edited to drop the record has no entry, so it waits on the user again.
  */
@@ -139,7 +140,7 @@ export function questionDeliveries(
 ): ReadonlyMap<string, QuestionDelivery> {
   const deliveries = new Map<string, QuestionDelivery>();
   for (const question of questions) {
-    if (question.state !== "open" && question.state !== "deferred") continue;
+    if (!threadQuestionAnswerable(question)) continue;
     const answer = question.answer;
     if (answer === null) continue;
     for (const message of messages) {

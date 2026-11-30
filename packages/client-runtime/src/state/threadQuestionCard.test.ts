@@ -37,7 +37,12 @@ describe("closedQuestionOutcome", () => {
     ["a note alone", question("answered", { answer: answer([], "later") }), "“later”"],
     ["an answer with nothing recorded", question("answered"), "Answered"],
     // The badge says Dismissed, so the line does not repeat it.
-    ["a dismissal", question("withdrawn", { answer: answer(["a"]) }), ""],
+    [
+      "a dismissal",
+      question("withdrawn", { answer: answer(["a"]), userChangedAt: "2026-09-04T12:06:00.000Z" }),
+      "",
+    ],
+    ["a question the agent withdrew keeps its card", question("withdrawn"), null],
     // Its link to the replacement, in the badge's place, says Replaced by Q7.
     ["a replacement", question("replaced", { replacedBy: "Q7" }), ""],
     ["a replacement whose successor is unknown", question("replaced"), ""],

@@ -1542,6 +1542,49 @@ it.effect("keeps a question waiting and counted when a message only discusses it
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "takes a draft and an answer on a question the agent withdrew, not one the user dismissed",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [{ prompt: "Proxy?" }, { prompt: "Cache?" }],
+      });
+      yield* h.service.questionUpdate({ threadId, id: "Q1", state: "withdrawn" }, "agent");
+      yield* h.service.questionUpdate({ threadId, id: "Q2", state: "withdrawn" }, "user");
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: [], notes: "We still need it." } },
+      });
+      expect(drafted.questions[0]).toMatchObject({
+        state: "withdrawn",
+        answer: { notes: "We still need it." },
+      });
+      // A draft does not bring it back to what waits on the user.
+      expect((yield* h.mirrored()).some((row) => row.key === "Q1" && row.state === "open")).toBe(
+        false,
+      );
+      const dismissed = yield* failureOf(
+        h.service.questionDraft({ threadId, answers: { Q2: { chosenOptionIds: [], notes: "x" } } }),
+      );
+      expect(dismissed.code).toBe("invalid");
+      const revision = drafted.questions[0]!.answer!.draftRevision!;
+      h.messages.push(userMessage("m1", [answerRecord("Q1", revision, "", "We still need it.")]));
+      h.threadRuns.push(threadRun("r1", "m1", "queued"));
+      expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+        state: "withdrawn",
+        sentInMessageId: "m1",
+      });
+      h.acceptTurn("r1");
+      expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+        state: "answered",
+        answeredBy: "user",
+        answer: { notes: "We still need it." },
+      });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("clears a note a Discuss reference delivered, even when its save landed late", () =>
   Effect.gen(function* () {
     const h = yield* harness();

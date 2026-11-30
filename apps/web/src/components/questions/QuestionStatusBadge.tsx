@@ -49,6 +49,11 @@ const STATUS: Record<
     variant: "info-outline",
     help: "You took this into chat. The agent replies there and may ask it again as a newer question. You can still answer, discuss again or dismiss it here.",
   },
+  withdrawn: {
+    label: "Withdrawn",
+    variant: "warning-outline",
+    help: "The agent withdrew this. You can still answer it.",
+  },
   received: {
     label: "Received by the agent",
     variant: "success-outline",

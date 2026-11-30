@@ -1,5 +1,6 @@
 import {
   COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS,
+  threadQuestionAnswerable,
   type ThreadQuestion,
 } from "@t3tools/contracts";
 
@@ -28,8 +29,10 @@ function questionAnswerLine(question: Pick<ThreadQuestion, "options" | "answer">
  * open or deferred and keeps its full card. Empty when the status badge already says it.
  */
 export function closedQuestionOutcome(
-  question: Pick<ThreadQuestion, "state" | "options" | "answer">,
+  question: Pick<ThreadQuestion, "state" | "options" | "answer" | "userChangedAt">,
 ): string | null {
+  // A question the agent withdrew keeps its full card, so it can still be answered.
+  if (threadQuestionAnswerable(question)) return null;
   switch (question.state) {
     case "open":
     case "deferred":

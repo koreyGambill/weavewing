@@ -13,6 +13,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
+  threadQuestionAgentWithdrew,
+  threadQuestionAnswerable,
   threadQuestionRefLabel,
   threadQuestionTitle,
   type ThreadQuestion,
@@ -48,7 +50,7 @@ import {
   removeQuestionRecordFromComposer,
   useQuestionsInComposer,
 } from "./questionComposer";
-import { holdQuestionDraft, questionDraft } from "./questionDrafts";
+import { holdQuestionDraft, questionDraft, questionDraftRefusal } from "./questionDrafts";
 import {
   addWaitingItemDiscuss,
   removeWaitingItemDiscuss,
@@ -112,6 +114,7 @@ const STATUS_TONES: Record<ThreadQuestionStatus, { pill: string; text: string }>
     text: "text-adaptive-emerald-700-300",
   },
   dismissed: { pill: "bg-subtle", text: "text-foreground-muted" },
+  withdrawn: { pill: "bg-adaptive-amber-500-a12-a16", text: "text-adaptive-amber-700-300" },
   replaced: { pill: "bg-subtle", text: "text-foreground-muted" },
 };
 
@@ -233,7 +236,8 @@ function QuestionCard(props: {
     question,
     inComposer === "answer" ? "answer" : discussing ? "discuss" : undefined,
   );
-  const waiting = question.state === "open" || question.state === "deferred";
+  const agentWithdrew = threadQuestionAgentWithdrew(question);
+  const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
@@ -253,15 +257,20 @@ function QuestionCard(props: {
         delayMs,
       )
       .then((saved) => {
-        if (!saved) setError(draftError);
+        if (!saved) setError(refusedError());
         // A later edit keeps its own pending value; this write only clears what it carried, and
         // a failed one stays readable from the saver.
         setPendingChoice((current) => (current === change.chosenOptionIds ? null : current));
         setPendingNotes((current) => (current === change.notes ? null : current));
       });
+  // The saver keeps what was typed after a refused write, so only the reason needs showing.
+  const refusedError = () => {
+    const reason = questionDraftRefusal(threadRef, question.id);
+    return reason === null ? draftError : `${question.id}'s draft did not save: ${reason}`;
+  };
   const flush = async () => {
     const flushed = await draft.flush();
-    if (flushed === null) setError(draftError);
+    if (flushed === null) setError(refusedError());
     return flushed;
   };
   const changeState = async (state: "open" | "deferred" | "withdrawn") => {
@@ -418,6 +427,11 @@ function QuestionCard(props: {
           ))}
         </View>
       ) : null}
+      {agentWithdrew ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          The agent withdrew this. You can still answer it.
+        </Text>
+      ) : null}
       <TextInput
         accessibilityLabel={`Note for ${question.id}`}
         maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
@@ -447,44 +461,48 @@ function QuestionCard(props: {
         </View>
       ) : null}
       <View className="flex-row flex-wrap items-center gap-2">
-        {question.state === "deferred" ? (
-          <Button
-            label="Reopen"
-            accessibilityLabel={`Reopen ${question.id}`}
-            disabled={!usable}
-            onPress={() => void changeState("open")}
-          />
-        ) : (
-          <Button
-            label="Defer"
-            accessibilityLabel={`Defer ${question.id}`}
-            accessibilityHint="Sets it aside; the agent may raise it again"
-            disabled={!usable}
-            onPress={() => void changeState("deferred")}
-          />
+        {agentWithdrew ? null : (
+          <>
+            {question.state === "deferred" ? (
+              <Button
+                label="Reopen"
+                accessibilityLabel={`Reopen ${question.id}`}
+                disabled={!usable}
+                onPress={() => void changeState("open")}
+              />
+            ) : (
+              <Button
+                label="Defer"
+                accessibilityLabel={`Defer ${question.id}`}
+                accessibilityHint="Sets it aside; the agent may raise it again"
+                disabled={!usable}
+                onPress={() => void changeState("deferred")}
+              />
+            )}
+            <Button
+              label="Dismiss"
+              accessibilityLabel={`Dismiss ${question.id}`}
+              accessibilityHint="Closes it without answering; the agent is told with your next message"
+              disabled={!usable}
+              onPress={() => void changeState("withdrawn")}
+            />
+            <Button
+              label={discussing ? "Stop discussing" : "Discuss"}
+              accessibilityLabel={
+                discussing
+                  ? `Take the reference to ${question.id} out of the composer`
+                  : `Discuss ${question.id}`
+              }
+              accessibilityHint={
+                discussing
+                  ? undefined
+                  : "Puts a reference to this question in the composer to write about. It stays open."
+              }
+              disabled={!usable || !canUseComposer}
+              onPress={discussing ? stopDiscussing : discuss}
+            />
+          </>
         )}
-        <Button
-          label="Dismiss"
-          accessibilityLabel={`Dismiss ${question.id}`}
-          accessibilityHint="Closes it without answering; the agent is told with your next message"
-          disabled={!usable}
-          onPress={() => void changeState("withdrawn")}
-        />
-        <Button
-          label={discussing ? "Stop discussing" : "Discuss"}
-          accessibilityLabel={
-            discussing
-              ? `Take the reference to ${question.id} out of the composer`
-              : `Discuss ${question.id}`
-          }
-          accessibilityHint={
-            discussing
-              ? undefined
-              : "Puts a reference to this question in the composer to write about. It stays open."
-          }
-          disabled={!usable || !canUseComposer}
-          onPress={discussing ? stopDiscussing : discuss}
-        />
         <View className="flex-1" />
         <Button
           label={inComposer === "answer" ? "Cancel answer" : "Answer"}
