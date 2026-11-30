@@ -9,7 +9,7 @@ import type {
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import type { Atom } from "effect/reactivity";
 
-import { revisionedQuery } from "./revisionedQuery";
+import { revisionedQuery } from "./revisionedQuery.ts";
 
 export interface ThreadApiCost {
   /** Main agent at list price, plus the subagent and compaction estimate. Null when no model has a rate. */
@@ -21,7 +21,7 @@ export interface ThreadApiCost {
   readonly excludesOtherInstances: boolean;
 }
 
-export function isApiKeyInstance(
+function isApiKeyInstance(
   providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "auth">>,
   instanceId: ProviderInstanceId | null,
 ): boolean {
