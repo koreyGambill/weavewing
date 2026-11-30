@@ -201,7 +201,7 @@ export default function DocumentPages(props: {
         frame
       ) : (
         // Only the clip changes height, so viewport units cannot feed back into measurement.
-        <div className="relative overflow-hidden" style={{ height: outputHeight || maxHeight }}>
+        <div className="relative overflow-hidden" style={{ height: outputHeight }}>
           {frame}
         </div>
       )}
