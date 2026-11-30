@@ -1524,6 +1524,7 @@ function settleSupersededReasoning(entries: ReadonlyArray<TimelineEntry>) {
 function workShownAsFinalAnswerOnly(
   entry: TimelineEntry,
   pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
+  discussingApprovalRequestId: RuntimeRequestId | null | undefined,
 ): boolean {
   if (entry.kind === "event") return entry.projectedItem.item.type !== "subagent";
   if (entry.kind !== "work") return true;
@@ -1531,7 +1532,8 @@ function workShownAsFinalAnswerOnly(
   const item = work.projectedItem?.item;
   return (
     (item?.type === "approval_request" &&
-      pendingApprovalRequestIds?.has(item.requestId) === true) ||
+      (pendingApprovalRequestIds?.has(item.requestId) === true ||
+        item.requestId === discussingApprovalRequestId)) ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
@@ -1601,6 +1603,7 @@ function timelineRowEntries(
     | "latestRun"
     | "runningRunId"
     | "pendingApprovalRequestIds"
+    | "discussingApprovalRequestId"
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
@@ -1617,7 +1620,11 @@ function timelineRowEntries(
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
-        return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
+        return workShownAsFinalAnswerOnly(
+          entry,
+          input.pendingApprovalRequestIds,
+          input.discussingApprovalRequestId,
+        );
       }
       const { message } = entry;
       return (
@@ -1674,6 +1681,8 @@ function deriveTimelineTurnFolds(
 export function deriveMessagesTimelineRows(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
+  /** A discussed approval keeps its card in view, as a waiting one does, while the agent explains it. */
+  discussingApprovalRequestId?: RuntimeRequestId | null;
   latestRun?: TimelineLatestRun | null;
   runningRunId?: RunId | null;
   expandedRunIds?: ReadonlySet<RunId>;
@@ -1698,11 +1707,13 @@ export function deriveMessagesTimelineRows(input: {
       embeddedResultRunIds.add(entry.runId);
     }
   }
+  // Approvals whose card stays in view: waiting ones and the one being discussed.
   const isPendingApproval = (entry: WorkLogEntry) => {
     const item = entry.projectedItem?.item;
     return (
       item?.type === "approval_request" &&
-      input.pendingApprovalRequestIds?.has(item.requestId) === true
+      (input.pendingApprovalRequestIds?.has(item.requestId) === true ||
+        item.requestId === input.discussingApprovalRequestId)
     );
   };
   const turnDiffSummaryByAssistantMessageId = new Map<MessageId, TurnDiffSummary>();
@@ -1777,7 +1788,7 @@ export function deriveMessagesTimelineRows(input: {
       }
     }
   }
-  if (input.pendingApprovalRequestIds?.size) {
+  if (input.pendingApprovalRequestIds?.size || input.discussingApprovalRequestId) {
     for (const entry of timelineEntries) {
       if (entry.kind === "work" && isPendingApproval(entry.entry)) {
         collapsedEntryIds.delete(entry.id);

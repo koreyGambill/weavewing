@@ -24,6 +24,13 @@ Approve or reject requests in the conversation to let the agent continue. Permis
 not prevent the agent from asking questions about the task. Subagent approval requests appear in
 the parent conversation with the subagent's name, so you can respond without switching threads.
 
+Each request shows what the agent wants to run, the reason it gave, and any warning from the
+provider. Choose **Discuss** to ask about it before deciding, with an optional question: the
+action does not run, the agent explains it, and it asks again if it still needs it. The card reads
+**Discussing** until the agent asks again or its turn ends. Claude, Codex, Antigravity and other
+ACP agents that can decline once offer **Discuss**. Agents that cannot answer in the same turn
+get the question as your next message.
+
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.

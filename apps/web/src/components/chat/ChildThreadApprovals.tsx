@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
-import { fullAccessOverrideExplanation } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -10,7 +9,7 @@ import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { ApprovalCard } from "./ApprovalCard";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -19,59 +18,42 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
   return (
-    <section
-      aria-label={`Approval from ${entry.title}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
-    >
-      <p className="mb-2 font-medium">Approval needed from {entry.title}</p>
-      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">
-        {approval.detail || approval.requestKind}
-      </pre>
-      {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
-      {approval.responseCapability !== "live" ? (
-        <p className="mt-2 text-warning">
-          Provider process is gone. Interrupt or restart the child thread to respond.
-        </p>
-      ) : null}
-      {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
-      {approval.fullAccessOverride ? (
-        <p className="mt-2 text-muted-foreground">
-          {fullAccessOverrideExplanation(approval.fullAccessOverride)}
-        </p>
-      ) : null}
-      <div className="mt-2 flex flex-wrap gap-2">
-        <ComposerPendingApprovalActions
-          presentation="inline"
-          requestId={approval.requestId}
-          isResponding={responding}
-          canRespond={approval.responseCapability === "live"}
-          disabled={!canRespond}
-          options={approval.options}
-          onRespondToApproval={async (requestId, decision) => {
-            if (!canRespond || responding) return;
-            setResponding(true);
-            setError(null);
-            const result = await respond({
-              environmentId: entry.thread.environmentId,
-              input: { threadId: entry.thread.threadId, requestId, decision },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const failure = squashAtomCommandFailure(result);
-              setError(
-                failure instanceof Error ? failure.message : "Failed to submit approval decision.",
-              );
-            }
-            setResponding(false);
-            return result;
-          }}
-        />
-      </div>
+    <div>
+      <ApprovalCard
+        approval={approval}
+        status="waiting"
+        source={entry.title}
+        disabled={!canRespond}
+        isResponding={responding}
+        onRespond={async (decision, feedback) => {
+          if (!canRespond || responding) return;
+          setResponding(true);
+          setError(null);
+          const result = await respond({
+            environmentId: entry.thread.environmentId,
+            input: {
+              threadId: entry.thread.threadId,
+              requestId: approval.requestId,
+              decision,
+              ...(feedback === undefined ? {} : { feedback }),
+            },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const failure = squashAtomCommandFailure(result);
+            setError(
+              failure instanceof Error ? failure.message : "Failed to submit approval decision.",
+            );
+          }
+          setResponding(false);
+          return result;
+        }}
+      />
       {error !== null ? (
-        <p role="alert" className="mt-2 text-destructive">
+        <p role="alert" className="mt-1 text-xs text-destructive">
           {error}
         </p>
       ) : null}
-    </section>
+    </div>
   );
 }
 

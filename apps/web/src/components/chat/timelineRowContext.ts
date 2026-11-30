@@ -22,6 +22,7 @@ import type { AsyncResult, Atom } from "effect/reactivity";
 import type { ItemReference } from "@t3tools/client-runtime/state/waiting-item-references";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
+import type { ThreadApprovalStatus } from "@t3tools/client-runtime/state/thread-requests";
 import { useEffect, useRef, createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -55,10 +56,18 @@ export interface InlineSideChatEntry {
 
 export interface TimelineRowSharedState {
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
+  /** Every approval's status, for the chip on rows that no longer wait. */
+  approvalStatuses: ReadonlyMap<RuntimeRequestId, ThreadApprovalStatus>;
+  /** The discussed approval whose card stays open while the agent explains it. */
+  discussingApproval: PendingApproval | null;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;
   onRespondToApproval:
-    | ((requestId: RuntimeRequestId, decision: ProviderApprovalDecision) => Promise<unknown>)
+    | ((
+        requestId: RuntimeRequestId,
+        decision: ProviderApprovalDecision,
+        feedback?: string,
+      ) => Promise<unknown>)
     | undefined;
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */

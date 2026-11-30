@@ -3098,9 +3098,9 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     />
   );
   await using screen = await renderElement(ui());
-  await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+  await expect.element(screen.getByRole("region", { name: "Command approval" })).toBeVisible();
   await expect
-    .element(screen.getByRole("group", { name: "App permission approval" }))
+    .element(screen.getByRole("region", { name: "App permission approval" }))
     .toBeVisible();
   await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
@@ -3134,18 +3134,18 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       ui({ timelineEntries, heldApprovalRequestIds: new Set([commandRequest]) }),
     );
     await expect
-      .element(screen.getByRole("group", { name: "Command approval" }))
+      .element(screen.getByRole("region", { name: "Command approval" }))
       .not.toBeInTheDocument();
     await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
     await expect
       .element(screen.getByRole("button", { name: "Allow once", exact: true }))
       .toBeVisible();
     await screen.rerender(ui({ timelineEntries }));
-    await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "Command approval" })).toBeVisible();
     await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(1));
   }
   await screen.rerender(ui({ timelineEntries: [], isWorking: false }));
-  await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+  await expect.element(screen.getByRole("region", { name: "Command approval" })).toBeVisible();
   await click(screen.button("Approve"));
   expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "accept");
   await click(screen.button("Deny"));
@@ -3183,9 +3183,33 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     ui({ pendingApprovals: [], timelineEntries: entries(true), isWorking: false }),
   );
   await expect
-    .element(screen.getByRole("group", { name: "Command approval" }))
+    .element(screen.getByRole("region", { name: "Command approval" }))
     .not.toBeInTheDocument();
-  await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting for approval"));
+  await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting"));
+  await screen.rerender(
+    ui({
+      pendingApprovals: [],
+      discussingApproval: approvals[0]!,
+      approvalStatuses: new Map([
+        [commandRequest, "discussing"],
+        [appRequest, "declined"],
+      ]),
+    }),
+  );
+  await expect.element(screen.getByRole("region", { name: "Command approval" })).toBeVisible();
+  await expect.element(screen.getByText("Discussing", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
+  await screen.rerender(
+    ui({
+      pendingApprovals: [],
+      timelineEntries: entries(true),
+      isWorking: false,
+      approvalStatuses: new Map([
+        [commandRequest, "discussed"],
+        [appRequest, "declined"],
+      ]),
+    }),
+  );
   await screen.getByRole("button", { expanded: false }).click();
   await expect
     .element(screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }))
@@ -3193,4 +3217,6 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByRole("button", { name: "Open the current tab", exact: true }))
     .toBeVisible();
+  await expect.element(screen.getByText("Discussed", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Declined", { exact: true })).toBeVisible();
 });

@@ -40,6 +40,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_CONTEXT_ARCHIVE_IDS = new Set<ThreadId>();
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
+const NO_APPROVAL_STATUSES: TimelineRowSharedState["approvalStatuses"] = new Map();
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
@@ -271,6 +272,8 @@ export interface MessagesTimelineHistoryControls {
 
 interface MessagesTimelineProps {
   pendingApprovals?: ReadonlyArray<PendingApproval>;
+  approvalStatuses?: TimelineRowSharedState["approvalStatuses"];
+  discussingApproval?: PendingApproval | null;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
   canOperateThread?: boolean;
@@ -420,6 +423,8 @@ const NO_TURN_TIMES: ReadonlyArray<number | null> = [];
 
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
+  approvalStatuses = NO_APPROVAL_STATUSES,
+  discussingApproval = null,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
@@ -919,6 +924,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
+    discussingApprovalRequestId: discussingApproval?.requestId ?? null,
     latestRun,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
@@ -1381,6 +1387,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const sharedState: TimelineRowSharedState = {
     pendingApprovals: pendingApprovalsByRequestId,
+    approvalStatuses,
+    discussingApproval,
     respondingRequestIds,
     canOperateThread,
     onRespondToApproval,
@@ -1680,7 +1688,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
               <WorkLogBlock>
                 {unmatchedPendingApprovals.map((approval) => (
-                  <TimelinePendingApprovalRow key={approval.requestId} approval={approval} />
+                  <TimelinePendingApprovalRow
+                    key={approval.requestId}
+                    approval={approval}
+                    status="waiting"
+                  />
                 ))}
               </WorkLogBlock>
             </div>

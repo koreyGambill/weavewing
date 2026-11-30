@@ -417,6 +417,20 @@ describe("deriveMessagesTimelineRows", () => {
         supportsConversationRollback: false,
       });
       expect(approvalOnlyRows.some((row) => row.kind === "thinking")).toBe(false);
+      const discussingRows = deriveMessagesTimelineRows({
+        timelineEntries: entries,
+        discussingApprovalRequestId: RuntimeRequestId.make("approval-request"),
+        isWorking: status === "waiting",
+        runningRunId: fixture.runId,
+        activeTurnStartedAt: fixture.time(0),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(discussingRows.filter((row) => row.kind === "work")).toContainEqual(
+        expect.objectContaining({
+          groupedEntries: [expect.objectContaining({ itemType: "approval_request" })],
+        }),
+      );
     },
   );
 

@@ -9,7 +9,9 @@ import {
   type UserInputAttachments,
 } from "@t3tools/contracts";
 import {
+  createApprovalCardsProjector,
   derivePendingThreadRequests,
+  type ThreadApprovalCards,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -66,6 +68,7 @@ import type { ChatComposerHandle } from "./ChatComposer";
 
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PENDING_REQUESTS = { approvals: [], userInputs: [] } as const;
+const NO_APPROVAL_CARDS: ThreadApprovalCards = { statuses: new Map(), discussing: null };
 const NO_PENDING_APPROVALS: ReturnType<typeof derivePendingApprovals> = [];
 const NO_PENDING_USER_INPUTS: ReturnType<typeof derivePendingUserInputs> = [];
 
@@ -316,10 +319,15 @@ export function usePendingThreadRequests(input: {
   >([]);
   const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
-  const pendingRequests =
+  const [projectApprovalCards] = useState(createApprovalCardsProjector);
+  const threadProjection =
     serverProjection !== null && serverProjection.thread.id === activeThreadId
-      ? derivePendingThreadRequests(serverProjection)
-      : NO_PENDING_REQUESTS;
+      ? serverProjection
+      : null;
+  const pendingRequests =
+    threadProjection !== null ? derivePendingThreadRequests(threadProjection) : NO_PENDING_REQUESTS;
+  const approvalCards =
+    threadProjection !== null ? projectApprovalCards(threadProjection) : NO_APPROVAL_CARDS;
   // The projection changes on every streamed event, so shared empties keep the
   // composer and approval panel from re-rendering while nothing is pending.
   const pendingApprovals =
@@ -660,6 +668,7 @@ export function usePendingThreadRequests(input: {
 
   return {
     pendingApprovals,
+    approvalCards,
     pendingUserInputs,
     activePendingApproval,
     activePendingUserInput,

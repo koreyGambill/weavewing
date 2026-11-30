@@ -1,4 +1,5 @@
 import { outgoingT3MessageLabel } from "@t3tools/client-runtime/t3ToolSummary";
+import { ApprovalStatusBadge } from "./ApprovalCard";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -272,7 +273,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     failureItem?.type === "approval_request"
       ? ctx.pendingApprovals.get(failureItem.requestId)
       : undefined;
-  if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
+  if (pendingApproval)
+    return <TimelinePendingApprovalRow approval={pendingApproval} status="waiting" />;
+  if (
+    failureItem?.type === "approval_request" &&
+    ctx.discussingApproval?.requestId === failureItem.requestId
+  )
+    return <TimelinePendingApprovalRow approval={ctx.discussingApproval} status="discussing" />;
+  const approvalStatus =
+    failureItem?.type === "approval_request"
+      ? ctx.approvalStatuses.get(failureItem.requestId)
+      : undefined;
   if (failureItem?.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
     const resetAt = failureItem.failure.resetAt;
@@ -562,6 +573,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
+          {approvalStatus ? <ApprovalStatusBadge status={approvalStatus} /> : null}
           {createdThread ? (
             <button
               type="button"

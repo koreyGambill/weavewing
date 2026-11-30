@@ -209,14 +209,18 @@ export function ThreadCard({
 }
 
 /**
- * The optional reason a card takes after the user dismissed it: one field with Cancel and Save.
- * Escape closes it from the field or either button.
+ * An optional note a card takes, such as why the user dismissed it: one field with Cancel and a
+ * submit button. Escape closes it from the field or either button. With `submitOnEnter`, Enter
+ * submits and Shift+Enter starts a new line.
  */
 export function CardReasonForm({
   label,
   value,
   maxLength,
   disabled,
+  placeholder = "Why dismiss it? (optional)",
+  submitLabel = "Save reason",
+  submitOnEnter = false,
   onChange,
   onCancel,
   onSave,
@@ -224,8 +228,11 @@ export function CardReasonForm({
   /** The field's accessible name, such as "Why T2 was dismissed". */
   readonly label: string;
   readonly value: string;
-  readonly maxLength: number;
+  readonly maxLength?: number;
   readonly disabled: boolean;
+  readonly placeholder?: string;
+  readonly submitLabel?: string;
+  readonly submitOnEnter?: boolean;
   readonly onChange: (value: string) => void;
   readonly onCancel: () => void;
   readonly onSave: () => void;
@@ -235,7 +242,7 @@ export function CardReasonForm({
       className="space-y-1.5"
       onSubmit={(event) => {
         event.preventDefault();
-        onSave();
+        if (!disabled) onSave();
       }}
       // On the form, so Escape closes it from the textarea, Cancel or Save alike.
       onKeyDown={(event) => {
@@ -248,18 +255,29 @@ export function CardReasonForm({
       <Textarea
         size="sm"
         aria-label={label}
-        placeholder="Why dismiss it? (optional)"
+        placeholder={placeholder}
         value={value}
-        maxLength={maxLength}
+        {...(maxLength === undefined ? {} : { maxLength })}
         autoFocus
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (
+            !submitOnEnter ||
+            event.key !== "Enter" ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          )
+            return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }}
       />
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" type="button" onClick={onCancel}>
           Cancel
         </Button>
         <Button size="xs" type="submit" disabled={disabled}>
-          Save reason
+          {submitLabel}
         </Button>
       </div>
     </form>

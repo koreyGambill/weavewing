@@ -1478,6 +1478,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const {
     pendingApprovals,
+    approvalCards,
     pendingUserInputs,
     activePendingApproval,
     activePendingUserInput,
@@ -3730,6 +3731,8 @@ export default function ChatView(props: ChatViewProps) {
               <ThreadTimeline
                 inFlow={inlineSideChat}
                 pendingApprovals={pendingApprovals}
+                approvalStatuses={approvalCards.statuses}
+                discussingApproval={approvalCards.discussing}
                 heldApprovalRequestIds={heldApprovalRequestIds}
                 respondingRequestIds={respondingRequestIds}
                 onRespondToApproval={onRespondToApprovalStable}

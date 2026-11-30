@@ -84,11 +84,14 @@ export const WorkGroupSection = memo(function WorkGroupSection({
     onToggleWorkEntry,
     onWorkEntryContentReady,
     pendingApprovals,
+    discussingApproval,
   } = use(TimelineRowCtx);
   const nonEmptyEntries = groupedEntries.filter((entry) => {
     const item = entry.projectedItem?.item;
     return (
-      (item?.type === "approval_request" && pendingApprovals.has(item.requestId)) ||
+      (item?.type === "approval_request" &&
+        (pendingApprovals.has(item.requestId) ||
+          discussingApproval?.requestId === item.requestId)) ||
       workEntryIsVisibleInGroup(entry, isExpandedToolGroup)
     );
   });
@@ -576,7 +579,10 @@ export function LiveWorkEntryTimelineRow({
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
-  if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
+  if (pendingApproval)
+    return <TimelinePendingApprovalRow approval={pendingApproval} status="waiting" />;
+  if (item?.type === "approval_request" && ctx.discussingApproval?.requestId === item.requestId)
+    return <TimelinePendingApprovalRow approval={ctx.discussingApproval} status="discussing" />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
