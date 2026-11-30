@@ -159,7 +159,7 @@ describe("orderDiffFiles", () => {
         return `src/f${String(index).padStart(2, "0")}.ts`;
       });
       const imports = new Map<string, Set<string>>();
-      const files: Array<TestFile> = [];
+      const files: Array<FileDiffMetadata> = [];
       const edgeProbability = trial % 3 === 0 ? 0.12 : trial % 3 === 1 ? 0.3 : 0.55;
 
       for (let index = 0; index < count; index++) {

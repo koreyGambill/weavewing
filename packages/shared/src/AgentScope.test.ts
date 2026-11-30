@@ -26,7 +26,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     });
     const [pid, score, ...args] = child.stdout.trimEnd().split("\n");
     expect(Number(pid)).toBe(child.pid);
-    expect(Number(score)).toBe(AGENT_OOM_SCORE_ADJ);
+    expect(Number(score)).toBe(300);
     expect(args).toEqual(["a b", "$HOME"]);
 
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-launcher-"));
