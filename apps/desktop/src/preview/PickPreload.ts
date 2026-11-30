@@ -26,7 +26,7 @@ import {
   startStroke,
   strokeBounds,
   type StrokeGeometry,
-} from "./AnnotationStroke.ts";
+} from "@t3tools/shared/annotationStroke";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";

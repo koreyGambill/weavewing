@@ -5,6 +5,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import type { ComposerImageAttachment } from "../../composerDraftStore";
+import { readFileAsDataUrl } from "../../lib/imageCompression";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
 const PIXEL =
@@ -59,6 +61,76 @@ describe("ExpandedImageDialog", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(opener).toHaveFocus();
     expect(opener.element().matches(":focus-visible")).toBe(c.focusVisible);
+  });
+
+  it("keeps preview controls fixed while drawing and saves the flattened pixels", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 200;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const src = canvas.toDataURL();
+    const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
+    const image = {
+      id: "shot",
+      type: "image" as const,
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      previewUrl: src,
+      file,
+    };
+    const save = vi.fn(async (_image: ComposerImageAttachment, edited: File | null) =>
+      edited ? { ...image, file: edited, previewUrl: await readFileAsDataUrl(edited) } : null,
+    );
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{
+          images: [
+            { src, name: image.name, edit: { image, save } },
+            { src: PIXEL, name: "other.png" },
+          ],
+          index: 0,
+        }}
+        onClose={() => {}}
+      />,
+      {
+        // The draft gallery has no links or route context.
+        router: false,
+      },
+    );
+    const markup = page.getByRole("button", { name: "Mark up image" });
+    const next = page.getByRole("button", { name: "Next media" });
+    const viewport = page.getByRole("region", { name: "shot.png, zoomable image" });
+    await expect.element(viewport).toHaveStyle({ width: "320px" });
+    const position = () =>
+      [markup, next, viewport].map((element) => element.element().getBoundingClientRect().toJSON());
+    const before = position();
+    await userEvent.click(markup);
+    const surface = page.getByRole("img", { name: "Drawing on shot.png" });
+    await expect.element(surface).toBeVisible();
+    expect(position()).toEqual(before);
+    await expect.element(next).toBeDisabled();
+
+    await userEvent.dragAndDrop(surface, surface, {
+      sourcePosition: { x: 30, y: 50 },
+      targetPosition: { x: 170, y: 50 },
+    });
+    await expect.element(page.getByRole("button", { name: "Undo stroke" })).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Done", exact: true }));
+    await expect.element(markup).toHaveFocus();
+    const edited = save.mock.calls[0]?.[1];
+    expect(edited).toBeInstanceOf(File);
+    const bitmap = await createImageBitmap(edited!);
+    try {
+      context.drawImage(bitmap, 0, 0);
+      expect([...context.getImageData(90, 50, 1, 1).data]).toEqual([239, 68, 68, 255]);
+      expect([...context.getImageData(90, 70, 1, 1).data]).toEqual([255, 255, 255, 255]);
+    } finally {
+      bitmap.close();
+    }
+    await expect.element(next).toBeEnabled();
   });
 
   it.each(["/work/pipeline.svg", "/work/diagram#v2.svg", "/work/diagram?v2.svg"])(

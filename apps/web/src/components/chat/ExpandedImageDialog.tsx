@@ -5,6 +5,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ImageIcon,
+  PencilIcon,
   TextIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
@@ -22,6 +23,7 @@ import {
   snapShotAccessibilityDetails,
 } from "./SnapShotAttachmentDetails";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ImageAnnotationOverlay } from "./ImageAnnotationOverlay";
 import { ZoomableImage, type ZoomableImageHandle } from "./ZoomableImage";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
@@ -88,6 +90,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   onClose,
 }: ExpandedImageDialogProps) {
   const [imageOffset, setImageOffset] = useState(0);
+  const [imageEdits, setImageEdits] = useState<Record<number, ExpandedImageItem>>({});
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const markupButtonRef = useRef<HTMLButtonElement>(null);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
@@ -107,7 +113,36 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const imageCount = preview.images.length;
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
-  const item = preview.images[index];
+  const item = imageEdits[index] ?? preview.images[index];
+  const edit = item?.edit;
+  const exitMarkup = () => {
+    flushSync(() => {
+      setEditing(false);
+      setSaving(false);
+    });
+    markupButtonRef.current?.focus({ preventScroll: true });
+  };
+  const back = () => {
+    if (saving) return;
+    if (editing) exitMarkup();
+    else close();
+  };
+  const saveMarkup = async (file: File | null) => {
+    if (!edit) return false;
+    const replacement = await edit.save(edit.image, file);
+    if (!replacement) return false;
+    setImageEdits((current) => ({
+      ...current,
+      [index]: {
+        ...item,
+        src: replacement.previewUrl,
+        name: replacement.name,
+        mimeType: replacement.mimeType,
+        edit: { ...edit, image: replacement },
+      },
+    }));
+    return true;
+  };
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
     name: item?.name ?? "Media",
@@ -131,6 +166,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
       return;
+    if (editing) return;
     if (zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       event.stopPropagation();
@@ -174,6 +210,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           eventDetails.cancel();
           return;
         }
+        if (editing) {
+          eventDetails.cancel();
+          if (eventDetails.reason === "escape-key") back();
+          return;
+        }
         close();
       }}
     >
@@ -188,7 +229,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         initialFocus={closeButtonRef}
         finalFocus={() => returnFocus.target}
         onClick={(event) => {
-          if (event.target === event.currentTarget) close();
+          if (event.target === event.currentTarget && !editing) close();
         }}
       >
         <DialogTitle className="sr-only">Expanded {mediaLabel} preview</DialogTitle>
@@ -198,8 +239,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           size="sm"
           variant="media-close"
           className="absolute left-0 top-0 z-20 max-[8rem]:left-1/2 max-[8rem]:-translate-x-1/2"
-          onClick={close}
-          aria-label={`Back, close ${mediaLabel} preview`}
+          onClick={back}
+          disabled={saving}
+          aria-label={editing ? "Cancel markup" : `Back, close ${mediaLabel} preview`}
         >
           <ArrowLeftIcon aria-hidden="true" />
           Back
@@ -211,6 +253,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="left-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label="Previous media"
+            disabled={editing}
             onClick={() => navigateImage(-1)}
           >
             <ChevronLeftIcon className="size-5" />
@@ -239,11 +282,27 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             ) : (
               <ZoomableImage
                 ref={zoomableImageRef}
-                key={`${index}:${item.src}`}
+                key={edit?.image.id ?? `${index}:${item.src}`}
                 src={item.src}
                 name={item.name}
                 mimeType={itemMimeType(item)}
                 onError={() => setFailedImageSrc(item.src)}
+                renderOverlay={
+                  editing && edit
+                    ? (size, toolbar) => (
+                        <ImageAnnotationOverlay
+                          file={edit.image.file}
+                          hasOriginal={edit.image.originalFile !== undefined}
+                          size={size}
+                          toolbar={toolbar}
+                          saving={saving}
+                          setSaving={setSaving}
+                          onSave={saveMarkup}
+                          onExit={exitMarkup}
+                        />
+                      )
+                    : undefined
+                }
               />
             )}
             <div className="mt-2 flex max-w-[var(--media-width)] items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10">
@@ -251,6 +310,29 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 {item.name}
                 {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
               </span>
+              {edit ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        ref={markupButtonRef}
+                        type="button"
+                        aria-label="Mark up image"
+                        aria-pressed={editing}
+                        disabled={
+                          showingAccessibilityDetails || failedImageSrc === item.src || saving
+                        }
+                        onClick={() => (editing ? exitMarkup() : setEditing(true))}
+                        size="icon-micro"
+                        variant="overlay"
+                      />
+                    }
+                  >
+                    <PencilIcon className="size-3" aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">Mark up image</TooltipPopup>
+                </Tooltip>
+              ) : null}
               {accessibilityDetails && item.source ? (
                 <Tooltip>
                   <TooltipTrigger
@@ -258,6 +340,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       <Button
                         aria-label={contentsLabel}
                         aria-pressed={showingAccessibilityDetails}
+                        disabled={editing}
                         onClick={() =>
                           setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                         }
@@ -287,6 +370,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="right-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label="Next media"
+            disabled={editing}
             onClick={() => navigateImage(1)}
           >
             <ChevronRightIcon className="size-5" />
