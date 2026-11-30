@@ -75,6 +75,15 @@ export const ThreadArtifactVersion = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type ThreadArtifactVersion = typeof ThreadArtifactVersion.Type;
+
+/**
+ * An HTML artifact as a self-contained document. Its policy blocks scripts, frames and every
+ * network or file fetch, allowing only inline styles and data: images and fonts, so the
+ * artifact shows exactly what it holds. Viewers still disable scripts and navigation themselves.
+ */
+export function artifactHtmlDocument(content: string, colorScheme: string): string {
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><style>body{font:14px system-ui;color-scheme:${colorScheme};margin:16px}</style>${content}`;
+}
 export const ThreadArtifact = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
