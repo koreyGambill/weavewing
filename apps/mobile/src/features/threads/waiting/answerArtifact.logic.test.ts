@@ -35,7 +35,10 @@ it.each([
     name: "missing artifact",
     input: read({
       error: "Artifact version not found.",
-      failure: new ThreadWorkspaceError({ code: "not_found", message: "Artifact version not found." }),
+      failure: new ThreadWorkspaceError({
+        code: "not_found",
+        message: "Artifact version not found.",
+      }),
     }),
     kind: "missing",
   },

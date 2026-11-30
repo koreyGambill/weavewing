@@ -61,9 +61,7 @@ export function artifactContentParts<Q>(
   content: string,
   questions: ReadonlyArray<Q>,
 ): ReadonlyArray<{ readonly part: string; readonly question: Q | undefined }> {
-  return content
-    .split(QUESTION_BLOCK)
-    .map((part, index) => ({ part, question: questions[index] }));
+  return content.split(QUESTION_BLOCK).map((part, index) => ({ part, question: questions[index] }));
 }
 
 /** Reads validated question blocks embedded in Markdown documents. */
