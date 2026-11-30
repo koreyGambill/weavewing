@@ -95,6 +95,21 @@ describe("question panel", () => {
     expect(questionPanelKeyAction({ key, order, selectedId })).toEqual(action);
   });
 
+  it("chooses on a question the agent withdrew, not on one the user dismissed", () => {
+    const closed = [
+      question("Q7", "withdrawn"),
+      question("Q8", "withdrawn", { userChangedAt: "2026-11-24T12:01:00.000Z" }),
+    ];
+    expect(questionPanelKeyAction({ key: "1", order: closed, selectedId: "Q7" })).toEqual({
+      type: "choose",
+      id: "Q7",
+      chosenOptionIds: ["a"],
+    });
+    expect(questionPanelKeyAction({ key: "1", order: closed, selectedId: "Q8" })).toBeNull();
+    // It no longer waits, so there is nothing to defer.
+    expect(questionPanelKeyAction({ key: "n", order: closed, selectedId: "Q7" })).toBeNull();
+  });
+
   it("follows the scroll to the first card in view, keeping a focused card that still shows", () => {
     const cards = [
       { id: "Q1", top: -300, bottom: -10 },

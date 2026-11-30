@@ -147,7 +147,7 @@ export function ThreadCardHeading({
       >
         {refLabel}
       </span>
-      <h3 className="min-w-0 flex-1 text-sm font-medium leading-snug break-words">{title}</h3>
+      <h3 className="min-w-40 flex-1 text-sm font-medium leading-snug break-words">{title}</h3>
     </>
   );
 }
@@ -163,6 +163,7 @@ export function ThreadCard({
   heading,
   onCollapse,
   controls,
+  ref,
   children,
 }: {
   readonly id: string | undefined;
@@ -173,18 +174,21 @@ export function ThreadCard({
   readonly onCollapse?: (() => void) | undefined;
   /** The header's right side, such as the status badge. */
   readonly controls?: ReactNode;
+  readonly ref?: Ref<HTMLElement> | undefined;
   readonly children?: ReactNode;
 }) {
   return (
     <section
       id={id}
+      ref={ref}
       aria-label={label}
       className={cn(
         "@container min-w-0 space-y-1.5 rounded-lg border border-border border-l-2 bg-background px-2.5 py-2",
         waiting ? "border-l-primary" : "border-l-border",
       )}
     >
-      <header className="flex min-w-0 items-start gap-2">
+      {/* Controls wrap below the title in a narrow pane rather than squeezing it to one letter. */}
+      <header className="flex min-w-0 flex-wrap items-start gap-2">
         {onCollapse ? (
           <button
             type="button"

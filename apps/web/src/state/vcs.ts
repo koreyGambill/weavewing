@@ -21,16 +21,6 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
     return { isRepo, refName, hasWorkingTreeChanges, pr, sourceControlProvider };
   }).pipe(Atom.withEquality(Equal.equals)),
 );
-/** A checkout's changed lines, on its branch when known, so file edits that net out don't re-render. */
-export const checkoutDiffAtom = Atom.family((status: ReturnType<typeof vcsEnvironment.status>) =>
-  Atom.map(status, (result) => {
-    const data = AsyncResult.getOrElse(result, () => null);
-    if (data === null) return null;
-    const { insertions, deletions } = data.branchChanges ?? data.workingTree;
-    return insertions + deletions === 0 ? null : { insertions, deletions };
-  }).pipe(Atom.withEquality(Equal.equals)),
-);
-export const NO_CHECKOUT_DIFF_ATOM: ReturnType<typeof checkoutDiffAtom> = Atom.make(null);
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
 
 /**

@@ -46,6 +46,19 @@ const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
 
+const FOLDED_CLAUDE_TOOLS = [
+  "AskUserQuestion",
+  "PushNotification",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "RemoteTrigger",
+  "EnterWorktree",
+  "ExitWorktree",
+  "SendMessage",
+  "ListAgents",
+];
+
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
@@ -2317,6 +2330,124 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const persisted = yield* decodeServerSettings(JSON.parse(raw));
       assert.isTrue(persisted.projectSettingsFolded);
       assert.isUndefined(persisted.projectSettingsOverrides[legacyProject]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("folds new Claude built-in tools into saved tool lists once and persists them", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          providerInstances: {
+            claudeAgent: {
+              driver: "claudeAgent",
+              config: { omittedBuiltinTools: ["Artifact", "SendMessage"] },
+            },
+            claude_all: { driver: "claudeAgent", config: { omittedBuiltinTools: [] } },
+            claude_default: { driver: "claudeAgent", config: { launchArgs: "--x" } },
+            codex: { driver: "codex", config: { omittedBuiltinTools: ["Artifact"] } },
+          },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      assert.deepEqual(settings.claudeBuiltinToolsFolded, FOLDED_CLAUDE_TOOLS);
+      const configs = Object.fromEntries(
+        Object.entries(settings.providerInstances).map(([id, instance]) => [id, instance.config]),
+      );
+      assert.deepEqual(configs, {
+        claudeAgent: {
+          omittedBuiltinTools: [
+            "Artifact",
+            "SendMessage",
+            ...FOLDED_CLAUDE_TOOLS.filter((tool) => tool !== "SendMessage"),
+          ],
+        },
+        claude_all: { omittedBuiltinTools: FOLDED_CLAUDE_TOOLS },
+        // No saved list follows the default, which already leaves these tools out.
+        claude_default: { launchArgs: "--x" },
+        codex: { omittedBuiltinTools: ["Artifact"] },
+      });
+
+      const persisted = yield* decodeServerSettings(
+        JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),
+      );
+      assert.deepEqual(persisted.claudeBuiltinToolsFolded, FOLDED_CLAUDE_TOOLS);
+      assert.deepEqual(persisted.providerInstances[ProviderInstanceId.make("claude_all")]?.config, {
+        omittedBuiltinTools: FOLDED_CLAUDE_TOOLS,
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("folds only the tools a saved marker has not recorded", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      // AskUserQuestion was folded earlier and the user gave it back, so only the rest are new.
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          claudeBuiltinToolsFolded: ["AskUserQuestion"],
+          providerInstances: {
+            claudeAgent: { driver: "claudeAgent", config: { omittedBuiltinTools: ["Workflow"] } },
+          },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      assert.deepEqual(settings.claudeBuiltinToolsFolded, FOLDED_CLAUDE_TOOLS);
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("claudeAgent")]?.config, {
+        omittedBuiltinTools: [
+          "Workflow",
+          ...FOLDED_CLAUDE_TOOLS.filter((tool) => tool !== "AskUserQuestion"),
+        ],
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps a folded tool for Claude once the user gave it back", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const stored = JSON.stringify({
+        claudeBuiltinToolsFolded: FOLDED_CLAUDE_TOOLS,
+        providerInstances: {
+          claudeAgent: { driver: "claudeAgent", config: { omittedBuiltinTools: ["Workflow"] } },
+        },
+      });
+      yield* fileSystem.writeFileString(serverConfig.settingsPath, stored);
+
+      const settings = yield* serverSettings.getSettings;
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("claudeAgent")]?.config, {
+        omittedBuiltinTools: ["Workflow"],
+      });
+      assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), stored);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("marks a fresh install folded and carries the marker into its first save", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+      assert.deepEqual(
+        (yield* serverSettings.getSettings).claudeBuiltinToolsFolded,
+        FOLDED_CLAUDE_TOOLS,
+      );
+      assert.isFalse(yield* fileSystem.exists(serverConfig.settingsPath));
+
+      // A later list without a folded tool is the user's choice, so a restart must keep it.
+      yield* serverSettings.updateSettings({ addProjectBaseDirectory: "~/Development" });
+      const persisted = yield* decodeServerSettings(
+        JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),
+      );
+      assert.deepEqual(persisted.claudeBuiltinToolsFolded, FOLDED_CLAUDE_TOOLS);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

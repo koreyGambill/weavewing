@@ -440,8 +440,7 @@ own placement in that section.
 
 On web and desktop, open **Settings → General → Thread row items** to choose which details
 appear and where they go. Turn on **Details line** to show items such as the branch and worktree
-below the title. On mobile, open **Settings → Appearance → Sidebar thread rows** to choose which
-details appear. Each device keeps its own choices.
+below the title. On mobile, use **Thread rows** in the project grouping settings. Each device keeps its own choices.
 
 ### Group threads by project (beta)
 

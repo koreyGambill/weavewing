@@ -2070,6 +2070,7 @@ function renderFeedEntry(
                 text={renderedText}
                 environmentId={props.environmentId}
                 context={message.context}
+                messageId={message.id}
                 markdownStyles={markdownStyles.assistant}
                 reviewCommentColors={props.reviewCommentColors}
                 skills={props.skills}
@@ -2329,6 +2330,7 @@ function renderFeedEntry(
                         text={renderedText}
                         environmentId={props.environmentId}
                         context={message.context}
+                        messageId={message.id}
                         markdownStyles={styles}
                         reviewCommentColors={props.reviewCommentColors}
                         skills={props.skills}
@@ -2552,6 +2554,8 @@ function TurnDiffStat(props: {
 
 type UserMessageContentProps = {
   readonly text: string;
+  /** Lets a sent answer tell its own choice from a later one. */
+  readonly messageId?: string;
   readonly environmentId: EnvironmentId;
   readonly context?: OrchestrationMessageContext;
   readonly markdownStyles: MarkdownStyleSet;
@@ -2565,7 +2569,7 @@ function UserMessageContent(props: UserMessageContentProps) {
   const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
-  const { selectedThread } = useThreadSelection();
+  const { selectedThread, selectedThreadRef } = useThreadSelection();
   const liveText = useLiveThreadLinkLabels(props.text, props.environmentId);
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const text = replaceComposerContextReferences(liveText, (ref) => {
@@ -2664,6 +2668,14 @@ function UserMessageContent(props: UserMessageContentProps) {
           environmentId={props.environmentId}
           records={props.context?.records}
           record={props.context?.records.find((record) => record.contextId === selected.contextId)}
+          {...(selectedThreadRef
+            ? {
+                sentMessage: {
+                  threadRef: selectedThreadRef,
+                  ...(props.messageId === undefined ? {} : { messageId: props.messageId }),
+                },
+              }
+            : {})}
           onClose={() => setSelected(null)}
         />
       ) : null}

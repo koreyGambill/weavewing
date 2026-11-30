@@ -508,8 +508,39 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
-export const SidebarThreadRowItems = Schema.Record(Schema.String, Schema.Boolean);
-export type SidebarThreadRowItems = typeof SidebarThreadRowItems.Type;
+export const SidebarRowItems = Schema.Record(Schema.String, Schema.String);
+export type SidebarRowItems = typeof SidebarRowItems.Type;
+
+const isSidebarRowItemRecord = Schema.is(SidebarRowItems);
+const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+const legacyRowItemIds = {
+  glyph: "glyph",
+  project: "project",
+  provider: "provider",
+  environment: "machine",
+  branchName: "branch",
+  terminals: "terminal",
+  pullRequests: "pullRequests",
+  activityTime: "activityTime",
+} as const;
+
+/** Read placement overrides from device settings written before the shared row editor. */
+export function migrateSidebarRowItems(
+  input: unknown,
+  key: "sidebarRowItems" | "threadRowItems" = "sidebarRowItems",
+): unknown {
+  if (!isSettingsRecord(input) || !Object.hasOwn(input, "sidebarThreadRowItems")) return input;
+  const { sidebarThreadRowItems, ...settings } = input;
+  if (!isSettingsRecord(sidebarThreadRowItems)) return settings;
+  const placements = settings[key];
+  if (placements !== undefined && !isSidebarRowItemRecord(placements)) return settings;
+  const migrated: Record<string, string> = {};
+  for (const [oldId, id] of Object.entries(legacyRowItemIds)) {
+    const visible = sidebarThreadRowItems[oldId];
+    if (typeof visible === "boolean") migrated[id] = visible ? "title" : "hidden";
+  }
+  return { ...settings, [key]: { ...migrated, ...placements } };
+}
 
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
@@ -675,9 +706,7 @@ export const ClientSettingsSchema = Schema.Struct({
   // Sparse placement overrides and item order for sidebar thread rows. Values stay strings, and
   // missing or unknown ids and placements fall back to the client's defaults, so new items appear
   // for everyone and a downgrade never fails to decode.
-  sidebarRowItems: Schema.Record(Schema.String, Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
+  sidebarRowItems: SidebarRowItems.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sidebarRowItemOrder: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -924,9 +953,25 @@ export const CodexSettings = makeProviderSettingsSchema(
         providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
       }),
     ),
+    nativeSubagents: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Let Codex run its own subagents",
+        description:
+          "Codex's multi-agent tool duplicates T3's delegate_task. On gives Codex its own subagents; off, the default, leaves the tool out while T3's tools are attached. Applies when a thread's Codex session next starts.",
+        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "contextRewind"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "shadowHomePath",
+      "launchArgs",
+      "contextRewind",
+      "nativeSubagents",
+    ],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
@@ -1063,7 +1108,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Built-in tools",
         description:
-          "Claude has the ticked tools. Unticked tools are left out of Claude's context to save tokens; the figures are estimates. Recommended, the default, leaves out all seven. Applies when a thread's Claude process next starts.",
+          "Claude has the ticked tools. Unticked tools are left out of Claude's context to save tokens; the figures are estimates. Recommended, the default, leaves out every one; a tool that duplicates a T3 tool goes only while T3 offers that tool. Applies when a thread's Claude process next starts.",
         providerSettingsForm: {
           control: "checklist",
           options: CLAUDE_REMOVABLE_BUILTIN_TOOLS,
@@ -1141,12 +1186,21 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    homePath: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Private profile path",
+        description:
+          "Leave empty to share the Antigravity CLI sign-in in ~/.gemini when the sign-in method is Google account; other methods then keep this instance's own profile. Set a folder to give this instance its own sign-in there.",
+        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "omit" },
+      }),
+    ),
     authMethod: AntigravityAuthMethod.pipe(
       Schema.withDecodingDefault(Effect.succeed("oauth-personal" as const)),
       Schema.annotateKey({
         title: "Sign-in method",
         description:
-          "Google accounts use your subscription; API keys and Agent Platform bill usage.",
+          "A Google account without a private profile path uses the Antigravity CLI sign-in. Google accounts use your subscription; API keys and Agent Platform bill usage.",
         providerSettingsForm: {
           control: "select",
           options: ANTIGRAVITY_AUTH_METHODS,
@@ -1197,7 +1251,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  { order: ["homePath", "authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
@@ -1766,6 +1820,13 @@ export const ServerSettings = Schema.Struct({
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Claude built-in tools already added to saved tool lists, each once, so restarts cannot undo a
+   * later choice to give Claude one back.
+   */
+  claudeBuiltinToolsFolded: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Enabling the Device panel must not grant providers device control. */
@@ -2464,7 +2525,7 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarRowDetailsLine: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
-  sidebarRowItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  sidebarRowItems: Schema.optionalKey(SidebarRowItems),
   sidebarRowItemOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),

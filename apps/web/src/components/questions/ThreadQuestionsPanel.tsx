@@ -103,7 +103,7 @@ export function ThreadQuestionsPanel({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
-  const { workspace, error } = useThreadQuestionsWorkspace(threadRef, true);
+  const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
@@ -359,6 +359,9 @@ export function ThreadQuestionsPanel({
                             question={question}
                             threadRef={threadRef}
                             replaces={threadQuestionReplaced(allQuestions, question.id)}
+                            sentNotes={sentNotes.filter(
+                              (entry) => entry.questionId === question.id,
+                            )}
                             onReveal={revealQuestion}
                             actions={
                               <Button

@@ -31,6 +31,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
@@ -123,6 +124,12 @@ import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { useThreadQuestionsWorkspace } from "./thread-questions";
+import { questionDraft } from "../features/threads/questions/questionDrafts";
+import {
+  saveDiscussedNotes,
+  withDiscussNotes,
+} from "@t3tools/client-runtime/state/waiting-item-references";
 import { APP_BASE_NAME } from "../lib/mobileBranding";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
@@ -223,6 +230,38 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
+  const questionThreadRef = selectedThreadShell
+    ? { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id }
+    : null;
+  const { workspace: questionWorkspace } = useThreadQuestionsWorkspace(questionThreadRef);
+  /**
+   * Saves the notes of discussed cards still waiting to save, so the server compares the note the
+   * message cites with the draft it holds. A failed save still sends; its note stays on the card.
+   */
+  const saveDiscussedDrafts = (context: OrchestrationMessageContext | undefined) =>
+    context === undefined || questionThreadRef === null
+      ? Promise.resolve(new Map<string, string>())
+      : saveDiscussedNotes(context.records, {
+          pendingNote: (questionId) =>
+            questionDraft(questionThreadRef, questionId).pending()?.notes,
+          save: (questionId) => questionDraft(questionThreadRef, questionId).flush(),
+        });
+  /** A message's context as it sends: each question's Discuss reference carries its card's note. */
+  const contextForSend = (
+    context: OrchestrationMessageContext | undefined,
+    savedNotes: ReadonlyMap<string, string>,
+  ) => {
+    if (context === undefined || questionThreadRef === null) return context;
+    return {
+      ...context,
+      records: withDiscussNotes(context.records, {
+        questions: questionWorkspace?.questions ?? [],
+        pendingNote: (questionId) =>
+          questionDraft(questionThreadRef, questionId).pending()?.notes ??
+          savedNotes.get(questionId),
+      }),
+    };
+  };
   const selectedThreadQueuedMessages = selectedThreadKey
     ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []).filter(
         (message) => message.creation === undefined,
@@ -496,6 +535,7 @@ export function useThreadComposerState(input: {
     }
     const payload = resolveQueuedEditPayload({
       edit,
+      // A queued message keeps the notes it was sent with; its cards no longer hold them.
       draftContext: draft.context,
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
@@ -562,6 +602,8 @@ export function useThreadComposerState(input: {
     }
 
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+    // Before the snapshot, so nothing typed while the save runs is left out of it.
+    const savedNotes = await saveDiscussedDrafts(getComposerDraftSnapshot(threadKey).context);
     const draft = getComposerDraftSnapshot(threadKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
@@ -786,7 +828,7 @@ export function useThreadComposerState(input: {
       commandId: CommandId.make(metadata.commandId),
       text,
       attachments,
-      context: draft.context,
+      context: contextForSend(draft.context, savedNotes),
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,

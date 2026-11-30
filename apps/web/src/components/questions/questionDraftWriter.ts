@@ -16,7 +16,7 @@ interface Entry<R> {
   saved: R | null;
   timer: ReturnType<typeof setTimeout> | null;
   chain: Promise<R | null>;
-  waiters: Array<() => void>;
+  waiters: Array<(saved: boolean) => void>;
 }
 
 /**
@@ -69,7 +69,7 @@ export function createQuestionDraftWriter<R>(
         lastResult = result;
         entry.saved = result;
       }
-      for (const resolve of waiters) resolve();
+      for (const resolve of waiters) resolve(result !== null);
       return result;
     });
     return entry.chain;
@@ -82,7 +82,8 @@ export function createQuestionDraftWriter<R>(
     },
     /**
      * Applies `change` over the newest values (or `saved` when nothing is waiting) and sends
-     * them now, or after `delayMs`. Resolves once the write carrying this change settled.
+     * them now, or after `delayMs`. Resolves once the write carrying this change settled, with
+     * whether it saved.
      */
     edit(
       id: string,
@@ -90,10 +91,10 @@ export function createQuestionDraftWriter<R>(
       change: Partial<QuestionDraft>,
       save: SaveQuestionDraft<R>,
       delayMs = 0,
-    ): Promise<void> {
+    ): Promise<boolean> {
       const entry = entryOf(id);
       entry.latest = { ...(entry.latest ?? entry.sent ?? saved), ...change };
-      const done = new Promise<void>((resolve) => entry.waiters.push(resolve));
+      const done = new Promise<boolean>((resolve) => entry.waiters.push(resolve));
       if (entry.timer !== null) timers.clear(entry.timer);
       entry.timer = null;
       if (delayMs > 0) entry.timer = timers.set(() => void flush(id, save), delayMs);

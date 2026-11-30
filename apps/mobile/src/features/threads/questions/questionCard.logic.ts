@@ -1,5 +1,6 @@
 import type { ThreadQuestionStatus } from "@t3tools/client-runtime/state/thread-questions";
 import {
+  threadQuestionAnswerable,
   threadQuestionTitle,
   type ThreadQuestion,
   type ThreadWorkspace,
@@ -33,8 +34,10 @@ export function toggleQuestionOption(
  * and keeps its full card: an answer's chosen labels and note, or the outcome in a word.
  */
 export function closedQuestionOutcome(
-  question: Pick<ThreadQuestion, "state" | "options" | "answer" | "replacedBy">,
+  question: Pick<ThreadQuestion, "state" | "options" | "answer" | "replacedBy" | "userChangedAt">,
 ): string | null {
+  // A question the agent withdrew keeps its full card, so it can still be answered.
+  if (threadQuestionAnswerable(question)) return null;
   switch (question.state) {
     case "open":
     case "deferred":
@@ -66,6 +69,7 @@ export const QUESTION_STATUS_LABELS: Record<ThreadQuestionStatus, string> = {
   received: "Received by the agent",
   recorded: "Recorded by the agent",
   dismissed: "Dismissed",
+  withdrawn: "Withdrawn by the agent",
   replaced: "Replaced",
 };
 

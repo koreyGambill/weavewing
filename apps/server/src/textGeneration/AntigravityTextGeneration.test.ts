@@ -252,7 +252,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     });
 
   const textGeneration = yield* makeAntigravityTextGeneration({
-    profileDirectory,
+    profile: {
+      geminiHomes: [profileDirectory],
+      sessionDirectories: [path.join(profileDirectory, "antigravity-acp")],
+    },
     makeRuntime,
     withProcess,
   });
@@ -556,7 +559,9 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       const configDirectory = fixture.path.join(fixture.profileDirectory, "config");
       yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
       yield* fixture.fs.writeFileString(fixture.path.join(configDirectory, name), value);
-      expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(available);
+      expect(yield* isAntigravityTextGenerationAvailable([fixture.profileDirectory])).toBe(
+        available,
+      );
       const result = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.exit);
@@ -620,7 +625,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       const metadata = yield* encodeMetadata({ cwd: fixture.projectDirectory });
       yield* fixture.fs.writeFileString(`${fixture.sessionBase}.meta`, metadata);
       yield* removeAntigravitySessionFiles({
-        profileDirectory: fixture.profileDirectory,
+        appDataDirectories: [fixture.path.join(fixture.profileDirectory, "antigravity-acp")],
         sessionId: SESSION_ID,
         cwd: "different-temporary-workspace",
       });

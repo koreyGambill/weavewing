@@ -1,6 +1,7 @@
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  type ComposerContextRecord,
   type EvidenceChangeQa,
   type MessageId,
   type OrchestrationMessageContext,
@@ -14,6 +15,11 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+
+import {
+  threadQuestionImageMarkerNumbers,
+  withoutThreadQuestionImageMarkers,
+} from "./threadQuestions.ts";
 
 /** The waiting item a card shows, as its references name it. */
 export type ReferencedItem =
@@ -203,4 +209,58 @@ export function discussesStillWaiting(
     return true;
   });
   return kept.length === records.length ? null : kept;
+}
+
+const isQuestionDiscuss = (record: ComposerContextRecord): record is WaitingItemContextRecord =>
+  record.kind === "waiting-item" && "itemKind" in record && record.itemKind === "question";
+
+/**
+ * `records` as a message sends them: each question's Discuss reference carries its card's note,
+ * the unsaved edit first, without image markers since a Discuss sends no images. A note that had
+ * markers no longer matches the draft, so the server keeps it and its images on the card.
+ */
+export function withDiscussNotes<R extends ComposerContextRecord>(
+  records: ReadonlyArray<R>,
+  card: {
+    readonly questions: ReadonlyArray<Pick<ThreadQuestion, "id" | "answer">>;
+    /** The note of a card edit still waiting to save, newer than the saved draft. */
+    readonly pendingNote: (questionId: string) => string | undefined;
+  },
+): Array<R | WaitingItemContextRecord> {
+  return records.map((record): R | WaitingItemContextRecord => {
+    if (!isQuestionDiscuss(record)) return record;
+    const { note: _sent, ...reference }: WaitingItemContextRecord = record;
+    const draft =
+      card.pendingNote(record.key) ??
+      card.questions.find((question) => question.id === record.key)?.answer?.notes ??
+      "";
+    const note = withoutThreadQuestionImageMarkers(
+      record.key,
+      draft,
+      threadQuestionImageMarkerNumbers(record.key, draft),
+    );
+    return note.trim() === "" ? reference : { ...reference, note };
+  });
+}
+
+/**
+ * Saves each discussed question's waiting note edit before the message goes, so the server
+ * compares the note the message cites with the draft it saved. Resolves with the notes those
+ * edits held, which the message cites even when a save failed and the note stays on the card.
+ */
+export async function saveDiscussedNotes(
+  records: ReadonlyArray<ComposerContextRecord>,
+  drafts: {
+    readonly pendingNote: (questionId: string) => string | undefined;
+    readonly save: (questionId: string) => Promise<unknown>;
+  },
+): Promise<ReadonlyMap<string, string>> {
+  const held = new Map<string, string>();
+  for (const record of records) {
+    if (!isQuestionDiscuss(record)) continue;
+    const note = drafts.pendingNote(record.key);
+    if (note !== undefined) held.set(record.key, note);
+  }
+  await Promise.all([...held.keys()].map((questionId) => drafts.save(questionId)));
+  return held;
 }

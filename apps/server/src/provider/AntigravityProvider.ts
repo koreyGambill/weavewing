@@ -166,7 +166,7 @@ interface AntigravityProviderOptions {
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
-  readonly auth?: { readonly type: string; readonly label: string };
+  readonly auth?: { readonly type: string; readonly label: string; readonly canLogout?: boolean };
 }
 
 export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
@@ -181,6 +181,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const authUncheckedMessage = usesCredentials
     ? `Antigravity is installed. Connect with ${options.auth.label} to load models.`
     : AUTH_UNCHECKED_MESSAGE;
+  // Sign-out of a shared CLI sign-in would sign the user's own CLI out too.
+  const logoutCapability = options.auth?.canLogout === false ? { canLogout: false } : {};
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const initialDraft = {
     ...buildServerProvider({
@@ -197,7 +199,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         installed: false,
         version: null,
         status: "warning",
-        auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
+        auth: {
+          status: "unknown",
+          ...(options.auth ? { type: options.auth.type } : {}),
+          ...logoutCapability,
+        },
         message: settings.enabled
           ? "Checking Antigravity availability."
           : "Antigravity is disabled in T3 Code settings.",
@@ -393,6 +399,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
+            ...logoutCapability,
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels),
@@ -475,7 +482,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...state.draft,
             auth: {
               status: "unauthenticated",
-              ...(usesCredentials ? options.auth : {}),
+              ...(usesCredentials ? { type: options.auth.type, label: options.auth.label } : {}),
+              ...logoutCapability,
             },
             status: "warning",
             message: signInMessage,

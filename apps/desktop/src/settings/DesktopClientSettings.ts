@@ -1,3 +1,4 @@
+import { migrateSidebarRowItems } from "@t3tools/contracts/settings";
 import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
@@ -22,7 +23,7 @@ const decodeClientSettingsJson = Effect.fnUntraced(function* (raw: string) {
   const document = yield* decodeClientSettingsDocument(raw);
   // Select the shape before validation so invalid legacy settings cannot become defaults.
   return yield* decodeClientSettingsValue(
-    Object.hasOwn(document, "settings") ? document.settings : document,
+    migrateSidebarRowItems(Object.hasOwn(document, "settings") ? document.settings : document),
   );
 });
 const encodeClientSettingsJson = Schema.encodeEffect(ClientSettingsJson);

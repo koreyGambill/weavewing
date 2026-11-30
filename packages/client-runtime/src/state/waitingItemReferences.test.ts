@@ -19,7 +19,9 @@ import {
   questionPointers,
   trackedAnswerPointers,
   waitingItemDiscussRecord,
+  saveDiscussedNotes,
   waitingItemReferenceIndex,
+  withDiscussNotes,
 } from "./waitingItemReferences.ts";
 
 const answer = (questionId: string, artifactId = THREAD_QUESTIONS_ARTIFACT_ID) =>
@@ -223,5 +225,75 @@ describe("discussesStillWaiting", () => {
     expect(
       discussesStillWaiting([reference("task", "t1")], { questions: [], items: [task("t1")] }),
     ).toBeNull();
+  });
+});
+
+describe("withDiscussNotes", () => {
+  const draft = (id: string, notes: string) => ({
+    id,
+    answer: { chosenOptionIds: [], notes, submittedAt: null },
+  });
+
+  it("gives each question reference its card's note at send time, the unsaved edit first", () => {
+    const records = [
+      discuss("question", "Q1"),
+      discuss("question", "Q2"),
+      { ...discuss("question", "Q3"), note: "sent before" },
+      discuss("question", "Q4"),
+      discuss("task", "t1"),
+      answer("Q5"),
+    ];
+    const sent = withDiscussNotes(records, {
+      questions: [draft("Q1", "saved note"), draft("Q2", "saved"), draft("Q3", "  ")],
+      pendingNote: (id) => (id === "Q2" ? "typed after Discuss" : undefined),
+    });
+    expect(sent.map((record) => ("note" in record ? record.note : undefined))).toEqual([
+      "saved note",
+      "typed after Discuss",
+      // A blank note, or a question with no draft, sends none, even after an earlier send did.
+      undefined,
+      undefined,
+      undefined,
+      "",
+    ]);
+    expect(sent[4]).toBe(records[4]);
+    expect(sent[5]).toBe(records[5]);
+  });
+
+  it("sends a note without its image markers, which a Discuss does not send", () => {
+    const [sent] = withDiscussNotes([discuss("question", "Q1")], {
+      questions: [draft("Q1", "see [Q1 image 1] here")],
+      pendingNote: () => undefined,
+    });
+    expect(sent && "note" in sent ? sent.note : null).toBe("see here");
+    const [imageOnly] = withDiscussNotes([discuss("question", "Q1")], {
+      questions: [draft("Q1", "[Q1 image 1]")],
+      pendingNote: () => undefined,
+    });
+    expect(imageOnly).not.toHaveProperty("note");
+  });
+});
+
+describe("saveDiscussedNotes", () => {
+  it("waits for a discussed card's note to save before the message goes, and keeps its text", async () => {
+    let finishSave = () => {};
+    const saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const saved: string[] = [];
+    let done = false;
+    const result = saveDiscussedNotes([discuss("question", "Q1"), discuss("question", "Q2")], {
+      pendingNote: (id) => (id === "Q1" ? "typed just before Send" : undefined),
+      save: (id) => saving.then(() => void saved.push(id)),
+    }).then((notes) => {
+      done = true;
+      return notes;
+    });
+    // The save is still in flight, so the send has not gone yet.
+    await Promise.resolve();
+    expect(done).toBe(false);
+    finishSave();
+    expect(await result).toEqual(new Map([["Q1", "typed just before Send"]]));
+    expect(saved).toEqual(["Q1"]);
   });
 });

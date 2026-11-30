@@ -14,7 +14,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { SidebarThreadRowItems, ToolCallVisibility } from "@t3tools/contracts/settings";
+import { migrateSidebarRowItems, ToolCallVisibility } from "@t3tools/contracts/settings";
 import { SidebarGroupBy, SidebarThreadOrder } from "@t3tools/client-runtime/state/sidebar-grouping";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -30,7 +30,6 @@ const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isSidebarGroupBy = Schema.is(SidebarGroupBy);
 const isSidebarThreadOrder = Schema.is(SidebarThreadOrder);
-const isSidebarThreadRowItems = Schema.is(SidebarThreadRowItems);
 
 export const PullRequestListControls = Schema.Struct({
   state: PullRequestListState,
@@ -142,11 +141,17 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly sidebarGroupBy?: SidebarGroupBy;
   readonly sidebarThreadOrder?: SidebarThreadOrder;
-  readonly sidebarThreadRowItems?: SidebarThreadRowItems;
   readonly sidebarCollapsedSections?: readonly string[];
   readonly sidebarNamedOrder?: readonly string[];
   readonly sidebarNamedGroups?: readonly string[];
   readonly sidebarUngroupedHeader?: boolean;
+  /** Unset means on: thread rows show their details line. */
+  readonly threadRowDetailsLine?: boolean;
+  readonly threadTitleWrap?: boolean;
+  /** Sparse placement overrides for thread row items, by item id. */
+  readonly threadRowItems?: Readonly<Record<string, string>>;
+  /** Thread row item ids in the chosen order; unset or empty for the default order. */
+  readonly threadRowItemOrder?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -231,11 +236,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     sidebarGroupBy?: SidebarGroupBy;
     sidebarThreadOrder?: SidebarThreadOrder;
-    sidebarThreadRowItems?: SidebarThreadRowItems;
     sidebarCollapsedSections?: readonly string[];
     sidebarNamedOrder?: readonly string[];
     sidebarNamedGroups?: readonly string[];
     sidebarUngroupedHeader?: boolean;
+    threadRowDetailsLine?: boolean;
+    threadTitleWrap?: boolean;
+    threadRowItems?: Readonly<Record<string, string>>;
+    threadRowItemOrder?: readonly string[];
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -382,9 +390,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isSidebarGroupBy(parsed.sidebarGroupBy)) {
     preferences.sidebarGroupBy = parsed.sidebarGroupBy;
   }
-  if (isSidebarThreadRowItems(parsed.sidebarThreadRowItems)) {
-    preferences.sidebarThreadRowItems = parsed.sidebarThreadRowItems;
-  }
   if (isSidebarThreadOrder(parsed.sidebarThreadOrder)) {
     preferences.sidebarThreadOrder = parsed.sidebarThreadOrder;
   }
@@ -405,6 +410,32 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.sidebarUngroupedHeader === "boolean") {
     preferences.sidebarUngroupedHeader = parsed.sidebarUngroupedHeader;
+  }
+
+  if (typeof parsed.threadRowDetailsLine === "boolean") {
+    preferences.threadRowDetailsLine = parsed.threadRowDetailsLine;
+  }
+
+  if (typeof parsed.threadTitleWrap === "boolean") {
+    preferences.threadTitleWrap = parsed.threadTitleWrap;
+  }
+
+  if (
+    typeof parsed.threadRowItems === "object" &&
+    parsed.threadRowItems !== null &&
+    !Array.isArray(parsed.threadRowItems)
+  ) {
+    preferences.threadRowItems = Object.fromEntries(
+      Object.entries(parsed.threadRowItems).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  }
+
+  if (Array.isArray(parsed.threadRowItemOrder)) {
+    preferences.threadRowItemOrder = parsed.threadRowItemOrder.filter(
+      (id): id is string => typeof id === "string",
+    );
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
@@ -437,7 +468,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       return null;
     }
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Preferences)
+      ? (migrateSidebarRowItems(parsed, "threadRowItems") as Preferences)
       : null;
   };
 

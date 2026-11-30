@@ -10,11 +10,15 @@ import {
   type OrchestrationV2Run,
   type ThreadQuestion,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  citedDiscussNotes,
   questionDeliveries,
   questionDiscussions,
+  questionSentNotes,
   runsWithProviderTurn,
 } from "./questionDelivery.ts";
 
@@ -50,14 +54,19 @@ const record = (
   choice: "",
   note: "yes",
 });
+// The text cites every record, as a composer writes it; `runId` is the run the message is on.
 const message = (
   id: string,
   records: ReadonlyArray<ArtifactAnswerContextRecord | WaitingItemContextRecord>,
   createdBy: "user" | "agent" = "user",
+  extra: { readonly text?: string; readonly runId?: string } = {},
 ) => ({
   id: MessageId.make(id),
   role: "user" as const,
   createdBy,
+  text: extra.text ?? records.map((entry) => formatComposerContextReference(entry)).join(" "),
+  createdAt: DateTime.makeUnsafe("2026-11-05T12:05:00.000Z"),
+  runId: extra.runId === undefined ? null : RunId.make(extra.runId),
   context: { version: 1 as const, records: [...records] },
 });
 // `accepted`: a provider turn exists for one of the run's attempts.
@@ -160,8 +169,19 @@ describe("questionDeliveries", () => {
       {},
     );
     expect(reach([question("Q1")], [message("m1", [record("Q1")], "agent")], runs)).toEqual({});
+    // A question the user dismissed takes no answer; one the agent withdrew still does.
+    expect(
+      reach(
+        [question("Q1", { state: "withdrawn", userChangedAt: "2026-11-05T12:01:00.000Z" })],
+        [message("m1", [record("Q1")])],
+        runs,
+      ),
+    ).toEqual({});
     expect(
       reach([question("Q1", { state: "withdrawn" })], [message("m1", [record("Q1")])], runs),
+    ).toEqual({ Q1: "m1:sent" });
+    expect(
+      reach([question("Q1", { state: "replaced" })], [message("m1", [record("Q1")])], runs),
     ).toEqual({});
     expect(
       reach([question("Q1", { answer: null })], [message("m1", [record("Q1", 0)])], runs),
@@ -259,6 +279,29 @@ describe("questionDiscussions", () => {
     ).toEqual({});
   });
 
+  it("leaves a draft alone when a received Discuss reference carried the same note", () => {
+    const reference: WaitingItemContextRecord = {
+      version: 1,
+      kind: "waiting-item",
+      contextId: ComposerContextId.make("waiting-item_Q1"),
+      label: "Q1 · discuss · Q1",
+      itemKind: "question",
+      key: "Q1",
+      ref: "Q1",
+      title: "Q1",
+      note: "yes",
+    };
+    // The card took the note off when it sent; the user typed the same words again since.
+    const retyped = question("Q1", { discussedInMessageId: MessageId.make("m1") });
+    expect(
+      discussed(
+        [retyped],
+        [message("m1", [reference])],
+        [run("r1", "m1", "completed", { accepted: true })],
+      ),
+    ).toEqual({ Q1: "m1" });
+  });
+
   it("ends when the comment's turn ends before a provider accepted it", () => {
     const m1 = message("m1", [comment("Q1")]);
     for (const status of ["cancelled", "failed", "rolled_back"] as const)
@@ -333,5 +376,96 @@ describe("questionDiscussions", () => {
     expect(discussed([question("Q1")], [message("m1", [comment("Q1")], "agent")], runs)).toEqual(
       {},
     );
+  });
+});
+
+describe("questionSentNotes", () => {
+  const reference = (key: string, note?: string): WaitingItemContextRecord => ({
+    version: 1,
+    kind: "waiting-item",
+    contextId: ComposerContextId.make(`waiting-item_${key}`),
+    label: `${key} · discuss · ${key}`,
+    itemKind: "question",
+    key,
+    ref: key,
+    title: key,
+    ...(note === undefined ? {} : { note }),
+  });
+  const comment = (questionId: string, note: string) => ({
+    ...record(questionId, 3, THREAD_QUESTION_COMMENTS_ARTIFACT_ID),
+    contextId: ComposerContextId.make(`comment_${questionId}`),
+    note,
+  });
+  const sent = (
+    messages: ReadonlyArray<ReturnType<typeof message>>,
+    runs: ReadonlyArray<ReturnType<typeof run>>,
+  ) =>
+    questionSentNotes(
+      messages,
+      runs,
+      new Set(runs.filter((entry) => entry.accepted).map((entry) => entry.id)),
+    ).map((entry) => [entry.questionId, entry.messageId, entry.note, entry.delivery]);
+
+  it("lists each note a message sent about a question, with how far the message got", () => {
+    expect(
+      sent(
+        [
+          // Sent before the card took notes off on send, and still listed.
+          message("m1", [reference("Q1", "why the proxy?"), reference("Q2")]),
+          message("m2", [comment("Q3", "an older comment")]),
+          message("m3", [reference("Q1", "and the cache?")]),
+        ],
+        [
+          run("r1", "m1", "completed", { accepted: true }),
+          run("r2", "m2", "cancelled"),
+          run("r3", "m3", "queued"),
+        ],
+      ),
+    ).toEqual([
+      ["Q1", "m1", "why the proxy?", "received"],
+      ["Q3", "m2", "an older comment", "unsent"],
+      ["Q1", "m3", "and the cache?", "sent"],
+    ]);
+  });
+
+  it("shows a steered note as sent until the turn it joined completes", () => {
+    const steer = message("m2", [reference("Q1", "and the cache?")], "user", { runId: "r1" });
+    const joined = (status: OrchestrationV2Run["status"]) =>
+      run("r1", "m1", status, { inputMessageIds: [MessageId.make("m2")], accepted: true });
+    expect(sent([steer], [joined("running")])).toEqual([["Q1", "m2", "and the cache?", "sent"]]);
+    expect(sent([steer], [joined("completed")])).toEqual([
+      ["Q1", "m2", "and the cache?", "received"],
+    ]);
+  });
+
+  it("skips blank notes, uncited records and the agent's messages", () => {
+    const runs = [run("r1", "m1", "queued")];
+    expect(sent([message("m1", [reference("Q1", "  ")])], runs)).toEqual([]);
+    expect(
+      sent([message("m1", [reference("Q1", "yes")], "user", { text: "About Q1" })], runs),
+    ).toEqual([]);
+    expect(sent([message("m1", [reference("Q1", "yes")], "agent")], runs)).toEqual([]);
+  });
+});
+
+describe("citedDiscussNotes", () => {
+  it("reads the notes cited Discuss references carry, leaving out questions the message answers", () => {
+    const reference = (key: string, note: string): WaitingItemContextRecord => ({
+      version: 1,
+      kind: "waiting-item",
+      contextId: ComposerContextId.make(`waiting-item_${key}`),
+      label: `${key} · discuss · ${key}`,
+      itemKind: "question",
+      key,
+      ref: key,
+      title: key,
+      note,
+    });
+    const q1 = reference("Q1", "why?");
+    const q2 = reference("Q2", "and this?");
+    const q3 = reference("Q3", "answered too");
+    const records = [q1, q2, q3, record("Q3")];
+    const text = [q1, q3].map((entry) => formatComposerContextReference(entry)).join(" ");
+    expect(citedDiscussNotes(text, { records })).toEqual([{ questionId: "Q1", note: "why?" }]);
   });
 });

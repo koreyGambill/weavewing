@@ -14,17 +14,19 @@ import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
+  FIXED_THREAD_ROW_ITEMS,
+  moveThreadRowItem,
+  orderedThreadRowItems,
+  resolveThreadRowPlacement,
+  setThreadRowPlacement,
+  THREAD_ROW_PLACEMENTS as SIDEBAR_ROW_PLACEMENTS,
+  type ThreadRowItem as SidebarRowItem,
+  type ThreadRowPlacement as SidebarRowPlacement,
+} from "@t3tools/client-runtime/state/sidebar-row-items";
+import {
   isDefaultSidebarRowLayout,
-  moveSidebarRowItem,
-  orderedSidebarRowItems,
   RESET_SIDEBAR_ROW_LAYOUT,
-  resolveSidebarRowPlacement,
-  setSidebarRowPlacement,
-  SIDEBAR_FIXED_ROW_ITEMS,
-  SIDEBAR_ROW_PLACEMENTS,
   sidebarRowDetailsLineEnabled,
-  type SidebarRowItem,
-  type SidebarRowPlacement,
 } from "../sidebar/sidebarRowItems";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -44,11 +46,13 @@ function isPlacement(value: unknown): value is SidebarRowPlacement {
 export function SidebarRowSettings() {
   const settings = useClientSettings();
   const detailsLine = sidebarRowDetailsLineEnabled(settings);
-  const items = orderedSidebarRowItems(settings);
+  const items = orderedThreadRowItems(settings.sidebarRowItemOrder);
   const ids = items.map((item) => item.id);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const move = (item: SidebarRowItem, steps: number) =>
-    updateClientSettings({ sidebarRowItemOrder: moveSidebarRowItem(settings, item.id, steps) });
+    updateClientSettings({
+      sidebarRowItemOrder: moveThreadRowItem(settings.sidebarRowItemOrder, item.id, steps),
+    });
   const handleDragEnd = (event: DragEndEvent) => {
     if (event.over === null || event.active.id === event.over.id) return;
     const from = ids.indexOf(String(event.active.id) as SidebarRowItem["id"]);
@@ -110,16 +114,16 @@ export function SidebarRowSettings() {
         }
       >
         <div className="mt-3 grid gap-2 pb-2 sm:grid-cols-3">
-          {SIDEBAR_FIXED_ROW_ITEMS.map((item) => (
+          {FIXED_THREAD_ROW_ITEMS.map((item) => (
             <label key={item.id} className="flex items-center justify-between gap-2 text-sm">
               {item.label}
               <Switch
                 aria-label={item.label}
-                checked={resolveSidebarRowPlacement(settings, item) !== "hidden"}
+                checked={resolveThreadRowPlacement(settings.sidebarRowItems, item) !== "hidden"}
                 onCheckedChange={(checked) =>
                   updateClientSettings({
-                    sidebarRowItems: setSidebarRowPlacement(
-                      settings,
+                    sidebarRowItems: setThreadRowPlacement(
+                      settings.sidebarRowItems,
                       item,
                       checked ? "title" : "hidden",
                     ),
@@ -145,16 +149,21 @@ export function SidebarRowSettings() {
                   <SidebarRowItemRow
                     key={item.id}
                     item={item}
-                    placement={resolveSidebarRowPlacement(settings, item)}
+                    placement={resolveThreadRowPlacement(settings.sidebarRowItems, item)}
                     dimmed={
-                      !detailsLine && resolveSidebarRowPlacement(settings, item) === "details"
+                      !detailsLine &&
+                      resolveThreadRowPlacement(settings.sidebarRowItems, item) === "details"
                     }
                     position={index + 1}
                     count={items.length}
                     onMove={(steps) => move(item, steps)}
                     onPlace={(placement) =>
                       updateClientSettings({
-                        sidebarRowItems: setSidebarRowPlacement(settings, item, placement),
+                        sidebarRowItems: setThreadRowPlacement(
+                          settings.sidebarRowItems,
+                          item,
+                          placement,
+                        ),
                       })
                     }
                   />

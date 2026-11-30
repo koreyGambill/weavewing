@@ -34,9 +34,9 @@ by default and also covers QA cards and your tasks; see
 [Waiting on you](#waiting-on-you). Each question appears in the
 chat where the agent asked it, with its options and a note field. Choosing an
 option or typing a note saves a draft; choosing the chosen option again clears
-it. Nothing reaches the agent by itself: **Answer** puts the answer in your
-message box, and it goes out with your next message, together with anything you
-type. **Cancel** on the card, or removing the chip, takes it back out and keeps
+it. Nothing reaches the agent by itself: **Answer**, or `mod+Enter` in the card,
+puts the answer in your message box, and it goes out with your next message,
+together with anything you type. **Cancel** on the card, or removing the chip, takes it back out and keeps
 your choice on the card as a draft.
 
 **Discuss** puts a reference to the question in your message box and moves the

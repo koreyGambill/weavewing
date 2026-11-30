@@ -13,14 +13,17 @@ import {
   waitingItemDiscussRecord,
 } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
+  threadQuestionAgentWithdrew,
+  threadQuestionAnswerable,
   threadQuestionRefLabel,
   threadQuestionTitle,
   type ScopedThreadRef,
   type ThreadQuestion,
+  type ThreadQuestionSentNote,
 } from "@t3tools/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -37,7 +40,9 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionNoteBox } from "./QuestionNoteBox";
 import { QuestionOptions } from "./QuestionOptions";
+import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
+import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import {
   HelpButton,
   NextReferenceButton,
@@ -48,6 +53,10 @@ import {
 import {
   closedQuestionOutcome,
   closedQuestionShownAnswer,
+  questionNoteDiscussBlock,
+  replacedQuestionNote,
+  THREAD_QUESTION_NOTE_MAX_CHARS,
+  withCarriedNote,
 } from "@t3tools/client-runtime/state/thread-question-card";
 import { questionAnswerForComposer } from "@t3tools/client-runtime/state/thread-question-composer";
 import {
@@ -96,6 +105,7 @@ export function ThreadQuestionCard({
   actions,
   inTimeline = false,
   replaces = null,
+  sentNotes = [],
   onReveal,
 }: {
   readonly question: ThreadQuestion;
@@ -104,12 +114,20 @@ export function ThreadQuestionCard({
   readonly actions?: ReactNode;
   readonly inTimeline?: boolean;
   /** The question this one replaced, linked from its header. */
-  readonly replaces?: string | null;
+  readonly replaces?: ThreadQuestion | null;
+  /** The notes sent about this question with messages, from the thread's workspace read. */
+  readonly sentNotes?: ReadonlyArray<ThreadQuestionSentNote>;
   /** Shows another question's card; the chat's by default. */
   readonly onReveal?: (questionId: string) => void;
 }) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
-  const saveDraft = useSaveQuestionDraft(threadRef);
+  const saveDraft = useSaveQuestionDraft(threadRef, (id, reason) =>
+    toastManager.add({
+      type: "error",
+      title: `${id}'s draft did not save`,
+      description: `${reason} What you typed stays on the card.`,
+    }),
+  );
   const writer = questionDraftWriter(scopedThreadKey(threadRef));
   const update = useAtomCommand(threadQuestionUpdate);
   // The composer holds this question's answer, or a Discuss reference to it, or both.
@@ -127,7 +145,9 @@ export function ThreadQuestionCard({
     question,
     answerInComposer ? "answer" : discussing ? "discuss" : undefined,
   );
-  const waiting = question.state === "open" || question.state === "deferred";
+  const agentWithdrew = threadQuestionAgentWithdrew(question);
+  const discussBlock = questionNoteDiscussBlock(notes);
+  const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
@@ -154,7 +174,9 @@ export function ThreadQuestionCard({
         saveDraft,
         delayMs,
       )
-      .then(() => {
+      .then((saved) => {
+        // A refused write keeps what was typed on the card, so nothing the user wrote is lost.
+        if (!saved) return;
         // A later edit keeps its own pending value; this write only clears what it carried.
         setPendingChoice((current) => (current === change.chosenOptionIds ? null : current));
         setPendingNotes((current) => (current === change.notes ? null : current));
@@ -221,6 +243,10 @@ export function ThreadQuestionCard({
   };
 
   const closed = outcome !== null;
+  const cardRef = useRef<HTMLElement>(null);
+  const answerShortcut = useQuestionAnswerShortcut(cardRef, !closed, () => {
+    if (usable && !answerInComposer && hasDraft) void toComposer();
+  });
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const reopen = () => {
     setExpanded(false);
@@ -247,7 +273,22 @@ export function ThreadQuestionCard({
   const replacesLink =
     replaces === null
       ? null
-      : questionLink(replaces, `Replaces ${replaces}`, `This replaces ${replaces}. Show it.`);
+      : questionLink(
+          replaces.id,
+          `Replaces ${replaces.id}`,
+          `This replaces ${replaces.id}. Show it.`,
+        );
+  const carriedNote = replacedQuestionNote(question, notes, replaces);
+  const carryNoteButton =
+    carriedNote === null || replaces === null ? null : (
+      <HelpButton
+        help={`Add the note you left on ${replaces.id} to this one.`}
+        disabled={!usable}
+        onClick={() => changeNotes(withCarriedNote(notes, carriedNote))}
+      >
+        Use note from {replaces.id}
+      </HelpButton>
+    );
   // A replaced question links to its replacement where its badge would be, so it says it once.
   const statusControl =
     question.state === "replaced" && question.replacedBy !== null ? (
@@ -281,7 +322,9 @@ export function ThreadQuestionCard({
   }
 
   // An expanded closed card keeps the open card's layout, read-only, so it can be inspected whole.
-  const shown = closed ? closedQuestionShownAnswer(question) : { chosenOptionIds, notes };
+  const shown = closed
+    ? closedQuestionShownAnswer(question, pendingNotes)
+    : { chosenOptionIds, notes, unsentNote: "" };
   return (
     <ThreadCard
       id={inTimeline ? threadQuestionElementId(question.id) : undefined}
@@ -295,10 +338,12 @@ export function ThreadQuestionCard({
         />
       }
       onCollapse={closed ? () => setExpanded(false) : undefined}
+      ref={cardRef}
       controls={
         <>
           {actions}
           {replacesLink}
+          {carryNoteButton}
           {statusControl}
           {nextReference}
           {question.options.some((option) => option.description) ? (
@@ -346,17 +391,32 @@ export function ThreadQuestionCard({
           }}
         />
       ) : null}
+      {agentWithdrew ? (
+        <p className="text-xs text-muted-foreground">
+          The agent withdrew this. You can still answer it.
+        </p>
+      ) : null}
       {closed ? (
         <QuestionNoteBox
-          text={shown.notes || "No note"}
+          text={
+            [shown.notes, shown.unsentNote && `Unsent note: ${shown.unsentNote}`]
+              .filter(Boolean)
+              .join("\n") || "No note"
+          }
           note={
             <p
               className={cn(
                 "w-full px-2.5 py-1 text-sm whitespace-pre-wrap wrap-anywhere",
-                !shown.notes && "text-muted-foreground",
+                !shown.notes && !shown.unsentNote && "text-muted-foreground",
               )}
             >
-              {shown.notes || "No note"}
+              {shown.notes || (shown.unsentNote ? null : "No note")}
+              {shown.unsentNote ? (
+                <span className={cn(shown.notes && "block")}>
+                  <span className="text-muted-foreground">Unsent note: </span>
+                  {shown.unsentNote}
+                </span>
+              ) : null}
             </p>
           }
           actions={reopenButton}
@@ -370,6 +430,7 @@ export function ThreadQuestionCard({
               size="sm"
               rows={1}
               aria-label={`Note for ${question.id}`}
+              maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
               placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
               value={notes}
               disabled={!canAct || !editable}
@@ -397,7 +458,7 @@ export function ThreadQuestionCard({
           }
           actions={
             <>
-              {question.state === "deferred" ? (
+              {agentWithdrew ? null : question.state === "deferred" ? (
                 <HelpButton
                   help={editable ? HELP.reopen : HELP.sent}
                   disabled={!usable}
@@ -414,33 +475,43 @@ export function ThreadQuestionCard({
                   Not yet
                 </HelpButton>
               )}
-              <HelpButton
-                help={editable ? HELP.dismiss : HELP.sent}
-                disabled={!usable}
-                onClick={() => void changeState("withdrawn")}
-              >
-                Dismiss
-              </HelpButton>
-              <HelpButton
-                help={!editable ? HELP.sent : discussing ? HELP.discussOff : HELP.discuss}
-                aria-label={`Discuss ${question.id}`}
-                aria-pressed={discussing}
-                disabled={!canAct || !editable}
-                onClick={(event) =>
-                  toggleWaitingItemDiscuss(
-                    threadRef,
-                    waitingItemDiscussRecord({
-                      itemKind: "question",
-                      key: question.id,
-                      ref: question.id,
-                      title: threadQuestionTitle(question.prompt),
-                    }),
-                    event.currentTarget,
-                  )
-                }
-              >
-                Discuss
-              </HelpButton>
+              {agentWithdrew ? null : (
+                <HelpButton
+                  help={editable ? HELP.dismiss : HELP.sent}
+                  disabled={!usable}
+                  onClick={() => void changeState("withdrawn")}
+                >
+                  Dismiss
+                </HelpButton>
+              )}
+              {agentWithdrew ? null : (
+                <HelpButton
+                  help={
+                    !editable
+                      ? HELP.sent
+                      : discussing
+                        ? HELP.discussOff
+                        : (discussBlock ?? HELP.discuss)
+                  }
+                  aria-label={`Discuss ${question.id}`}
+                  aria-pressed={discussing}
+                  disabled={!canAct || !editable || (!discussing && discussBlock !== null)}
+                  onClick={(event) =>
+                    toggleWaitingItemDiscuss(
+                      threadRef,
+                      waitingItemDiscussRecord({
+                        itemKind: "question",
+                        key: question.id,
+                        ref: question.id,
+                        title: threadQuestionTitle(question.prompt),
+                      }),
+                      event.currentTarget,
+                    )
+                  }
+                >
+                  Discuss
+                </HelpButton>
+              )}
               <HelpButton
                 help={
                   !editable
@@ -448,7 +519,9 @@ export function ThreadQuestionCard({
                     : answerInComposer
                       ? HELP.cancel
                       : hasDraft
-                        ? HELP.answer
+                        ? answerShortcut
+                          ? `${HELP.answer} (${answerShortcut})`
+                          : HELP.answer
                         : HELP.answerDisabled
                 }
                 // A disabled primary button still reads as live, so Answer is primary only when usable.
@@ -508,6 +581,7 @@ export function ThreadQuestionCard({
           ))}
         </ul>
       ) : null}
+      <QuestionSentNotes threadRef={threadRef} questionId={question.id} notes={sentNotes} />
     </ThreadCard>
   );
 }
