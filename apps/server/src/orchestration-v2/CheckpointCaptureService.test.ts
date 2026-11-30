@@ -54,10 +54,11 @@ const modelSelection = {
 } as const;
 
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
-  it.effect.each([false, true])(
-    "captures without decoding history or losing newer delegated completion, ref lookup fails=%s",
-    (refLookupFails) =>
+  it.effect.each(["capture", "lookup timeout", "release"] as const)(
+    "settles a pending checkpoint without losing newer delegated completion (%s)",
+    (mode) =>
       Effect.gen(function* () {
+        const refLookupFails = mode === "lookup timeout";
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
         const later = DateTime.add(now, { seconds: 1 });
@@ -324,6 +325,24 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             .execute({ threadId, runId, scopeId: CheckpointScopeId.make("missing-scope") })
             .pipe(Effect.flip);
           assert.instanceOf(incomplete, CheckpointCaptureService.CheckpointCaptureExecutionError);
+          if (mode === "release") {
+            yield* service.releasePending({
+              threadId,
+              runId,
+              scopeId: CheckpointScopeId.make("missing-scope"),
+            });
+            const [event, ...rest] = yield* Ref.get(committed);
+            assert.isEmpty(rest);
+            assert.equal(event?.type, "run.updated");
+            if (event?.type === "run.updated") {
+              assert.equal(event.payload.status, "completed");
+              assert.deepEqual(event.payload.completedAt, now);
+              assert.isNull(event.payload.checkpointId);
+              assert.isUndefined(event.payload.checkpointPending);
+              assert.isUndefined(event.payload.delegatedCompletion);
+            }
+            return;
+          }
           yield* service.execute({ threadId, runId, scopeId });
 
           const events = yield* Ref.get(committed);
