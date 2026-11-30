@@ -331,7 +331,13 @@ export function resolveThreadAgentTools(
       : Object.fromEntries(
           Object.entries(project.mcpServers).map(([name, server]) => [
             name,
-            { ...server, enabled: overrides.mcpServers?.[name] ?? server.enabled },
+            {
+              ...server,
+              enabled:
+                overrides.mcpServers && Object.hasOwn(overrides.mcpServers, name)
+                  ? overrides.mcpServers[name]!
+                  : server.enabled,
+            },
           ]),
         );
   return {

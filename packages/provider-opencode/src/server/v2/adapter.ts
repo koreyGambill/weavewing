@@ -5349,13 +5349,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           return;
         }
+        yield* removeUserMcp(state).pipe(
+          Effect.mapError(
+            () =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: "Could not revoke MCP servers before unloading OpenCode.",
+              }),
+          ),
+        );
+        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {

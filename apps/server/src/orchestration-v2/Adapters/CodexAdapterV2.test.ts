@@ -517,8 +517,9 @@ describe("CodexAdapterV2 native protocol logging", () => {
           },
         },
       });
-      const redactedServers = {
-        local: {
+      const redactedConfig = {
+        ...params.config,
+        "mcp_servers.local": {
           command: "node",
           args: ["mcp.js"],
           env: {
@@ -527,15 +528,20 @@ describe("CodexAdapterV2 native protocol logging", () => {
             PRIVATE_KEY: "[REDACTED]",
           },
         },
-        remote: {
+        "mcp_servers.remote": {
           url: "https://example.com/mcp",
           http_headers: { "X-Auth-Key": "[REDACTED]", Cookie: "[REDACTED]" },
         },
-        "t3-code": {
-          url: "http://127.0.0.1:43123/mcp",
-          tool_timeout_sec: 3_900,
-          http_headers: { Authorization: "[REDACTED]" },
-        },
+        ...Object.fromEntries(
+          Object.entries(params.config)
+            .filter(
+              ([key]) => key === "mcp_servers.t3-code" || key === "mcp_servers.t3-code-direct",
+            )
+            .map(([key, config]) => [
+              key,
+              { ...(config as object), http_headers: { Authorization: "[REDACTED]" } },
+            ]),
+        ),
       };
       for (const method of ["thread/start", "thread/resume"]) {
         yield* protocolLogger({
@@ -545,15 +551,11 @@ describe("CodexAdapterV2 native protocol logging", () => {
         });
         const logged = writes.at(-1)?.event;
         assert.nestedPropertyVal(logged, "event.payload.method", method);
-        assert.deepNestedPropertyVal(
-          logged,
-          "event.payload.params.config.mcp_servers",
-          redactedServers,
-        );
+        assert.deepNestedPropertyVal(logged, "event.payload.params.config", redactedConfig);
         assert.deepNestedPropertyVal(
           logged,
           "event.payload.configJson",
-          JSON.stringify({ ...params.config, mcp_servers: redactedServers }),
+          JSON.stringify(redactedConfig),
         );
       }
       assert.equal(writes.length, 3);

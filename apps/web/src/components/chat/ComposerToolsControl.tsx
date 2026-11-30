@@ -330,7 +330,7 @@ function ToolsPopoverContent({
                         ? "Follows Settings"
                         : "Set for this thread"
                     }
-                    on={staged[kind]?.[name] ?? enabled}
+                    on={typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled}
                     onChange={(on) => {
                       const switches = { ...staged[kind] };
                       if (on === enabled) delete switches[name];

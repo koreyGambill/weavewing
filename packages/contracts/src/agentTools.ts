@@ -86,12 +86,11 @@ export interface ResolvedMcpServer {
 export function mcpServerVariableRecord(
   variables: ReadonlyArray<McpServerVariable>,
 ): Record<string, string> {
-  const record: Record<string, string> = {};
-  for (const variable of variables) {
-    if (variable.valueRedacted === true && variable.value.length === 0) continue;
-    record[variable.name] = variable.value;
-  }
-  return record;
+  return Object.fromEntries(
+    variables
+      .filter((variable) => variable.valueRedacted !== true || variable.value.length > 0)
+      .map((variable) => [variable.name, variable.value]),
+  );
 }
 
 export const isValidMcpServerName: (name: unknown) => name is McpServerName =

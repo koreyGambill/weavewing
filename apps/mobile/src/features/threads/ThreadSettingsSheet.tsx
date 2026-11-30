@@ -895,7 +895,7 @@ function ThreadToolSwitches({
           <SettingsSwitchRow
             key={name}
             label={name}
-            value={overrides[kind]?.[name] ?? enabled}
+            value={typeof overrides[kind]?.[name] === "boolean" ? overrides[kind][name] : enabled}
             disabled={!permitted || saving}
             subtitle={
               overrides[kind]?.[name] === undefined ? "Follows Settings" : "Set for this thread"
