@@ -80,7 +80,7 @@ vi.mock("../../state/use-atom-command", () => ({
     command === harness.setThreadEnabledCommand ? harness.setThreadEnabled : harness.otherCommand,
 }));
 
-import { ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
+import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-child");
@@ -96,6 +96,19 @@ const parent = {
   projectId: "project-a",
   lineage: { parentThreadId: null },
 };
+
+it.each([
+  ["side chat", { relationshipToParent: "fork", sideChat: true }, false],
+  ["provider subagent", { relationshipToParent: "subagent" }, false],
+  ["listed fork", { relationshipToParent: "fork" }, true],
+] as const)(
+  "offers event automation controls for eligible lineages: %s",
+  (_kind, partial, expected) => {
+    const parentThreadId = ThreadId.make("thread-parent");
+    const lineage = { parentThreadId, rootThreadId: parentThreadId, ...partial };
+    expect(supportsThreadAutomations(true, lineage)).toBe(expected);
+  },
+);
 
 const task = (id: string, fields: Record<string, unknown> = {}) =>
   ({

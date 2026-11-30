@@ -11,7 +11,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  isListedThreadLineage,
   scheduledTaskEventLabel,
+  type OrchestrationV2AppThreadLineage,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { useState } from "react";
@@ -34,6 +36,13 @@ function rowDescription(task: ScheduledTask, offHere: boolean): string {
   const trigger = task.schedule.type === "event" ? scheduledTaskEventLabel(task.schedule) : "";
   const state = !task.enabled ? "Paused everywhere" : offHere ? "Off for this thread" : null;
   return state === null ? trigger : `${trigger} · ${state}`;
+}
+
+export function supportsThreadAutomations(
+  eventTriggers: boolean | undefined,
+  lineage: OrchestrationV2AppThreadLineage,
+): boolean {
+  return eventTriggers === true && isListedThreadLineage(lineage);
 }
 
 /** Event automations that reach this thread, each switched on or off for this thread only. */
