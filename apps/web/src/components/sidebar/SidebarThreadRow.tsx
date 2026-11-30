@@ -80,12 +80,7 @@ import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
-import {
-  checkoutDiffAtom,
-  NO_CHECKOUT_DIFF_ATOM,
-  vcsEnvironment,
-  vcsBranchRevalidation,
-} from "../../state/vcs";
+import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { formatRelativeTimeLabel, parseTimestampDate } from "../../timestampFormat";
@@ -131,7 +126,12 @@ import {
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { useThreadShell, useWorkingChildAgentCount } from "../../state/entities";
 import { useClientSettings } from "../../hooks/useSettings";
-import { resolveSidebarRowLayout, type SidebarRowItemId } from "./sidebarRowItems";
+import { resolveSidebarRowLayout } from "./sidebarRowItems";
+import {
+  checkoutDiffAtom,
+  NO_CHECKOUT_DIFF_ATOM,
+  type ThreadRowItemId as SidebarRowItemId,
+} from "@t3tools/client-runtime/state/sidebar-row-items";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";

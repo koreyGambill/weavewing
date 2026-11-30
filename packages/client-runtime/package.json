@@ -379,6 +379,10 @@
       "types": "./src/state/subagentRuntime.ts",
       "default": "./src/state/subagentRuntime.ts"
     },
+    "./state/sidebar-row-items": {
+      "types": "./src/state/sidebarRowItems.ts",
+      "default": "./src/state/sidebarRowItems.ts"
+    },
     "./state/sidebar-grouping": {
       "types": "./src/state/sidebarGrouping.ts",
       "default": "./src/state/sidebarGrouping.ts"

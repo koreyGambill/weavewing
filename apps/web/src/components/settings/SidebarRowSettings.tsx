@@ -14,16 +14,18 @@ import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
+  moveThreadRowItem,
+  orderedThreadRowItems,
+  resolveThreadRowPlacement,
+  setThreadRowPlacement,
+  THREAD_ROW_PLACEMENTS as SIDEBAR_ROW_PLACEMENTS,
+  type ThreadRowItem as SidebarRowItem,
+  type ThreadRowPlacement as SidebarRowPlacement,
+} from "@t3tools/client-runtime/state/sidebar-row-items";
+import {
   isDefaultSidebarRowLayout,
-  moveSidebarRowItem,
-  orderedSidebarRowItems,
   RESET_SIDEBAR_ROW_LAYOUT,
-  resolveSidebarRowPlacement,
-  setSidebarRowPlacement,
-  SIDEBAR_ROW_PLACEMENTS,
   sidebarRowDetailsLineEnabled,
-  type SidebarRowItem,
-  type SidebarRowPlacement,
 } from "../sidebar/sidebarRowItems";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -43,11 +45,13 @@ function isPlacement(value: unknown): value is SidebarRowPlacement {
 export function SidebarRowSettings() {
   const settings = useClientSettings();
   const detailsLine = sidebarRowDetailsLineEnabled(settings);
-  const items = orderedSidebarRowItems(settings);
+  const items = orderedThreadRowItems(settings.sidebarRowItemOrder);
   const ids = items.map((item) => item.id);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const move = (item: SidebarRowItem, steps: number) =>
-    updateClientSettings({ sidebarRowItemOrder: moveSidebarRowItem(settings, item.id, steps) });
+    updateClientSettings({
+      sidebarRowItemOrder: moveThreadRowItem(settings.sidebarRowItemOrder, item.id, steps),
+    });
   const handleDragEnd = (event: DragEndEvent) => {
     if (event.over === null || event.active.id === event.over.id) return;
     const from = ids.indexOf(String(event.active.id) as SidebarRowItem["id"]);
@@ -124,16 +128,21 @@ export function SidebarRowSettings() {
                   <SidebarRowItemRow
                     key={item.id}
                     item={item}
-                    placement={resolveSidebarRowPlacement(settings, item)}
+                    placement={resolveThreadRowPlacement(settings.sidebarRowItems, item)}
                     dimmed={
-                      !detailsLine && resolveSidebarRowPlacement(settings, item) === "details"
+                      !detailsLine &&
+                      resolveThreadRowPlacement(settings.sidebarRowItems, item) === "details"
                     }
                     position={index + 1}
                     count={items.length}
                     onMove={(steps) => move(item, steps)}
                     onPlace={(placement) =>
                       updateClientSettings({
-                        sidebarRowItems: setSidebarRowPlacement(settings, item, placement),
+                        sidebarRowItems: setThreadRowPlacement(
+                          settings.sidebarRowItems,
+                          item,
+                          placement,
+                        ),
                       })
                     }
                   />

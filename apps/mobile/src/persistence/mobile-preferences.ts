@@ -145,6 +145,13 @@ export interface Preferences {
   readonly sidebarNamedOrder?: readonly string[];
   readonly sidebarNamedGroups?: readonly string[];
   readonly sidebarUngroupedHeader?: boolean;
+  /** Unset means on: thread rows show their details line. */
+  readonly threadRowDetailsLine?: boolean;
+  readonly threadTitleWrap?: boolean;
+  /** Sparse placement overrides for thread row items, by item id. */
+  readonly threadRowItems?: Readonly<Record<string, string>>;
+  /** Thread row item ids in the chosen order; unset or empty for the default order. */
+  readonly threadRowItemOrder?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -233,6 +240,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     sidebarNamedOrder?: readonly string[];
     sidebarNamedGroups?: readonly string[];
     sidebarUngroupedHeader?: boolean;
+    threadRowDetailsLine?: boolean;
+    threadTitleWrap?: boolean;
+    threadRowItems?: Readonly<Record<string, string>>;
+    threadRowItemOrder?: readonly string[];
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -399,6 +410,32 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.sidebarUngroupedHeader === "boolean") {
     preferences.sidebarUngroupedHeader = parsed.sidebarUngroupedHeader;
+  }
+
+  if (typeof parsed.threadRowDetailsLine === "boolean") {
+    preferences.threadRowDetailsLine = parsed.threadRowDetailsLine;
+  }
+
+  if (typeof parsed.threadTitleWrap === "boolean") {
+    preferences.threadTitleWrap = parsed.threadTitleWrap;
+  }
+
+  if (
+    typeof parsed.threadRowItems === "object" &&
+    parsed.threadRowItems !== null &&
+    !Array.isArray(parsed.threadRowItems)
+  ) {
+    preferences.threadRowItems = Object.fromEntries(
+      Object.entries(parsed.threadRowItems).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  }
+
+  if (Array.isArray(parsed.threadRowItemOrder)) {
+    preferences.threadRowItemOrder = parsed.threadRowItemOrder.filter(
+      (id): id is string => typeof id === "string",
+    );
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
