@@ -2090,6 +2090,7 @@ function ThreadDetailBody(
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
+                              status="waiting"
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
                               onInputFocusChange={handleOwnedInputFocusChange}

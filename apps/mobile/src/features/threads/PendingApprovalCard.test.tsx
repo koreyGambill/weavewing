@@ -1,3 +1,4 @@
+import type { ThreadApprovalStatus } from "@t3tools/client-runtime/state/thread-requests";
 import type { RuntimeRequestId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -35,7 +36,7 @@ vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function setup(supportsDiscuss: boolean) {
+function setup(supportsDiscuss: boolean, status: ThreadApprovalStatus = "waiting") {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const onRespond = vi.fn(async () => undefined);
   const approval: PendingApproval = {
@@ -53,6 +54,7 @@ function setup(supportsDiscuss: boolean) {
       <PendingApprovalCard
         canOperateThread
         approval={approval}
+        status={status}
         respondingApprovalId={null}
         onRespond={onRespond}
       />,
@@ -63,6 +65,7 @@ function setup(supportsDiscuss: boolean) {
   return {
     onRespond,
     button,
+    text: () => container.textContent,
     press(label: string) {
       const target = button(label);
       if (!target) throw new Error(`No button labelled ${label}`);
@@ -104,5 +107,14 @@ it("offers Discuss only when the request can be discussed", () => {
   using screen = setup(false);
 
   expect(screen.button("Approve")).toBeDefined();
+  expect(screen.button("Discuss")).toBeUndefined();
+});
+
+it("shows a discussed approval as Discussing without answers while the agent explains it", () => {
+  using screen = setup(true, "discussing");
+
+  expect(screen.text()).toContain("Discussing");
+  expect(screen.text()).toContain("rm -rf build");
+  expect(screen.button("Approve")).toBeUndefined();
   expect(screen.button("Discuss")).toBeUndefined();
 });

@@ -27,6 +27,8 @@ import type { PendingApproval } from "../../lib/threadActivity";
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
+  /** Answers show only while it waits; a discussed one stays in view while the agent explains it. */
+  readonly status: ThreadApprovalStatus;
   /** Who asked, such as a child thread's title, when it is not this thread's agent. */
   readonly source?: string;
   readonly respondingApprovalId: RuntimeRequestId | null;
@@ -73,8 +75,9 @@ export function ApprovalStatusChip({ status }: { readonly status: ThreadApproval
 }
 
 /**
- * A waiting approval: what it is, the agent's purpose, the full command, the provider's safety
- * note, and Approve, Discuss and Decline. Rarer answers sit in the overflow menu.
+ * One approval: what it is, its status, the agent's purpose, the full command, the provider's
+ * safety note, and Approve, Discuss and Decline while it waits. Rarer answers sit in the
+ * overflow menu.
  */
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { approval } = props;
@@ -84,7 +87,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     option?.warning ? [option.warning] : [],
   );
   const live = approval.responseCapability === "live";
-  const answerable = live && props.canOperateThread;
+  const waiting = props.status === "waiting";
+  const answerable = waiting && live && props.canOperateThread;
   const blocked = !answerable || props.respondingApprovalId === approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [discussNote, setDiscussNote] = useState<string | null>(null);
@@ -121,7 +125,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             <Text className="font-sans text-foreground-muted"> · {props.source}</Text>
           ) : null}
         </Text>
-        <ApprovalStatusChip status="waiting" />
+        <ApprovalStatusChip status={props.status} />
       </View>
       {approval.purpose ? (
         <Text selectable className="font-sans text-sm leading-normal text-foreground">
@@ -165,7 +169,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           {warning}
         </Text>
       ))}
-      {!live ? (
+      {waiting && !live ? (
         <Text className="font-sans text-sm leading-5 text-warning-foreground">
           Provider process is gone. Interrupt or restart the run to respond.
         </Text>
@@ -243,7 +247,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           ) : null}
         </View>
       ) : null}
-      {!props.canOperateThread ? (
+      {waiting && !props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           This connection cannot respond to approvals.
         </Text>

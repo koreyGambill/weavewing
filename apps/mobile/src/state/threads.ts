@@ -67,6 +67,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+  approvalCardsAtom: environmentThreadDetails.approvalCardsAtom,
 });
 
 // Long enough for the opened screen to subscribe; its subscription keeps the thread after this.

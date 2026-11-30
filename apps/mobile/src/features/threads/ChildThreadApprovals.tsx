@@ -24,6 +24,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       <PendingApprovalCard
         canOperateThread={canRespond}
         approval={entry.approval}
+        status={entry.status}
         source={entry.title}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision, feedback) => {
