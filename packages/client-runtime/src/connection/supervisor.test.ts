@@ -11,6 +11,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -172,6 +173,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly checkHost?: (prepared: PreparedConnection) => Effect.Effect<ConnectionDriver.RouteCheck>;
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
+  readonly awaitPendingRequest?: (attempt: number) => Effect.Effect<number>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
@@ -234,6 +236,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
         ready: options?.ready?.(attempt) ?? Effect.void,
         probe: options?.probe?.(attempt) ?? Effect.void,
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
+        awaitPendingRequest: options?.awaitPendingRequest?.(attempt) ?? Effect.never,
         closed: Deferred.await(closed),
       } satisfies RpcSession.RpcSession),
       () => Ref.update(releaseCount, (count) => count + 1),
@@ -1046,6 +1049,43 @@ describe("EnvironmentSupervisor", () => {
         );
         expect(yield* Ref.get(harness.hostChecks)).toEqual(["BearerConnectionTarget"]);
         expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([LAN_ENTRY, TARGET_ENTRY, RELAY_ENTRY, SSH_ENTRY])(
+    "replaces a stalled $target._tag socket after confirming its host still answers",
+    (entry) =>
+      Effect.gen(function* () {
+        const pending = yield* Latch.make();
+        const frames = yield* Ref.make(0);
+        const hostChecks = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          awaitPendingRequest: (attempt) =>
+            attempt === 1 ? pending.await.pipe(Effect.andThen(Ref.get(frames))) : Effect.never,
+          inboundFrames: Ref.get(frames),
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+          checkHost: () => Ref.update(hostChecks, (n) => n + 1).pipe(Effect.as("answered")),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Ref.get(hostChecks)).toBe(0);
+        yield* pending.open;
+        yield* TestClock.adjust("1 second");
+        yield* pending.close;
+        yield* Ref.update(frames, (n) => n + 1);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* Ref.get(hostChecks)).toBe(0);
+
+        yield* pending.open;
+        yield* TestClock.adjust("4 seconds");
+        expect(yield* Ref.get(hostChecks)).toBe(1);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 

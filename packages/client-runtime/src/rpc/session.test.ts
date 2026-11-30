@@ -339,8 +339,11 @@ describe("RpcSessionFactory", () => {
         1,
       );
 
+      const awaitingRequest = yield* Effect.forkChild(session.awaitPendingRequest);
+      expect(awaitingRequest.pollUnsafe()).toBeUndefined();
       const probeFiber = yield* Effect.forkChild(session.probe);
       const probeRequest = yield* awaitRequest(socket, 1);
+      expect(yield* Fiber.join(awaitingRequest)).toBe(yield* session.inboundFrames);
       expect(probeRequest).toMatchObject({
         _tag: "Request",
         tag: WS_METHODS.serverProbe,
@@ -397,6 +400,29 @@ describe("RpcSessionFactory", () => {
 
       expect(yield* session.inboundFrames).toBe(before + 1);
     }),
+  );
+
+  it.effect.each([{ expected: 12 }, { pingInterval: "10 seconds", expected: 6 }] as const)(
+    "sends $expected idle pings in a minute",
+    ({ expected, ...options }) =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory(options);
+        const session = yield* factory.connect(PREPARED);
+        const ready = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(ready);
+        const pings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}').length;
+        const initial = pings();
+
+        for (let elapsed = 0; elapsed < 60; elapsed += 5) {
+          const before = pings();
+          yield* TestClock.adjust("5 seconds");
+          if (pings() > before) socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        }
+        expect(pings() - initial).toBe(expected);
+      }),
   );
 
   it.effect("closes the websocket when the session scope is released", () =>

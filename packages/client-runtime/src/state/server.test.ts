@@ -19,6 +19,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -106,6 +107,7 @@ function session(client: WsRpcProtocolClient): RpcSession {
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitPendingRequest: Effect.never,
     closed: Effect.never,
   };
 }
@@ -449,6 +451,52 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
 });
 
 describe("server state projection", () => {
+  it.effect("skips cache writes for provider rechecks while publishing live status", () =>
+    Effect.gen(function* () {
+      const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
+      const h = yield* makeConfigPersistenceHarness((_id, config) =>
+        Ref.update(saved, (values) => [...values, config]),
+      );
+      const sendStatus = (checkedAt: string, enabled = true) =>
+        h.send(
+          snapshotEvent({
+            ...CONFIG,
+            providers: [
+              {
+                instanceId: ProviderInstanceId.make("codex"),
+                enabled,
+                checkedAt,
+              } as ServerConfig["providers"][number],
+            ],
+          }),
+        );
+      const start = "2026-11-28T00:00:00.000Z";
+      yield* sendStatus(start);
+      yield* TestClock.adjust("1 second");
+
+      const startedAt = DateTime.makeUnsafe(start);
+      for (let seconds = 10; seconds < 300; seconds += 10) {
+        const stamp = DateTime.formatIso(DateTime.add(startedAt, { seconds }));
+        const live = yield* sendStatus(stamp);
+        expect(live.config.providers[0]?.checkedAt).toBe(stamp);
+        yield* TestClock.adjust("10 seconds");
+      }
+      expect((yield* Ref.get(saved)).map((config) => config.providers[0]?.checkedAt)).toEqual([
+        start,
+      ]);
+
+      const refresh = "2026-11-28T00:05:10.000Z";
+      yield* TestClock.adjust("20 seconds");
+      yield* sendStatus(refresh);
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Ref.get(saved)).at(-1)?.providers[0]?.checkedAt).toBe(refresh);
+
+      yield* sendStatus("2026-11-28T00:05:20.000Z", false);
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Ref.get(saved)).at(-1)?.providers[0]?.enabled).toBe(false);
+    }),
+  );
+
   it.effect("skips duplicate keybinding saves but persists changed keybindings", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
