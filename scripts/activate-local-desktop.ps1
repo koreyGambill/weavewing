@@ -324,9 +324,22 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
       while (@(Get-UpdateProcesses).Count -gt 0) {
         if ([DateTime]::UtcNow -ge $deadline) { return $false }
+        Update-UpdateMarker
         Start-Sleep -Seconds 1
       }
       return $true
+    }
+    # Once a full update publishes the marker, every close and stop wait ends in a relaunch, so SSH launches keep
+    # waiting for that replacement until it can own the home. A failed refresh is logged rather than aborting a
+    # handoff already under way. Timestamps are taken before the write so the 20-second refresh stays conservative.
+    function Update-UpdateMarker([switch]$Force) {
+      if ($null -eq $desktop.markerAt) { return }
+      if (-not $Force -and ([DateTime]::UtcNow - $desktop.markerAt).TotalSeconds -lt 20) { return }
+      $at = [DateTime]::UtcNow
+      try {
+        $null = Probe-Update 'mark-update' @() 5 20
+        $desktop.markerAt = $at
+      } catch { Add-Content -LiteralPath $log -Value (@{ operation = 'mark-update'; error = $_.Exception.Message; at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress) }
     }
     function Read-UpdateTail($path) {
       $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
@@ -334,6 +347,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       return $text.Substring([Math]::Max(0, $text.Length - 4000))
     }
     function Start-UpdateDesktop {
+      Update-UpdateMarker -Force
       # The launcher's `start` drops redirected handles, so run its executable with its variables to keep the exit code and output.
       $variables = Read-LocalUpdateLauncher (Join-Path $install 'Start Weavewing.cmd')
       # Windows-local and reused per install: the app writes here for its lifetime, and the next launch truncates it.
@@ -386,7 +400,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       return $false
     }
     function Wait-UpdateStopped($processId) {
-      Wait-LocalUpdateStopped { param($left) Probe-Update 'stopped' @([string]$processId) ([Math]::Min(5, $left)) $left }
+      Wait-LocalUpdateStopped { param($left) Update-UpdateMarker; Probe-Update 'stopped' @([string]$processId) ([Math]::Min(5, $left)) $left }
     }
     function Assert-UpdateRollback {
       if (Test-Path -LiteralPath $rollback) {
@@ -537,12 +551,13 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $env:ELECTRON_RUN_AS_NODE = '1'
       try { $details.windowsBackup = Invoke-UpdateProcess (Join-Path $install 'Weavewing.exe') @($worker, '--worker', 'backup-windows', $ConfigPath) 'backup-windows' 300 } finally { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
       Assert-UpdatePayload
+      # The marker lives 60 seconds; the close, stop wait and relaunch refresh it until the replacement starts.
+      $markerAt = [DateTime]::UtcNow
+      $null = Probe-Update 'mark-update'
+      $desktop.markerAt = $markerAt
       $closed = $true
       Save-UpdateStatus 'closing-desktop'
-      # Published before and after the close, because the close may outlast the marker's 60-second lifetime.
-      $null = Probe-Update 'mark-update'
       Close-UpdateDesktop
-      $null = Probe-Update 'mark-update'
       Save-UpdateStatus 'waiting-previous-runtime'
       Wait-UpdateStopped $old.pid
       if (Test-Path -LiteralPath $rollback) { Remove-Item -LiteralPath $rollback -Recurse -Force }

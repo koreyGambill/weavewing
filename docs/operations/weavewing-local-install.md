@@ -70,9 +70,11 @@ live in the maintainer's private notes. See
    SIGTERM and five seconds to shut down before a forced stop. Full updates close
    the desktop gracefully; the WSL server sees its launcher exit and shuts down
    on its own. Before either stop, activation publishes the desktop-update marker
-   so that another machine's SSH connection to this WSL home waits up to 60 seconds
-   for the new runtime instead of starting its own server. A server started that
-   way would lock the new runtime out of the home.
+   so that another machine's SSH connection to this WSL home waits for the new
+   runtime instead of starting its own server. A server started that way would lock
+   the new runtime out of the home. A full update refreshes the marker through the
+   close, the stop wait and the relaunch. Each SSH launch still waits at most
+   60 seconds.
    With **Continue threads after restarts** enabled (the default), threads
    with saved provider sessions receive a continuation turn after restart.
    Executing tools and provider-native background work do not resume. App-owned
