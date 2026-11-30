@@ -172,21 +172,27 @@ const ThreadClaudeAiConnectorsField = Schema.Union([Schema.Boolean, ThreadClaude
  * the provider's connectors default, and `omittedMcpServers` names MCP servers left out of this
  * thread only. An absent field on a thread means no override.
  */
-export const ThreadToolOverrides = Schema.Struct({
+const StoredThreadToolOverrides = Schema.Struct({
   enabledBuiltinTools: Schema.Array(Schema.String),
   enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(Schema.String)),
   claudeAiConnectors: ThreadClaudeAiConnectorsField,
   omittedMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
-}).pipe(
+});
+const DecodedThreadToolOverrides = Schema.Struct({
+  enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+  claudeAiConnectors: ThreadClaudeAiConnectors,
+  omittedMcpServers: Schema.Array(Schema.String),
+});
+
+export const ThreadToolOverrides = StoredThreadToolOverrides.pipe(
   Schema.decodeTo(
-    Schema.Struct({
-      enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
-      claudeAiConnectors: ThreadClaudeAiConnectors,
-      omittedMcpServers: Schema.Array(Schema.String),
-    }),
-    SchemaTransformation.transform({
+    DecodedThreadToolOverrides,
+    SchemaTransformation.transform<
+      typeof DecodedThreadToolOverrides.Encoded,
+      typeof StoredThreadToolOverrides.Type
+    >({
       // Names this build does not know, such as a newer build's, are dropped rather than refused.
       decode: ({ enabledBuiltinTools, enabledLaterBuiltinTools, ...rest }) => ({
         ...rest,
