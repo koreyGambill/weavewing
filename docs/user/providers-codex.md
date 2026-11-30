@@ -121,6 +121,10 @@ If you do not want to answer, dismiss the question from its panel. Dismissing
 closes it without sending anything to Codex. This requires a Codex version that
 supports async questions.
 
+While **Waiting-on-you cards** are on, Weavewing turns off Codex's own question
+tool, and Codex asks through Weavewing's question cards instead. The panel above
+applies when they are off.
+
 ## Approve app access
 
 Codex tools can request access to another app. Respond to the named app's request
