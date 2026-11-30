@@ -1,9 +1,16 @@
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef, ThreadHandoffResult } from "@t3tools/contracts";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadHandoffResult,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
@@ -65,7 +72,9 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const links = useEnvironmentQuery(
     peerLinkEnvironment.list({ environmentId: thread.environmentId, input: {} }),
   );
-  const move = useAtomCommand(peerLinkEnvironment.handoffThread, { reportFailure: false });
+  const move = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
+    reportFailure: false,
+  });
   const [pending, setPending] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
@@ -80,10 +89,17 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
     setError(null);
     const outcome = await move({
       environmentId: thread.environmentId,
-      input: { threadId: thread.threadId, destination },
+      input: {
+        type: "thread.transfer",
+        commandId: CommandId.make(randomUUID()),
+        threadId: thread.threadId,
+        destination,
+      },
     });
-    if (outcome._tag === "Success") setResult(outcome.value);
-    else {
+    if (outcome._tag === "Success") {
+      if (outcome.value.continuation) setResult(outcome.value.continuation);
+      else setError("The server did not return a destination thread.");
+    } else {
       const cause = squashAtomCommandFailure(outcome);
       setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
     }

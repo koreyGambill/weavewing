@@ -270,34 +270,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_import: McpToolAccess.startsThreads(
-    () => ({ runtimeMode: "approval-required" }),
-    (input, { interactionMode, linkOrigin }) =>
-      Effect.gen(function* () {
-        const { client } = yield* McpInvocationContext.McpInvocationContext;
-        if (
-          client?.linked !== true ||
-          client.senderThread === undefined ||
-          linkOrigin === undefined
-        ) {
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: "Only a linked environment can send a thread handoff.",
-          });
-        }
-        const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
-        return Option.isNone(handoff)
-          ? yield* unavailable()
-          : yield* handoff.value.receive(input, client.senderThread, linkOrigin, interactionMode);
-      }),
-    "stamped",
-  ),
   t3_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const { projection } = yield* readThread(input.threadId, ["contextTransfers"]);
         return {
+          ...(projection.thread.continuedFrom && {
+            continuedFrom: projection.thread.continuedFrom,
+          }),
+          ...(projection.thread.continuedOn && { continuedOn: projection.thread.continuedOn }),
           transfers: projection.contextTransfers.map(
             ({ id, sourceThreadId, targetThreadId, status }) => ({
               id,
@@ -309,68 +291,100 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         };
       }),
     ),
-    McpToolAccess.writesThreads(
-      (input) => [input.threadId, input.targetThreadId],
-      (input) =>
-        Effect.gen(function* () {
-          yield* limitedOutside((limits, callerThreadId) =>
-            limits.refuseOutside(callerThreadId, "fork or merge threads"),
-          );
-          if (input.action === "handoff") {
-            const caller = yield* readCaller();
-            yield* assertFullAccess(caller, "Handing off a conversation requires full access.");
-            if (callerLinkOrigin(caller) !== undefined) {
+    McpToolAccess.either(
+      (input) => input.action === "handoff" && input.conversation !== undefined,
+      McpToolAccess.startsThreads(
+        () => ({ runtimeMode: "approval-required" }),
+        (input, { interactionMode, linkOrigin }) =>
+          Effect.gen(function* () {
+            const { client } = yield* McpInvocationContext.McpInvocationContext;
+            if (
+              client?.linked !== true ||
+              client.senderThread === undefined ||
+              linkOrigin === undefined
+            ) {
               return yield* new OrchestratorMcpFailure({
                 code: "capability_denied",
-                message: "A linked caller cannot send conversations to other environments.",
+                message: "Only a linked environment can send a thread handoff.",
               });
             }
-            const destination = yield* required(input.destination, "destination");
-            const { projection } = yield* readThread(input.threadId);
+            const projectId = yield* required(input.projectId, "projectId");
+            const conversation = yield* required(input.conversation, "conversation");
             const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
             return Option.isNone(handoff)
               ? yield* unavailable()
-              : yield* handoff.value.move({
-                  threadId: projection.thread.id,
-                  destination,
-                  ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              : yield* handoff.value.receive(
+                  { projectId, ...conversation },
+                  client.senderThread,
+                  linkOrigin,
+                  interactionMode,
+                );
+          }),
+        "stamped",
+      ),
+      McpToolAccess.writesThreads(
+        (input) => [input.threadId, input.targetThreadId],
+        (input) =>
+          Effect.gen(function* () {
+            yield* limitedOutside((limits, callerThreadId) =>
+              limits.refuseOutside(callerThreadId, "fork or merge threads"),
+            );
+            if (input.action === "handoff") {
+              const caller = yield* readCaller();
+              yield* assertFullAccess(caller, "Handing off a conversation requires full access.");
+              if (callerLinkOrigin(caller) !== undefined) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "A linked caller cannot send conversations to other environments.",
                 });
-          }
-          const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
-          const { threads, projection } = yield* readThread(input.threadId);
-          const commandId = yield* newCommandId();
-          if (input.action === "merge_back") {
-            const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
-            yield* readThread(targetThreadId);
+              }
+              const destination = yield* required(input.destination, "destination");
+              const { projection } = yield* readThread(input.threadId);
+              const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+              return Option.isNone(handoff)
+                ? yield* unavailable()
+                : yield* handoff.value.move({
+                    threadId: projection.thread.id,
+                    destination,
+                    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                  });
+            }
+            const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
+            const { threads, projection } = yield* readThread(input.threadId);
+            const commandId = yield* newCommandId();
+            if (input.action === "merge_back") {
+              const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
+              yield* readThread(targetThreadId);
+              const result = yield* threads
+                .dispatch({
+                  type: "thread.merge_back",
+                  commandId,
+                  sourceThreadId: projection.thread.id,
+                  targetThreadId,
+                  sourcePoint,
+                  scope: input.scope ?? "additional",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                })
+                .pipe(Effect.mapError(dispatchFailure));
+              return { sequence: result.sequence, targetThreadId };
+            }
+            const targetThreadId = ThreadId.make(`${commandId}:fork`);
             const result = yield* threads
               .dispatch({
-                type: "thread.merge_back",
+                type: "thread.fork",
                 commandId,
                 sourceThreadId: projection.thread.id,
                 targetThreadId,
                 sourcePoint,
-                scope: input.scope ?? "additional",
+                ...(input.title === undefined ? {} : { title: input.title }),
                 createdBy: "agent",
                 creationSource: "mcp",
               })
               .pipe(Effect.mapError(dispatchFailure));
             return { sequence: result.sequence, targetThreadId };
-          }
-          const targetThreadId = ThreadId.make(`${commandId}:fork`);
-          const result = yield* threads
-            .dispatch({
-              type: "thread.fork",
-              commandId,
-              sourceThreadId: projection.thread.id,
-              targetThreadId,
-              sourcePoint,
-              ...(input.title === undefined ? {} : { title: input.title }),
-              createdBy: "agent",
-              creationSource: "mcp",
-            })
-            .pipe(Effect.mapError(dispatchFailure));
-          return { sequence: result.sequence, targetThreadId };
-        }),
+          }),
+      ),
     ),
   ),
   t3_thread_configure: McpToolAccess.either(

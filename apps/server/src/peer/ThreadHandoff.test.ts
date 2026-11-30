@@ -8,7 +8,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  ThreadHandoffImportResult,
+  ThreadTransferTarget,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -138,7 +138,7 @@ it.effect("imports portable dialogue once and fences retries to the sending link
     const retry = yield* handoff.receive(input, source, origin, "plan");
     expect(retry).toEqual(first);
 
-    const projection = yield* projections.getThreadProjection(first.threadId);
+    const projection = yield* projections.getThreadProjection(first.targetThreadId);
     expect(projection.thread).toMatchObject({
       continuedFrom: { ...source, environmentLabel: origin.label },
       linkOrigin: origin,
@@ -152,7 +152,7 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       { type: "assistant_message", text: input.messages[1].text, runId: null },
     ]);
     expect(projection.runs).toEqual([]);
-    expect(yield* projections.getThreadShell(first.threadId)).toMatchObject({
+    expect(yield* projections.getThreadShell(first.targetThreadId)).toMatchObject({
       continuedFrom: { ...source, environmentLabel: origin.label },
     });
 
@@ -175,14 +175,11 @@ it.effect("archives only after the linked server accepts the conversation", () =
       }),
     call: (request) =>
       Effect.gen(function* () {
-        expect(request.tool).toBe("t3_thread_import");
+        expect(request.tool).toBe("t3_thread_transfer");
         expect(request.arguments).toMatchObject({
           projectId: project.id,
-          title: source.title,
-          messages: input.messages.map((message) => ({
-            ...message,
-            createdAt: "2026-11-30T10:00:00.000Z",
-          })),
+          action: "handoff",
+          conversation: { title: source.title, messages: input.messages },
         });
         expect(archives).toEqual([]);
         if (!reachable)
@@ -190,14 +187,14 @@ it.effect("archives only after the linked server accepts the conversation", () =
             code: "orchestration_error",
             message: "Destination unavailable.",
           });
-        expect(request.success).toBe(ThreadHandoffImportResult);
-        return { threadId: remoteThread } as typeof request.success.Type;
+        expect(request.success).toBe(ThreadTransferTarget);
+        return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
       }),
   });
   return Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const { threadId } = yield* handoff.receive(input, source, origin, "plan");
+    const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
     const { snapshotSequence } = yield* projections.getThreadSnapshot(threadId);
     const request = { threadId, destination: source.environmentId, projectId: project.id };
     expect((yield* handoff.move(request).pipe(Effect.flip)).message).toBe(
@@ -207,10 +204,14 @@ it.effect("archives only after the linked server accepts the conversation", () =
 
     reachable = true;
     expect(yield* handoff.move(request)).toEqual({
-      environmentId: source.environmentId,
-      environmentLabel: origin.label,
-      threadId: remoteThread,
-      sourceArchived: true,
+      sequence: 1,
+      targetThreadId: remoteThread,
+      continuation: {
+        environmentId: source.environmentId,
+        environmentLabel: origin.label,
+        threadId: remoteThread,
+        sourceArchived: true,
+      },
     });
     expect(archives).toMatchObject([
       {

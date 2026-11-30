@@ -20,14 +20,6 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   });
   return {
     list,
-    handoffThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:peer-links:handoff-thread",
-      tag: WS_METHODS.peerLinksHandoffThread,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.threadId]),
-      },
-    }),
     link: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:link",
       tag: WS_METHODS.peerLinksLink,

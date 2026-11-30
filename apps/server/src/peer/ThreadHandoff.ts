@@ -11,10 +11,9 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   resolveProjectProviderInstanceEnabled,
-  ThreadHandoffImportResult,
-  type ThreadHandoffImportInput,
-  type ThreadHandoffInput,
-  type ThreadHandoffResult,
+  ThreadTransferTarget,
+  type ThreadHandoffConversation,
+  type OrchestrationV2ThreadTransferCommand,
   ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -26,7 +25,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Tool from "effect/ai/Tool";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -40,6 +38,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { listMatchingLinkedProjects } from "./linkedProjects.ts";
 
 const MAX_HISTORY_BYTES = 1024 * 1024;
 const MAX_HISTORY_MESSAGES = 2000;
@@ -52,18 +51,24 @@ const unavailable = () =>
     message: "The thread handoff could not be saved. Try again.",
   });
 
+type TransferDestination = Pick<
+  OrchestrationV2ThreadTransferCommand,
+  "threadId" | "destination" | "projectId"
+>;
+type IncomingConversation = ThreadHandoffConversation & { readonly projectId: ProjectId };
+
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
     readonly move: (
-      input: ThreadHandoffInput,
-    ) => Effect.Effect<ThreadHandoffResult, OrchestratorMcpFailure>;
+      input: TransferDestination,
+    ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     readonly receive: (
-      input: ThreadHandoffImportInput,
+      input: IncomingConversation,
       source: OrchestrationV2LinkedSender,
       origin: OrchestrationV2LinkOrigin,
       interactionMode: ProviderInteractionMode,
-    ) => Effect.Effect<{ readonly threadId: ThreadId }, OrchestratorMcpFailure>;
+    ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
   }
 >()("t3/peer/ThreadHandoff") {}
 
@@ -81,7 +86,7 @@ function historyMessages(items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>)
   );
 }
 
-function importIdentity(input: ThreadHandoffImportInput, source: OrchestrationV2LinkedSender) {
+function importIdentity(input: IncomingConversation, source: OrchestrationV2LinkedSender) {
   return new TextEncoder().encode(
     JSON.stringify([
       source.environmentId,
@@ -93,7 +98,7 @@ function importIdentity(input: ThreadHandoffImportInput, source: OrchestrationV2
   );
 }
 
-function historyFits(messages: ThreadHandoffImportInput["messages"]) {
+function historyFits(messages: IncomingConversation["messages"]) {
   return (
     messages.length <= MAX_HISTORY_MESSAGES &&
     Buffer.byteLength(JSON.stringify(messages)) <= MAX_HISTORY_BYTES
@@ -115,7 +120,7 @@ const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<ThreadId>();
 
   const destinationProject = Effect.fn("ThreadHandoff.destinationProject")(function* (
-    input: ThreadHandoffInput,
+    input: TransferDestination,
     projectId: ProjectId,
   ) {
     if (input.projectId !== undefined) return input.projectId;
@@ -127,24 +132,17 @@ const make = Effect.gen(function* () {
       return yield* refused("This project has no repository to match on the other machine.");
     }
     const { t3_project_list: list } = ProjectToolkit.tools;
-    const matches: ProjectId[] = [];
-    let cursor: number | null = 0;
-    while (cursor !== null) {
-      const page: Tool.Success<typeof list> = yield* peer.call({
+    const matches = yield* listMatchingLinkedProjects(key, (cursor) =>
+      peer.call({
         environmentId: input.destination,
         tool: list.name,
         arguments: { cursor, limit: 100 },
         limits: { runtimeMode: "approval-required", interactionMode: "plan" },
         success: list.successSchema,
-      });
-      matches.push(
-        ...page.projects
-          .filter((project) => project.repositoryIdentity?.canonicalKey === key)
-          .map((project) => project.id),
-      );
-      cursor = page.nextCursor;
-    }
-    if (matches.length === 1 && matches[0] !== undefined) return matches[0];
+      }),
+    );
+    const [match] = matches;
+    if (matches.length === 1 && match) return match.id;
     return yield* refused(
       matches.length === 0
         ? "Add this repository as a project on the other machine, then try again."
@@ -152,7 +150,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const move = Effect.fn("ThreadHandoff.move")(function* (input: ThreadHandoffInput) {
+  const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
     return yield* locks.withLock(
       input.threadId,
       Effect.gen(function* () {
@@ -178,7 +176,11 @@ const make = Effect.gen(function* () {
         if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
         if (thread.archivedAt !== null) {
           if (thread.continuedOn?.environmentId === input.destination) {
-            return { ...thread.continuedOn, sourceArchived: true };
+            return {
+              sequence: snapshotSequence,
+              targetThreadId: thread.continuedOn.threadId,
+              continuation: { ...thread.continuedOn, sourceArchived: true },
+            };
           }
           return yield* refused("Restore this thread before continuing it on another machine.");
         }
@@ -202,15 +204,19 @@ const make = Effect.gen(function* () {
         const projectId = yield* destinationProject(input, thread.projectId);
         const landed = yield* peer.call({
           environmentId: input.destination,
-          tool: "t3_thread_import",
-          arguments: { projectId, title: thread.title, messages },
+          tool: "t3_thread_transfer",
+          arguments: {
+            action: "handoff",
+            projectId,
+            conversation: { title: thread.title, messages },
+          },
           limits: { runtimeMode: "approval-required", interactionMode: thread.interactionMode },
           sender: { environmentId: here, threadId: thread.id, title: thread.title },
-          success: ThreadHandoffImportResult,
+          success: ThreadTransferTarget,
         });
         const target = {
           environmentId: input.destination,
-          threadId: landed.threadId,
+          threadId: landed.targetThreadId,
           title: thread.title,
           environmentLabel: link.value.label,
         };
@@ -218,24 +224,28 @@ const make = Effect.gen(function* () {
           .dispatch({
             type: "thread.archive",
             commandId: CommandId.make(
-              `thread-handoff:${thread.id}:${snapshotSequence}:${landed.threadId}`,
+              `thread-handoff:${thread.id}:${snapshotSequence}:${input.destination}:${landed.targetThreadId}`,
             ),
             threadId: thread.id,
             handoff: { snapshotSequence, target },
           })
           .pipe(Effect.result);
         return {
-          environmentId: target.environmentId,
-          threadId: target.threadId,
-          sourceArchived: archived._tag === "Success",
-          environmentLabel: target.environmentLabel,
+          sequence: archived._tag === "Success" ? archived.success.sequence : snapshotSequence,
+          targetThreadId: target.threadId,
+          continuation: {
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+            sourceArchived: archived._tag === "Success",
+            environmentLabel: target.environmentLabel,
+          },
         };
       }),
     );
   });
 
   const receive = Effect.fn("ThreadHandoff.receive")(function* (
-    input: ThreadHandoffImportInput,
+    input: IncomingConversation,
     source: OrchestrationV2LinkedSender,
     origin: OrchestrationV2LinkOrigin,
     interactionMode: ProviderInteractionMode,
@@ -349,7 +359,10 @@ const make = Effect.gen(function* () {
             ],
           })
           .pipe(Effect.mapError(unavailable));
-        return { threadId };
+        return {
+          targetThreadId: threadId,
+          sequence: yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable)),
+        };
       }),
     );
   });

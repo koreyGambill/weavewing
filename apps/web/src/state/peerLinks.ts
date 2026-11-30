@@ -17,6 +17,7 @@ import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -37,7 +38,11 @@ export const canHandoffThreadAtom = Atom.family((environmentId: EnvironmentId) =
       get(offersLinkedEnvironmentsAtom(environmentId)) &&
       get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment.capabilities
         .threadHandoff === true &&
-      get(peerLinkEnvironment.handoffThread.permissionAtom(environmentId)),
+      get(
+        orchestrationEnvironment.v2.dispatchCommand.permissionAtom(environmentId, {
+          type: "thread.transfer",
+        }),
+      ),
   ),
 );
 

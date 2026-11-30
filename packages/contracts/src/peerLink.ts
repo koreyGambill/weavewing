@@ -1,14 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { AuthMcpClientAccess } from "./auth.ts";
-import {
-  EnvironmentId,
-  IsoDateTime,
-  ProjectId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  TurnItemId,
-} from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -47,41 +40,6 @@ export const PeerLinkSummary = Schema.Struct({
   status: PeerLinkStatus,
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
-
-export const ThreadHandoffInput = Schema.Struct({
-  threadId: ThreadId,
-  destination: EnvironmentId,
-  projectId: Schema.optionalKey(ProjectId),
-});
-export type ThreadHandoffInput = typeof ThreadHandoffInput.Type;
-
-export const ThreadHandoffResult = Schema.Struct({
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  sourceArchived: Schema.Boolean,
-  environmentLabel: Schema.String,
-});
-export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
-
-export class ThreadHandoffError extends Schema.TaggedError<ThreadHandoffError>()(
-  "ThreadHandoffError",
-  { message: Schema.String },
-) {}
-
-export const ThreadHandoffImportInput = Schema.Struct({
-  projectId: ProjectId,
-  title: Schema.String,
-  messages: Schema.Array(
-    Schema.Struct({
-      role: Schema.Literals(["user", "assistant"]),
-      text: Schema.String,
-      createdAt: IsoDateTime,
-    }),
-  ).check(Schema.isMaxLength(2000)),
-});
-export type ThreadHandoffImportInput = typeof ThreadHandoffImportInput.Type;
-
-export const ThreadHandoffImportResult = Schema.Struct({ threadId: ThreadId });
 
 export const PeerLinkCreateInput = Schema.Struct({
   /** Where the peer answers: an https, Tailscale, LAN or loopback base URL. */

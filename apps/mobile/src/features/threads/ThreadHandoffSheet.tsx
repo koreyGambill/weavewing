@@ -1,7 +1,14 @@
+import { uuidv4 } from "../../lib/uuid";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef, ThreadHandoffResult } from "@t3tools/contracts";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadHandoffResult,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -27,7 +34,9 @@ export function useCanHandoffThread(environmentId: EnvironmentId | null) {
   const permitted = useAtomValue(
     environmentId === null
       ? noPermissionAtom
-      : peerLinkEnvironment.handoffThread.permissionAtom(environmentId),
+      : orchestrationEnvironment.v2.dispatchCommand.permissionAtom(environmentId, {
+          type: "thread.transfer",
+        }),
   );
   return (
     permitted &&
@@ -52,7 +61,9 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const links = useEnvironmentQuery(
     peerLinkEnvironment.list({ environmentId: thread.environmentId, input: {} }),
   );
-  const move = useAtomCommand(peerLinkEnvironment.handoffThread, { reportFailure: false });
+  const move = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
+    reportFailure: false,
+  });
   const openThread = useOpenLinkedThread();
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
   const [pending, setPending] = useState<EnvironmentId | null>(null);
@@ -77,10 +88,17 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
     setError(null);
     const outcome = await move({
       environmentId: thread.environmentId,
-      input: { threadId: thread.threadId, destination },
+      input: {
+        type: "thread.transfer",
+        commandId: CommandId.make(uuidv4()),
+        threadId: thread.threadId,
+        destination,
+      },
     });
-    if (outcome._tag === "Success") setResult(outcome.value);
-    else {
+    if (outcome._tag === "Success") {
+      if (outcome.value.continuation) setResult(outcome.value.continuation);
+      else setError("The server did not return a destination thread.");
+    } else {
       const cause = squashAtomCommandFailure(outcome);
       setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
     }

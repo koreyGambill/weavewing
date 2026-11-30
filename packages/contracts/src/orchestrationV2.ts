@@ -4423,8 +4423,44 @@ export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
 });
 export type OrchestrationV2ThreadLaunchResult = typeof OrchestrationV2ThreadLaunchResult.Type;
 
+export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
+  type: Schema.Literal("thread.transfer"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  destination: EnvironmentId,
+  projectId: Schema.optionalKey(ProjectId),
+});
+export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
+
+export const ThreadHandoffConversation = Schema.Struct({
+  title: Schema.String,
+  messages: Schema.Array(
+    Schema.Struct({
+      role: Schema.Literals(["user", "assistant"]),
+      text: Schema.String,
+      createdAt: IsoDateTime,
+    }),
+  ).check(Schema.isMaxLength(2_000)),
+});
+export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
+
+const ThreadHandoffResult = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  sourceArchived: Schema.Boolean,
+  environmentLabel: Schema.String,
+});
+export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
+
+export const ThreadTransferTarget = Schema.Struct({
+  sequence: NonNegativeInt,
+  targetThreadId: ThreadId,
+  continuation: Schema.optionalKey(ThreadHandoffResult),
+});
+
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({
   sequence: NonNegativeInt,
+  continuation: Schema.optionalKey(ThreadHandoffResult),
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
 
@@ -5152,7 +5188,7 @@ export const OrchestrationV2RpcSchemas = {
     output: OrchestrationV2SearchThreadResult,
   },
   dispatchCommand: {
-    input: OrchestrationV2Command.check(
+    input: Schema.Union([OrchestrationV2Command, OrchestrationV2ThreadTransferCommand]).check(
       Schema.makeFilter((command) =>
         command.type === "thread.metadata.update" &&
         (command.linkDevelopmentEnvironments !== undefined ||
