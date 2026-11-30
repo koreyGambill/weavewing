@@ -193,7 +193,10 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       yield* client.raw.request("turn/steer", { threadId: "t" }).pipe(Effect.forkScoped);
       let written = "";
       while (written.split("\n").filter(Boolean).length < 2) written += yield* Queue.take(output);
-      const [reply, steer] = written.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      const [reply, steer] = written
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
       assert.deepEqual(reply, { id: 7, result: { decision: "decline" } });
       assert.equal(steer.method, "turn/steer");
     }),

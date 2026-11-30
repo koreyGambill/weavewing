@@ -2384,7 +2384,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         assert.deepEqual(calls, ["respond: decline"]);
         const after = yield* orchestrator.getThreadProjection(threadId);
         const followUp = after.runs.find(
-          (candidate) => candidate.userMessageId === MessageId.make(`approval-discuss:${requestId}`),
+          (candidate) =>
+            candidate.userMessageId === MessageId.make(`approval-discuss:${requestId}`),
         );
         assert.isDefined(followUp);
         assert.notEqual(followUp?.id, run.id);

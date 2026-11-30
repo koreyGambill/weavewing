@@ -6231,296 +6231,304 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           );
 
-        yield* client.handleServerRequest("item/commandExecution/requestApproval", (payload, { replySettled }) =>
-          Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              return yield* toProtocolError(
-                `No active Codex turn context for approval turn ${payload.turnId}.`,
-                payload,
-              );
-            }
-            const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("command")) {
-              return {
-                decision: "acceptForSession",
-              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
-            }
+        yield* client.handleServerRequest(
+          "item/commandExecution/requestApproval",
+          (payload, { replySettled }) =>
+            Effect.gen(function* () {
+              const context = yield* awaitActiveTurn(payload.turnId);
+              if (context === undefined) {
+                return yield* toProtocolError(
+                  `No active Codex turn context for approval turn ${payload.turnId}.`,
+                  payload,
+                );
+              }
+              const allowance = sessionAllowance(payload.threadId, context);
+              if (allowance.has("command")) {
+                return {
+                  decision: "acceptForSession",
+                } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+              }
 
-            const nativeRequestId = payload.approvalId ?? payload.itemId;
-            const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: payload.itemId,
-              nativeRequestId,
-              requestKind: "command",
-              prompt: payload.command ?? null,
-              purpose: payload.reason ?? null,
-            });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "approval",
+              const nativeRequestId = payload.approvalId ?? payload.itemId;
+              const artifacts = yield* buildApprovalRequestArtifacts({
+                context,
+                nativeItemId: payload.itemId,
+                nativeRequestId,
                 requestKind: "command",
-                decision,
-                replySettled,
+                prompt: payload.command ?? null,
+                purpose: payload.reason ?? null,
               });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
+              const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), {
+                  type: "approval",
+                  requestKind: "command",
+                  decision,
+                  replySettled,
+                });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
 
-            const resolved = yield* awaitRuntimeRequestAnswer(artifacts, decision);
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
-              allowance.add("command");
-            }
-            return {
-              decision: codexApprovalDecision(resolved),
-            } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
-          }).pipe(Effect.orDie),
+              const resolved = yield* awaitRuntimeRequestAnswer(artifacts, decision);
+              if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+                allowance.add("command");
+              }
+              return {
+                decision: codexApprovalDecision(resolved),
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }).pipe(Effect.orDie),
         );
 
-        yield* client.handleServerRequest("item/fileChange/requestApproval", (payload, { replySettled }) =>
-          Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              return yield* toProtocolError(
-                `No active Codex turn context for file change approval turn ${payload.turnId}.`,
-                payload,
-              );
-            }
-            const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("file-change")) {
-              return {
-                decision: "acceptForSession",
-              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
-            }
+        yield* client.handleServerRequest(
+          "item/fileChange/requestApproval",
+          (payload, { replySettled }) =>
+            Effect.gen(function* () {
+              const context = yield* awaitActiveTurn(payload.turnId);
+              if (context === undefined) {
+                return yield* toProtocolError(
+                  `No active Codex turn context for file change approval turn ${payload.turnId}.`,
+                  payload,
+                );
+              }
+              const allowance = sessionAllowance(payload.threadId, context);
+              if (allowance.has("file-change")) {
+                return {
+                  decision: "acceptForSession",
+                } satisfies CodexSchema.FileChangeRequestApprovalResponse;
+              }
 
-            const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: payload.itemId,
-              nativeRequestId: payload.itemId,
-              requestKind: "file-change",
-              prompt:
-                codexFileChangeApprovalPrompt({
-                  ...payload,
-                  fileChanges: context.fileChangeKindsByItem.get(payload.itemId) ?? {},
-                }) ?? null,
-            });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "approval",
+              const artifacts = yield* buildApprovalRequestArtifacts({
+                context,
+                nativeItemId: payload.itemId,
+                nativeRequestId: payload.itemId,
                 requestKind: "file-change",
-                decision,
-                replySettled,
+                prompt:
+                  codexFileChangeApprovalPrompt({
+                    ...payload,
+                    fileChanges: context.fileChangeKindsByItem.get(payload.itemId) ?? {},
+                  }) ?? null,
               });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
+              const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), {
+                  type: "approval",
+                  requestKind: "file-change",
+                  decision,
+                  replySettled,
+                });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
 
-            const resolved = yield* awaitRuntimeRequestAnswer(artifacts, decision);
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
-              allowance.add("file-change");
-            }
-            return {
-              decision: codexApprovalDecision(resolved),
-            } satisfies CodexSchema.FileChangeRequestApprovalResponse;
-          }).pipe(Effect.orDie),
+              const resolved = yield* awaitRuntimeRequestAnswer(artifacts, decision);
+              if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+                allowance.add("file-change");
+              }
+              return {
+                decision: codexApprovalDecision(resolved),
+              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
+            }).pipe(Effect.orDie),
         );
 
-        yield* client.handleServerRequest("item/permissions/requestApproval", (payload, { replySettled }) =>
-          Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              return yield* toProtocolError(
-                `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
-                payload,
-              );
-            }
+        yield* client.handleServerRequest(
+          "item/permissions/requestApproval",
+          (payload, { replySettled }) =>
+            Effect.gen(function* () {
+              const context = yield* awaitActiveTurn(payload.turnId);
+              if (context === undefined) {
+                return yield* toProtocolError(
+                  `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
+                  payload,
+                );
+              }
 
-            const requestKind = providerRequestKindFromPermissions(payload.permissions);
-            const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: payload.itemId,
-              nativeRequestId: payload.itemId,
-              requestKind,
-              ...(payload.reason === undefined ? {} : { prompt: payload.reason }),
-            });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "approval",
+              const requestKind = providerRequestKindFromPermissions(payload.permissions);
+              const artifacts = yield* buildApprovalRequestArtifacts({
+                context,
+                nativeItemId: payload.itemId,
+                nativeRequestId: payload.itemId,
                 requestKind,
-                decision,
-                replySettled,
+                ...(payload.reason === undefined ? {} : { prompt: payload.reason }),
               });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
+              const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), {
+                  type: "approval",
+                  requestKind,
+                  decision,
+                  replySettled,
+                });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
 
-            const resolved = yield* awaitRuntimeRequestAnswer(artifacts, decision);
-            return permissionsResponseFromDecision({
-              decision: resolved,
-              permissions: payload.permissions,
-            });
-          }).pipe(Effect.orDie),
+              const resolved = yield* awaitRuntimeRequestAnswer(artifacts, decision);
+              return permissionsResponseFromDecision({
+                decision: resolved,
+                permissions: payload.permissions,
+              });
+            }).pipe(Effect.orDie),
         );
 
-        yield* client.handleServerRequest("mcpServer/elicitation/request", (payload, { replySettled }) =>
-          Effect.gen(function* () {
-            const acceptance = toMcpElicitationResponse(payload, "accept");
-            if (acceptance.action !== "accept") {
-              yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
-                serverName: payload.serverName,
-                mode: payload.mode,
-              });
-              return {
-                action: "cancel",
-              } satisfies CodexSchema.McpServerElicitationRequestResponse;
-            }
-            const context =
-              payload.turnId === undefined || payload.turnId === null
-                ? yield* awaitRegisteredTurn(findActiveTurnByNativeThreadId(payload.threadId))
-                : yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              yield* Effect.logWarning(
-                "Cancelled an MCP elicitation without an active Codex turn context.",
-                { serverName: payload.serverName },
-              );
-              return {
-                action: "cancel",
-              } satisfies CodexSchema.McpServerElicitationRequestResponse;
-            }
+        yield* client.handleServerRequest(
+          "mcpServer/elicitation/request",
+          (payload, { replySettled }) =>
+            Effect.gen(function* () {
+              const acceptance = toMcpElicitationResponse(payload, "accept");
+              if (acceptance.action !== "accept") {
+                yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
+                  serverName: payload.serverName,
+                  mode: payload.mode,
+                });
+                return {
+                  action: "cancel",
+                } satisfies CodexSchema.McpServerElicitationRequestResponse;
+              }
+              const context =
+                payload.turnId === undefined || payload.turnId === null
+                  ? yield* awaitRegisteredTurn(findActiveTurnByNativeThreadId(payload.threadId))
+                  : yield* awaitActiveTurn(payload.turnId);
+              if (context === undefined) {
+                yield* Effect.logWarning(
+                  "Cancelled an MCP elicitation without an active Codex turn context.",
+                  { serverName: payload.serverName },
+                );
+                return {
+                  action: "cancel",
+                } satisfies CodexSchema.McpServerElicitationRequestResponse;
+              }
 
-            // Computer use asks once per session in every mode, full access included.
-            const computerUse = isComputerUseElicitation(payload);
-            const allowance = sessionAllowance(payload.threadId, context);
-            if (computerUse && allowance.has("computer-use")) {
-              return toMcpElicitationResponse(payload, "acceptForSession");
-            }
-            if (!computerUse && context.input.runtimePolicy.runtimeMode === "full-access") {
-              return acceptance;
-            }
+              // Computer use asks once per session in every mode, full access included.
+              const computerUse = isComputerUseElicitation(payload);
+              const allowance = sessionAllowance(payload.threadId, context);
+              if (computerUse && allowance.has("computer-use")) {
+                return toMcpElicitationResponse(payload, "acceptForSession");
+              }
+              if (!computerUse && context.input.runtimePolicy.runtimeMode === "full-access") {
+                return acceptance;
+              }
 
-            const callId = computerUseToolCallId(payload);
-            const callEnd =
-              callId === undefined
-                ? undefined
-                : yield* computerUseCallEnd(
-                    payload.threadId,
-                    payload.turnId ?? context.nativeTurnId,
-                    callId,
-                  );
-            // Codex already abandoned this prompt's tool call and expects no reply.
-            if (callEnd !== undefined && (yield* Deferred.isDone(callEnd))) {
-              return yield* Effect.interrupt;
-            }
+              const callId = computerUseToolCallId(payload);
+              const callEnd =
+                callId === undefined
+                  ? undefined
+                  : yield* computerUseCallEnd(
+                      payload.threadId,
+                      payload.turnId ?? context.nativeTurnId,
+                      callId,
+                    );
+              // Codex already abandoned this prompt's tool call and expects no reply.
+              if (callEnd !== undefined && (yield* Deferred.isDone(callEnd))) {
+                return yield* Effect.interrupt;
+              }
 
-            const nativeRequestId =
-              payload.mode === "url"
-                ? payload.elicitationId
-                : `mcp-elicitation:${payload.serverName}`;
-            const described = describeMcpElicitation(payload);
-            const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: nativeRequestId,
-              nativeRequestId,
-              requestKind: "mcp-elicitation",
-              prompt: payload.message,
-              appName: described.appName,
-              options: described.options,
-            });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "approval",
+              const nativeRequestId =
+                payload.mode === "url"
+                  ? payload.elicitationId
+                  : `mcp-elicitation:${payload.serverName}`;
+              const described = describeMcpElicitation(payload);
+              const artifacts = yield* buildApprovalRequestArtifacts({
+                context,
+                nativeItemId: nativeRequestId,
+                nativeRequestId,
                 requestKind: "mcp-elicitation",
-                decision,
-                replySettled,
+                prompt: payload.message,
+                appName: described.appName,
+                options: described.options,
               });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
+              const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), {
+                  type: "approval",
+                  requestKind: "mcp-elicitation",
+                  decision,
+                  replySettled,
+                });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
 
-            const answer = awaitRuntimeRequestAnswer(artifacts, decision);
-            const outcome =
-              callEnd === undefined
-                ? Option.some(yield* answer)
-                : yield* Effect.raceFirst(
-                    answer.pipe(Effect.asSome),
-                    Deferred.await(callEnd).pipe(Effect.as(Option.none())),
-                  );
-            // The losing answer wait has expired the prompt; Codex expects no reply.
-            if (Option.isNone(outcome)) return yield* Effect.interrupt;
-            const resolved = outcome.value;
-            if (computerUse && (resolved === "acceptForSession" || resolved === "acceptAlways")) {
-              allowance.add("computer-use");
-            }
-            return toMcpElicitationResponse(payload, resolved);
-          }).pipe(Effect.orDie),
+              const answer = awaitRuntimeRequestAnswer(artifacts, decision);
+              const outcome =
+                callEnd === undefined
+                  ? Option.some(yield* answer)
+                  : yield* Effect.raceFirst(
+                      answer.pipe(Effect.asSome),
+                      Deferred.await(callEnd).pipe(Effect.as(Option.none())),
+                    );
+              // The losing answer wait has expired the prompt; Codex expects no reply.
+              if (Option.isNone(outcome)) return yield* Effect.interrupt;
+              const resolved = outcome.value;
+              if (computerUse && (resolved === "acceptForSession" || resolved === "acceptAlways")) {
+                allowance.add("computer-use");
+              }
+              return toMcpElicitationResponse(payload, resolved);
+            }).pipe(Effect.orDie),
         );
 
         yield* client.handleServerRequest("execCommandApproval", (payload, { replySettled }) =>
