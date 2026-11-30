@@ -1,3 +1,4 @@
+import { McpServerName } from "./agentTools.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -90,6 +91,8 @@ const ThreadClaudeAiConnectorsField = Schema.Union([Schema.Boolean, ThreadClaude
  * thread only. An absent field on a thread means no override.
  */
 export const ThreadToolOverrides = Schema.Struct({
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.Boolean)),
+  skills: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
   claudeAiConnectors: ThreadClaudeAiConnectorsField,
   omittedMcpServers: Schema.Array(Schema.String).pipe(
@@ -133,6 +136,12 @@ export function threadToolOverridesNotice(overrides: ThreadToolOverrides): strin
     ...(overrides.claudeAiConnectors === "off" ? ["claude.ai connectors off"] : []),
     ...(omitted === 0 ? [] : [`${omitted} MCP ${omitted === 1 ? "server" : "servers"} off`]),
   ];
+  if (
+    Object.keys(overrides.mcpServers ?? {}).length + Object.keys(overrides.skills ?? {}).length >
+    0
+  ) {
+    changes.push("thread MCP servers and skills updated");
+  }
   const summary = changes.length === 0 ? "the provider's defaults" : changes.join(", ");
   return `Tools changed: ${summary}. This applies from the next message.`;
 }

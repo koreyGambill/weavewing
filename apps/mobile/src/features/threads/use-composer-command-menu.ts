@@ -1,4 +1,6 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { resolveThreadAgentTools } from "@t3tools/shared/projectSettings";
+import { providerAgentTools, type ThreadToolOverrides } from "@t3tools/contracts";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
@@ -42,10 +44,8 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import {
-  dedupeProviderSkillsByName,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
-  isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -53,7 +53,8 @@ import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
@@ -246,6 +247,8 @@ export function useComposerCommandMenu({
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
   currentThreadId = null,
   projectCwd,
+  projectId = null,
+  toolOverrides,
   pullRequestProjectId = null,
   pullRequestRepository = null,
   threadPullRequests,
@@ -271,6 +274,8 @@ export function useComposerCommandMenu({
   readonly linkedEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly currentThreadId?: ThreadId | null;
   readonly projectCwd: string | null;
+  readonly projectId?: ProjectId | null;
+  readonly toolOverrides?: ThreadToolOverrides | undefined;
   readonly pullRequestProjectId?: ProjectId | null;
   readonly pullRequestRepository?: string | null;
   readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
@@ -289,6 +294,11 @@ export function useComposerCommandMenu({
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
 }) {
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const disabledSkills =
+    config && providerAgentTools(selectedProviderStatus?.driver).skills
+      ? resolveThreadAgentTools(config.settings, projectId, toolOverrides).disabledSkills
+      : [];
   const [localSelection, setLocalSelection] = useState(() => ({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),
@@ -385,7 +395,7 @@ export function useComposerCommandMenu({
 
     if (trigger.kind === "slash-command") {
       const q = trigger.query.toLowerCase();
-      const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
+      const visibleSkills = getProviderSkillsForSlashMenu(skills, true, disabledSkills);
       const commandItems = buildComposerSlashCommandItems({
         query: q,
         atMessageStart: trigger.rangeStart === 0,
@@ -400,6 +410,7 @@ export function useComposerCommandMenu({
               slashCommands: getProviderSlashCommandsForSlashMenu(
                 resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
                 visibleSkills,
+                disabledSkills,
               ),
             }
           : null,
@@ -419,7 +430,7 @@ export function useComposerCommandMenu({
     }
 
     if (trigger.kind === "skill") {
-      const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+      const enabledSkills = getProviderSkillsForSlashMenu(skills, true, disabledSkills);
       const normalizedQuery = normalizeSearchQuery(trigger.query, {
         trimLeadingPattern: /^\p{Sc}+/u,
       });

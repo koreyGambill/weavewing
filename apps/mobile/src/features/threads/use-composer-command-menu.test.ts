@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 
@@ -15,6 +16,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
+    configValueAtom: () => Atom.make(null),
     providersValueAtom: vi.fn(),
     refreshProviders: Symbol("refreshProviders"),
   },

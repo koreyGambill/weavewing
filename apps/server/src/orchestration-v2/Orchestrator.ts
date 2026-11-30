@@ -4459,6 +4459,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { developmentEnvironment: { ...command.developmentEnvironment, selectedAt: now } }),
       activeProviderThreadId: null,
+      ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
@@ -6081,12 +6082,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
         case "provider.switch": {
-          // Tool overrides are relative to one Claude instance's defaults, so a handoff drops them.
-          const { toolOverrides: _toolOverrides, ...withoutToolOverrides } = thread;
+          const { toolOverrides, ...withoutToolOverrides } = thread;
+          const { mcpServers, skills } = toolOverrides ?? {};
+          const sharedOverrides =
+            mcpServers === undefined && skills === undefined
+              ? {}
+              : {
+                  toolOverrides: {
+                    enabledBuiltinTools: [],
+                    claudeAiConnectors: "default" as const,
+                    omittedMcpServers: [],
+                    ...(mcpServers === undefined ? {} : { mcpServers }),
+                    ...(skills === undefined ? {} : { skills }),
+                  },
+                };
           return {
             ...(thread.providerInstanceId === command.modelSelection.instanceId
               ? thread
-              : withoutToolOverrides),
+              : { ...withoutToolOverrides, ...sharedOverrides }),
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -6528,7 +6541,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const adapter = yield* providerAdapters
       .get(thread.providerInstanceId)
       .pipe(mapDispatchError(command));
-    if (adapter.driver !== "claudeAgent") return yield* reject("unsupported-provider");
+    if (
+      adapter.driver !== "claudeAgent" &&
+      (command.toolOverrides.enabledBuiltinTools.length > 0 ||
+        command.toolOverrides.claudeAiConnectors !== "default" ||
+        command.toolOverrides.omittedMcpServers.length > 0)
+    ) {
+      return yield* reject("unsupported-provider");
+    }
     const protectedRule = claudeMcpServerRule(T3_MCP_SERVER_NAME);
     for (const server of command.toolOverrides.omittedMcpServers) {
       const rule = claudeMcpServerRule(server);

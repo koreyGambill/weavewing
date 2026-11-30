@@ -823,6 +823,11 @@ function runBrowserAccessScenario(input: {
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
   readonly delegatedBy?: ThreadId;
+  readonly projectLookupFails?: boolean;
+  readonly toolsOverride?: boolean;
+  readonly projectToolsOverride?: boolean;
+  readonly disabledSkills?: ReadonlyArray<string>;
+  readonly settingsUnavailable?: boolean;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -833,14 +838,22 @@ function runBrowserAccessScenario(input: {
     const threadId = ThreadId.make("thread-provider-session-manager-browser-access");
     const layerProjectService = Layer.mock(ProjectService.ProjectService)({
       getById: (requestedProjectId) =>
-        Effect.succeed(
-          input.projectExists === false
-            ? Option.none()
-            : Option.some(makeBrowserAccessProject(requestedProjectId)),
-        ),
+        input.projectLookupFails
+          ? Effect.fail(
+              new ProjectService.ProjectOperationError({
+                operation: "read-project",
+                projectId: requestedProjectId,
+                cause: new Error("project store unavailable"),
+              }),
+            )
+          : Effect.succeed(
+              input.projectExists === false
+                ? Option.none()
+                : Option.some(makeBrowserAccessProject(requestedProjectId)),
+            ),
     });
 
-    yield* Effect.gen(function* () {
+    const opened = yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -862,9 +875,9 @@ function runBrowserAccessScenario(input: {
           ],
         });
       }
-      yield* manager
+      return yield* manager
         .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.ignore);
+        .pipe(Effect.result);
     }).pipe(
       Effect.provide(
         layerTest({
@@ -896,7 +909,7 @@ function runBrowserAccessScenario(input: {
       ),
     );
 
-    return (yield* Ref.get(mcpConfigs))[0];
+    return { config: (yield* Ref.get(mcpConfigs))[0], opened };
   });
 }
 
@@ -5796,7 +5809,7 @@ it.effect(
   "ProviderSessionManagerV2 applies project device access independently of browser access",
   () =>
     Effect.gen(function* () {
-      const enabled = yield* runBrowserAccessScenario({
+      const { config: enabled } = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,
         projectOverride: false,
         deviceOverride: true,
@@ -5804,7 +5817,7 @@ it.effect(
       });
       assert.isTrue(enabled?.capabilities?.has("device"));
       assert.isFalse(enabled?.browserToolsAvailable);
-      const denied = yield* runBrowserAccessScenario({
+      const { config: denied } = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,
         projectOverride: false,
         deviceOverride: true,

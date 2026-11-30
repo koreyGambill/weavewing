@@ -14,12 +14,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { managedToolsForThread } from "@t3tools/client-runtime/providerSkills";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { WrenchIcon } from "lucide-react";
 import { type Ref, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
+import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -63,6 +64,7 @@ export interface ComposerToolsThread {
   readonly pendingBackgroundTasks: ReadonlyArray<unknown>;
 }
 
+const NO_CLAUDE_TOOLS = { omittedBuiltinTools: [], claudeAiConnectors: "off" } as const;
 const NO_INVENTORY_ATOM: Atom.Atom<
   AsyncResult.AsyncResult<OrchestrationV2ListThreadMcpServersResult, unknown>
 > = Atom.make(AsyncResult.initial<OrchestrationV2ListThreadMcpServersResult, unknown>()).pipe(
@@ -76,6 +78,9 @@ const NO_INVENTORY_ATOM: Atom.Atom<
 export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): ComposerRowItem {
   const environmentId = threadRef?.environmentId ?? null;
   const shell = useQuietThreadShell(threadRef);
+  const project = useProject(
+    environmentId !== null && shell !== null ? { environmentId, projectId: shell.projectId } : null,
+  );
   const configs = useServerConfigs();
   const config = environmentId === null ? undefined : configs.get(environmentId);
   const controlRef = useRef<ComposerToolsControlHandle>(null);
@@ -83,17 +88,29 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
     config?.environment.capabilities.threadToolOverrides === true && shell !== null
       ? claudeSettingsForInstance(config.settings, shell.providerInstanceId)
       : null;
+  const managed =
+    config && shell
+      ? managedToolsForThread(
+          config,
+          shell.projectId,
+          shell.providerInstanceId,
+          shell.worktreePath ?? project?.workspaceRoot ?? null,
+        )
+      : [];
+  const available = provider !== null || managed.length > 0;
   return {
     id: "tools",
     priority: COMPOSER_ROW_PRIORITY.tools,
-    hidden: environmentId === null || shell === null || provider === null,
+    hidden: environmentId === null || shell === null || !available,
     renderRowItem: () =>
-      environmentId !== null && shell !== null && provider !== null ? (
+      environmentId !== null && shell !== null && available ? (
         <ComposerToolsControl
           ref={controlRef}
           environmentId={environmentId}
           thread={shell}
-          provider={provider}
+          provider={provider ?? NO_CLAUDE_TOOLS}
+          showClaudeTools={provider !== null}
+          managed={managed}
         />
       ) : null,
     renderMenuRow: ({ openPopover, setValueElement }) => (
@@ -115,10 +132,14 @@ export function ComposerToolsControl({
   environmentId,
   thread,
   provider,
+  showClaudeTools = true,
+  managed = [],
 }: {
   ref?: Ref<ComposerToolsControlHandle>;
   environmentId: EnvironmentId;
   thread: ComposerToolsThread;
+  showClaudeTools?: boolean;
+  managed?: ReturnType<typeof managedToolsForThread>;
   provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
 }) {
   const [open, setOpen] = useState(false);
@@ -131,12 +152,19 @@ export function ComposerToolsControl({
   } | null>(null);
   const saved = thread.toolOverrides ?? EMPTY_TOOL_OVERRIDES;
   const stagedValue = staged?.threadId === thread.id ? staged.value : saved;
-  const label = toolsLabel(provider, thread.toolOverrides);
+  const label = toolsLabel(showClaudeTools ? provider : null, thread.toolOverrides);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <ComposerControl size="xs" aria-label={`${label.text}. Change tools for this thread`} />
+          <ComposerControl
+            size="xs"
+            aria-label={
+              label.text
+                ? `${label.text}. Change tools for this thread`
+                : "Change tools for this thread"
+            }
+          />
         }
         data-thread-tools-trigger=""
       >
@@ -162,6 +190,8 @@ export function ComposerToolsControl({
             environmentId={environmentId}
             thread={thread}
             provider={provider}
+            showClaudeTools={showClaudeTools}
+            managed={managed}
             saved={saved}
             staged={stagedValue}
             onStage={(value) => setStaged({ threadId: thread.id, value })}
@@ -180,6 +210,8 @@ function ToolsPopoverContent({
   environmentId,
   thread,
   provider,
+  showClaudeTools,
+  managed,
   saved,
   staged,
   onStage,
@@ -187,6 +219,8 @@ function ToolsPopoverContent({
 }: {
   environmentId: EnvironmentId;
   thread: ComposerToolsThread;
+  showClaudeTools: boolean;
+  managed: ReturnType<typeof managedToolsForThread>;
   provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
@@ -205,9 +239,10 @@ function ToolsPopoverContent({
     orchestrationEnvironment.threadMcpServers.permissionAtom(environmentId),
   );
   // Mounted only while the popover is open; closing it or switching threads drops the request.
-  const inventoryAtom = canList
-    ? orchestrationEnvironment.threadMcpServers({ environmentId, input: { threadId: thread.id } })
-    : NO_INVENTORY_ATOM;
+  const inventoryAtom =
+    canList && showClaudeTools
+      ? orchestrationEnvironment.threadMcpServers({ environmentId, input: { threadId: thread.id } })
+      : NO_INVENTORY_ATOM;
   const inventory = useAtomValue(inventoryAtom);
   const retryInventory = useAtomRefresh(inventoryAtom);
   const servers = AsyncResult.isSuccess(inventory) ? inventory.value.servers : [];
@@ -245,39 +280,69 @@ function ToolsPopoverContent({
     <div className="flex max-h-[calc(var(--available-height)-2px)] flex-col">
       <header className="shrink-0 border-b px-3 pt-2.5 pb-2">
         <h2 className="font-semibold text-sm">Tools for this thread</h2>
-        <p className="text-muted-foreground text-xs">
-          Switch a left-out tool on, or a server off, for this thread only. Token figures are
-          estimates of the context each adds.
-        </p>
+        <p className="text-muted-foreground text-xs">Changes apply when the session reloads.</p>
       </header>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
-        {rows.length === 0 ? (
-          <p className="px-3 py-2 text-muted-foreground text-xs">
-            No built-in tools are left out for this provider.
-          </p>
-        ) : (
-          <ul className="divide-y" aria-label="Built-in tools">
-            {rows.map((row) => (
-              <ToolSwitchRow
-                key={row.key}
-                label={row.label}
-                description={row.description}
-                estimatedTokens={row.estimatedTokens}
-                on={isRowOn(row, staged)}
-                onChange={(on) => onStage(withRowSwitched(staged, row.key, on))}
-              />
-            ))}
-          </ul>
+        {showClaudeTools &&
+          (rows.length === 0 ? (
+            <p className="px-3 py-2 text-muted-foreground text-xs">
+              No built-in tools are left out for this provider.
+            </p>
+          ) : (
+            <ul className="divide-y" aria-label="Built-in tools">
+              {rows.map((row) => (
+                <ToolSwitchRow
+                  key={row.key}
+                  label={row.label}
+                  description={row.description}
+                  estimatedTokens={row.estimatedTokens}
+                  on={isRowOn(row, staged)}
+                  onChange={(on) => onStage(withRowSwitched(staged, row.key, on))}
+                />
+              ))}
+            </ul>
+          ))}
+        {showClaudeTools && (
+          <McpServersSection
+            canList={canList}
+            inventory={inventory}
+            onRetry={retryInventory}
+            provider={provider}
+            saved={saved}
+            staged={staged}
+            onStage={onStage}
+          />
         )}
-        <McpServersSection
-          canList={canList}
-          inventory={inventory}
-          onRetry={retryInventory}
-          provider={provider}
-          saved={saved}
-          staged={staged}
-          onStage={onStage}
-        />
+        {(["mcpServers", "skills"] as const).map((kind) => {
+          const entries = managed.filter((entry) => entry.kind === kind);
+          if (entries.length === 0) return null;
+          const title = kind === "skills" ? "Skills" : "MCP servers from Settings";
+          return (
+            <section key={kind} aria-label={title}>
+              <h3 className="border-y px-3 py-2 text-sm font-medium">{title}</h3>
+              <ul className="divide-y">
+                {entries.map(({ name, enabled }) => (
+                  <ToolSwitchRow
+                    key={name}
+                    label={name}
+                    description={
+                      staged[kind]?.[name] === undefined
+                        ? "Follows Settings"
+                        : "Set for this thread"
+                    }
+                    on={staged[kind]?.[name] ?? enabled}
+                    onChange={(on) => {
+                      const switches = { ...staged[kind] };
+                      if (on === enabled) delete switches[name];
+                      else switches[name] = on;
+                      onStage({ ...staged, [kind]: switches });
+                    }}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })}
       </div>
       <ToolsFooter
         state={footer}
@@ -440,7 +505,7 @@ function ToolSwitchRow({
 }: {
   label: string;
   description: string;
-  estimatedTokens: number;
+  estimatedTokens?: number;
   on: boolean;
   onChange: (on: boolean) => void;
   asListItem?: boolean;
@@ -452,9 +517,11 @@ function ToolSwitchRow({
         <span className="block font-medium text-sm">{label}</span>
         <span className="block text-muted-foreground text-xs">{description}</span>
       </span>
-      <span className="pt-0.5 font-mono text-muted-foreground text-xs tabular-nums">
-        ~{formatTokenEstimate(estimatedTokens)}
-      </span>
+      {estimatedTokens === undefined ? null : (
+        <span className="pt-0.5 font-mono text-muted-foreground text-xs tabular-nums">
+          ~{formatTokenEstimate(estimatedTokens)}
+        </span>
+      )}
     </label>
   );
   return asListItem ? <li>{content}</li> : content;

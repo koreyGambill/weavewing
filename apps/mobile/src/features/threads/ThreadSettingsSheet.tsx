@@ -1,3 +1,8 @@
+import { managedToolsForThread } from "@t3tools/client-runtime/providerSkills";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { SettingsSection } from "../settings/components/SettingsSection";
+import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
+import { useQuietThreadShell } from "../../state/entities";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -262,8 +267,9 @@ type ThreadSettingsSubmenuPage =
   | { readonly kind: "runtime" };
 
 type ThreadSettingsSessionProps = {
-  readonly environmentId: EnvironmentId | null;
+  readonly threadId?: ThreadId;
   readonly projectId: ProjectId | null;
+  readonly environmentId: EnvironmentId | null;
   readonly cwd: string | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
@@ -288,6 +294,8 @@ export type ExistingThreadSettingsRouteParams = {
 };
 
 type ThreadSettingsSessionValue = {
+  readonly threadId?: ThreadId;
+  readonly cwd: string | null;
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -609,6 +617,8 @@ function ThreadSettingsSessionProvider(
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
   const value = {
+    ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
+    cwd: props.cwd,
     environmentId,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
@@ -848,6 +858,65 @@ function buildThreadSettingsCatalogItems(
   });
 }
 
+function ThreadToolSwitches({
+  environmentId,
+  threadId,
+  cwd,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  cwd: string | null;
+}) {
+  const thread = useQuietThreadShell({ environmentId, threadId });
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const permitted = useAtomValue(
+    orchestrationEnvironment.setThreadToolOverrides.permissionAtom(environmentId),
+  );
+  const save = useAtomCommand(orchestrationEnvironment.setThreadToolOverrides, {
+    reportFailure: true,
+  });
+  const [saving, setSaving] = useState(false);
+  if (!thread || !config) return null;
+  const entries = managedToolsForThread(config, thread.projectId, thread.providerInstanceId, cwd);
+  const overrides = thread.toolOverrides ?? {
+    enabledBuiltinTools: [],
+    claudeAiConnectors: "default" as const,
+    omittedMcpServers: [],
+  };
+  return (["mcpServers", "skills"] as const).map((kind) => {
+    const rows = entries.filter((entry) => entry.kind === kind);
+    if (rows.length === 0) return null;
+    return (
+      <SettingsSection
+        key={kind}
+        title={kind === "skills" ? "Thread skills" : "Thread MCP servers"}
+      >
+        {rows.map(({ name, enabled }) => (
+          <SettingsSwitchRow
+            key={name}
+            label={name}
+            value={overrides[kind]?.[name] ?? enabled}
+            disabled={!permitted || saving}
+            subtitle={
+              overrides[kind]?.[name] === undefined ? "Follows Settings" : "Set for this thread"
+            }
+            onValueChange={(on) => {
+              const switches = { ...overrides[kind] };
+              if (on === enabled) delete switches[name];
+              else switches[name] = on;
+              setSaving(true);
+              void save({
+                environmentId,
+                input: { threadId, toolOverrides: { ...overrides, [kind]: switches } },
+              }).finally(() => setSaving(false));
+            }}
+          />
+        ))}
+      </SettingsSection>
+    );
+  });
+}
+
 function ThreadSettingsOptionsItem(props: {
   readonly animationsReady: boolean;
   readonly bottomInset: number;
@@ -865,6 +934,13 @@ function ThreadSettingsOptionsItem(props: {
   return (
     <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
       <ChatGptSharingStatus provider={selectedProvider} />
+      {session.environmentId && session.threadId ? (
+        <ThreadToolSwitches
+          environmentId={session.environmentId}
+          threadId={session.threadId}
+          cwd={session.cwd}
+        />
+      ) : null}
       <Text className="px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted">Options</Text>
       <Animated.View
         className="mx-4 overflow-hidden rounded-2xl bg-grouped-card"
@@ -1400,6 +1476,7 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
+      threadId={selectedThread.id}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}

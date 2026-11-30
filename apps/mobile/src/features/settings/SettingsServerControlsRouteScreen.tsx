@@ -1,6 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -333,6 +333,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             ) : null}
             {props.page === "threads" ? (
               <>
+                {targets.length === 1 &&
+                !projectSelected &&
+                targets[0]?.environment.serverConfig.environment.capabilities.agentTools ? (
+                  <EnvironmentToolDefaults target={targets[0]} pending={pendingWrites > 0} />
+                ) : null}
                 <SettingsSection
                   title="Default workspace"
                   footer={managed("defaultThreadEnvMode")}
@@ -690,6 +695,71 @@ function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
 }
 
 /** Locked settings are refused when saved; say so before the user tries. */
+function EnvironmentToolDefaults({
+  target,
+  pending,
+}: {
+  target: ScopedMobileSettingsTarget;
+  pending: boolean;
+}) {
+  const { environmentId, serverConfig } = target.environment;
+  const { settings } = serverConfig;
+  const writeSettings = useSettingsWriter();
+  const [saving, setSaving] = useState(false);
+  const skills = [
+    ...new Set(
+      serverConfig.providers.flatMap((provider) =>
+        provider.skills.filter((skill) => skill.enabled).map((skill) => skill.name),
+      ),
+    ),
+  ].sort();
+  const disabledSkills = new Set(settings.disabledSkills.map((name) => name.toLowerCase()));
+  const write = (patch: ServerSettingsPatch) => {
+    setSaving(true);
+    void writeSettings([target], [{ environmentId, patch }]).finally(() => setSaving(false));
+  };
+  return (
+    <>
+      <SettingsSection
+        title="Default MCP servers"
+        footer="Add or edit server connections in Settings → Tools on web or desktop."
+      >
+        {Object.entries(settings.mcpServers).map(([name, server]) => (
+          <SettingsSwitchRow
+            key={name}
+            label={name}
+            value={server.enabled}
+            disabled={
+              pending || saving || !readEnvironmentScope(environmentId, AuthProvidersManageScope)
+            }
+            onValueChange={(enabled) => write({ mcpServers: { [name]: { ...server, enabled } } })}
+          />
+        ))}
+      </SettingsSection>
+      {skills.length > 0 ? (
+        <SettingsSection title="Default skills">
+          {skills.map((name) => (
+            <SettingsSwitchRow
+              key={name}
+              label={name}
+              value={!disabledSkills.has(name.toLowerCase())}
+              disabled={
+                pending || saving || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+              }
+              onValueChange={(enabled) => {
+                const rest = settings.disabledSkills.filter(
+                  (skill) => skill.toLowerCase() !== name.toLowerCase(),
+                );
+                write({ disabledSkills: enabled ? rest : [...rest, name] });
+              }}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+}
+
 function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSettingsTarget[] }) {
   const organizations = [
     ...new Set(

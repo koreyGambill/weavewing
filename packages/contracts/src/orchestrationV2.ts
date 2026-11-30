@@ -3465,6 +3465,7 @@ export const OrchestrationV2Command = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     /** Only the server sets this, after resolving `worktreePath` from Xwing. */
     developmentEnvironment: Schema.optional(OrchestrationV2DevelopmentEnvironmentCheckout),
+    toolOverrides: Schema.optionalKey(ThreadToolOverrides),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */

@@ -1,3 +1,5 @@
+import { providerAgentTools, type ServerConfig, type ProjectId } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   type EnvironmentId,
   isProviderWorkspaceSnapshotCurrent,
@@ -46,17 +48,28 @@ export function isProviderSkillUserInvocable(
 export function getProviderSkillsForSlashMenu(
   skills: ReadonlyArray<ServerProviderSkill>,
   showSkillsInSlashMenu: boolean,
+  disabledSkills: ReadonlyArray<string> = [],
 ): ServerProviderSkill[] {
+  const disabled = new Set(disabledSkills.map((name) => name.trim().toLowerCase()));
   return showSkillsInSlashMenu
-    ? dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable))
+    ? dedupeProviderSkillsByName(
+        skills.filter(
+          (skill) =>
+            isProviderSkillUserInvocable(skill) && !disabled.has(skill.name.trim().toLowerCase()),
+        ),
+      )
     : [];
 }
 
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
   visibleSkills: ReadonlyArray<ServerProviderSkill>,
+  disabledSkills: ReadonlyArray<string> = [],
 ): ServerProviderSlashCommand[] {
-  const skillNames = new Set(visibleSkills.map((skill) => skill.name.trim().toLowerCase()));
+  const skillNames = new Set([
+    ...visibleSkills.map((skill) => skill.name.trim().toLowerCase()),
+    ...disabledSkills.map((name) => name.trim().toLowerCase()),
+  ]);
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
 }
 
@@ -382,4 +395,45 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
     target: ProviderWorkspaceSnapshotRefreshTarget,
   ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>
     family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
+}
+
+type ManagedTools = ReadonlyArray<{
+  readonly name: string;
+  readonly kind: "skills" | "mcpServers";
+  readonly enabled: boolean;
+}>;
+
+export function managedToolsForThread(
+  config: ServerConfig,
+  projectId: ProjectId,
+  instanceId: ProviderInstanceId,
+  cwd: string | null,
+): ManagedTools {
+  if (!config.environment.capabilities.agentTools) return [];
+  const provider = config.providers.find((entry) => entry.instanceId === instanceId);
+  const support = providerAgentTools(provider?.driver);
+  const defaults = resolveProjectSettings(config.settings, projectId).settings;
+  const skills =
+    provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd)?.skills ??
+    provider?.skills ??
+    [];
+  const disabledSkills = new Set(defaults.disabledSkills.map((name) => name.toLowerCase()));
+  return [
+    ...(support.mcp
+      ? Object.entries(defaults.mcpServers).map(([name, server]) => ({
+          name,
+          kind: "mcpServers" as const,
+          enabled: server.enabled,
+        }))
+      : []),
+    ...(support.skills
+      ? [...new Set(skills.filter((skill) => skill.enabled).map((skill) => skill.name))]
+          .sort()
+          .map((name) => ({
+            name,
+            kind: "skills" as const,
+            enabled: !disabledSkills.has(name.toLowerCase()),
+          }))
+      : []),
+  ];
 }

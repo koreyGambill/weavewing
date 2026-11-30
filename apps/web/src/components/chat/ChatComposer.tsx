@@ -1,3 +1,6 @@
+import { resolveThreadAgentTools } from "@t3tools/shared/projectSettings";
+import { useQuietThreadShell } from "../../state/entities";
+import { providerAgentTools } from "@t3tools/contracts";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -1005,9 +1008,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ));
   const showTrackAnswer =
     props.waitingCardsEnabled === true && (trackAnswerAvailable || answerDraft.track);
-  const selectedProviderSkills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
-    : NO_PROVIDER_SKILLS;
+  const toolOverrides = useQuietThreadShell(
+    activeThreadId ? { environmentId, threadId: activeThreadId } : null,
+  )?.toolOverrides;
+  const disabledSkills = providerAgentTools(selectedProviderStatus?.driver).skills
+    ? resolveThreadAgentTools(settings, activeProjectId, toolOverrides).disabledSkills
+    : [];
+  const disabledSkillNames = new Set(disabledSkills.map((name) => name.toLowerCase()));
+  const selectedProviderSkills = (
+    selectedProviderStatus
+      ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
+      : NO_PROVIDER_SKILLS
+  ).filter((skill) => !disabledSkillNames.has(skill.name.toLowerCase()));
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
