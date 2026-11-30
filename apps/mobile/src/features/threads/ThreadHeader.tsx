@@ -21,7 +21,7 @@ import {
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
-import { ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
+import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -116,7 +116,7 @@ export function ThreadHeader(props: {
       icon: "flag",
       onPress: () => setOpenSheet("todo"),
     });
-    if (capabilities?.eventTriggers === true) {
+    if (supportsThreadAutomations(capabilities?.eventTriggers, props.thread.lineage)) {
       items.push({
         id: "automations",
         title: "Automations",

@@ -20,7 +20,7 @@ interface AutomationLineageShell {
 }
 
 /**
- * A thread's project and ancestors as the server's event filters see them. A delegated task
+ * A thread's project and ancestors available in the client for event filters. A delegated task
  * counts its delegating thread as its parent; the walk stops at a cycle or 32 threads.
  */
 export function automationThreadContext(
