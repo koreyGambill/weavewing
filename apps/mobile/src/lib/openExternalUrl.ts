@@ -44,6 +44,14 @@ function externalUrlMetadata(url: string): { readonly scheme: string; readonly h
 }
 
 export async function tryOpenExternalUrl(url: string, target: ExternalUrlTarget): Promise<boolean> {
+  // Chat and question Markdown can reach the external opener through the pull-request fallback.
+  if (
+    (target === "markdown-link" || target === "pull-request") &&
+    !/^(?:https?:\/\/|mailto:)/i.test(url)
+  ) {
+    return false;
+  }
+
   try {
     await Linking.openURL(url);
     return true;
