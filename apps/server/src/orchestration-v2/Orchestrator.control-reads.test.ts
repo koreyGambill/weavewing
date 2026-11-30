@@ -469,7 +469,7 @@ it.effect("marks a never-visited thread's first completion unread", () =>
 
 const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(function* (
   name: string,
-  snoozeMinutes: number,
+  snoozeMinutes: number | "indefinitely",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -509,7 +509,10 @@ const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(functi
   const completedAt = (yield* projections.getThreadProjection(threadId)).runs.at(-1)?.completedAt;
   assert.ok(completedAt);
   yield* TestClock.adjust("1 second");
-  const snoozedUntil = DateTime.add(yield* DateTime.now, { minutes: snoozeMinutes });
+  const snoozedUntil =
+    snoozeMinutes === "indefinitely"
+      ? DateTime.makeUnsafe(INDEFINITE_THREAD_SNOOZE_UNTIL)
+      : DateTime.add(yield* DateTime.now, { minutes: snoozeMinutes });
   yield* orchestrator.dispatch({
     type: "thread.snooze",
     commandId: CommandId.make(`snooze-${name}`),
@@ -518,6 +521,35 @@ const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(functi
   });
   return { threadId, completedAt, snoozedUntil };
 });
+
+it.effect("an agent message leaves an indefinite snooze in place", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId, snoozedUntil } = yield* completeAndSnoozeThread(
+      "agent-message-indefinite-snooze",
+      "indefinitely",
+    );
+    const messageId = MessageId.make("agent-message-while-snoozed");
+
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "user" },
+      commandId: CommandId.make("dispatch-agent-message-while-snoozed"),
+      threadId,
+      messageId,
+      text: "Continue the background work.",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.isTrue(projection.messages.some((message) => message.id === messageId));
+    assert.deepEqual(projection.thread.snoozedUntil, snoozedUntil);
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("mark unread retires an expired snooze so a dismissed wake stays dismissed", () =>
   Effect.gen(function* () {
