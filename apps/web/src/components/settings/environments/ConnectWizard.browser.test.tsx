@@ -308,6 +308,98 @@ describe("PairDeviceForm", () => {
     ]);
   });
 
+  it("invites a peer at an address the user picks instead of its protected default", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      issuedGrant(environmentId),
+    );
+    const laptop = connectedServer(serviceId, "Laptop");
+    const desktop = connectedServer(desktopId, "Desktop", undefined, [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "tailnet", httpBaseUrl: "https://desktop.example.test/" },
+    ]);
+    const servers = [laptop, desktop];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+
+    const address = screen.getByRole("combobox", { name: "Desktop address" });
+    await expect.element(address).toHaveTextContent("https://desktop.example.test");
+    const warning = screen.getByText("The pairing code may cross the network unencrypted", {
+      exact: false,
+    });
+    expect(warning.query()).toBeNull();
+    await userEvent.click(address);
+    await userEvent.click(page.getByRole("option", { name: "http://192.168.1.42:3774" }));
+    await expect.element(address).toHaveTextContent("http://192.168.1.42:3774");
+    await expect.element(warning).toBeVisible();
+    expect(state.createPairingCredential).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });
+    await expect.element(invitation).toBeVisible();
+    expect(
+      readTrustedPairingInvite((invitation.element() as HTMLInputElement).value)?.map(
+        (entry) => entry.origin,
+      ),
+    ).toEqual(["https://service.example.test", "http://192.168.1.42:3774"]);
+  });
+
+  it("blocks the invitation when a peer's chosen address stops being advertised", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      issuedGrant(environmentId),
+    );
+    const laptop = connectedServer(serviceId, "Laptop");
+    const routes = [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "tailnet", httpBaseUrl: "https://desktop.example.test/" },
+    ] as const;
+    const desktop = connectedServer(desktopId, "Desktop", undefined, routes);
+    const servers = [laptop, desktop];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+
+    const address = screen.getByRole("combobox", { name: "Desktop address" });
+    await userEvent.click(address);
+    await userEvent.click(page.getByRole("option", { name: "http://192.168.1.42:3774" }));
+    await expect.element(address).toHaveTextContent("http://192.168.1.42:3774");
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    const withoutLan = connectedServer(desktopId, "Desktop", undefined, routes.slice(1));
+    const changed = [laptop, withoutLan];
+    await screen.rerender(
+      <PairDeviceForm servers={changed} model={trustedModel(changed)} qr={false} />,
+    );
+
+    await expect
+      .element(
+        screen.getByText(
+          "Its chosen address, http://192.168.1.42:3774, is no longer advertised. Choose another.",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
+    const createLink = screen.getByRole("button", { name: "Create link" });
+    await expect.element(createLink).toBeDisabled();
+    expect(state.createPairingCredential).not.toHaveBeenCalled();
+
+    await userEvent.click(address);
+    await userEvent.click(page.getByRole("option", { name: "https://desktop.example.test" }));
+    await expect.element(createLink).toBeEnabled();
+    await userEvent.click(createLink);
+    const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });
+    await expect.element(invitation).toBeVisible();
+    expect(
+      readTrustedPairingInvite((invitation.element() as HTMLInputElement).value)?.map(
+        (entry) => entry.origin,
+      ),
+    ).toEqual(["https://service.example.test", "https://desktop.example.test"]);
+  });
+
   it("shows the issuer's plain route and its warning before inviting from that address", async () => {
     setup([]);
     using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);

@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  type AdvertisedEndpoint,
   AuthAccessWriteScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
@@ -534,6 +535,9 @@ function PairDeviceFields({
   >(null);
   const scopes = custom ?? deviceScopes(level, delegatable);
   const [includedPeers, setIncludedPeers] = useState<ReadonlySet<EnvironmentId>>(new Set());
+  const [chosenPeerOrigins, setChosenPeerOrigins] = useState<ReadonlyMap<EnvironmentId, string>>(
+    new Map(),
+  );
   const [trustedInvite, setTrustedInvite] = useState<TrustedInvite | null>(null);
   const ownEndpoint = selectPairingEndpoint(
     endpoints.filter(isQrShareableEndpoint),
@@ -554,12 +558,23 @@ function PairDeviceFields({
       : trustedPeers.flatMap((peer) => {
           const id = peer.input.environmentId;
           // This app's preferred-address key names its own routes, never a peer's.
-          const endpoint = selectPeerPairingEndpoint(
-            serverPairingEndpoints(
-              peer.environment.serverConfig?.directEndpoints ?? [],
-              isDesktopLocalConnectionTarget(peer.environment.entry.target),
-            ),
-          );
+          const endpoints = serverPairingEndpoints(
+            peer.environment.serverConfig?.directEndpoints ?? [],
+            isDesktopLocalConnectionTarget(peer.environment.entry.target),
+          ).filter(isQrShareableEndpoint);
+          const fallback = selectPeerPairingEndpoint(endpoints);
+          if (fallback === null) return [];
+          const toRoute = (endpoint: AdvertisedEndpoint) => ({
+            origin: new URL(endpoint.httpBaseUrl).origin,
+            protectedRoute: isProtectedPairingEndpoint(endpoint),
+          });
+          const routes = endpoints.map(toRoute);
+          const chosenOrigin = chosenPeerOrigins.get(id);
+          // A chosen route that vanished blocks the invitation instead of reverting to the default.
+          const route =
+            chosenOrigin === undefined
+              ? toRoute(fallback)
+              : (routes.find((candidate) => candidate.origin === chosenOrigin) ?? null);
           const denied = managedCapabilityDenial(
             serverConfigs.get(id)?.managedPolicy ?? peer.environment.serverConfig?.managedPolicy,
             "remoteClients",
@@ -567,17 +582,19 @@ function PairDeviceFields({
           const scopeIssue = scopes.every((scope) => peer.input.appScopes?.includes(scope))
             ? undefined
             : "This connection cannot grant all the selected permissions.";
-          return endpoint
-            ? [
-                {
-                  id,
-                  label: peer.input.label,
-                  origin: new URL(endpoint.httpBaseUrl).origin,
-                  protectedRoute: isProtectedPairingEndpoint(endpoint),
-                  issue: denied ?? scopeIssue,
-                },
-              ]
-            : [];
+          const routeIssue =
+            route === null
+              ? `Its chosen address, ${chosenOrigin}, is no longer advertised. Choose another.`
+              : undefined;
+          return [
+            {
+              id,
+              label: peer.input.label,
+              routes,
+              route,
+              issue: denied ?? scopeIssue ?? routeIssue,
+            },
+          ];
         });
   const selectedPeers = eligiblePeers.filter((peer) => includedPeers.has(peer.id));
   const inOneTrustedGroup = (ids: ReadonlyArray<EnvironmentId>) =>
@@ -592,7 +609,12 @@ function PairDeviceFields({
       ? "Select computers in a single trusted group."
       : null;
   const createTrustedInvite = async (origin: string, name: string) => {
-    const targets = [{ id: environmentId, label: server.input.label, origin }, ...selectedPeers];
+    const targets = [
+      { id: environmentId, label: server.input.label, origin },
+      ...selectedPeers.flatMap(({ id, label, route }) =>
+        route === null ? [] : [{ id, label, origin: route.origin }],
+      ),
+    ];
     const issued: Array<IssuedPairingGrant> = [];
     try {
       const entries = [];
@@ -829,7 +851,18 @@ function PairDeviceFields({
                     {peer.label}
                   </label>
                   <div className="ml-6">
-                    <PairingRoute origin={peer.origin} protectedRoute={peer.protectedRoute} />
+                    <PairingRoute
+                      origin={peer.route?.origin ?? null}
+                      protectedRoute={peer.route?.protectedRoute ?? true}
+                      choice={{
+                        label: `${peer.label} address`,
+                        origins: peer.routes.map((route) => route.origin),
+                        onChange: (origin) =>
+                          setChosenPeerOrigins((previous) =>
+                            new Map(previous).set(peer.id, origin),
+                          ),
+                      }}
+                    />
                   </div>
                   {issue ? <p className="ml-6 text-xs text-muted-foreground">{issue}</p> : null}
                 </div>
@@ -866,13 +899,48 @@ function PairDeviceFields({
 function PairingRoute({
   origin,
   protectedRoute,
+  choice,
 }: {
-  readonly origin: string;
+  readonly origin: string | null;
   readonly protectedRoute: boolean;
+  readonly choice?: {
+    readonly label: string;
+    readonly origins: ReadonlyArray<string>;
+    readonly onChange: (origin: string) => void;
+  };
 }) {
   return (
     <>
-      <p className="font-mono text-xs break-all text-muted-foreground">{origin}</p>
+      {choice !== undefined && (origin === null || choice.origins.length > 1) ? (
+        <Select
+          // Base UI swaps a vanished value for its initial one; remounting keeps the gap visible.
+          key={choice.origins.join(" ")}
+          value={origin}
+          onValueChange={(next) => {
+            const picked = choice.origins.find((candidate) => candidate === next);
+            if (picked) choice.onChange(picked);
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={choice.label}>
+            <SelectValue>
+              {(current: string | null) => (
+                <span className="font-mono text-xs break-all">
+                  {current ?? "Choose an address"}
+                </span>
+              )}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup alignItemWithTrigger={false}>
+            {choice.origins.map((candidate) => (
+              <SelectItem hideIndicator key={candidate} value={candidate}>
+                <span className="font-mono text-xs">{candidate}</span>
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      ) : (
+        <p className="font-mono text-xs break-all text-muted-foreground">{origin}</p>
+      )}
       {protectedRoute ? null : (
         <p className="text-xs text-warning-foreground">
           The pairing code may cross the network unencrypted at this address.
