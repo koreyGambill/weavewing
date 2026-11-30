@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/waiting-item-references";
 import type { MessageId } from "@t3tools/contracts";
 import { CornerDownRightIcon } from "lucide-react";
-import { use, useState, type ReactNode, type Ref } from "react";
+import { use, useState, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
 
 import { cn } from "~/lib/utils";
 import { revealItemReference } from "../chat/questionReferenceReveal";
@@ -163,6 +163,7 @@ export function ThreadCard({
   heading,
   onCollapse,
   controls,
+  onKeyDown,
   children,
 }: {
   readonly id: string | undefined;
@@ -173,12 +174,15 @@ export function ThreadCard({
   readonly onCollapse?: (() => void) | undefined;
   /** The header's right side, such as the status badge. */
   readonly controls?: ReactNode;
+  /** Key presses anywhere in the card, such as its answer shortcut. */
+  readonly onKeyDown?: KeyboardEventHandler<HTMLElement> | undefined;
   readonly children?: ReactNode;
 }) {
   return (
     <section
       id={id}
       aria-label={label}
+      onKeyDown={onKeyDown}
       className={cn(
         "@container min-w-0 space-y-1.5 rounded-lg border border-border border-l-2 bg-background px-2.5 py-2",
         waiting ? "border-l-primary" : "border-l-border",

@@ -38,6 +38,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionNoteBox } from "./QuestionNoteBox";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
+import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import {
   HelpButton,
   NextReferenceButton,
@@ -121,6 +122,7 @@ export function ThreadQuestionCard({
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [descriptionsCollapsed, setDescriptionsCollapsed] = useState(false);
+  const answerShortcut = useQuestionAnswerShortcut();
   const chosenOptionIds = pendingChoice ?? question.answer?.chosenOptionIds ?? [];
   const notes = pendingNotes ?? question.answer?.notes ?? "";
   const status = threadQuestionStatus(
@@ -295,6 +297,12 @@ export function ThreadQuestionCard({
         />
       }
       onCollapse={closed ? () => setExpanded(false) : undefined}
+      onKeyDown={(event) => {
+        if (closed || !answerShortcut.matches(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (usable && !answerInComposer && hasDraft) void toComposer();
+      }}
       controls={
         <>
           {actions}
@@ -448,7 +456,9 @@ export function ThreadQuestionCard({
                     : answerInComposer
                       ? HELP.cancel
                       : hasDraft
-                        ? HELP.answer
+                        ? answerShortcut.label
+                          ? `${HELP.answer} (${answerShortcut.label})`
+                          : HELP.answer
                         : HELP.answerDisabled
                 }
                 // A disabled primary button still reads as live, so Answer is primary only when usable.

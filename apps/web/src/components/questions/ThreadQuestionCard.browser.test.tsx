@@ -20,7 +20,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
         writes.refuseNext = false;
         return { _tag: "Failure", cause: new Error("Connection lost.") };
       }
-      return { _tag: "Success", value: null };
+      return { _tag: "Success", value: { revision: 1, questions: [] } };
     }) as never,
 }));
 vi.mock(import("../../state/threadQuestions"), async (original) => {
@@ -212,5 +212,39 @@ it("keeps a question's Discuss reference when the server refuses its dismissal",
     expect(writes.sent.at(-1)).toMatchObject({ id: "Q8", state: "withdrawn" }),
   );
   expect(records()).toHaveLength(1);
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+});
+
+it("answers from the note with the answer shortcut, while Enter still starts a new line", async () => {
+  const drafted: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: { chosenOptionIds: ["mac"], notes: "", submittedAt: null, draftRevision: 1 },
+    answeredBy: null,
+  };
+  function Card() {
+    useSyncExternalStore(useComposerDraftStore.subscribe, () =>
+      useComposerDraftStore.getState().getComposerDraft(threadRef),
+    );
+    return <ThreadQuestionCard question={drafted} threadRef={threadRef} />;
+  }
+  const answers = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? [];
+  const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  // router: false because the card never navigates.
+  await using screen = await render(<Card />, { router: false });
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.click(note);
+  await userEvent.keyboard("First{Enter}Second");
+  await expect.element(note).toHaveValue("First\nSecond");
+  expect(answers()).toEqual([]);
+
+  await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+  await vi.waitFor(() =>
+    expect(answers().map((record) => [record.questionId, record.choice])).toEqual([
+      ["Q8", "Mac only"],
+    ]),
+  );
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
 });
