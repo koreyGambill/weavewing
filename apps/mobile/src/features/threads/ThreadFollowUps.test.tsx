@@ -1,4 +1,10 @@
-import { EnvironmentId, MessageId, ThreadId, type MessageFollowUp } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MESSAGE_BOOKMARK_NOTE_MAX_LENGTH,
+  MessageId,
+  ThreadId,
+  type MessageFollowUp,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,12 +12,14 @@ import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   data: [] as MessageFollowUp[],
+  notes: true,
   update: vi.fn(),
   refresh: vi.fn(),
   alert: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
+  View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   Pressable: (props: {
     accessibilityLabel?: string;
     accessibilityState?: { selected: boolean };
@@ -31,15 +39,44 @@ vi.mock("react-native", () => ({
   ),
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: () => null,
+  AppTextInput: (props: {
+    accessibilityLabel?: string;
+    editable?: boolean;
+    value: string;
+    onChangeText: (text: string) => void;
+  }) => (
+    <textarea
+      aria-label={props.accessibilityLabel}
+      readOnly={props.editable === false}
+      value={props.value}
+      onChange={(event) => props.onChangeText(event.currentTarget.value)}
+    />
+  ),
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
+    <button
+      type="button"
+      aria-label={props.label}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    />
+  ),
+}));
 vi.mock("../../components/ui/Dialog", () => ({ alert: harness.alert }));
-vi.mock("../../components/ui/FitSheet", () => ({ FitSheet: () => null }));
-vi.mock("../../components/ui/Sheet", () => ({ Sheet: () => null }));
+vi.mock("../../components/ui/FitSheet", () => ({
+  FitSheet: (props: { children?: ReactNode }) => props.children,
+}));
+vi.mock("../../components/ui/Sheet", () => ({
+  Sheet: (props: { children?: ReactNode }) => props.children,
+}));
 vi.mock("../../state/message-follow-ups", () => ({
   updateMessageFollowUp: {},
   useThreadMessageFollowUps: () => ({
     modern: true,
+    notes: harness.notes,
     supported: true,
     canWrite: true,
     query: { data: harness.data, refresh: harness.refresh },
@@ -47,7 +84,60 @@ vi.mock("../../state/message-follow-ups", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.update }));
 
-import { MessageFollowUpButton } from "./ThreadFollowUps";
+import { MessageFollowUpButton, ThreadFollowUpsSheet } from "./ThreadFollowUps";
+
+const environmentId = EnvironmentId.make("test-env");
+const bookmarkIn = (threadId: ThreadId, note?: string) =>
+  ({
+    id: "bookmark-1",
+    threadId,
+    messageId: MessageId.make(`message-${threadId}`),
+    role: "assistant",
+    todo: false,
+    threadTitle: "Example",
+    excerpt: "Read this again",
+    flaggedAt: "2026-11-28T00:00:00.000Z",
+    ...(note === undefined ? {} : { note }),
+    doneAt: null,
+  }) satisfies MessageFollowUp;
+
+async function renderSheet(threadId: ThreadId) {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const show = (id: ThreadId) =>
+    act(async () =>
+      root.render(
+        <ThreadFollowUpsSheet
+          kind="bookmark"
+          environmentId={environmentId}
+          threadId={id}
+          onClose={() => {}}
+        />,
+      ),
+    );
+  await show(threadId);
+  const button = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const editor = () => container.querySelector<HTMLTextAreaElement>("textarea");
+  const type = (text: string) =>
+    act(async () => {
+      const field = editor()!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        field,
+        text,
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const press = (label: string) => act(async () => button(label)?.click());
+  return {
+    show,
+    button,
+    editor,
+    type,
+    press,
+    [Symbol.asyncDispose]: () => act(async () => root.unmount()),
+  };
+}
 
 it("hides mark controls when the message belongs to a different thread", async () => {
   const container = document.createElement("div");
@@ -151,4 +241,98 @@ it("makes an existing whole-message bookmark a to-do without creating a second b
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("saves, keeps on failure, cancels and removes a bookmark note", async () => {
+  const threadId = ThreadId.make("notes-thread");
+  const bookmark = bookmarkIn(threadId, "First thought");
+  harness.notes = true;
+  harness.data = [bookmark];
+  harness.update.mockReset();
+  harness.alert.mockReset();
+  harness.refresh.mockReset();
+  await using sheet = await renderSheet(threadId);
+  const input = (note: string) => ({
+    environmentId,
+    input: {
+      threadId,
+      messageId: bookmark.messageId,
+      action: "note",
+      bookmarkId: bookmark.id,
+      note,
+    },
+  });
+
+  await sheet.press("Edit note");
+  expect(sheet.editor()?.value).toBe("First thought");
+  await sheet.type("Second thought");
+  await sheet.press("Cancel");
+  expect(sheet.editor()).toBeNull();
+  expect(harness.update).not.toHaveBeenCalled();
+
+  await sheet.press("Edit note");
+  expect(sheet.editor()?.value).toBe("First thought");
+  await sheet.type("Second thought");
+  harness.update.mockResolvedValueOnce({
+    _tag: "Failure",
+    cause: Cause.fail(new Error("Bookmark not found.")),
+  });
+  await sheet.press("Save");
+  expect(harness.update).toHaveBeenLastCalledWith(input("Second thought"));
+  expect(harness.alert).toHaveBeenCalledWith("Could not save note", "Bookmark not found.");
+  expect(sheet.editor()?.value).toBe("Second thought");
+  expect(harness.refresh).not.toHaveBeenCalled();
+
+  harness.update.mockResolvedValueOnce({ _tag: "Success" });
+  await sheet.press("Save");
+  expect(harness.update).toHaveBeenCalledTimes(2);
+  expect(harness.refresh).toHaveBeenCalledOnce();
+  expect(sheet.editor()).toBeNull();
+
+  await sheet.press("Edit note");
+  harness.update.mockResolvedValueOnce({ _tag: "Success" });
+  await sheet.press("Remove note");
+  expect(harness.update).toHaveBeenLastCalledWith(input(""));
+  expect(sheet.editor()).toBeNull();
+
+  await sheet.press("Edit note");
+  await sheet.type("x".repeat(MESSAGE_BOOKMARK_NOTE_MAX_LENGTH + 1));
+  expect(sheet.button("Save")?.disabled).toBe(true);
+});
+
+it("offers bookmark note editing only where the server keeps notes", async () => {
+  const threadId = ThreadId.make("old-server-thread");
+  harness.data = [bookmarkIn(threadId, "Kept")];
+  harness.notes = false;
+  await using sheet = await renderSheet(threadId);
+  expect(sheet.button("Edit note")).toBeNull();
+  harness.notes = true;
+});
+
+it("keeps an unsaved note with its own thread across a thread switch", async () => {
+  const first = ThreadId.make("first-thread");
+  const second = ThreadId.make("second-thread");
+  harness.notes = true;
+  harness.data = [bookmarkIn(first)];
+  harness.update.mockReset();
+  let finishSave: (result: { _tag: "Success" }) => void = () => {};
+  harness.update.mockImplementationOnce(() => new Promise((resolve) => (finishSave = resolve)));
+  await using sheet = await renderSheet(first);
+
+  await sheet.press("Add note");
+  await sheet.type("For the first thread");
+  await sheet.press("Save");
+  expect(sheet.editor()?.readOnly).toBe(true);
+
+  harness.data = [bookmarkIn(second)];
+  await sheet.show(second);
+  expect(sheet.editor()).toBeNull();
+  await act(async () => finishSave({ _tag: "Success" }));
+  await sheet.press("Add note");
+  expect(sheet.editor()?.value).toBe("");
+  await sheet.type("Unsaved");
+
+  harness.data = [bookmarkIn(first)];
+  await sheet.show(first);
+  expect(sheet.editor()).toBeNull();
 });
