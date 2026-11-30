@@ -36,12 +36,17 @@ Forks use Pi's CLI in the destination directory because RPC session switching re
 session's cwd. Provider switches still use portable handoff summaries.
 See the [adapter](../../packages/provider-pi/src/server/adapter.ts).
 
-Antigravity separates account profiles per instance while sharing installed executables across the
-environment. It forces file-based credential storage because the native macOS keychain entry would
-otherwise be shared across instances. The launch environment removes ambient Google credentials,
-so an instance cannot silently use another account or billing project. The agent also resolves
-its user-global skill directories under that profile, so the profile links those two directories
-back to the user's real `~/.gemini`; MCP servers, hooks, and rules there stay out of the profile.
+By default an Antigravity instance shares the user's own `agy` sign-in, as Claude and Codex share
+`~/.claude` and `~/.codex`: it runs the CLI with `--gemini-dir ~/.gemini` and the CLI's default app
+data directory. T3 never writes there, so the CLI's own settings choose the sign-in method and its
+own credential storage applies. Sign-out is not offered for a shared instance, because it would
+sign the CLI out too. An instance with a private profile path gets its own account instead: the
+`antigravity-acp` app data directory, settings written from the instance's sign-in method, and
+file-based credential storage, since the native macOS keychain entry would otherwise be shared
+across instances. The agent resolves its user-global skill directories under that profile, so the
+profile links those two directories back to the user's real `~/.gemini`; MCP servers, hooks, and
+rules there stay out of it. Both kinds of launch remove ambient Google credentials from the
+environment, so an instance cannot silently use another account or billing project.
 See [profile isolation](../../apps/server/src/provider/antigravityAuthSupport.ts).
 
 The [Antigravity installer](../../apps/server/src/provider/AntigravityInstallation.ts) outlives
@@ -57,10 +62,12 @@ session creation for this reason. Antigravity likewise reserves authenticated ca
 explicit setup or model refresh; background checks use initialization only.
 
 [Antigravity sign-in](../../apps/server/src/provider/AntigravityAuth.ts) belongs to the initiating
-T3 auth session. The client carries the return URL back to the environment because the provider's
-loopback listener may be on another machine. Forward only the callback for the owned pending flow;
-a successful callback HTTP request is not proof that provider authentication finished. The native
-process owns token exchange and storage.
+T3 auth session. It runs `agy acp --login`, which prints a Google link whose final page shows a
+code. The client pastes that code, or the final page's URL, and the server writes it to the CLI's
+stdin, so sign-in works from a browser on any device. The CLI owns token exchange and storage, and
+T3 confirms access by opening a session afterwards. ACP sessions never authenticate with Google
+themselves: authenticating there would open a browser on the environment, so a session without a
+sign-in fails as unauthenticated and Settings offers sign-in.
 
 Managed ChatGPT sign-in for a remote environment can finish on a local primary. The
 [primary handoff](../../apps/server/src/provider/CodexChatGptHandoff.ts) uses an ephemeral
@@ -69,7 +76,7 @@ transferring the issued client registration and tokens. Only the destination per
 that session; retaining a primary refresh session would race refresh-token rotation. Without a local
 primary, the client uses the remote callback completion flow.
 
-Antigravity sign-out closes admission to new processes and stops existing processes before clearing account
+Antigravity sign-out of a private profile closes admission to new processes and stops existing processes before clearing account
 metadata. Otherwise a helper or resumed session could retain the old account. Cached model lists
 do not establish current access, and an authoritative empty catalog must clear the old list.
 
