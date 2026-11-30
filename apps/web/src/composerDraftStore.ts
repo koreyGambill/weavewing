@@ -149,14 +149,17 @@ const composerDraftBaseStorage =
 
 interface ComposerDraftWrite {
   readonly text: string;
-  readonly version: number | undefined;
   /** This tab's own state as of the write; entries it still matches were not edited here. */
   readonly local: PersistedComposerDraftStoreState;
   readonly merged: PersistedComposerDraftStoreState;
 }
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
-let composerDraftPendingWrite: ComposerDraftWrite | null = null;
+let composerDraftPendingWrite: {
+  readonly write: ComposerDraftWrite;
+  readonly version: number | undefined;
+  readonly stored: PersistedComposerDraftStoreState | null;
+} | null = null;
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -226,7 +229,11 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   const stored = baseline ? readStoredComposerDraftState() : null;
   const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
-  composerDraftPendingWrite = { text, version: value.version, local, merged };
+  composerDraftPendingWrite = {
+    write: { text, local, merged },
+    version: value.version,
+    stored: stored ?? baseline,
+  };
   return text;
 }
 
@@ -263,40 +270,54 @@ function tryWriteComposerDraft(name: string, text: string): boolean {
 
 function stripDraftImageBytes(
   state: PersistedComposerDraftStoreState,
+  stored: PersistedComposerDraftStoreState | null,
   stage: "originals" | "images",
 ): PersistedComposerDraftStoreState {
   const drafts = { ...state.draftsByThreadKey };
+  const savedImageIds =
+    stage === "images"
+      ? new Set(
+          Object.values(stored?.draftsByThreadKey ?? {}).flatMap((draft) =>
+            draft.attachments.map((image) => image.id),
+          ),
+        )
+      : null;
   let changed = false;
   for (const [key, draft] of Object.entries(drafts)) {
-    if (stage === "images" && draft.attachments.length > 0) {
-      drafts[key] = { ...draft, attachments: [] };
-      changed = true;
-    } else if (stage === "originals" && draft.attachments.some((image) => image.original)) {
+    const saved = stored?.draftsByThreadKey[key];
+    if (draft === saved || draft.attachments.length === 0) continue;
+    if (savedImageIds) {
+      const attachments = draft.attachments.filter((image) => savedImageIds.has(image.id));
+      if (attachments.length === draft.attachments.length) continue;
+      drafts[key] = { ...draft, attachments };
+    } else {
+      if (!draft.attachments.some((image) => image.original)) continue;
       drafts[key] = {
         ...draft,
         attachments: draft.attachments.map(({ original: _original, ...image }) => image),
       };
-      changed = true;
     }
+    changed = true;
   }
   return changed ? { ...state, draftsByThreadKey: drafts } : state;
 }
 
 function writeComposerDraft(name: string, text: string): void {
-  const write = composerDraftPendingWrite;
+  const pending = composerDraftPendingWrite;
   composerDraftPendingWrite = null;
   if (tryWriteComposerDraft(name, text)) {
-    composerDraftLastWrite = write;
+    composerDraftLastWrite = pending?.write ?? null;
     reportComposerDraftStoragePressure(null);
     return;
   }
-  if (write) {
+  if (pending) {
+    const { write, stored, version } = pending;
     let merged = write.merged;
     for (const stage of ["originals", "images"] as const) {
-      const candidate = stripDraftImageBytes(merged, stage);
+      const candidate = stripDraftImageBytes(merged, stored, stage);
       if (candidate === merged) continue;
       merged = candidate;
-      const reduced = JSON.stringify({ state: merged, version: write.version });
+      const reduced = JSON.stringify({ state: merged, version });
       if (!tryWriteComposerDraft(name, reduced)) continue;
       composerDraftLastWrite = { ...write, text: reduced, merged };
       reportComposerDraftStoragePressure(stage);
