@@ -1,6 +1,6 @@
 import { AppText as Text } from "../../../components/ui/AppText";
 
-// The Android WebView can allow a navigation when its navigation check times out.
+// Keep the static fallback until fail-closed navigation is verified on Android.
 export function ArtifactHtmlView() {
   return (
     <Text className="px-1 font-sans text-sm text-foreground-secondary">
