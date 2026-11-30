@@ -252,8 +252,14 @@ const queuedAnswers = () =>
     (record) => [record.questionId, record.choice],
   );
 const mod = () => (navigator.platform.includes("Mac") ? "Meta" : "Control");
+// Starts each shortcut test with an empty composer and empties it again, even after a failure.
+const emptyComposer = () => {
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  return { [Symbol.dispose]: () => useComposerDraftStore.setState({ draftsByThreadKey: {} }) };
+};
 
 it("answers from the note with the answer shortcut, while Enter still starts a new line", async () => {
+  using _composer = emptyComposer();
   // router: false because the card never navigates.
   await using screen = await render(<DraftedCard />, { router: false });
   const note = screen.getByRole("textbox", { name: "Note for Q8" });
@@ -264,10 +270,10 @@ it("answers from the note with the answer shortcut, while Enter still starts a n
 
   await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
-  useComposerDraftStore.setState({ draftsByThreadKey: {} });
 });
 
 it("leaves the answer shortcut to an input method that is composing", async () => {
+  using _composer = emptyComposer();
   // router: false because the card never navigates.
   await using screen = await render(<DraftedCard />, { router: false });
   const note = screen.getByRole("textbox", { name: "Note for Q8" });
@@ -286,10 +292,10 @@ it("leaves the answer shortcut to an input method that is composing", async () =
 
   await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
-  useComposerDraftStore.setState({ draftsByThreadKey: {} });
 });
 
 it("answers through a leader binding for the shortcut", async () => {
+  using _composer = emptyComposer();
   appAtomRegistry.set(
     primaryServerKeybindingsAtom,
     mergeWithDefaultKeybindings(
@@ -305,5 +311,4 @@ it("answers through a leader binding for the shortcut", async () => {
   await userEvent.click(screen.getByRole("textbox", { name: "Note for Q8" }));
   await userEvent.keyboard("{Control>}a{/Control}{Enter}");
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
-  useComposerDraftStore.setState({ draftsByThreadKey: {} });
 });
