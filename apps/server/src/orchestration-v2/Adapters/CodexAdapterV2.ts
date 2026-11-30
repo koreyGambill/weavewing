@@ -1630,6 +1630,10 @@ function codexThreadRuntimeParams(input: {
       ...(input.runtimePolicy?.disableNativeSubagents
         ? { "features.multi_agent": false, "features.multi_agent_v2": false }
         : {}),
+      // T3's question_ask replaces Codex's own ask tool, in Plan and Default mode alike.
+      ...(mcpSession?.capabilities?.has("questions") === true
+        ? { "tools.experimental_request_user_input.enabled": false }
+        : {}),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}
