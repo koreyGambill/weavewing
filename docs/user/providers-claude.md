@@ -69,8 +69,10 @@ its configured context threshold.
 left out of the model's context to save tokens, and each shows an estimate of what it adds. By
 default all eight are unticked, so Claude cannot publish claude.ai artifact pages from threads,
 and it asks you through Weavewing's question cards rather than its own **AskUserQuestion**
-prompt. Weavewing added AskUserQuestion to a saved list once, when the tool became removable;
-tick it to give it back.
+prompt. AskUserQuestion is left out only while **Waiting-on-you cards** are on; with them off,
+Claude keeps it whatever the list says, because it would have no other way to ask. Weavewing
+added AskUserQuestion to a saved list once, when the tool became removable; tick it to give it
+back.
 **Artifact tools only** ticks the three artifact tools; **All tools** ticks every tool;
 **Recommended** returns to the default. A change applies when a thread's Claude process next
 starts, which includes an existing thread resuming after a restart or an idle period.

@@ -160,6 +160,12 @@ const OMITTED_TOOLS_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
 const NO_OMITTED_TOOLS_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   omittedBuiltinTools: [],
 });
+const ASK_OMITTED_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
+  omittedBuiltinTools: ["Workflow", "AskUserQuestion"],
+});
+const ASK_KEPT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
+  omittedBuiltinTools: ["Workflow"],
+});
 const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   autoCompactWindow: "300000",
 });
@@ -696,13 +702,15 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     ]);
   });
 
-  it("leaves out all eight tools, AskUserQuestion included, when nothing is saved", () => {
+  it("leaves out all eight tools when nothing is saved and T3 offers question tools", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-default-omitted-tools",
       resume: false,
       cwd: "/workspace",
       settings: DEFAULT_CLAUDE_SETTINGS,
+      mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+      questionToolsAvailable: true,
     });
     assert.deepEqual(options.disallowedTools, [
       "Artifact",
@@ -715,6 +723,37 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       "ReportFindings",
       "AskUserQuestion",
     ]);
+  });
+
+  it.each([
+    ["no T3 tools", {}],
+    [
+      "T3 tools without question tools",
+      { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } },
+    ],
+  ])("keeps AskUserQuestion with %s, even when the saved list leaves it out", (_name, t3) => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-no-question-tools",
+      resume: false,
+      cwd: "/workspace",
+      settings: ASK_OMITTED_CLAUDE_SETTINGS,
+      ...t3,
+    });
+    assert.deepEqual(options.disallowedTools, ["Workflow"]);
+  });
+
+  it("keeps AskUserQuestion with question tools on when the user ticked it", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-ask-kept",
+      resume: false,
+      cwd: "/workspace",
+      settings: ASK_KEPT_CLAUDE_SETTINGS,
+      mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+      questionToolsAvailable: true,
+    });
+    assert.deepEqual(options.disallowedTools, ["Workflow"]);
   });
 
   it("keeps the thread's switched-on tools out of the provider's left-out list", () => {
@@ -736,7 +775,6 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       "ArtifactComments",
       "Workflow",
       "ReportFindings",
-      "AskUserQuestion",
     ]);
   });
 
@@ -2335,6 +2373,16 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         },
       });
       const threadId = ThreadId.make("thread-claude-resume");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-resume"),
+        threadId,
+        providerSessionId: "provider-session-claude-resume",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-claude-token",
+        browserToolsAvailable: true,
+        capabilities: new Set(["questions"]),
+      });
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-claude-resume"),
@@ -12930,7 +12978,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   "Workflow",
                   "ScheduleWakeup",
                   "ReportFindings",
-                  "AskUserQuestion",
                 ],
                 allowDangerouslySkipPermissions: true,
                 settings: {

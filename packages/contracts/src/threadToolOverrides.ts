@@ -55,7 +55,7 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     value: "AskUserQuestion",
     estimatedTokens: 1_500,
     label: "AskUserQuestion",
-    description: "Ask with Claude's own question prompt instead of T3 question cards",
+    description: "Ask with Claude's own prompt; left out only while Waiting-on-you cards are on",
   },
 ] as const satisfies ReadonlyArray<{
   readonly value: string;
