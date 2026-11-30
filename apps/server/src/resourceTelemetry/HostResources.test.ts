@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -10,6 +11,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as Config from "../config.ts";
 import * as HostResources from "./HostResources.ts";
 
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
@@ -32,7 +34,18 @@ vi.mock("node:os", async (importOriginal) => {
     },
   };
 });
+const volumes = vi.hoisted(() => new Map<string, { freeGiB: number; totalGiB: number }>());
+vi.mock("node:fs/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:fs/promises")>()),
+  statfs: async (directory: string) => {
+    const volume = volumes.get(directory.split(/[\\/]/).at(-1) ?? "");
+    if (!volume) throw new Error("Unavailable volume");
+    return { bavail: volume.freeGiB, blocks: volume.totalGiB, bsize: 1024 ** 3 };
+  },
+}));
+
 const setup = (busy = 0) => {
+  volumes.clear();
   host.busy = busy;
   host.reads = 0;
 };
@@ -75,6 +88,9 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
           },
         }),
         Layer.succeed(HostProcess.Platform, "linux"),
+        Config.layerTest(process.cwd(), { prefix: "t3-host-resources-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
@@ -92,6 +108,59 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("warns when available memory is critically low", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+      assert.deepStrictEqual(snapshot.pressure, {
+        cpu: "none",
+        memory: "severe",
+        disk: "none",
+      });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/meminfo": ["MemAvailable: 65536 kB\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "warns about the most pressured volume even when another volume has fewer bytes free",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        volumes.set("userdata", { freeGiB: 2, totalGiB: 8 });
+        volumes.set("worktrees", { freeGiB: 3, totalGiB: 100 });
+        const snapshot = yield* read;
+        assert.strictEqual(snapshot.diskFreeBytes, 3 * GiB);
+        assert.strictEqual(snapshot.diskTotalBytes, 100 * GiB);
+        assert.strictEqual(snapshot.pressure?.disk, "severe");
+      }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
+  );
+
+  it.effect("warns for CPU wait only while CPUs are saturated and clears on recovery", () =>
+    Effect.gen(function* () {
+      setup();
+      assert.strictEqual((yield* read).pressure?.cpu, "none");
+      yield* TestClock.adjust("5 seconds");
+      host.busy = 0.98;
+      assert.strictEqual((yield* read).pressure?.cpu, "severe");
+      yield* TestClock.adjust("5 seconds");
+      host.busy = 0;
+      assert.strictEqual((yield* read).pressure?.cpu, "none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/pressure/cpu": ["some avg10=80.00 avg60=75.00 avg300=40.00 total=1"],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       setup();

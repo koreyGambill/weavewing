@@ -38,6 +38,7 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { ShortcutReferenceDialog } from "./ShortcutReferenceDialog";
 import { SidebarUsageLimits } from "./SidebarUsageLimits";
+import { SidebarMachineWarning } from "./SidebarMachineWarning";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -376,6 +377,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
     <SidebarFooter>
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
+      <SidebarMachineWarning />
       <SidebarUtilityMenu />
     </SidebarFooter>
   );

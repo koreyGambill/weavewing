@@ -35,6 +35,7 @@ import {
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
+import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -272,6 +273,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           {showHistoryControls ? <ThreadHistoryControls threadRef={activeThreadRef} /> : null}
 
           {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
+          {visible.machineLoad ? (
+            <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+          ) : null}
 
           {visible.context && props.usage.contextWindow ? (
             <ThreadDetailsContext usage={props.usage.contextWindow} />

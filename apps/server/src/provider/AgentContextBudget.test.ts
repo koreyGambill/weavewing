@@ -47,6 +47,7 @@ import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts
 import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { StatusSources } from "../statusSources/StatusSources.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -95,6 +96,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadMarks)({}),
   Layer.mock(ScheduledTaskService)({}),
   Layer.mock(StatusSources)({}),
+  Layer.mock(HostResources)({}),
   Layer.mock(SecretRequests)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),

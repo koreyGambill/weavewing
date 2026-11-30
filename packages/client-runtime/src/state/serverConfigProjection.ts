@@ -17,10 +17,19 @@ export interface ServerConfigProjection {
  * cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
-  if (config.environmentThemes === undefined && config.usageLimitSources === undefined) {
+  if (
+    config.environmentThemes === undefined &&
+    config.usageLimitSources === undefined &&
+    config.machinePressure === undefined
+  ) {
     return config;
   }
-  const { environmentThemes: _themes, usageLimitSources: _sources, ...rest } = config;
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    machinePressure: _pressure,
+    ...rest
+  } = config;
   return rest;
 }
 
@@ -107,6 +116,7 @@ export function applyServerConfigProjection(
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
+      const carriedPressure = Option.getOrUndefined(current)?.config.machinePressure;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
@@ -115,6 +125,7 @@ export function applyServerConfigProjection(
         ),
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
+        ...(carriedPressure === undefined ? {} : { machinePressure: carriedPressure }),
       };
       return Option.some({
         // Every reconnect re-sends the whole config, usually unchanged apart from timestamps.
@@ -180,6 +191,12 @@ export function applyServerConfigProjection(
           // Kept when empty: undefined means the theme event has not arrived yet.
           environmentThemes: event.payload.themes,
         },
+        latestEvent: event,
+        source: "live",
+      }));
+    case "machinePressureUpdated":
+      return Option.map(current, (projection) => ({
+        config: { ...projection.config, machinePressure: event.payload },
         latestEvent: event,
         source: "live",
       }));

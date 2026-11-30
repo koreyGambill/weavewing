@@ -327,3 +327,20 @@ export function createEnvironmentSummaryAtoms(input: {
     pullRequestsSupportedAtom,
   };
 }
+
+export function machineWarnings(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+) {
+  return [...presentations].flatMap(([environmentId, { connection, serverConfig }]) => {
+    if (connection.phase !== "connected" || serverConfig?.machinePressure === undefined) return [];
+    const pressure = serverConfig.machinePressure;
+    const reasons = [
+      pressure.memory === "severe" ? "Low memory" : null,
+      pressure.disk === "severe" ? "Low disk space" : null,
+      pressure.cpu === "severe" ? "CPU overloaded" : null,
+    ].filter((reason) => reason !== null);
+    return reasons.length === 0
+      ? []
+      : [{ environmentId, label: serverConfig.environment.label, reasons }];
+  });
+}
