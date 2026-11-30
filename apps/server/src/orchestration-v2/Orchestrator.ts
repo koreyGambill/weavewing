@@ -16832,11 +16832,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  // A waiting run has ended its turn, so its task waits only on the work it left.
+  // Cancellation can target the work a finished provider turn left before its checkpoint attaches.
   const progressAfterTurn = (child: Parameters<typeof delegatedTaskProgress>[0]) =>
     delegatedTaskProgress({
       ...child,
-      runs: child.runs.map((run) =>
+      runs: child.runs.map(({ checkpointPending: _pending, ...run }) =>
         run.status === "waiting" ? { ...run, status: "completed" as const } : run,
       ),
     });
