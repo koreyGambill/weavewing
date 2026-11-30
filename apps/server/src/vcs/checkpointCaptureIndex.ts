@@ -45,10 +45,9 @@ const scopeOf = (checkpointRef: string) =>
 const hex = (value: string) => (Hash.string(value) >>> 0).toString(16).padStart(8, "0");
 
 /** Names every capture index of a scope, whatever folder it captured. */
-export const scopeDirectoryPrefix = (scopeRefPrefix: string) => `${hex(scopeRefPrefix)}-`;
+const scopeDirectoryPrefix = (scopeRefPrefix: string) => `${hex(scopeRefPrefix)}-`;
 
-export const storeRoot = (path: Path.Path, gitCommonDir: string) =>
-  path.join(gitCommonDir, DIRECTORY);
+const storeRoot = (path: Path.Path, gitCommonDir: string) => path.join(gitCommonDir, DIRECTORY);
 
 /** Removes the capture indexes of scopes whose refs were deleted. */
 export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCaptureIndexes")(

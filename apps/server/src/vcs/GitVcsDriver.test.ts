@@ -2637,11 +2637,6 @@ it.effect("reuses the capture range for an empty summary", () =>
       ...input,
       ...(range ? { range } : {}),
     });
-    console.info(
-      "unchanged capture and summary Git processes",
-      captureCount,
-      commands.length - captureCount,
-    );
     assert.equal(summary, "");
     assert.isNull(paths);
     assert.equal(commands.length, captureCount);
@@ -2668,11 +2663,9 @@ it.effect("reuses the previous capture index for the next checkpoint of the same
     const second = CheckpointRef.make("refs/t3/checkpoints/kept/2");
     commands.length = 0;
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: first });
-    const cold = commands.length;
     commands.length = 0;
     yield* fs.writeFileString(path.join(cwd, "file.txt"), "next turn\n");
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: second });
-    console.info("cold and warm capture Git processes", cold, commands.length);
     assert.isFalse(commands.some((args) => args.includes("read-tree")));
     assert.equal((yield* git(["show", `${second}:file.txt`])).stdout, "next turn\n");
     assert.equal((yield* git(["show", ":file.txt"])).stdout, "staged\n");
