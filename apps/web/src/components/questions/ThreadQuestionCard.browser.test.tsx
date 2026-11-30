@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
+  type MessageId,
   type ResolvedKeybindingsConfig,
   type ThreadQuestion,
   ThreadId,
@@ -22,18 +23,26 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
-const writes = vi.hoisted(() => ({ refuseNext: false, sent: [] as unknown[] }));
-vi.mock(import("../../state/use-atom-command"), () => ({
-  useAtomCommand: (() =>
-    async ({ input }: { input: unknown }) => {
-      writes.sent.push(input);
-      if (writes.refuseNext) {
-        writes.refuseNext = false;
-        return { _tag: "Failure", cause: new Error("Connection lost.") };
-      }
-      return { _tag: "Success", value: { revision: 1, questions: [] } };
-    }) as never,
+const writes = vi.hoisted(() => ({
+  refuseNext: null as string | null,
+  sent: [] as unknown[],
+  refreshes: 0,
 }));
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const Cause = await import("effect/Cause");
+  return {
+    useAtomCommand: (() =>
+      async ({ input }: { input: unknown }) => {
+        writes.sent.push(input);
+        const reason = writes.refuseNext;
+        if (reason !== null) {
+          writes.refuseNext = null;
+          return { _tag: "Failure", cause: Cause.fail(new Error(reason)) };
+        }
+        return { _tag: "Success", value: { revision: 1, questions: [] } };
+      }) as never,
+  };
+});
 vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -45,6 +54,15 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     } as never,
   };
 });
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQueryRefresh: () => ({
+    refresh: () => {
+      writes.refreshes += 1;
+    },
+    isPending: () => false,
+  }),
+}));
 
 // The app's keybindings, which a test can replace to try a custom binding.
 const appKeybindings = vi.hoisted(() => ({
@@ -229,7 +247,7 @@ it("keeps a question's Discuss reference when the server refuses its dismissal",
   await using screen = await render(<Card />, { router: false });
   await userEvent.click(screen.getByRole("button", { name: "Discuss Q8" }));
   await vi.waitFor(() => expect(records()).toHaveLength(1));
-  writes.refuseNext = true;
+  writes.refuseNext = "Connection lost.";
   await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   await vi.waitFor(() =>
     expect(writes.sent.at(-1)).toMatchObject({ id: "Q8", state: "withdrawn" }),
@@ -318,4 +336,146 @@ it("answers through a leader binding for the shortcut", async () => {
   await userEvent.click(screen.getByRole("textbox", { name: "Note for Q8" }));
   await userEvent.keyboard("{Control>}a{/Control}{Enter}");
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+});
+
+it("copies the replaced question's note into the replacement's draft", async () => {
+  const replaced: ThreadQuestion = {
+    ...answered,
+    id: "Q7",
+    state: "replaced",
+    replacedBy: "Q8",
+    answer: { chosenOptionIds: ["mac"], notes: "Why the PC at all?", submittedAt: null },
+    answeredBy: null,
+  };
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={open} threadRef={threadRef} replaces={replaced} />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Use note from Q7" }));
+  // Through the card's own draft save, so the server stores it like a typed note.
+  await vi.waitFor(() =>
+    expect(writes.sent.at(-1)).toMatchObject({
+      answers: { Q8: { chosenOptionIds: [], notes: "Why the PC at all?" } },
+    }),
+  );
+});
+
+it("keeps what was typed, on the card and once it closes, when the server refuses the draft", async () => {
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(<ThreadQuestionCard question={open} threadRef={threadRef} />, {
+    router: false,
+  });
+  const refreshesBefore = writes.refreshes;
+  writes.refuseNext = "Q8 is withdrawn; reopen it to answer.";
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.type(note, "Still needed");
+  await userEvent.tab();
+  await vi.waitFor(() => expect(writes.refreshes).toBe(refreshesBefore + 1));
+  await expect.element(note).toHaveValue("Still needed");
+  // The refetch shows the agent replaced it meanwhile: the closed card still holds what was typed.
+  await screen.rerender(
+    <ThreadQuestionCard
+      question={{
+        ...open,
+        state: "replaced",
+        replacedBy: "Q9",
+        closedAt: "2026-11-24T12:10:00.000Z",
+      }}
+      threadRef={threadRef}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
+  await expect
+    .element(screen.getByRole("paragraph"))
+    .toHaveTextContent("Unsent note: Still needed");
+});
+
+it("keeps a question the agent withdrew answerable, and says it was withdrawn", async () => {
+  const withdrawn: ThreadQuestion = {
+    ...answered,
+    state: "withdrawn",
+    closedAt: "2026-11-24T12:10:00.000Z",
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={withdrawn} threadRef={threadRef} />,
+    { router: false },
+  );
+  await expect
+    .element(screen.getByText("The agent withdrew this. You can still answer it."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toBeEnabled();
+  await expect.element(screen.getByRole("radio", { name: /Mac only/ })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+});
+
+it("turns Discuss off for a draft longer than a reference carries, and keeps the draft whole", async () => {
+  const long = "x".repeat(16_001);
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: { chosenOptionIds: [], notes: long, submittedAt: null },
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(<ThreadQuestionCard question={open} threadRef={threadRef} />, {
+    router: false,
+  });
+  await expect.element(screen.getByRole("button", { name: "Discuss Q8" })).toBeDisabled();
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toHaveValue(long);
+  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeEnabled();
+});
+
+it("lists the notes sent about a question, linking only to messages that went out", async () => {
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  const sentNote = (messageId: string, note: string, delivery: "received" | "unsent") => ({
+    questionId: "Q8",
+    messageId: messageId as MessageId,
+    note,
+    sentAt: "2026-11-24T12:05:00.000Z",
+    delivery,
+  });
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard
+      question={open}
+      threadRef={threadRef}
+      sentNotes={[
+        sentNote("message-1", "Why the PC at all?", "received"),
+        sentNote("message-2", "Cancelled before it went out.", "unsent"),
+      ]}
+    />,
+    { router: false },
+  );
+  const sent = screen.getByRole("region", { name: "Notes sent about Q8" });
+  await expect.element(sent.getByText("Why the PC at all?")).toBeVisible();
+  await expect.element(sent.getByText("Received by the agent")).toBeVisible();
+  await expect.element(sent.getByText("Cancelled before it went out.")).toBeVisible();
+  await expect.element(sent.getByText("Not sent")).toBeVisible();
+  expect(sent.getByRole("button", { name: "Show message" }).elements()).toHaveLength(1);
 });

@@ -13,7 +13,7 @@ export function ThreadQuestionsTimelineRow({
   readonly threadRef: ScopedThreadRef;
   readonly questionIds: ReadonlyArray<string>;
 }) {
-  const { workspace, error } = useThreadQuestionsWorkspace(threadRef, true);
+  const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
   return (
     <div className="flex min-w-0 flex-col gap-2 px-1 py-0.5">
       {questionIds.map((id) => {
@@ -24,6 +24,7 @@ export function ThreadQuestionsTimelineRow({
             question={question}
             threadRef={threadRef}
             replaces={threadQuestionReplaced(workspace?.questions ?? [], id)}
+            sentNotes={sentNotes.filter((entry) => entry.questionId === id)}
             inTimeline
           />
         ) : (

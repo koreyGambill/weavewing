@@ -47,6 +47,7 @@ const COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS = 8_000;
 export const COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS = 16_000;
 export const COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS = 32_000;
 export const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS = 8_000;
+export const COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS = 16_000;
 
 export const ComposerContextId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
@@ -284,8 +285,8 @@ export const WaitingItemContextRecord = Schema.Struct({
   title: ShortString,
   /** A QA change's landing target commit. */
   sha: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
-  /** The note the item's card held when the user discussed it. */
-  note: Schema.optional(Schema.String),
+  /** A question's draft note as its card held it when the message was sent. */
+  note: Schema.optional(BoundedString(COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS)),
 });
 export type WaitingItemContextRecord = typeof WaitingItemContextRecord.Type;
 

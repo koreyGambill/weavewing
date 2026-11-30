@@ -126,6 +126,11 @@ describe("reconcileQuestionNoteImages", () => {
     expect(heldIds("Q1")).toEqual([]);
   });
 
+  it("keeps held images on a question the agent withdrew, which can still be answered", () => {
+    reconcile([question("Q1", "[Q1 image 1] [Q1 image 2]", { state: "withdrawn" })]);
+    expect(heldIds("Q1")).toEqual(["q1-1", "q1-2"]);
+  });
+
   it("saves the note without a marker whose image left the message", async () => {
     const store = useComposerDraftStore.getState();
     store.setArtifactAnswers(threadRef, [chip("Q1", "[Q1 image 1] [Q1 image 2]")]);

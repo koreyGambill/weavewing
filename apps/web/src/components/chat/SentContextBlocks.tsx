@@ -308,7 +308,11 @@ function ReferencePanel(props: {
   const revealRef = findRevealRef(() => expansion.setExpanded([block.contextId], true));
   // Collapsed panels mount only while find is open, as hidden text find can reveal.
   if (!open && !findActive) return null;
-  const note = block.record.kind === "waiting-item" ? (block.record.note?.trim() ?? "") : "";
+  // A Discuss note reads after the question it was written about, once.
+  const noteSection =
+    block.record.kind === "waiting-item"
+      ? block.sections.find((section) => section.label === "Note")
+      : undefined;
   return (
     <section
       ref={open ? undefined : revealRef}
@@ -330,12 +334,14 @@ function ReferencePanel(props: {
       {/* Find scrolls the list to a match, so the cap lifts while find is open. */}
       <div className={cn("space-y-2 px-3 py-2", !findActive && "max-h-80 overflow-auto")}>
         {/* Section labels are unique within a block; element sections are numbered when several. */}
-        {block.sections.map((section) => (
-          <div key={section.label ?? ""} className="space-y-0.5">
-            {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
-            <SectionBody section={section} />
-          </div>
-        ))}
+        {block.sections
+          .filter((section) => section !== noteSection)
+          .map((section) => (
+            <div key={section.label ?? ""} className="space-y-0.5">
+              {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
+              <SectionBody section={section} />
+            </div>
+          ))}
         {question ? (
           <>
             <div
@@ -347,12 +353,12 @@ function ReferencePanel(props: {
             <SentQuestionOffer question={question} threadRef={threadRef} chosenOptionIds={[]} />
           </>
         ) : null}
-        {note === "" ? null : (
-          <div data-thread-find-ignore className="space-y-0.5">
+        {noteSection ? (
+          <div className="space-y-0.5">
             <SectionLabel>Note</SectionLabel>
-            <div className="whitespace-pre-wrap wrap-break-word">{note}</div>
+            <SectionBody section={noteSection} />
           </div>
-        )}
+        ) : null}
       </div>
     </section>
   );

@@ -345,7 +345,6 @@ export function ComposerContextSheet(props: {
                         />
                       ),
                     )}
-                    <ContextField label="Note" value={record.note} />
                   </>
                 }
               />

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import type { ThreadQuestion } from "@t3tools/contracts";
+import { threadQuestionAnswerable, type ThreadQuestion } from "@t3tools/contracts";
 import { sectionThreadQuestions } from "@t3tools/client-runtime/state/thread-questions";
 
 /** The panel's list order: Waiting, then Deferred, then Closed. */
@@ -36,7 +36,10 @@ export const QUESTION_PANEL_KEY_SHORTCUTS = "J K N 1 2 3 4 5 6 7 8 9 Escape";
 export function questionPanelKeyAction(input: {
   readonly key: string;
   readonly order: ReadonlyArray<
-    Pick<ThreadQuestion, "id" | "state" | "options" | "multiSelect" | "answer" | "sentInMessageId">
+    Pick<
+      ThreadQuestion,
+      "id" | "state" | "options" | "multiSelect" | "answer" | "sentInMessageId" | "userChangedAt"
+    >
   >;
   readonly selectedId: string | null;
 }): QuestionPanelKeyAction | null {
@@ -51,9 +54,7 @@ export function questionPanelKeyAction(input: {
   }
   if (selected === undefined) return null;
   // A sent answer stays as sent until its message is edited or cancelled.
-  const answerable =
-    (selected.state === "open" || selected.state === "deferred") &&
-    selected.sentInMessageId === undefined;
+  const answerable = threadQuestionAnswerable(selected) && selected.sentInMessageId === undefined;
   if (lower === "n")
     return selected.state === "open" && answerable ? { type: "defer", id: selected.id } : null;
   if (!answerable || !/^[1-9]$/.test(key)) return null;

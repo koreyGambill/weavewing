@@ -85,6 +85,8 @@ describe("thread questions", () => {
         }),
         question("Q6", "open", { answer: draft(["a"]), sentInMessageId: sentIn }),
         question("Q7", "deferred", { answer: draft(["b"]), sentInMessageId: sentIn }),
+        // Answerable on its card, but the agent withdrew it, so it neither waits nor counts.
+        question("Q8", "withdrawn", { answer: draft(["a"]) }),
       ]),
     ).toEqual({ waiting: 3, deferred: 1, drafted: 2 });
   });
@@ -143,7 +145,18 @@ describe("thread questions", () => {
         "received",
       ],
       [question("Q1", "answered", { answeredBy: "agent" }), undefined, "recorded"],
-      [question("Q1", "withdrawn"), undefined, "dismissed"],
+      [
+        question("Q1", "withdrawn", { userChangedAt: "2026-09-04T12:06:00.000Z" }),
+        undefined,
+        "dismissed",
+      ],
+      [question("Q1", "withdrawn"), undefined, "withdrawn"],
+      [question("Q1", "withdrawn", { answer: draft(["a"]) }), "answer", "in-composer"],
+      [
+        question("Q1", "withdrawn", { answer: draft(["a"]), sentInMessageId: sentIn }),
+        undefined,
+        "sent",
+      ],
       [question("Q1", "replaced", { discussedInMessageId: discussedIn }), undefined, "replaced"],
     ];
     for (const [entry, inComposer, status] of cases)
@@ -167,11 +180,9 @@ describe("thread questions", () => {
       question("Q2", "replaced", { replacedBy: "Q3" }),
       question("Q3", "open"),
     ];
-    expect(["Q1", "Q2", "Q3"].map((id) => threadQuestionReplaced(questions, id))).toEqual([
-      null,
-      "Q1",
-      "Q2",
-    ]);
+    expect(
+      ["Q1", "Q2", "Q3"].map((id) => threadQuestionReplaced(questions, id)?.id ?? null),
+    ).toEqual([null, "Q1", "Q2"]);
   });
 
   it("builds a composer answer only from a draft, with one context id per question", () => {
@@ -286,7 +297,10 @@ describe("thread questions", () => {
     ]);
     // Closed or sent in any snapshot: the chip leaves; an artifact answer stays.
     for (const gone of [
-      question("Q1", "withdrawn", { answer: draft(["a"]) }),
+      question("Q1", "withdrawn", {
+        answer: draft(["a"]),
+        userChangedAt: "2026-09-04T12:06:00.000Z",
+      }),
       question("Q1", "replaced", { answer: draft(["a"]) }),
       question("Q1", "answered", { answer: draft(["a"]), answeredBy: "agent" }),
       question("Q1", "open", { answer: draft(["a"]), sentInMessageId: sentIn }),
@@ -294,6 +308,14 @@ describe("thread questions", () => {
       expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(1, gone))).toEqual([
         other,
       ]);
+    // The agent withdrew it: still answerable, so the chip stays.
+    expect(
+      syncComposerQuestionAnswers(
+        "t1",
+        [record, other],
+        snapshot(1, question("Q1", "withdrawn", { answer: draft(["a"]) })),
+      ),
+    ).toBeNull();
     // A draft cleared in a snapshot at least as new as the chip removes it.
     const cleared = question("Q1", "open", { answer: draft([], "", 2) });
     expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(2, cleared))).toEqual([

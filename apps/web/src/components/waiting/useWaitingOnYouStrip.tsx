@@ -53,8 +53,9 @@ export function useWaitingOnYouStrip(input: {
   readonly refreshKey: string;
 }): ComposerBannerStackItem | null {
   const { threadRef, enabled } = input;
-  const legacyWorkspaceEnabled = enabled && (input.waiting?.length ?? 0) > 0;
-  const { workspace, refresh } = useThreadQuestionsWorkspace(threadRef, legacyWorkspaceEnabled);
+  // Read whenever waiting cards are on, even once nothing waits, as when the agent withdraws the
+  // last question: the timeline's cards and the composer's chips still follow the new state.
+  const { workspace, refresh } = useThreadQuestionsWorkspace(threadRef, enabled);
   const threadKey = threadRef === null ? "" : scopedThreadKey(threadRef);
   const [openForThread, setOpenForThread] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -63,7 +64,7 @@ export function useWaitingOnYouStrip(input: {
   const inComposer = useQuestionsInComposer(threadRef);
   const composerAnswers = useComposerArtifactAnswers(threadRef);
   useWorkspaceMutationRefresh({
-    enabled: legacyWorkspaceEnabled && threadRef !== null,
+    enabled: enabled && threadRef !== null,
     mutationId: input.refreshKey,
     refresh,
     resourceKey:

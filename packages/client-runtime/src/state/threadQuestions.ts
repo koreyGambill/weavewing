@@ -2,6 +2,8 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   THREAD_QUESTIONS_REFRESH_REQUEST,
+  threadQuestionAgentWithdrew,
+  threadQuestionAnswerable,
   threadQuestionTitle,
   type ArtifactAnswerContextRecord,
   type ThreadQuestion,
@@ -27,21 +29,18 @@ function threadQuestionSection(question: Pick<ThreadQuestion, "state">) {
       : "closed";
 }
 
-type DraftFields = Pick<ThreadQuestion, "state" | "answer" | "sentInMessageId">;
+type DraftFields = Pick<ThreadQuestion, "state" | "answer" | "sentInMessageId" | "userChangedAt">;
 
 /** A user message carries the answer and its turn has not started. */
 function threadQuestionIsSent(question: DraftFields): boolean {
-  return (
-    (question.state === "open" || question.state === "deferred") &&
-    question.sentInMessageId !== undefined
-  );
+  return threadQuestionAnswerable(question) && question.sentInMessageId !== undefined;
 }
 
 /** A saved answer nothing has carried yet: a choice or a note. */
 export function threadQuestionHasDraft(question: DraftFields) {
   const answer = question.answer;
   return (
-    (question.state === "open" || question.state === "deferred") &&
+    threadQuestionAnswerable(question) &&
     question.sentInMessageId === undefined &&
     answer !== null &&
     answer.submittedAt === null &&
@@ -69,7 +68,8 @@ export function threadQuestionCounts(questions: ReadonlyArray<DraftFields>) {
     if (threadQuestionIsSent(question)) continue;
     if (question.state === "open") waiting++;
     else if (question.state === "deferred") deferred++;
-    if (threadQuestionHasDraft(question)) drafted++;
+    // A question the agent withdrew stays answerable on its card but no longer waits on the user.
+    if (question.state !== "withdrawn" && threadQuestionHasDraft(question)) drafted++;
   }
   return { waiting, deferred, drafted };
 }
@@ -85,6 +85,7 @@ export type ThreadQuestionStatus =
   | "received"
   | "recorded"
   | "dismissed"
+  | "withdrawn"
   | "replaced";
 
 /**
@@ -95,7 +96,7 @@ export type ThreadQuestionStatus =
 export function threadQuestionStatus(
   question: Pick<
     ThreadQuestion,
-    "state" | "answer" | "answeredBy" | "sentInMessageId" | "discussedInMessageId"
+    "state" | "answer" | "answeredBy" | "sentInMessageId" | "discussedInMessageId" | "userChangedAt"
   >,
   inComposer: "answer" | "discuss" | undefined,
 ): ThreadQuestionStatus {
@@ -103,7 +104,10 @@ export function threadQuestionStatus(
     case "answered":
       return question.answeredBy === "agent" ? "recorded" : "received";
     case "withdrawn":
-      return "dismissed";
+      if (!threadQuestionAgentWithdrew(question)) return "dismissed";
+      if (threadQuestionIsSent(question)) return "sent";
+      if (inComposer === "answer" && threadQuestionHasDraft(question)) return "in-composer";
+      return "withdrawn";
     case "replaced":
       return "replaced";
     case "open":
@@ -125,11 +129,11 @@ export function withQuestionsRefreshRequest(prompt: string): string {
 }
 
 /** The question `id` replaced, or null when it replaced none. */
-export function threadQuestionReplaced(
-  questions: ReadonlyArray<Pick<ThreadQuestion, "id" | "replacedBy">>,
+export function threadQuestionReplaced<Q extends Pick<ThreadQuestion, "id" | "replacedBy">>(
+  questions: ReadonlyArray<Q>,
   id: string,
-): string | null {
-  return questions.find((question) => question.replacedBy === id)?.id ?? null;
+): Q | null {
+  return questions.find((question) => question.replacedBy === id) ?? null;
 }
 
 const isQuestionAnswer = (record: ArtifactAnswerContextRecord) =>

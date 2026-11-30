@@ -71,7 +71,15 @@ describe("closedQuestionOutcome", () => {
       replacedBy: null,
       outcome: "Answered",
     },
-    { state: "withdrawn" as const, answer: null, replacedBy: null, outcome: "Dismissed" },
+    {
+      state: "withdrawn" as const,
+      answer: null,
+      replacedBy: null,
+      userChangedAt: "2026-01-02T00:00:00Z",
+      outcome: "Dismissed",
+    },
+    // The agent withdrew it: it keeps its full card, so it can still be answered.
+    { state: "withdrawn" as const, answer: null, replacedBy: null, outcome: null },
     { state: "replaced" as const, answer: null, replacedBy: "Q4", outcome: "Replaced by Q4" },
   ])("$state reads $outcome", ({ outcome, ...fields }) => {
     expect(closedQuestionOutcome(question(fields))).toBe(outcome);
