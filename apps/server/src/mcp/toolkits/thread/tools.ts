@@ -65,7 +65,7 @@ const ContextReadTool = Tool.make("t3_context_read", {
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread. `snooze` needs `snoozedUntil` (a future ISO timestamp or `indefinitely`). Use `unsnooze` to wake the thread. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, or mark unread. Omit threadId for this thread. Snooze needs snoozedUntil (future ISO time or indefinitely). Self-settle applies at turn end if successful and nothing is queued.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),

@@ -30,6 +30,7 @@ const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isSidebarGroupBy = Schema.is(SidebarGroupBy);
 const isSidebarThreadOrder = Schema.is(SidebarThreadOrder);
+const isSidebarThreadRowItems = Schema.is(SidebarThreadRowItems);
 
 export const PullRequestListControls = Schema.Struct({
   state: PullRequestListState,
@@ -381,7 +382,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isSidebarGroupBy(parsed.sidebarGroupBy)) {
     preferences.sidebarGroupBy = parsed.sidebarGroupBy;
   }
-  if (Schema.is(SidebarThreadRowItems)(parsed.sidebarThreadRowItems)) {
+  if (isSidebarThreadRowItems(parsed.sidebarThreadRowItems)) {
     preferences.sidebarThreadRowItems = parsed.sidebarThreadRowItems;
   }
   if (isSidebarThreadOrder(parsed.sidebarThreadOrder)) {
