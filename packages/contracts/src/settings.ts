@@ -907,9 +907,25 @@ export const CodexSettings = makeProviderSettingsSchema(
         providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
       }),
     ),
+    nativeSubagents: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Let Codex run its own subagents",
+        description:
+          "Codex's multi-agent tool duplicates T3's delegate_task. On gives Codex its own subagents; off, the default, leaves the tool out while T3's tools are attached. Applies when a thread's Codex session next starts.",
+        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "contextRewind"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "shadowHomePath",
+      "launchArgs",
+      "contextRewind",
+      "nativeSubagents",
+    ],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;

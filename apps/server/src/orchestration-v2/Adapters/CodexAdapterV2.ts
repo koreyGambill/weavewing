@@ -1608,6 +1608,8 @@ function codexThreadRuntimeParams(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /** The provider setting that keeps Codex's multi-agent tool while T3's tools are attached. */
+  readonly nativeSubagents: boolean;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1627,7 +1629,10 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-      ...(input.runtimePolicy?.disableNativeSubagents
+      // delegate_task replaces Codex's multi-agent tool unless the user asked for native subagents;
+      // without T3's tools Codex keeps it. An automation's limits remove it either way.
+      ...(input.runtimePolicy?.disableNativeSubagents ||
+      (mcpSession !== undefined && !input.nativeSubagents)
         ? { "features.multi_agent": false, "features.multi_agent_v2": false }
         : {}),
       // T3's question_ask replaces Codex's own ask tool, in Plan and Default mode alike.
@@ -7813,6 +7818,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* resumeNativeThread(threadId, {
               excludeTurns: true,
               ...codexThreadRuntimeParams({
+                nativeSubagents: adapterOptions.settings.nativeSubagents,
                 threadId: providerThread.appThreadId,
                 mcpSession: yield* readMcpSession(providerThread.appThreadId),
                 modelSelection: input.modelSelection,
@@ -8164,6 +8170,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   resumeNativeThread(threadId, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
+                      nativeSubagents: adapterOptions.settings.nativeSubagents,
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       modelSelection: input.modelSelection,
@@ -8451,6 +8458,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.flatMap((mcpSession) =>
                 client.request("thread/start", {
                   ...codexThreadRuntimeParams({
+                    nativeSubagents: adapterOptions.settings.nativeSubagents,
                     threadId: threadInput.threadId,
                     mcpSession,
                     modelSelection: threadInput.modelSelection,
@@ -8496,6 +8504,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const resume = resumeNativeThread(nativeThreadId, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  nativeSubagents: adapterOptions.settings.nativeSubagents,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   ...(threadInput.modelSelection === undefined
@@ -9424,6 +9433,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
+                  nativeSubagents: adapterOptions.settings.nativeSubagents,
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   ...(threadInput.modelSelection === undefined

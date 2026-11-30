@@ -630,6 +630,28 @@ describe("CodexAdapterV2 fork boundary", () => {
 });
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
+const NATIVE_SUBAGENTS_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({
+  nativeSubagents: true,
+});
+const NATIVE_SUBAGENTS_OFF = { "features.multi_agent": false, "features.multi_agent_v2": false };
+
+/** Expect the replayed thread/start to carry these keys beside the base thread config. */
+const withThreadStartConfig = (
+  entries: Array<CodexReplay.CodexAppServerReplayEntry>,
+  extra: Readonly<Record<string, Schema.Json>>,
+) =>
+  entries.map((entry) =>
+    entry.type === "expect_outbound" && entry.label === "thread/start"
+      ? {
+          ...entry,
+          frame: {
+            id: 2,
+            method: "thread/start",
+            params: { config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...extra } },
+          },
+        }
+      : entry,
+  );
 const CHATGPT_SHARING_LIMIT_MESSAGE =
   "stream disconnected before completion: The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
 const CODEX_TEST_MODEL_SELECTION = {
@@ -1538,6 +1560,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    settings: CodexSettings = DEFAULT_CODEX_SETTINGS,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1600,7 +1623,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
+        settings,
         environment: {},
         clientFactory,
         ...(onUsageLimits ? { onUsageLimits } : {}),
@@ -2815,11 +2838,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario,
-          entries: codexReplayPreamble({
-            nativeThreadId: "launch-mcp-thread",
-            nativeTurnId: "unused",
-            prompt: "unused",
-          }).slice(0, 5),
+          entries: withThreadStartConfig(
+            codexReplayPreamble({
+              nativeThreadId: "launch-mcp-thread",
+              nativeTurnId: "unused",
+              prompt: "unused",
+            }).slice(0, 5),
+            NATIVE_SUBAGENTS_OFF,
+          ),
         }),
         () => Effect.void,
         (method, params) =>
@@ -2835,6 +2861,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "tools.update_plan.enabled": true,
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
+            ...NATIVE_SUBAGENTS_OFF,
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.t3-code": {
               url: "http://127.0.0.1:43123/mcp",
@@ -2882,29 +2909,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario,
-          entries: codexReplayPreamble({
-            nativeThreadId: "question-tools-thread",
-            nativeTurnId: "unused",
-            prompt: "unused",
-          })
-            .slice(0, 5)
-            .map((entry) =>
-              entry.type === "expect_outbound" && entry.label === "thread/start"
-                ? {
-                    ...entry,
-                    frame: {
-                      id: 2,
-                      method: "thread/start",
-                      params: {
-                        config: {
-                          ...CodexAdapterV2.CODEX_THREAD_CONFIG,
-                          "tools.experimental_request_user_input.enabled": false,
-                        },
-                      },
-                    },
-                  }
-                : entry,
-            ),
+          entries: withThreadStartConfig(
+            codexReplayPreamble({
+              nativeThreadId: "question-tools-thread",
+              nativeTurnId: "unused",
+              prompt: "unused",
+            }).slice(0, 5),
+            { ...NATIVE_SUBAGENTS_OFF, "tools.experimental_request_user_input.enabled": false },
+          ),
         }),
         () => Effect.void,
         (method, params) =>
@@ -2914,6 +2926,67 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       assert.lengthOf(configs, 1);
       assert.propertyVal(configs[0], "tools.experimental_request_user_input.enabled", false);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each([
+    { name: "setting off with T3 attached", t3: true, settings: undefined, off: true },
+    { name: "setting on with T3 attached", t3: true, settings: "on", off: false },
+    { name: "setting off without T3", t3: false, settings: undefined, off: false },
+  ] as const)("sets Codex's multi-agent switch as expected with $name", ({ t3, settings, off }) =>
+    Effect.gen(function* () {
+      const scenario = `native-subagents-${t3}-${settings ?? "off"}`;
+      if (t3) {
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+        });
+      }
+      const configs: Array<unknown> = [];
+      yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: withThreadStartConfig(
+            codexReplayPreamble({
+              nativeThreadId: `${scenario}-thread`,
+              nativeTurnId: "unused",
+              prompt: "unused",
+            }).slice(0, 5),
+            off ? NATIVE_SUBAGENTS_OFF : {},
+          ),
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start") configs.push((params as { config?: unknown }).config);
+          }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        settings === "on" ? NATIVE_SUBAGENTS_CODEX_SETTINGS : DEFAULT_CODEX_SETTINGS,
+      );
+      assert.lengthOf(configs, 1);
+      if (off) assert.include(configs[0], NATIVE_SUBAGENTS_OFF);
+      else assert.notProperty(configs[0], "features.multi_agent");
     }).pipe(
       Effect.scoped,
       Effect.provide(
