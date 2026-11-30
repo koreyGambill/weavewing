@@ -6116,6 +6116,8 @@ describe("AcpAdapterV2", () => {
       });
       yield* Fiber.join(turnFiber);
       assert.deepEqual(outcome, { outcome: "selected", optionId });
+      // A reject-once option lets Discuss decline the call while the turn goes on.
+      assert.deepInclude(pending.runtimeRequest.responseCapability, { supportsDiscuss: true });
     }).pipe(Effect.provide(layerTest)),
   );
 

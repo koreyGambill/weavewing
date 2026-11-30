@@ -1549,6 +1549,21 @@ describe("ClaudeAdapterV2 session permissions", () => {
       withFeedback.message,
       "The user declined this tool call and said:\nUse the dry-run flag first.",
     );
+
+    const discussed = ClaudeAdapterV2.permissionResultFromDecision({
+      toolName: "Bash",
+      decision: "discuss",
+      toolInput: { command: "make" },
+      toolUseID: "discussed-build",
+      feedback: " Which targets does it build? ",
+    });
+    assert.equal(discussed.behavior, "deny");
+    if (discussed.behavior !== "deny") return;
+    assert.equal(discussed.interrupt, undefined);
+    assert.equal(
+      discussed.message,
+      "The user has not refused this tool call; they want to discuss it before approving. Explain what it does and why you need it, answer what they asked, then request it again. The user said:\nWhich targets does it build?",
+    );
   });
 
   it("forces suggested permission updates to session scope", () => {
@@ -1717,7 +1732,7 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
-      const command = { command: "node -e 'console.log(42)'" };
+      const command = { command: "node -e 'console.log(42)'", description: "Print the answer" };
       const decision = yield* Effect.promise(() =>
         canUseTool!("Bash", command, {
           signal: new AbortController().signal,
@@ -1735,10 +1750,11 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
       const event = first.event.find((event) => event.type === "runtime_request.updated");
       assert.equal(event?.runtimeRequest.kind, "command");
       const approval = first.event.findLast((event) => event.type === "turn_item.updated");
-      assert.equal(
-        approval?.turnItem.type === "approval_request" ? approval.turnItem.prompt : undefined,
-        command.command,
-      );
+      assert.deepInclude(approval?.turnItem, {
+        prompt: command.command,
+        purpose: command.description,
+      });
+      assert.deepInclude(event?.runtimeRequest.responseCapability, { supportsDiscuss: true });
 
       yield* runtime.respondToRuntimeRequest({
         requestId: event!.runtimeRequest.id,

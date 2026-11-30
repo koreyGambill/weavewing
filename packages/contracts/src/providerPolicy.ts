@@ -55,12 +55,24 @@ export const ProviderRequestKind = Schema.Literals([
 ]);
 export type ProviderRequestKind = typeof ProviderRequestKind.Type;
 
-export const ProviderApprovalDecision = Schema.Literals([
+/** A choice a provider offers, and what a resolved request records. */
+export const ProviderApprovalOptionDecision = Schema.Literals([
   "accept",
   "acceptForSession",
   "acceptAlways",
   "decline",
   "cancel",
+]);
+export type ProviderApprovalOptionDecision = typeof ProviderApprovalOptionDecision.Type;
+
+/**
+ * An answer to an approval. `discuss` is not a refusal: the tool does not run, and the agent is
+ * asked to explain it and request it again. The request records it as a `decline` that was
+ * `discussed`, which clients that predate it already understand.
+ */
+export const ProviderApprovalDecision = Schema.Literals([
+  ...ProviderApprovalOptionDecision.literals,
+  "discuss",
 ]);
 export type ProviderApprovalDecision = typeof ProviderApprovalDecision.Type;
 
@@ -70,7 +82,7 @@ export const ProviderApprovalFullAccessOverride = Schema.Literals(["ask_rule", "
 export type ProviderApprovalFullAccessOverride = typeof ProviderApprovalFullAccessOverride.Type;
 
 export const ProviderApprovalOption = Schema.Struct({
-  decision: ProviderApprovalDecision,
+  decision: ProviderApprovalOptionDecision,
   label: TrimmedNonEmptyString,
   warning: Schema.optional(TrimmedNonEmptyString),
   /** Clients that tuck secondary choices into a menu show this one as its own button. */

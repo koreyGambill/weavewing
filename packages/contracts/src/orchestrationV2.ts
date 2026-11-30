@@ -78,6 +78,7 @@ import {
 } from "./threadPullRequest.ts";
 import {
   ProviderApprovalDecision,
+  ProviderApprovalOptionDecision,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
   ProviderInteractionMode,
@@ -1614,6 +1615,8 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
       type: Schema.Literal("live"),
       providerSessionId: ProviderSessionId,
       supportsFeedback: Schema.optional(Schema.Boolean),
+      /** The approval can be answered with `discuss`. */
+      supportsDiscuss: Schema.optional(Schema.Boolean),
     }),
     Schema.Struct({ type: Schema.Literal("message") }),
     Schema.Struct({
@@ -1623,7 +1626,9 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   ]),
   createdAt: Schema.DateTimeUtc,
   resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
-  decision: Schema.optional(ProviderApprovalDecision),
+  decision: Schema.optional(ProviderApprovalOptionDecision),
+  /** Declined so the user can discuss it with the agent before approving. */
+  discussed: Schema.optional(Schema.Boolean),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
 });
@@ -2150,6 +2155,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     requestId: RuntimeRequestId,
     requestKind: ProviderRequestKind,
     prompt: Schema.optional(Schema.String),
+    /** The agent's own stated reason for the request, apart from the provider's safety `reason`. */
+    purpose: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
@@ -3100,6 +3107,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     requestId: RuntimeRequestId,
     requestKind: ProviderRequestKind,
     prompt: Schema.optional(Schema.String),
+    /** The agent's own stated reason for the request, apart from the provider's safety `reason`. */
+    purpose: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),

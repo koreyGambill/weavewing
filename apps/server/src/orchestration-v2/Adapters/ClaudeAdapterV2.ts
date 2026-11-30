@@ -4784,6 +4784,17 @@ export function claudeApprovalPresentation(input: {
   };
 }
 
+/** The agent's own reason, such as Bash's `description`; Claude Code's title and description are its summaries. */
+function claudeApprovalPurpose(
+  toolInput: ClaudeNativeToolInput,
+  prompt: string,
+): string | undefined {
+  const description = inputRecordValue(toolInput, "description");
+  if (typeof description !== "string") return undefined;
+  const purpose = description.trim();
+  return purpose === "" || purpose === prompt.trim() ? undefined : purpose;
+}
+
 export function permissionResultFromDecision(input: {
   readonly toolName: string;
   readonly decision: ProviderApprovalDecision;
@@ -4815,6 +4826,18 @@ export function permissionResultFromDecision(input: {
   }
 
   const feedback = input.feedback?.trim();
+  if (input.decision === "discuss") {
+    const ask =
+      "The user has not refused this tool call; they want to discuss it before approving. Explain what it does and why you need it";
+    return {
+      behavior: "deny",
+      message: feedback
+        ? `${ask}, answer what they asked, then request it again. The user said:\n${feedback}`
+        : `${ask}, then request it again.`,
+      toolUseID: input.toolUseID,
+      decisionClassification: "user_reject",
+    };
+  }
   return {
     behavior: "deny",
     message: feedback
@@ -9339,6 +9362,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly parentNodeId?: OrchestrationV2ExecutionNode["id"];
           readonly requestKind: OrchestrationV2RuntimeRequest["kind"];
           readonly prompt?: string;
+          readonly purpose?: string;
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
@@ -9405,7 +9429,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               type: "live",
               providerSessionId,
               ...(input.questions === undefined && input.requestKind !== "mcp-elicitation"
-                ? { supportsFeedback: true }
+                ? { supportsFeedback: true, supportsDiscuss: true }
                 : {}),
             },
             createdAt,
@@ -9432,6 +9456,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   requestId,
                   requestKind: input.requestKind as ProviderRequestKind,
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+                  ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
@@ -12857,12 +12882,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.description ??
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
+          const purpose = claudeApprovalPurpose(nativeToolInput, prompt);
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
             nativeRequestId,
             requestKind,
             prompt,
+            ...(purpose === undefined ? {} : { purpose }),
             presentation: claudeApprovalPresentation({
               permissionMode: context.queryPolicy.permissionMode,
               prompt,

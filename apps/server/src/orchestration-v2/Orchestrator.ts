@@ -923,6 +923,16 @@ function workspacePreparationTurnItem(input: {
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
   "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
 
+/** Sent as the user's message after the provider was told only that the call was declined. */
+function approvalDiscussMessage(feedback: string | undefined): string {
+  const ask =
+    "I declined that tool call only to discuss it, not to refuse it. Explain what it does and why you need it";
+  const text = feedback?.trim();
+  return text
+    ? `${ask}, answer what I ask below, then request it again.\n\n${text}`
+    : `${ask}, then request it again.`;
+}
+
 function withoutPreparationResult(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
 ) {
@@ -12814,20 +12824,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: runtimeRequest.responseCapability.reason,
         });
       }
+      const liveCapability =
+        runtimeRequest.responseCapability.type === "live" && runtimeRequest.kind !== "user_input"
+          ? runtimeRequest.responseCapability
+          : undefined;
+      if (command.decision === "discuss" && liveCapability?.supportsDiscuss !== true) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This approval cannot be discussed.",
+        });
+      }
       if (
         command.feedback !== undefined &&
-        (runtimeRequest.responseCapability.type !== "live" ||
-          !runtimeRequest.responseCapability.supportsFeedback ||
-          runtimeRequest.kind === "user_input" ||
-          command.decision !== "decline" ||
-          !command.feedback.trim())
+        (!command.feedback.trim() ||
+          (command.decision === "decline"
+            ? liveCapability?.supportsFeedback !== true
+            : command.decision !== "discuss"))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Feedback requires a live approval that supports it and a decline decision.",
+          cause:
+            "Feedback requires a live approval that supports it and a decline or discuss decision.",
         });
       }
+      // Without native feedback, the provider gets a plain decline and the discussion follows as a message.
+      const discussAsMessage =
+        command.decision === "discuss" && liveCapability?.supportsFeedback !== true;
       const providerSessionId =
         runtimeRequest.responseCapability.type === "live"
           ? runtimeRequest.responseCapability.providerSessionId
@@ -12853,7 +12877,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const approvalTurnItem = context.item;
       const resolvedNodeStatus =
-        command.decision === "decline" || command.decision === "cancel"
+        command.decision === "decline" ||
+        command.decision === "cancel" ||
+        command.decision === "discuss"
           ? ("cancelled" as const)
           : ("completed" as const);
       const replies: string[] = [];
@@ -12927,13 +12953,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...runtimeRequest,
         status: "resolved" as const,
         resolvedAt: now,
-        ...(command.decision === undefined ? {} : { decision: command.decision }),
+        ...(command.decision === undefined
+          ? {}
+          : command.decision === "discuss"
+            ? { decision: "decline" as const, discussed: true }
+            : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
-      if (command.feedback !== undefined) {
+      if (command.feedback !== undefined && !discussAsMessage) {
         const messageId = MessageId.make(`approval-feedback:${command.requestId}`);
         // Record the reply for every client without dispatching a prompt to the parent agent.
         yield* emitEvent({
@@ -13068,39 +13098,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;
-        let dispatchMode: Extract<
-          OrchestrationV2Command,
-          { type: "message.dispatch" }
-        >["dispatchMode"] = {
-          type: "queue_after_active",
-        };
-        const {
-          run: activeRun,
-          providerThread: activeProviderThread,
-          providerTurn: activeProviderTurn,
-        } = yield* projectionStore
-          .getRunningTurnContext(command.threadId)
-          .pipe(mapDispatchError(command));
-        if (activeRun && activeProviderTurn && activeProviderThread?.providerSessionId) {
-          const activeSession = yield* providerSessions
-            .get(activeProviderThread.providerSessionId)
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause,
-                  }),
-              ),
-            );
-          if (
-            Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
-          ) {
-            dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
-          }
-        }
+        const dispatchMode = yield* replyDispatchMode(command);
         const answer = {
           type: "message.dispatch" as const,
           origin: { kind: "user" as const },
@@ -13141,14 +13139,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "runtime-request.respond",
             providerSessionId,
             requestId: command.requestId,
-            ...(command.decision === undefined ? {} : { decision: command.decision }),
-            ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
+            ...(discussAsMessage
+              ? { decision: "decline" as const }
+              : {
+                  ...(command.decision === undefined ? {} : { decision: command.decision }),
+                  ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
+                }),
             ...(answers === undefined ? {} : { answers }),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
+      if (!discussAsMessage) return;
+      yield* dispatchMessage(
+        {
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: command.commandId,
+          threadId: command.threadId,
+          messageId: MessageId.make(`approval-discuss:${command.requestId}`),
+          text: approvalDiscussMessage(command.feedback),
+          attachments: [],
+          createdBy: "user",
+          creationSource: "server",
+          dispatchMode: yield* replyDispatchMode(command),
+        },
+        events,
+        effects,
+      );
     },
   );
+
+  /** Steers the thread's running turn where its provider can; otherwise queues behind it. */
+  const replyDispatchMode = Effect.fn("Orchestrator.replyDispatchMode")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
+  ) {
+    const {
+      run: activeRun,
+      providerThread: activeProviderThread,
+      providerTurn: activeProviderTurn,
+    } = yield* projectionStore
+      .getRunningTurnContext(command.threadId)
+      .pipe(mapDispatchError(command));
+    if (!activeRun || !activeProviderTurn || !activeProviderThread?.providerSessionId) {
+      return { type: "queue_after_active" } as const;
+    }
+    const activeSession = yield* providerSessions.get(activeProviderThread.providerSessionId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          }),
+      ),
+    );
+    return Option.isSome(activeSession) &&
+      activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
+      ? ({ type: "steer_active", targetRunId: activeRun.id } as const)
+      : ({ type: "queue_after_active" } as const);
+  });
 
   /**
    * Respond resolves the request before delivery, and a failed delivery cannot

@@ -2257,6 +2257,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   turnId: nativeTurnId,
                   itemId: "provider-resolved-command",
                   command: "touch probe.txt",
+                  reason: "Check that the workspace is writable",
                 },
               },
             },
@@ -2318,6 +2319,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       const requestIds = yield* Deferred.await(allPending);
       yield* harness.firstTerminal;
+      const commandCard = harness.events.find(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.requestKind === "command",
+      );
+      assert.deepInclude(commandCard?.type === "turn_item.updated" ? commandCard.turnItem : {}, {
+        prompt: "touch probe.txt",
+        purpose: "Check that the workspace is writable",
+      });
+      const commandRequest = harness.events.find(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.kind === "command",
+      );
+      assert.deepInclude(
+        commandRequest?.type === "runtime_request.updated"
+          ? commandRequest.runtimeRequest.responseCapability
+          : {},
+        { supportsDiscuss: true },
+      );
 
       const settled = (id: RuntimeRequestId) =>
         harness.events.flatMap((event) =>

@@ -6022,6 +6022,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             responseCapability: {
               type: "live",
               providerSessionId: input.providerSessionId,
+              // Discuss answers with a decline and follows with a message, so it needs reject_once.
+              ...(selectPermissionOptionId(params, "decline") === undefined
+                ? {}
+                : { supportsDiscuss: true }),
             },
             createdAt: now,
             resolvedAt: null,

@@ -33,6 +33,11 @@ capabilities, never the driver kind.
   ([`RuntimePolicy.ts`](../../apps/server/src/orchestration-v2/RuntimePolicy.ts)).
 - **Approval and question options.** Pass the provider's own option IDs through unchanged. Every
   request needs a way to decline that the provider honors.
+- **Approval purpose and discussion.** Put the command or action in `prompt` and the agent's own
+  stated reason in `purpose`; the provider's safety note goes in `reason`. Set `supportsDiscuss`
+  on a request when declining it leaves the turn running. An adapter that sets `supportsFeedback`
+  receives `discuss` with the user's text and must deny without interrupting; for any other, the
+  orchestrator sends a plain `decline` and then the discussion as a message, steered or queued.
 - **Interaction modes.** Hide the plan toggle (`showInteractionModeToggle: false`) unless the
   provider's plan output becomes T3's proposed-plan card.
 

@@ -404,6 +404,142 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "discusses an approval as a discussed decline, carried natively or followed by a message",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:approval-discuss");
+      const sessionId = ProviderSessionId.make("session:approval-discuss");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-approval-discuss"),
+        threadId,
+        projectId: ProjectId.make("project:approval-discuss"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* projections.apply({
+        id: EventId.make("session:approval-discuss"),
+        type: "provider-session.attached",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      const capabilities = {
+        native: { supportsFeedback: true, supportsDiscuss: true },
+        steered: { supportsDiscuss: true },
+        plain: {},
+      };
+      for (const [name, capability] of Object.entries(capabilities)) {
+        yield* projections.apply({
+          id: EventId.make(`request:discuss:${name}`),
+          type: "runtime-request.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: RuntimeRequestId.make(name),
+            nodeId: NodeId.make(`node:discuss:${name}`),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            responseCapability: { type: "live", providerSessionId: sessionId, ...capability },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+      }
+      const refusedId = CommandId.make("discuss:plain");
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          commandId: refusedId,
+          threadId,
+          requestId: RuntimeRequestId.make("plain"),
+          decision: "discuss",
+        })
+        .pipe(Effect.result);
+      assert.isTrue(Result.isFailure(refused));
+      assert.deepEqual(yield* outbox.listByCommandId(refusedId), []);
+
+      const question = "Why delete the build folder?";
+      const nativeId = CommandId.make("discuss:native");
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: nativeId,
+        threadId,
+        requestId: RuntimeRequestId.make("native"),
+        decision: "discuss",
+        feedback: question,
+      });
+      assert.deepEqual(
+        (yield* outbox.listByCommandId(nativeId)).map((effect) => effect.request),
+        [
+          {
+            type: "runtime-request.respond",
+            providerSessionId: sessionId,
+            requestId: RuntimeRequestId.make("native"),
+            decision: "discuss",
+            feedback: question,
+          },
+        ],
+      );
+
+      const steeredId = CommandId.make("discuss:steered");
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: steeredId,
+        threadId,
+        requestId: RuntimeRequestId.make("steered"),
+        decision: "discuss",
+        feedback: question,
+      });
+      assert.deepInclude(
+        (yield* outbox.listByCommandId(steeredId)).map((effect) => effect.request),
+        {
+          type: "runtime-request.respond",
+          providerSessionId: sessionId,
+          requestId: RuntimeRequestId.make("steered"),
+          decision: "decline",
+        },
+      );
+      const projection = yield* projections.getThreadProjection(threadId);
+      for (const name of ["native", "steered"]) {
+        assert.deepInclude(
+          projection.runtimeRequests.find((request) => request.id === name),
+          { status: "resolved", decision: "decline", discussed: true },
+        );
+      }
+      const discussion = projection.messages.find(
+        (message) => message.id === MessageId.make("approval-discuss:steered"),
+      );
+      assert.equal(discussion?.role, "user");
+      assert.match(discussion?.text ?? "", /^I declined that tool call only to discuss it/);
+      assert.isTrue(discussion?.text.endsWith(`\n\n${question}`));
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("marks a never-visited thread's first completion unread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

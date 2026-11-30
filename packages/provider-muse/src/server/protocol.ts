@@ -1,4 +1,4 @@
-import type { ProviderApprovalDecision } from "@t3tools/contracts";
+import type { ProviderApprovalOptionDecision } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
@@ -208,7 +208,7 @@ export const MuseDelta = Schema.Struct({
 
 export function museApprovalDecision(
   choice: Pick<MuseApproval["availableChoices"][number], "decision" | "scope">,
-): ProviderApprovalDecision | undefined {
+): ProviderApprovalOptionDecision | undefined {
   switch (choice.decision) {
     case "approved":
       return "accept";
@@ -232,7 +232,10 @@ export function museApprovalDecision(
 
 /** Shell approvals offer abort instead of denied; decline falls back to abort. */
 export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoices">) {
-  const choices = new Map<ProviderApprovalDecision, MuseApproval["availableChoices"][number]>();
+  const choices = new Map<
+    ProviderApprovalOptionDecision,
+    MuseApproval["availableChoices"][number]
+  >();
   const rank = (choice: MuseApproval["availableChoices"][number]) =>
     (choice.scope === "once" ? 0 : choice.scope === "session" ? 2 : 4) +
     (choice.decision.endsWith("PolicyAmendment") ? 1 : 0);

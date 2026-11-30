@@ -638,9 +638,22 @@ function approvalDecisionToLegacyReviewDecision(
     case "acceptAlways":
       return "approved_for_session";
     case "decline":
+    case "discuss":
       return { denied: { rejection: "User declined the request." } };
     case "cancel":
       return "abort";
+  }
+}
+
+/** Codex has no standing grant and no discussion; the orchestrator follows a discussion with a message. */
+function codexApprovalDecision(decision: ProviderApprovalDecision) {
+  switch (decision) {
+    case "acceptAlways":
+      return "acceptForSession";
+    case "discuss":
+      return "decline";
+    default:
+      return decision;
   }
 }
 
@@ -4903,6 +4916,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly nativeRequestId: string;
           readonly requestKind: ProviderRequestKind;
           readonly prompt?: string | null;
+          readonly purpose?: string | null;
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
@@ -4961,10 +4975,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             responseCapability: {
               type: "live",
               providerSessionId,
+              ...(input.requestKind === "mcp-elicitation" ? {} : { supportsDiscuss: true }),
             },
             createdAt,
             resolvedAt: null,
           };
+          const purpose = trimText(input.purpose);
           const turnItem: OrchestrationV2TurnItem = {
             id: idAllocator.derive.approvalTurnItem({ requestId }),
             threadId: owner.projectionThreadId,
@@ -4986,6 +5002,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(input.prompt === null || input.prompt === undefined
               ? {}
               : { prompt: input.prompt }),
+            ...(purpose === undefined || purpose === input.prompt?.trim() ? {} : { purpose }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.options === undefined ? {} : { options: input.options }),
           };
@@ -6234,9 +6251,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: payload.itemId,
               nativeRequestId,
               requestKind: "command",
-              ...((payload.reason ?? payload.command) === undefined
-                ? {}
-                : { prompt: payload.reason ?? payload.command }),
+              prompt: payload.command ?? null,
+              purpose: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6270,7 +6286,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               allowance.add("command");
             }
             return {
-              decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
+              decision: codexApprovalDecision(resolved),
             } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
           }).pipe(Effect.orDie),
         );
@@ -6334,7 +6350,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               allowance.add("file-change");
             }
             return {
-              decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
+              decision: codexApprovalDecision(resolved),
             } satisfies CodexSchema.FileChangeRequestApprovalResponse;
           }).pipe(Effect.orDie),
         );
@@ -6523,7 +6539,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: payload.callId,
               nativeRequestId,
               requestKind: "command",
-              prompt: payload.reason ?? payload.command.join(" "),
+              prompt: payload.command.join(" "),
+              purpose: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {

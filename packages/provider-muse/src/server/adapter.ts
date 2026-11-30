@@ -1156,10 +1156,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       ) {
         if (entry.native.type !== "approval") return;
         const approval = entry.native.value;
-        const choice = decision && museApprovalChoices(approval).get(decision);
-        if (!choice) return yield* protocolError("Muse did not offer this approval decision");
+        // Muse requests never advertise a discussion, so the orchestrator refuses one first.
+        const offered = decision === "discuss" ? undefined : decision;
+        const choice = offered && museApprovalChoices(approval).get(offered);
+        if (!offered || !choice)
+          return yield* protocolError("Muse did not offer this approval decision");
         // Recorded first: Muse can settle the approval before it acknowledges the command.
-        entry.response = { decision };
+        entry.response = { decision: offered };
         yield* request("approval/decide", {
           approvalId: approval.approvalId,
           requirementId: approval.currentRequirementId,
