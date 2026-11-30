@@ -2,14 +2,13 @@ import {
   OrchestratorMcpFailure,
   type ServerSettings,
   type McpServerConfig,
-  type McpServerName,
   type McpServerProjectOverride,
   type McpServerVariable,
   type ProjectId,
-  type SecretRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import { namesEnvironmentVariables } from "../../mcpEnvironmentReferences.ts";
@@ -21,7 +20,7 @@ import { callerLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
-import { EnvironmentToolkit } from "./tools.ts";
+import { EnvironmentToolkit, type McpServerInput, McpServerUpdate } from "./tools.ts";
 
 export function preferences(settings: ServerSettings) {
   const {
@@ -48,7 +47,7 @@ export function preferences(settings: ServerSettings) {
 }
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
-/** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
+/** Represent a secret by its storage status. */
 function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
   const values = (variables: ReadonlyArray<McpServerVariable>) =>
     Object.fromEntries(
@@ -57,37 +56,23 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
         variable.sensitive ? { stored: variable.value !== "" } : variable.value,
       ]),
     );
-  return {
-    servers: Object.fromEntries(
-      Object.entries(servers).map(([name, { enabled, transport }]) => [
-        name,
-        transport === undefined
-          ? { enabled }
-          : transport.type === "stdio"
-            ? {
-                enabled,
-                command: transport.command,
-                args: transport.args,
-                env: values(transport.env),
-              }
-            : { enabled, url: transport.url, headers: values(transport.headers) },
-      ]),
-    ),
-  };
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, { enabled, transport }]) => [
+      name,
+      transport === undefined
+        ? { enabled }
+        : transport.type === "stdio"
+          ? {
+              enabled,
+              command: transport.command,
+              args: transport.args,
+              env: values(transport.env),
+            }
+          : { enabled, url: transport.url, headers: values(transport.headers) },
+    ]),
+  );
 }
 
-type McpValue =
-  | string
-  | { readonly secretRef: SecretRef; readonly prefix?: string }
-  | { readonly stored: true };
-interface McpServerInput {
-  readonly enabled?: boolean;
-  readonly command?: string;
-  readonly args?: ReadonlyArray<string>;
-  readonly env?: { readonly [name: string]: McpValue };
-  readonly url?: string;
-  readonly headers?: { readonly [name: string]: McpValue };
-}
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
@@ -242,84 +227,82 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       );
     }),
   ),
-  t3_environment_read: McpToolAccess.reads(() =>
+  t3_environment_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      if (projectId !== undefined) yield* requireProject(projectId);
+      const servers =
+        projectId === undefined
+          ? current.mcpServers
+          : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
+        ...(Object.keys(servers).length === 0 ? {} : { mcpServers: mcpServersView(servers) }),
       };
     }),
   ),
-  t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const update = Effect.gen(function* () {
-        // The turn may have ended, or the thread's modes changed, while this waited for the lock.
-        yield* check;
-        const { settings } = yield* access;
-        return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
-        );
-      });
-      return yield* scope.thread === undefined
-        ? update
-        : executor.withLock(scope.thread.threadId, update);
-    }),
-  ),
-  t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
-    Effect.gen(function* () {
-      const { settings } = yield* access;
-      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      if (projectId === undefined) return mcpServersView(current.mcpServers);
-      yield* requireProject(projectId);
-      return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
-    }),
-  ),
-  t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const update = Effect.gen(function* () {
-        const { caller } = yield* check;
-        const { settings } = yield* access;
-        const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-        if (projectId !== undefined) {
-          yield* requireProject(projectId);
-          const entry =
+  t3_environment_preferences_update: McpToolAccess.writesEnvironment(
+    ({ mcp, environmentId: _target, ...patch }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const update = Effect.gen(function* () {
+          // Caller modes may change while the write waits for the lock.
+          const { caller } = yield* check;
+          const { settings } = yield* access;
+          if (mcp === undefined) {
+            return preferences(
+              yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+            );
+          }
+          if (Object.values(patch).some((value) => value !== undefined)) {
+            return yield* invalid("Update MCP and other preferences in separate calls.");
+          }
+          const { projectId, name, server } = yield* Schema.decodeUnknownEffect(McpServerUpdate)(
+            mcp,
+            {
+              onExcessProperty: "error",
+            },
+          ).pipe(Effect.mapError(() => invalid("Use mcp={name, projectId?, server}.")));
+          const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+          if (projectId !== undefined) {
+            yield* requireProject(projectId);
+            const entry =
+              server === null
+                ? null
+                : yield* projectServerEntry(
+                    server,
+                    current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
+                    current.mcpServers[name],
+                    caller?.projectId,
+                  );
+            const saved = yield* settings
+              .updateProjectMcpServer(projectId, name, entry)
+              .pipe(Effect.mapError(unavailable));
+            return {
+              ...preferences(saved),
+              mcpServers: mcpServersView(
+                saved.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+              ),
+            };
+          }
+          const config =
             server === null
               ? null
-              : yield* projectServerEntry(
-                  server,
-                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                  current.mcpServers[name],
-                  caller?.projectId,
-                );
+              : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
           const saved = yield* settings
-            .updateProjectMcpServer(projectId, name, entry)
+            .updateSettings({ mcpServers: { [name]: config } })
             .pipe(Effect.mapError(unavailable));
-          return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
-        }
-        const config =
-          server === null
-            ? null
-            : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
-        const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
-          [name]: config,
-        };
-        const saved = yield* settings
-          .updateSettings({ mcpServers: patch })
-          .pipe(Effect.mapError(unavailable));
-        return mcpServersView(saved.mcpServers);
-      });
-      return yield* scope.thread === undefined
-        ? update
-        : executor.withLock(scope.thread.threadId, update);
-    }),
+          return { ...preferences(saved), mcpServers: mcpServersView(saved.mcpServers) };
+        });
+        return yield* scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      }),
   ),
 });

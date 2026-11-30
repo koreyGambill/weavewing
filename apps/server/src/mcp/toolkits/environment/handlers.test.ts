@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
   type StatusSource,
 } from "@t3tools/contracts";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,6 +18,8 @@ import * as Stream from "effect/Stream";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Project from "../../../project/ProjectService.ts";
+import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -28,10 +31,10 @@ import { EnvironmentToolkit } from "./tools.ts";
 const environmentId = EnvironmentId.make("environment:preferences");
 const threadId = ThreadId.make("thread:preferences");
 
-it.effect("refuses a preferences update when the caller's turn ends while it waits", () =>
+it.effect("rechecks MCP write access after waiting and rejects inline credentials", () =>
   Effect.gen(function* () {
     const caller = yield* Ref.make<OrchestrationV2ThreadShell>(liveThreadShell(threadId));
-    const updates = yield* Ref.make(0);
+    const current = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
     const checked = yield* Deferred.make<void>();
     const layerDependencies = Layer.mergeAll(
       Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed([]) }),
@@ -61,10 +64,12 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
           capabilities: { repositoryIdentity: false },
         }),
       }),
+      Layer.mock(Project.ProjectService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(Settings.ServerSettingsService)({
-        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-        updateSettings: () =>
-          Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
+        getSettings: Ref.get(current),
+        updateSettings: (patch) =>
+          Ref.updateAndGet(current, (settings) => applyServerSettingsPatch(settings, patch)),
       }),
     );
     yield* Effect.gen(function* () {
@@ -79,16 +84,41 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
         )
         .pipe(Effect.forkChild);
       yield* Deferred.await(held);
-      const update = yield* toolkit
-        .handle("t3_environment_preferences_update", { newWorktreesStartFromOrigin: true })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+      const writeServer = (authorization: string) =>
+        toolkit
+          .handle("t3_environment_preferences_update", {
+            mcp: {
+              name: "tracker",
+              server: {
+                url: "https://example.test/mcp",
+                headers: { Authorization: authorization },
+              },
+            },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+      const update = yield* writeServer("Bearer ${TRACKER_TOKEN}").pipe(Effect.forkChild);
       yield* Deferred.await(checked);
       yield* Ref.update(caller, (shell) => ({ ...shell, activeRunId: null }));
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(holder);
       const result = yield* Fiber.join(update);
       expect(result.at(-1)?.result).toMatchObject({ code: "parent_not_active" });
-      expect(yield* Ref.get(updates)).toBe(0);
+      expect((yield* Ref.get(current)).mcpServers).toEqual({});
+
+      yield* Ref.set(caller, liveThreadShell(threadId));
+      const rejected = yield* writeServer("Bearer literal-token");
+      expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect((yield* Ref.get(current)).mcpServers).toEqual({});
+
+      yield* writeServer("Bearer ${TRACKER_TOKEN}");
+      const read = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(read.at(-1)?.result).toMatchObject({
+        mcpServers: {
+          tracker: { enabled: true, headers: { Authorization: "Bearer ${TRACKER_TOKEN}" } },
+        },
+      });
     }).pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
