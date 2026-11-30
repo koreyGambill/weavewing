@@ -649,15 +649,18 @@ export function openCodePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   disabledSkills: ReadonlyArray<string> = [],
 ): PermissionRuleset {
-  // Skills switched off in Settings → Tools; the last matching rule wins, so
-  // these follow every allow below.
-  const skillRules = disabledSkills.map((name) => ({
+  return [
+    ...openCodeRuntimePermissionRules(runtimePolicy),
+    ...openCodeDisabledSkillRules(disabledSkills),
+  ];
+}
+
+const openCodeDisabledSkillRules = (disabledSkills: ReadonlyArray<string>): PermissionRuleset =>
+  disabledSkills.map((name) => ({
     permission: "skill",
     pattern: name,
     action: "deny" as const,
   }));
-  return [...openCodeRuntimePermissionRules(runtimePolicy), ...skillRules];
-}
 
 function openCodeRuntimePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -772,8 +775,9 @@ export function openCodeChildPermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   childRules: PermissionRuleset,
   previousParentRules: PermissionRuleset = [],
+  disabledSkills: ReadonlyArray<string> = [],
 ): PermissionRuleset {
-  const parentRules = openCodePermissionRules(runtimePolicy);
+  const parentRules = openCodeRuntimePermissionRules(runtimePolicy);
   const inheritedRules = [
     ...parentRules.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
@@ -784,7 +788,7 @@ export function openCodeChildPermissionRules(
     (childRule) =>
       !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
   );
-  return [...parentRules, ...childSpecificRules];
+  return [...parentRules, ...childSpecificRules, ...openCodeDisabledSkillRules(disabledSkills)];
 }
 
 /** Boundaries are exclusive: use the next user message, or omit at head to retain the selected turn. */
@@ -3396,15 +3400,25 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const applyPermissionRules = Effect.fnUntraced(function* (
           state: OpenCodeThreadState,
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          appThreadId: ThreadId | null,
         ) {
-          const parentRules = openCodePermissionRules(policy);
+          const disabledSkills =
+            appThreadId === null
+              ? []
+              : ((yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills ?? []);
+          const parentRules = openCodePermissionRules(policy, disabledSkills);
           const pending = [state];
           for (let target = pending.pop(); target !== undefined; target = pending.pop()) {
             const previous = target.permission;
             const permission =
               target.parentSubagent === null
                 ? parentRules
-                : openCodeChildPermissionRules(policy, previous, target.inheritedPermission);
+                : openCodeChildPermissionRules(
+                    policy,
+                    previous,
+                    target.inheritedPermission,
+                    disabledSkills,
+                  );
             if (
               permission.length !== previous.length ||
               !permission.every((rule, index) => permissionRuleEquals(rule, previous[index]!))
@@ -3707,24 +3721,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 client.session.get({ sessionID: sessionId }),
               );
               const nativeSession = unwrapData("session.get", response);
-              // The saved rules may predate a skill switched off since; a
-              // resume that knows its policy brings them up to date.
-              const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              if (threadInput.runtimePolicy !== undefined && appThreadId !== null) {
-                const permission = openCodePermissionRules(
-                  threadInput.runtimePolicy,
-                  (yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills ?? [],
-                );
-                const saved = nativeSession.permission ?? [];
-                const unchanged =
-                  saved.length === permission.length &&
-                  saved.every((rule, index) => permissionRuleEquals(rule, permission[index]!));
-                if (!unchanged) {
-                  yield* sdkCall("session.update", { sessionID: sessionId, permission }, () =>
-                    client.session.update({ sessionID: sessionId, permission }),
-                  );
-                }
-              }
               const resumedAt = yield* DateTime.now;
               const providerThread = {
                 ...threadInput.providerThread,
@@ -3734,7 +3730,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               };
               const state = registerThread(nativeSession, providerThread, null);
               if (threadInput.runtimePolicy !== undefined) {
-                yield* applyPermissionRules(state, threadInput.runtimePolicy);
+                yield* applyPermissionRules(
+                  state,
+                  threadInput.runtimePolicy,
+                  threadInput.threadId ?? threadInput.providerThread.appThreadId,
+                );
               }
               return providerThread;
             },
@@ -3787,7 +3787,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode model '${turnInput.modelSelection.model}' must use provider/model format`,
                 );
               }
-              yield* applyPermissionRules(state, turnInput.runtimePolicy);
+              yield* applyPermissionRules(state, turnInput.runtimePolicy, turnInput.threadId);
               // A continuation admits a wake OpenCode is already running, so it sends no prompt.
               const isCompaction =
                 !continuation &&

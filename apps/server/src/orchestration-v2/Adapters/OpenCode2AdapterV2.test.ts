@@ -5180,7 +5180,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             }),
             reply("session.update", null),
           ],
-          { mcp },
+          { mcp, external: true },
         );
         const thread = yield* runtime.resumeThread({
           providerThread: providerThread(yield* DateTime.now),
@@ -5301,7 +5301,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                       ...(change === "disable" ? [] : update(deniedRules)),
                     ]),
               ],
-              { mcp },
+              { mcp, external: true },
             );
             const thread = yield* runtime.resumeThread({
               providerThread: providerThread(yield* DateTime.now),
