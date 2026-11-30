@@ -117,13 +117,14 @@ export function resolveMessageDispatchIntent(
     : mode;
 }
 
-/** A run that still owns the thread's provider turn. */
+/** A run that still owns the thread's turn or checkpoint lane. */
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (
     run.status === "preparing" ||
     run.status === "starting" ||
     run.status === "running" ||
-    run.status === "waiting"
+    run.status === "waiting" ||
+    run.checkpointPending === true
   );
 }
 

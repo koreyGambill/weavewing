@@ -146,6 +146,8 @@ it.effect.each(["sqlite"] as const)(
         yield* putRun({ ...blocker, status });
         assert.isFalse(yield* store.canStartQueuedRun(threadId));
       }
+      yield* putRun({ ...blocker, status: "completed", checkpointPending: true });
+      assert.isFalse(yield* store.canStartQueuedRun(threadId));
       yield* putRun({ ...blocker, status: "completed" });
       assert.isTrue(yield* store.canStartQueuedRun(threadId));
       for (const barrier of ["archivedAt", "deletedAt"] as const) {

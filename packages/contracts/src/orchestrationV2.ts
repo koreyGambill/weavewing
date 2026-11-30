@@ -952,6 +952,8 @@ export const OrchestrationV2Run = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   checkpointId: Schema.NullOr(CheckpointId),
+  /** The provider finished and the turn-end checkpoint is still being captured. */
+  checkpointPending: Schema.optionalKey(Schema.Literal(true)),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),

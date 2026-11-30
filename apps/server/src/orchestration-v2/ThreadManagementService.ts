@@ -1008,7 +1008,9 @@ const make = Effect.gen(function* () {
       { messageRoles: ["user"], monitorNotificationsOnly: true },
     );
     if (
-      records.runs.some((run) => !isTerminalRunStatus(run.status)) ||
+      records.runs.some(
+        (run) => run.checkpointPending === true || !isTerminalRunStatus(run.status),
+      ) ||
       delegatedTaskProgress(records).childrenPending
     )
       return true;
@@ -1221,7 +1223,7 @@ const make = Effect.gen(function* () {
     const trackRun = (run: OrchestrationV2Run) =>
       track(
         `run:${run.id}`,
-        !isTerminalRunStatus(run.status) &&
+        (run.checkpointPending === true || !isTerminalRunStatus(run.status)) &&
           (run.id === awaitedRunId ||
             (!monitorRuns.has(run.id) && !(run.status === "queued" && run.queueHeld === true))),
       );
@@ -1272,12 +1274,16 @@ const make = Effect.gen(function* () {
         for (const provider of records.providerThreads) trackBackground(provider);
       } else trackRun(run);
       let resultRun: OrchestrationV2Run | undefined;
-      let settled = isTerminalRunStatus(run.status) && !continuationPending;
+      let settled =
+        run.checkpointPending !== true && isTerminalRunStatus(run.status) && !continuationPending;
       if (settled && untilDelegatedWorkSettled) {
         const progress = delegatedTaskProgress(records);
         if (
           progress.resultRun === undefined &&
-          records.runs.every((candidate) => isTerminalRunStatus(candidate.status))
+          records.runs.every(
+            (candidate) =>
+              candidate.checkpointPending !== true && isTerminalRunStatus(candidate.status),
+          )
         )
           resultRun = latestRun(records);
         else if (progress.state === "result_available") {
@@ -1374,8 +1380,11 @@ const make = Effect.gen(function* () {
     "orchestrationV2.threadManagement.settleAfterRun",
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
-    const { run } = yield* waitForThread({ ...input, timeoutMs: SETTLE_AFTER_RUN_WAIT_MS });
-    if (run?.status !== "completed") return;
+    const { run, timedOut } = yield* waitForThread({
+      ...input,
+      timeoutMs: SETTLE_AFTER_RUN_WAIT_MS,
+    });
+    if (timedOut || run?.status !== "completed") return;
     const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const trySettle = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
@@ -2048,13 +2057,13 @@ const make = Effect.gen(function* () {
         const { runs } = yield* orchestrator.getThreadRecords(input.threadId, ["runs"]);
         const requested = runs.find((run) => run.userMessageId === messageId);
         if (requested === undefined) return yield* fail("summary-failed");
-        const { run } = yield* waitForThread({
+        const { run, timedOut } = yield* waitForThread({
           projectId: records.thread.projectId,
           threadId: input.threadId,
           runId: requested.id,
           timeoutMs: SETTLE_AFTER_RUN_WAIT_MS,
         });
-        if (run?.status !== "completed") return yield* fail("summary-failed");
+        if (timedOut || run?.status !== "completed") return yield* fail("summary-failed");
         // A steer from another client would turn the summary into a reply to that message.
         const { messages } = yield* orchestrator.getThreadRecords(input.threadId, ["messages"], {
           messageRunIds: [run.id],

@@ -429,6 +429,7 @@ export const layer: Layer.Layer<
             );
           }
           for (const run of runsToRollback) {
+            const { checkpointPending: _pending, ...discardedRun } = run;
             const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
             events.push(
               yield* makeEvent({
@@ -438,7 +439,7 @@ export const layer: Layer.Layer<
                 ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
                 providerInstanceId: run.providerInstanceId,
                 occurredAt: now,
-                payload: { ...run, status: "rolled_back", completedAt: now },
+                payload: { ...discardedRun, status: "rolled_back", completedAt: now },
               }),
             );
             if (rootNode !== undefined) {

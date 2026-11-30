@@ -437,6 +437,7 @@ export const layer: Layer.Layer<
         });
       }
       for (const run of runs) {
+        const { checkpointPending: _pending, ...discardedRun } = run;
         const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
         events.push({
           id: yield* eventId(),
@@ -446,7 +447,7 @@ export const layer: Layer.Layer<
           ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "rolled_back", completedAt: now },
+          payload: { ...discardedRun, status: "rolled_back", completedAt: now },
         });
         if (rootNode !== undefined) {
           events.push({

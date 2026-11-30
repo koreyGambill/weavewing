@@ -464,6 +464,7 @@ export const make = Effect.gen(function* () {
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
       case "run.updated":
+        if (event.payload.checkpointPending === true) break;
         if (
           event.payload.status === "completed" ||
           event.payload.status === "failed" ||
