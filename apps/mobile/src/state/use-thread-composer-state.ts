@@ -79,11 +79,13 @@ import {
   composerContextImportsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
+  isSideChatRefreshArmed,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
   scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
+  setSideChatRefreshArmed,
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
@@ -755,6 +757,14 @@ export function useThreadComposerState(input: {
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    // Like a fresh session, the refresh waits for the next regular prompt in this side chat.
+    const refreshSideChatContext =
+      beforeDispatch === undefined &&
+      !freshContext &&
+      !text.startsWith("/") &&
+      thread.lineage.sideChat === true &&
+      serverConfig?.environment.capabilities.sideChatContextRefresh === true &&
+      isSideChatRefreshArmed(threadKey);
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
@@ -772,10 +782,12 @@ export function useThreadComposerState(input: {
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(followUpDispatchMode === null ? {} : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
+    if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, false);
     enqueuePromise.then(
       () => {
         scheduleUnusedComposerAttachmentCleanup(attachments);
@@ -789,6 +801,7 @@ export function useThreadComposerState(input: {
         });
         appendComposerDraftAttachments(threadKey, attachments, { restore: true });
         if (freshContext) setFreshSessionPending(threadKey, true);
+        if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, true);
         setThreadComposerError(
           threadKey,
           error instanceof Error ? error.message : "Failed to save the queued message.",

@@ -39,6 +39,10 @@ const state = vi.hoisted(() => ({
   enqueue: vi.fn(async () => undefined),
   freshPending: false,
   setFreshPending: vi.fn(),
+  refreshArmed: false,
+  setRefreshArmed: vi.fn((_key: string, armed: boolean) => {
+    state.refreshArmed = armed;
+  }),
   clearDraft: vi.fn(),
   approve: vi.fn(),
   answer: vi.fn(),
@@ -54,7 +58,11 @@ const state = vi.hoisted(() => ({
   thread: {
     id: "thread",
     environmentId: "secondary",
-    lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
+    lineage: {
+      rootThreadId: "thread",
+      parentThreadId: null,
+      relationshipToParent: null,
+    } as { [key: string]: unknown },
     projectId: "project",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
@@ -150,6 +158,8 @@ vi.mock("./use-composer-drafts", async () => {
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
+    isSideChatRefreshArmed: () => state.refreshArmed,
+    setSideChatRefreshArmed: state.setRefreshArmed,
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
     setComposerDraftText: (_key: string, text: string) => {
@@ -198,6 +208,8 @@ beforeEach(() => {
     runtimeMode: undefined,
   };
   state.freshPending = false;
+  state.refreshArmed = false;
+  state.thread.lineage = { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null };
   state.thread.latestRun = null;
   state.projection = null;
   state.serverConfig = {
@@ -280,6 +292,91 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
     expect(state.setFreshPending).toHaveBeenCalledWith("secondary:thread", false);
+  });
+
+  describe("side-chat newest context", () => {
+    const armSideChat = () => {
+      state.grantedEnvironments.add("secondary");
+      state.serverConfig = {
+        ...state.serverConfig,
+        environment: { capabilities: { sideChatContextRefresh: true } },
+      } as ServerConfig;
+      state.thread.lineage = { ...state.thread.lineage, parentThreadId: "parent", sideChat: true };
+      state.refreshArmed = true;
+    };
+
+    it("carries the refresh on the next message only, then disarms", async () => {
+      armSideChat();
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await composer.onSendMessage()).toBe("message");
+      expect(state.enqueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "Keep my draft", refreshSideChatContext: true }),
+      );
+      expect(state.setRefreshArmed).toHaveBeenCalledWith("secondary:thread", false);
+      expect(await composer.onSendMessage()).toBe("message");
+      expect(state.enqueue).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ refreshSideChatContext: true }),
+      );
+    });
+
+    it.each([
+      [
+        "slash text",
+        () => {
+          state.draft.text = "/review";
+        },
+        undefined,
+      ],
+      [
+        "a fresh-session send",
+        () => {
+          state.freshPending = true;
+        },
+        undefined,
+      ],
+      ["an approval redirect", () => {}, async () => true as const],
+    ])("stays armed through %s", async (_case, arrange, beforeDispatch) => {
+      armSideChat();
+      arrange();
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await composer.onSendMessage(undefined, beforeDispatch)).toBe("message");
+      expect(state.enqueue).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ refreshSideChatContext: true }),
+      );
+      expect(state.setRefreshArmed).not.toHaveBeenCalled();
+    });
+
+    it("does not capture an arm the thread or server cannot honor", async () => {
+      armSideChat();
+      state.serverConfig = {
+        ...state.serverConfig,
+        environment: { capabilities: {} },
+      } as ServerConfig;
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      await composer.onSendMessage();
+      armSideChat();
+      state.thread.lineage = { ...state.thread.lineage, sideChat: undefined };
+      await composer.onSendMessage();
+      for (const [queued] of state.enqueue.mock.calls as unknown as [object][]) {
+        expect(queued).not.toHaveProperty("refreshSideChatContext");
+      }
+      expect(state.setRefreshArmed).not.toHaveBeenCalled();
+    });
+
+    it("re-arms when the queued message cannot be saved", async () => {
+      armSideChat();
+      const failedSave = Promise.reject(new Error("disk full"));
+      state.enqueue.mockReturnValueOnce(failedSave);
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      await composer.onSendMessage();
+      // The composer's rejection handler was attached first, so it has run by now.
+      await failedSave.catch(() => {});
+      expect(state.refreshArmed).toBe(true);
+      expect(state.setRefreshArmed.mock.calls).toEqual([
+        ["secondary:thread", false],
+        ["secondary:thread", true],
+      ]);
+    });
   });
 
   it("sends into a stale thread without inserting a compaction", async () => {

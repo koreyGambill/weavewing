@@ -1030,6 +1030,14 @@ function ThreadDetailBody(
     props.activePendingUserInput === null &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;
+  const sideChatRefreshAvailable =
+    !props.draftMode &&
+    props.canOperateThread &&
+    props.queuedRunEdit === null &&
+    props.activePendingApproval === null &&
+    props.activePendingUserInput === null &&
+    props.selectedThread.lineage.sideChat === true &&
+    props.serverConfig?.environment.capabilities.sideChatContextRefresh === true;
   const hasCompactableConversation =
     selectedThreadFeed.some(
       (entry) =>
@@ -2135,6 +2143,7 @@ function ThreadDetailBody(
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
                             }
                           : {})}
+                        sideChatRefreshKey={sideChatRefreshAvailable ? selectedThreadKey : null}
                         offersSideChat={
                           props.offersSideChat &&
                           !props.draftMode &&
