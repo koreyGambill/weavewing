@@ -185,9 +185,9 @@ describe("remote", () => {
       credential: `${id}-code`,
     });
     const invite = buildTrustedPairingInvite([
-      entry("laptop", "Lap‮top\u0000\nprod⁦"),
+      entry("laptop", "Lap\u202etop\u0000\nprod\u2066"),
       entry("desktop", "Renée’s 💻 デスクトップ"),
-      entry("server", "‮\u0007"),
+      entry("server", "\u202e\u0007"),
       entry("long", "x".repeat(200)),
     ]);
     const labels = readTrustedPairingInvite(invite)?.map((item) => item.label);
