@@ -28,7 +28,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
-import { EnvironmentToolkit } from "./tools.ts";
+import { EnvironmentToolkit, type McpServerInput } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment:preferences");
 const threadId = ThreadId.make("thread:preferences");
@@ -139,9 +139,34 @@ it.effect.each([
   },
   { name: "checks approval before saving a command server", operation: "command" },
   { name: "refuses an agent write to another project", operation: "other" },
+  { name: "binds approval to the exact server configuration", operation: "binding" },
+  { name: "requires a new approval after the first save", operation: "one-use" },
+  { name: "discloses stored credential names when changing a URL", operation: "credentials" },
+  { name: "replaces a superseded approval card", operation: "replaced" },
 ] as const)("$name", ({ operation }) =>
   Effect.gen(function* () {
-    const current = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+    const storedToken = "fixture-stored-token";
+    const initial =
+      operation === "credentials"
+        ? applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+            projectSettingsOverrides: {
+              [projectId]: {
+                mcpServers: {
+                  tracker: {
+                    enabled: true,
+                    transport: {
+                      type: "http",
+                      url: "https://old.example.test/mcp",
+                      headers: [{ name: "Authorization", value: storedToken, sensitive: true }],
+                    },
+                  },
+                },
+              },
+            },
+          })
+        : DEFAULT_SERVER_SETTINGS;
+    const current = yield* Ref.make(initial);
+    const saves = yield* Ref.make(0);
     const approvals = yield* Ref.make(emptyWorkspace(threadId));
     const deps = Layer.mergeAll(
       ThreadCommandExecutor.layer,
@@ -178,12 +203,16 @@ it.effect.each([
         updateSettings: (patch) =>
           Ref.updateAndGet(current, (old) => applyServerSettingsPatch(old, patch)),
         updateProjectMcpServer: (id, name, entry) =>
-          Ref.updateAndGet(current, (old) =>
-            applyServerSettingsPatch(old, {
-              projectSettingsOverrides: {
-                [id]: { mcpServers: entry === null ? {} : { [name]: entry } },
-              },
-            }),
+          Ref.update(saves, (count) => count + 1).pipe(
+            Effect.andThen(
+              Ref.updateAndGet(current, (old) =>
+                applyServerSettingsPatch(old, {
+                  projectSettingsOverrides: {
+                    [id]: { mcpServers: entry === null ? {} : { [name]: entry } },
+                  },
+                }),
+              ),
+            ),
           ),
       }),
       Layer.mock(ThreadWorkspace)({
@@ -192,7 +221,17 @@ it.effect.each([
           Ref.updateAndGet(approvals, (old) => ({
             ...old,
             questions: [
-              ...old.questions,
+              ...old.questions.map((question) => {
+                const replacement = questions.findIndex((q) => q.replaces === question.id);
+                if (replacement === -1) return question;
+                expect(["open", "deferred"]).toContain(question.state);
+                return {
+                  ...question,
+                  state: "replaced" as const,
+                  closedAt: fakeDate,
+                  replacedBy: `Q${old.questions.length + replacement + 1}`,
+                };
+              }),
               ...questions.map((q, index) => ({
                 id: `Q${old.questions.length + index + 1}`,
                 prompt: q.prompt,
@@ -213,7 +252,7 @@ it.effect.each([
     );
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
-      const write = (server: typeof httpServer | typeof commandServer, id?: ProjectId) =>
+      const write = (server: McpServerInput, id?: ProjectId) =>
         toolkit
           .handle("t3_environment_preferences_update", {
             mcp: { name: "tracker", server, ...(id === undefined ? {} : { projectId: id }) },
@@ -226,38 +265,78 @@ it.effect.each([
         return;
       }
       const server = operation === "command" ? commandServer : httpServer;
-      {
-        const requested = yield* write(server);
+      if (operation === "credentials") {
+        const requested = yield* write({
+          ...httpServer,
+          headers: { Authorization: { stored: true } },
+        });
         expect(requested.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q1" });
-        expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
-        expect((yield* Ref.get(approvals)).questions).toMatchObject([
-          {
-            id: "Q1",
-            details: operation === "command" ? '["/usr/bin/tracker","--stdio"]' : httpServer.url,
-          },
-        ]);
-
-        for (const answeredBy of ["agent", "user"] as const) {
-          yield* Ref.update(approvals, (old) => ({
-            ...old,
-            questions: old.questions.map((q) => ({
-              ...q,
-              answeredBy,
-              state: "answered" as const,
-              closedAt: fakeDate,
-              answer: { chosenOptionIds: ["approve"], notes: "", submittedAt: fakeDate },
-            })),
-          }));
-          yield* write(server);
-          if (answeredBy === "agent")
-            expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
-        }
+        const details = (yield* Ref.get(approvals)).questions[0]?.details;
+        expect(details).toContain(httpServer.url);
+        expect(details).toContain('Stored credentials kept: ["Authorization"]');
+        expect(details).not.toContain(storedToken);
+        expect(yield* Ref.get(saves)).toBe(0);
+        return;
       }
+
+      const requested = yield* write(server);
+      expect(requested.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q1" });
+      expect(yield* Ref.get(current)).toEqual(initial);
+      expect((yield* Ref.get(approvals)).questions).toMatchObject([
+        {
+          id: "Q1",
+          details: operation === "command" ? '["/usr/bin/tracker","--stdio"]' : httpServer.url,
+        },
+      ]);
+      const changed = { ...server, enabled: false };
+      if (operation === "replaced") {
+        const replacement = yield* write(changed);
+        expect(replacement.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q2" });
+        expect((yield* Ref.get(approvals)).questions).toMatchObject([
+          { id: "Q1", state: "replaced", replacedBy: "Q2" },
+          { id: "Q2", state: "open" },
+        ]);
+        expect(yield* Ref.get(saves)).toBe(0);
+        return;
+      }
+
+      const answer = (answeredBy: "agent" | "user") =>
+        Ref.update(approvals, (old) => ({
+          ...old,
+          questions: old.questions.map((q) => ({
+            ...q,
+            answeredBy,
+            state: "answered" as const,
+            closedAt: fakeDate,
+            answer: { chosenOptionIds: ["approve"], notes: "", submittedAt: fakeDate },
+          })),
+        }));
+      yield* answer("agent");
+      yield* write(server);
+      expect(yield* Ref.get(saves)).toBe(0);
+
+      yield* answer("user");
+      if (operation === "binding") {
+        const rejected = yield* write(changed);
+        expect(rejected.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q2" });
+        expect(yield* Ref.get(current)).toEqual(initial);
+        expect(yield* Ref.get(saves)).toBe(0);
+        return;
+      }
+
+      yield* write(server);
       const saved = yield* Ref.get(current);
       expect(saved.mcpServers).toEqual({});
       expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.tracker?.transport?.type).toBe(
         operation === "command" ? "stdio" : "http",
       );
+      expect(yield* Ref.get(saves)).toBe(1);
+
+      if (operation === "one-use") {
+        const retried = yield* write(server);
+        expect(retried.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q2" });
+        expect(yield* Ref.get(saves)).toBe(1);
+      }
     }).pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(Layer.provideMerge(deps)),

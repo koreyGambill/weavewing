@@ -116,14 +116,34 @@ const mcpApprovalDestination = Effect.fn("EnvironmentToolkit.mcpApprovalDestinat
   return destination;
 });
 
+const serverVariables = (server: McpServerInput) =>
+  Object.entries((server.command === undefined ? server.headers : server.env) ?? {});
+
+function retainedCredentialNames(
+  server: McpServerInput | null,
+  inherited: McpServerConfig | undefined,
+) {
+  if (server === null) return [];
+  if (server.command !== undefined || server.url !== undefined) {
+    return serverVariables(server)
+      .filter(([, value]) => "stored" in value)
+      .map(([name]) => name)
+      .toSorted();
+  }
+  const transport = inherited?.transport;
+  if (transport === undefined) return [];
+  return (transport.type === "stdio" ? transport.env : transport.headers)
+    .filter((variable) => variable.sensitive && variable.value !== "")
+    .map((variable) => variable.name)
+    .toSorted();
+}
+
 const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
   server: McpServerInput,
   existing: McpServerEntry | undefined,
   projectId: ProjectId | undefined,
 ) {
-  const entries = Object.entries(
-    (server.command === undefined ? server.headers : server.env) ?? {},
-  );
+  const entries = serverVariables(server);
   // Keys are stored per transport (env or header), so one survives only on the same transport.
   const transport = existing?.transport;
   const sameTransport =
@@ -214,15 +234,24 @@ const makeApprovals = () => {
     name: string,
     server: McpServerInput | null,
     destination: string | ReadonlyArray<string>,
+    retainedCredentials: ReadonlyArray<string>,
   ) {
     const workspace = yield* ThreadWorkspace;
-    const configuration = yield* encodeApproval({ projectId, name, server, destination }).pipe(
-      Effect.mapError(() => invalid("Could not encode the MCP server approval.")),
-    );
+    const configuration = yield* encodeApproval({
+      projectId,
+      name,
+      server,
+      destination,
+      retainedCredentials,
+    }).pipe(Effect.mapError(() => invalid("Could not encode the MCP server approval.")));
     const request = pending.get(threadId);
+    const question =
+      request === undefined
+        ? undefined
+        : (yield* workspace.get({ threadId }).pipe(Effect.mapError(unavailable))).questions.find(
+            (entry) => entry.id === request.questionId,
+          );
     if (request?.configuration === configuration) {
-      const current = yield* workspace.get({ threadId }).pipe(Effect.mapError(unavailable));
-      const question = current.questions.find((entry) => entry.id === request.questionId);
       if (
         question?.answeredBy === "user" &&
         question.state === "answered" &&
@@ -241,12 +270,24 @@ const makeApprovals = () => {
       return request.questionId;
     }
 
-    const details =
+    const targetDetails =
       typeof destination === "string"
         ? destination
         : yield* encodeApproval(destination).pipe(
             Effect.mapError(() => invalid("Could not encode the MCP command.")),
           );
+    const credentials =
+      retainedCredentials.length === 0
+        ? undefined
+        : yield* encodeApproval(retainedCredentials).pipe(
+            Effect.mapError(() => invalid("Could not encode the stored credential names.")),
+          );
+    const details =
+      credentials === undefined
+        ? targetDetails
+        : `${targetDetails}\n\nStored credentials kept: ${credentials}`;
+    const replaces =
+      question?.state === "open" || question?.state === "deferred" ? question.id : undefined;
     const current = yield* workspace
       .questionAsk({
         threadId,
@@ -254,6 +295,7 @@ const makeApprovals = () => {
           {
             prompt: `Allow the ${name} MCP server in this project?`,
             details,
+            ...(replaces === undefined ? {} : { replaces }),
             options: [
               { id: "approve", label: "Allow this server" },
               { id: "decline", label: "Decline" },
@@ -370,6 +412,7 @@ export const layer = McpToolAccess.toLayer(
                   name,
                   server,
                   destination,
+                  retainedCredentialNames(server, inherited),
                 );
                 if (approvalQuestionId !== undefined) {
                   return {
