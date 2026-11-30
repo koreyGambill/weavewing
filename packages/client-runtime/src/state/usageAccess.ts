@@ -71,7 +71,7 @@ export function usageAccessReadsLabel(driver: string): string {
     case "opencode":
       return "Usage database and Go key";
     case "antigravity":
-      return "Conversation history";
+      return "Conversation history and Google sign-in";
     case "cursor":
       return "Cursor account usage and sign-in";
     default:

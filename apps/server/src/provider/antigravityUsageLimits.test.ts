@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
@@ -65,6 +66,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     userId?: string;
     userInfoAt?: number;
     missingToken?: boolean;
+    usageAccess?: Effect.Effect<boolean>;
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
   } = {},
 ) {
@@ -131,6 +133,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   );
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
+    usageAccess: options.usageAccess ?? Effect.succeed(true),
     authMethod: options.authMethod ?? "oauth-personal",
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
   return { ...usage, requests, writeToken, tokenPath };
@@ -421,7 +424,12 @@ describe("Antigravity subscription limits", () => {
 
   it.effect("reports separate Gemini and shared Claude/GPT five-hour and weekly limits", () =>
     Effect.gen(function* () {
-      const { probe, requests } = yield* fixture();
+      const access = yield* Ref.make(false);
+      const { probe, requests } = yield* fixture({ usageAccess: Ref.get(access) });
+      expect(yield* probe).toMatchObject({ windows: [], needsUsageAccess: true });
+      expect(requests).toHaveLength(0);
+      yield* Ref.set(access, true);
+
       const limits = yield* probe;
       expect(limits.windows).toHaveLength(4);
       expect(limits.unavailable).toBeUndefined();

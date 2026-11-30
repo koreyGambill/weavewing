@@ -123,6 +123,7 @@ export const AntigravityDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const digest = yield* Digest.Digest;
@@ -426,6 +427,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
+      usageAccess,
       authMethod: auth.authMethod,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),

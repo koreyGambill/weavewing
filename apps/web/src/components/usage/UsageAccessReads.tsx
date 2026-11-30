@@ -16,7 +16,7 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
     case "opencode":
       return <T>Reads its usage database, and its Go key to ask OpenCode for your Go limits.</T>;
     case "antigravity":
-      return <T>Reads its conversation history.</T>;
+      return <T>Reads its conversation history and uses its Google sign-in to check limits.</T>;
     case "cursor":
       return (
         <T>
