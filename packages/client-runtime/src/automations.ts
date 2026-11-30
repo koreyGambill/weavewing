@@ -16,7 +16,7 @@ interface AutomationLineageShell {
   readonly environmentId: string;
   readonly projectId: string;
   readonly lineage: { readonly parentThreadId: string | null };
-  readonly delegatedFrom?: { readonly threadId: string } | undefined;
+  readonly delegatedFrom?: { readonly threadId: string } | null | undefined;
 }
 
 /**
