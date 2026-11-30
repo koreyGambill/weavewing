@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   threadQuestionAnswerRecord,
-  threadQuestionDiscussRecord,
   threadQuestionStatus,
   type ThreadQuestionStatus,
 } from "@t3tools/client-runtime/state/thread-questions";
-import { threadQuestionRefLabel, type ThreadQuestion } from "@t3tools/contracts";
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+import {
+  threadQuestionRefLabel,
+  threadQuestionTitle,
+  type ThreadQuestion,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -15,6 +19,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../../components/
 import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
 import { cn } from "../../../lib/cn";
+import { scopedThreadKey } from "../../../lib/scopedEntities";
 import {
   threadQuestionDraft,
   threadQuestionUpdate,
@@ -36,6 +41,11 @@ import {
   useQuestionsInComposer,
 } from "./questionComposer";
 import { holdQuestionDraft, questionDraft } from "./questionDrafts";
+import {
+  addWaitingItemDiscuss,
+  removeWaitingItemDiscuss,
+  useWaitingItemKeysInComposer,
+} from "../waiting/waitingItemDiscuss";
 
 const NOTE_SAVE_DELAY_MS = 600;
 
@@ -44,7 +54,7 @@ export interface ThreadQuestionCardProps {
   readonly questionId: string;
   /** Resolves relative file links in the question's details. */
   readonly workspaceRoot?: string | null;
-  /** Runs once Answer or Discuss put a chip in the composer, such as to close a sheet. */
+  /** Runs once Answer or Discuss put a chip or reference in the composer, such as to close a sheet. */
   readonly onAddedToComposer?: () => void;
 }
 
@@ -179,9 +189,13 @@ function QuestionCard(props: {
   const { threadRef, question } = props;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const update = useAtomCommand(threadQuestionUpdate, { reportFailure: false });
-  const inComposer = useQuestionsInComposer(threadRef).get(question.id);
-  const draft = questionDraft(threadRef, question.id);
   const { environmentId, threadId } = threadRef;
+  const draftKey = scopedThreadKey(environmentId, threadId);
+  // An answer chip, or a comment chip an older draft may still hold in place of a reference.
+  const inComposer = useQuestionsInComposer(threadRef).get(question.id);
+  const referenced = useWaitingItemKeysInComposer(draftKey, "question").has(question.id);
+  const discussing = referenced || inComposer === "discuss";
+  const draft = questionDraft(threadRef, question.id);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this card in the draft saver registry until unmount, so the registry drops the question's saver once unheld and idle
   useEffect(
     () => holdQuestionDraft({ environmentId, threadId }, question.id),
@@ -199,7 +213,10 @@ function QuestionCard(props: {
   const chosenOptionIds =
     pendingChoice ?? unsaved?.chosenOptionIds ?? question.answer?.chosenOptionIds ?? [];
   const notes = pendingNotes ?? unsaved?.notes ?? question.answer?.notes ?? "";
-  const status = threadQuestionStatus(question, inComposer);
+  const status = threadQuestionStatus(
+    question,
+    inComposer === "answer" ? "answer" : discussing ? "discuss" : undefined,
+  );
   const waiting = question.state === "open" || question.state === "deferred";
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
@@ -238,23 +255,39 @@ function QuestionCard(props: {
       input: { threadId: threadRef.threadId, id: question.id, state },
     });
     setBusy(false);
-    if (!AsyncResult.isSuccess(result))
+    if (!AsyncResult.isSuccess(result)) {
       setError(`${question.id} did not change. Try again once the connection is back.`);
+      return;
+    }
+    // Only once the server took it: a refused dismissal leaves the question and its reference alone.
+    if (state === "withdrawn") stopDiscussing();
   };
-  const toComposer = async (kind: "answer" | "discuss") => {
+  const toComposer = async () => {
     setBusy(true);
     setError(null);
     // Notes still waiting or in flight are part of what the user means to queue.
     const latest = questionAfterSave(question, props.revision, await flush());
     setBusy(false);
     if (latest === null) return;
-    const record =
-      kind === "answer"
-        ? threadQuestionAnswerRecord(threadRef.threadId, latest)
-        : threadQuestionDiscussRecord(threadRef.threadId, latest);
+    const record = threadQuestionAnswerRecord(threadRef.threadId, latest);
     if (record === null) return;
     addQuestionRecordToComposer(threadRef, record);
     props.onAddedToComposer?.();
+  };
+  const stopDiscussing = () => {
+    removeWaitingItemDiscuss(draftKey, "question", question.id);
+    if (inComposer === "discuss") removeQuestionRecordFromComposer(threadRef, question.id);
+  };
+  const discuss = () => {
+    setError(null);
+    const record = waitingItemDiscussRecord({
+      itemKind: "question",
+      key: question.id,
+      ref: question.id,
+      title: threadQuestionTitle(question.prompt),
+    });
+    if (addWaitingItemDiscuss(draftKey, record)) props.onAddedToComposer?.();
+    else setError("The message has too many references to add this one.");
   };
 
   const reopenable = question.state === "answered" || question.state === "withdrawn";
@@ -396,21 +429,19 @@ function QuestionCard(props: {
           onPress={() => void changeState("withdrawn")}
         />
         <Button
-          label={inComposer === "discuss" ? "Cancel comment" : "Discuss"}
+          label={discussing ? "Stop discussing" : "Discuss"}
           accessibilityLabel={
-            inComposer === "discuss"
-              ? `Take the comment on ${question.id} out of the composer`
+            discussing
+              ? `Take the reference to ${question.id} out of the composer`
               : `Discuss ${question.id}`
           }
           accessibilityHint={
-            inComposer === "discuss" ? undefined : "Puts your note in the composer as a comment"
+            discussing
+              ? undefined
+              : "Puts a reference to this question in the composer to write about. It stays open."
           }
-          disabled={!usable || (inComposer !== "discuss" && notes.trim() === "")}
-          onPress={() =>
-            inComposer === "discuss"
-              ? removeQuestionRecordFromComposer(threadRef, question.id)
-              : void toComposer("discuss")
-          }
+          disabled={!canAct || !editable}
+          onPress={discussing ? stopDiscussing : discuss}
         />
         <View className="flex-1" />
         <Button
@@ -428,7 +459,7 @@ function QuestionCard(props: {
           onPress={() =>
             inComposer === "answer"
               ? removeQuestionRecordFromComposer(threadRef, question.id)
-              : void toComposer("answer")
+              : void toComposer()
           }
         />
       </View>

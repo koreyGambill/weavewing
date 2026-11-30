@@ -1,40 +1,62 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { WaitingItemContextRecord } from "@t3tools/contracts";
+import { discussesStillWaiting } from "@t3tools/client-runtime/state/waiting-item-references";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+  ThreadWorkspace,
+  WaitingItemContextRecord,
+} from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-  replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
 import {
-  composerDraftsAtom,
   getComposerDraftSnapshot,
   insertComposerDraftContext,
   setComposerDraftText,
+  useComposerDraft,
 } from "../../../state/use-composer-drafts";
+import { withoutContextReferences } from "../questions/questionComposerDraft";
 
-/** The QA keys whose Discuss reference the thread's composer draft holds. */
-export function useQaKeysInComposer(draftKey: string | null): ReadonlySet<string> {
-  const draft = useAtomValue(composerDraftsAtom, (drafts) =>
-    draftKey === null ? undefined : drafts[draftKey],
+type ItemKind = WaitingItemContextRecord["itemKind"];
+
+const isWaitingItem = (record: ComposerContextRecord): record is WaitingItemContextRecord =>
+  record.kind === "waiting-item" && "itemKind" in record;
+
+/** The Discuss references a draft's text cites, in context order. */
+export function draftWaitingItemDiscusses(draft: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): ReadonlyArray<WaitingItemContextRecord> {
+  if (draft.context === undefined) return [];
+  const cited = new Set(collectComposerContextReferences(draft.text).map((r) => r.contextId));
+  return draft.context.records.filter(
+    (record): record is WaitingItemContextRecord =>
+      isWaitingItem(record) && cited.has(record.contextId),
   );
-  if (draft?.context === undefined) return new Set();
-  const referenced = new Set(collectComposerContextReferences(draft.text).map((r) => r.contextId));
+}
+
+/** The keys of one kind's items whose Discuss reference the composer draft holds. */
+export function useWaitingItemKeysInComposer(
+  draftKey: string | null,
+  itemKind: ItemKind,
+): ReadonlySet<string> {
+  const draft = useComposerDraft(draftKey);
   return new Set(
-    draft.context.records.flatMap((record) =>
-      record.kind === "waiting-item" &&
-      "itemKind" in record &&
-      record.itemKind === "qa" &&
-      referenced.has(record.contextId)
-        ? [record.key]
-        : [],
+    draftWaitingItemDiscusses(draft).flatMap((record) =>
+      record.itemKind === itemKind ? [record.key] : [],
     ),
   );
 }
 
-/** Appends the change's Discuss reference to the draft; false when the draft has no room. */
-export function addQaDiscuss(draftKey: string, record: WaitingItemContextRecord): boolean {
+/**
+ * Appends the item's Discuss reference to the draft, or leaves a draft that already cites it
+ * alone; false when the draft has no room for another reference.
+ */
+export function addWaitingItemDiscuss(draftKey: string, record: WaitingItemContextRecord): boolean {
   const draft = getComposerDraftSnapshot(draftKey);
+  if (draftWaitingItemDiscusses(draft).some((entry) => entry.contextId === record.contextId))
+    return true;
   return insertComposerDraftContext(
     draftKey,
     { text: formatComposerContextReference(record), context: { version: 1, records: [record] } },
@@ -42,11 +64,33 @@ export function addQaDiscuss(draftKey: string, record: WaitingItemContextRecord)
   );
 }
 
-/** Takes the change's Discuss reference out of the draft; the draft drops the unreferenced record. */
-export function removeQaDiscuss(draftKey: string, record: WaitingItemContextRecord) {
-  const { text } = getComposerDraftSnapshot(draftKey);
-  const next = replaceComposerContextReferences(text, (occurrence) =>
-    occurrence.contextId === record.contextId ? "" : text.slice(occurrence.start, occurrence.end),
+/** Takes the matching Discuss references out of the draft's text, which drops their records. */
+function dropDiscusses(draftKey: string, drop: (record: WaitingItemContextRecord) => boolean) {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const dropped = new Set(
+    draftWaitingItemDiscusses(draft).flatMap((record) => (drop(record) ? [record.contextId] : [])),
   );
-  if (next !== text) setComposerDraftText(draftKey, next);
+  if (dropped.size > 0) setComposerDraftText(draftKey, withoutContextReferences(draft.text, dropped));
+}
+
+/** Takes the item's Discuss reference out of the draft, if it holds one. */
+export function removeWaitingItemDiscuss(draftKey: string, itemKind: ItemKind, key: string) {
+  dropDiscusses(draftKey, (record) => record.itemKind === itemKind && record.key === key);
+}
+
+/** Takes out the Discuss references of questions and tasks a workspace snapshot shows closed. */
+export function syncWaitingItemDiscusses(
+  draftKey: string,
+  workspace: Pick<ThreadWorkspace, "questions" | "items">,
+) {
+  const cited = draftWaitingItemDiscusses(getComposerDraftSnapshot(draftKey));
+  const kept = discussesStillWaiting(cited, workspace);
+  if (kept === null) return;
+  const keptIds = new Set(kept.map((record) => record.contextId));
+  dropDiscusses(draftKey, (record) => !keptIds.has(record.contextId));
+}
+
+/** Takes every Discuss reference of one kind out of the draft. */
+export function removeWaitingItemDiscusses(draftKey: string, itemKind: ItemKind) {
+  dropDiscusses(draftKey, (record) => record.itemKind === itemKind);
 }

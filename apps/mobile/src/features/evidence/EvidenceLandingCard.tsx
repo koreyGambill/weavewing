@@ -28,7 +28,7 @@ import { evidenceGet } from "../../state/evidence";
 import { useEnvironmentQuery } from "../../state/query";
 import type { InboxThreadTarget } from "../inbox/inbox.logic";
 import { QA_STATUS_LABEL } from "../threads/waiting/mobileQaCard.logic";
-import { useQaKeysInComposer } from "../threads/waiting/qaDiscuss";
+import { useWaitingItemKeysInComposer } from "../threads/waiting/waitingItemDiscuss";
 import { WaitingQaCard } from "../threads/waiting/WaitingQaCard";
 import { landingQaSummary, landingQaThreadId, landingTargetLine } from "./evidence.logic";
 import { EvidenceNotePreview } from "./EvidenceNotePreview";
@@ -200,7 +200,7 @@ function ChangeRow(props: {
   const { environmentId, landing, change } = props;
   // Discuss writes where web's card lives: the composer of the thread that shows this QA.
   const draftKey = scopedThreadKey(environmentId, props.qaThreadId);
-  const inComposer = useQaKeysInComposer(draftKey).has(qaKey(landing.id, change.id));
+  const inComposer = useWaitingItemKeysInComposer(draftKey, "qa").has(qaKey(landing.id, change.id));
   const status = qaCardStatus(change.qa, inComposer);
   const statusLabel =
     status === "open" && qaPresence(change.qa) === "quiet"

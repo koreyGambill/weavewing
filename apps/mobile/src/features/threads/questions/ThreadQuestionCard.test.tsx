@@ -1,0 +1,140 @@
+import {
+  EnvironmentId,
+  ThreadId,
+  type OrchestrationMessageContext,
+  type ThreadQuestion,
+} from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vite-plus/test";
+
+const harness = vi.hoisted(() => ({
+  canAct: true,
+  question: null as ThreadQuestion | null,
+  draft: { text: "", context: undefined } as {
+    text: string;
+    context: OrchestrationMessageContext | undefined;
+  },
+  insert: vi.fn((_key: string, _content: unknown, _target: unknown) => true),
+  setText: vi.fn((_key: string, _text: string) => {}),
+}));
+
+vi.mock("react-native", () => ({
+  Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.canAct }));
+vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../../components/ui/AppText", () => ({
+  AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  AppTextInput: () => null,
+}));
+vi.mock("../../../components/ui/Button", () => ({
+  Button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
+    <button type="button" disabled={props.disabled} onClick={props.onPress}>
+      {props.label}
+    </button>
+  ),
+}));
+vi.mock("../../../components/ui/Notice", () => ({
+  Notice: ({ message }: { message: string }) => <p>{message}</p>,
+}));
+vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
+vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../../../state/thread-questions", () => ({
+  threadQuestionDraft: { permissionAtom: () => null },
+  threadQuestionUpdate: {},
+  useThreadQuestionsWorkspace: () => ({
+    workspace: { revision: 1, questions: harness.question ? [harness.question] : [] },
+  }),
+}));
+vi.mock("./questionDrafts", () => ({
+  holdQuestionDraft: () => () => {},
+  questionDraft: () => ({ pending: () => null, edit: vi.fn(), flush: vi.fn() }),
+}));
+vi.mock("./questionComposer", () => ({
+  useQuestionsInComposer: () => new Map(),
+  addQuestionRecordToComposer: vi.fn(),
+  removeQuestionRecordFromComposer: vi.fn(),
+}));
+vi.mock("../../../state/use-composer-drafts", () => ({
+  useComposerDraft: () => harness.draft,
+  getComposerDraftSnapshot: () => harness.draft,
+  insertComposerDraftContext: harness.insert,
+  setComposerDraftText: harness.setText,
+}));
+
+import { ThreadQuestionCard } from "./ThreadQuestionCard";
+
+const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
+const reference = waitingItemDiscussRecord({
+  itemKind: "question",
+  key: "Q1",
+  ref: "Q1",
+  title: "Which cache should we keep?",
+});
+
+function setup(input: { readonly canAct: boolean; readonly draftText: string | null }) {
+  harness.canAct = input.canAct;
+  harness.question = {
+    id: "Q1",
+    prompt: "Which cache should we keep?",
+    options: [],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+  };
+  harness.draft =
+    input.draftText === null
+      ? { text: "", context: undefined }
+      : { text: input.draftText, context: { version: 1, records: [reference] } };
+  harness.insert.mockClear();
+  harness.setText.mockClear();
+}
+
+async function renderCard() {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(<ThreadQuestionCard threadRef={threadRef} questionId="Q1" />));
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label);
+  return { button, [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
+}
+
+it("puts a reference to a question without a note in the composer", async () => {
+  setup({ canAct: true, draftText: null });
+  await using card = await renderCard();
+  const discuss = card.button("Discuss");
+  expect(discuss?.disabled).toBe(false);
+  await act(async () => discuss?.click());
+  expect(harness.insert).toHaveBeenCalledOnce();
+  expect(harness.insert.mock.calls[0]?.[1]).toEqual({
+    text: formatComposerContextReference(reference),
+    context: { version: 1, records: [reference] },
+  });
+});
+
+it("takes the question's reference out of the composer and keeps the words around it", async () => {
+  setup({
+    canAct: true,
+    draftText: `Before ${formatComposerContextReference(reference)} what about memory?`,
+  });
+  await using card = await renderCard();
+  expect(card.button("Discuss")).toBeUndefined();
+  await act(async () => card.button("Stop discussing")?.click());
+  expect(harness.setText).toHaveBeenCalledWith("env:chat", "Before what about memory?");
+  expect(harness.insert).not.toHaveBeenCalled();
+});
+
+it("keeps Discuss off on a connection that cannot answer questions", async () => {
+  setup({ canAct: false, draftText: null });
+  await using card = await renderCard();
+  expect(card.button("Discuss")?.disabled).toBe(true);
+});

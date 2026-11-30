@@ -47,7 +47,7 @@ vi.mock("../../../state/tracked-answers", () => ({
     refresh: harness.refresh,
   }),
 }));
-vi.mock("./qaDiscuss", () => ({ useQaKeysInComposer: () => new Set() }));
+vi.mock("./waitingItemDiscuss", () => ({ useWaitingItemKeysInComposer: () => new Set() }));
 vi.mock("./TrackedAnswerCard", () => ({ TrackedAnswerCard: () => null }));
 vi.mock("./WaitingQaCard", () => ({ WaitingQaCard: () => null }));
 
