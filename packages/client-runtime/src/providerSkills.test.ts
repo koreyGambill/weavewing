@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
   hasCompleteProviderWorkspaceSnapshot,
   isProviderWorkspaceSnapshotScanning,
   resolveProviderSkillsForCwd,
@@ -452,5 +453,26 @@ describe("provider workspace snapshot refresh atom", () => {
     registry.set(providersAtom, withSnapshot("2026-01-01T00:00:00.000Z"));
     expect(run).not.toHaveBeenCalled();
     unmount();
+  });
+});
+
+describe("Tools skill switches in composer menus", () => {
+  it("hides disabled skills and their slash aliases, then restores both after re-enabling", () => {
+    const skills = [
+      { name: "Review", path: "/skills/review/SKILL.md", enabled: true },
+      { name: "deploy", path: "/skills/deploy/SKILL.md", enabled: true },
+    ];
+    const commands = [{ name: "review" }, { name: "compact" }];
+    const disabled = ["REVIEW"];
+    const visible = getProviderSkillsForSlashMenu(skills, true, disabled);
+    expect(visible.map((skill) => skill.name)).toEqual(["deploy"]);
+    expect(getProviderSlashCommandsForSlashMenu(commands, visible, disabled)).toEqual([
+      { name: "compact" },
+    ]);
+    expect(getProviderSlashCommandsForSlashMenu(commands, [], disabled)).toEqual([
+      { name: "compact" },
+    ]);
+    expect(getProviderSkillsForSlashMenu(skills, true, [])).toEqual(skills);
+    expect(getProviderSlashCommandsForSlashMenu(commands, [], [])).toEqual(commands);
   });
 });

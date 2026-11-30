@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,6 +18,7 @@ vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     providersValueAtom: vi.fn(),
+    configValueAtom: () => Atom.make(null),
     refreshProviders: Symbol("refreshProviders"),
   },
 }));

@@ -1,4 +1,6 @@
+import { namesEnvironmentVariables } from "./mcp/mcpEnvironmentReferences.ts";
 import {
+  type McpServerProjectOverride,
   AntigravitySettings,
   ClaudeSettings,
   CloudSpeechCredentials,
@@ -55,10 +57,11 @@ const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url
 
 export interface SettingsSecret {
   readonly secretName: string;
-  readonly kind: "field" | "environment";
+  readonly kind: "field" | "environment" | "mcp";
   readonly value: string;
   readonly redacted: boolean;
   readonly sensitive: boolean;
+  readonly sourceSecretName?: string;
   readonly providerInstanceId?: string;
   readonly environmentVariable?: string;
 }
@@ -97,7 +100,7 @@ export function mapSettingsSecrets(
     return next;
   };
 
-  return mapSecretFieldGroups(settings, mapFields, (instanceId, environment) =>
+  const mapped = mapSecretFieldGroups(settings, mapFields, (instanceId, environment) =>
     environment.map((variable) => {
       const { valueRedacted: _omit, ...rest } = variable;
       // A secret reference is not itself secret; storage sees the value cleared.
@@ -119,6 +122,67 @@ export function mapSettingsSecrets(
       };
     }),
   );
+
+  const mapServers = <Entry extends McpServerProjectOverride>(
+    servers: Readonly<Record<string, Entry>>,
+    owner: string,
+  ) =>
+    Object.fromEntries(
+      Object.entries(servers).map(([server, entry]) => {
+        const transport = entry.transport;
+        if (transport === undefined) return [server, entry];
+        const kind = transport.type === "stdio" ? "env" : "header";
+        const name = (server: string, variable: string) =>
+          `mcp-${owner}-${encode(server)}-${kind}-${encode(variable)}`;
+        const variables = (transport.type === "stdio" ? transport.env : transport.headers).map(
+          (variable) => {
+            const { valueRedacted: _redacted, storedAs, ...rest } = variable;
+            const sensitive =
+              variable.sensitive ||
+              (variable.value.length > 0 && !namesEnvironmentVariables(variable.value));
+            const result = map({
+              secretName: name(server, variable.name),
+              ...(storedAs === undefined
+                ? {}
+                : { sourceSecretName: name(storedAs.server, storedAs.variable) }),
+              kind: "mcp",
+              value: variable.value,
+              redacted: variable.valueRedacted === true && variable.value.length === 0,
+              sensitive,
+            });
+            return {
+              ...rest,
+              sensitive,
+              value: result.value,
+              ...(result.redacted ? { valueRedacted: true } : {}),
+            };
+          },
+        );
+        return [
+          server,
+          {
+            ...entry,
+            transport:
+              transport.type === "stdio"
+                ? { ...transport, env: variables }
+                : { ...transport, headers: variables },
+          },
+        ];
+      }),
+    ) as Record<string, Entry>;
+  const mcpServers = mapServers(settings.mcpServers, "env");
+  const projectSettingsOverrides = Object.fromEntries(
+    Object.entries(settings.projectSettingsOverrides).map(([id, overrides]) => [
+      id,
+      {
+        ...overrides,
+        ...(overrides.mcpServers === undefined
+          ? {}
+          : { mcpServers: mapServers(overrides.mcpServers, `project-${encode(id)}`) }),
+      },
+    ]),
+  );
+  return { ...mapped, mcpServers, projectSettingsOverrides };
 }
 
 /**

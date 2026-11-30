@@ -10,6 +10,7 @@ import {
   type AgentContextSkill,
   type AgentContextSourceText,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -141,7 +142,8 @@ const make = Effect.gen(function* () {
       });
     const driver = instance.driverKind;
     const home = yield* HostProcess.HomeDirectory;
-    const entry = (yield* settings.getSettings.pipe(Effect.option)).pipe(
+    const configuration = yield* settings.getSettings.pipe(Effect.option);
+    const entry = configuration.pipe(
       Option.flatMap((value) =>
         Option.fromNullishOr(value.providerInstances[input.providerInstanceId]),
       ),
@@ -174,6 +176,11 @@ const make = Effect.gen(function* () {
       entry,
       cwd,
       configDir,
+      disabledSkills: Option.match(configuration, {
+        onNone: () => [],
+        onSome: (settings) =>
+          resolveProjectSettings(settings, input.projectId).settings.disabledSkills,
+      }),
     });
     const readOnly = new Map<string, string | null>();
     for (const file of instructions) {

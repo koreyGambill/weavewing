@@ -225,7 +225,15 @@ export const EMPTY_TOOL_OVERRIDES: ThreadToolOverrides = {
 export function sameToolOverrides(left: ThreadToolOverrides, right: ThreadToolOverrides): boolean {
   const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
     a.length === b.length && a.every((value) => b.includes(value));
+  const sameSwitches = (
+    a: Readonly<Record<string, boolean>> = {},
+    b: Readonly<Record<string, boolean>> = {},
+  ) =>
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.entries(a).every(([name, enabled]) => b[name] === enabled);
   return (
+    sameSwitches(left.mcpServers, right.mcpServers) &&
+    sameSwitches(left.skills, right.skills) &&
     left.claudeAiConnectors === right.claudeAiConnectors &&
     sameList(left.enabledBuiltinTools, right.enabledBuiltinTools) &&
     sameList(left.omittedMcpServers, right.omittedMcpServers)

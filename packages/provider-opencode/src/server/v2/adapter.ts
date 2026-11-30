@@ -40,9 +40,11 @@ import {
   type ModelSelection,
   type PlanId,
   type ProviderApprovalDecision,
+  mcpServerVariableRecord,
   type ProviderInstanceId,
   type RunId,
   type RuntimeRequestId,
+  ThreadId,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -66,6 +68,7 @@ import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -381,7 +384,16 @@ interface ThreadState {
   mcp:
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
+  /** The user's servers from Settings → Tools as registered for this thread. */
+  userMcp: UserMcpRegistration | undefined;
   instructions: string | undefined;
+}
+
+interface UserMcpRegistration {
+  readonly revoked?: boolean;
+  readonly names: ReadonlyArray<string>;
+  readonly directory: string;
+  readonly fingerprint: string;
 }
 
 type TurnTerminal =
@@ -427,20 +439,52 @@ export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId:
   return `t3-code-${Hex.encode(digest).slice(0, 16)}`;
 });
 
-// Last match wins: deny all threads' T3 servers, then allow only this thread's.
-const mcpRules = (mcpServerName: string | null): ReadonlyArray<Rule> =>
-  mcpServerName === null
+/**
+ * The user's servers are registered per directory like T3's own, so each
+ * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
+ * 61 characters, under OpenCode's 64) and its rules allow only those.
+ */
+const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
+  const crypto = yield* Digest.Digest;
+  const digest = yield* crypto
+    .digest(Digest.sha256, new TextEncoder().encode(threadId))
+    .pipe(Effect.orDie);
+  return `t3u-${Hex.encode(digest).slice(0, 8)}`;
+});
+
+/**
+ * The rules that keep T3's MCP servers to their own thread, after the mode's:
+ * the last matching rule wins, so every thread's T3 server is denied and then
+ * this thread's own is allowed again, in every mode.
+ */
+const mcpRules = (
+  mcpServerName: string | null,
+  userMcpPrefix: string | null = null,
+  userEffect: Rule["effect"] = "ask",
+): ReadonlyArray<Rule> => [
+  ...(mcpServerName === null
     ? []
     : [
-        { action: "t3-code-*", resource: "*", effect: "deny" },
-        { action: `${mcpServerName}_*`, resource: "*", effect: "allow" },
-      ];
+        { action: "t3-code-*", resource: "*", effect: "deny" as const },
+        { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
+      ]),
+  // Registrations are shared per directory, so another thread's user servers
+  // are denied even when this thread has none of its own.
+  ...(mcpServerName === null && userMcpPrefix === null
+    ? []
+    : [{ action: "t3u-*", resource: "*", effect: "deny" as const }]),
+  ...(userMcpPrefix === null
+    ? []
+    : [{ action: `${userMcpPrefix}-*`, resource: "*", effect: userEffect }]),
+];
 
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
+  userMcpPrefix: string | null = null,
+  disabledSkills: ReadonlyArray<string> = [],
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -453,7 +497,11 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...mcpRules(mcpServerName),
+  ...mcpRules(mcpServerName, userMcpPrefix, policy.runtimeMode === "full-access" ? "allow" : "ask"),
+  ...grants.filter(
+    (entry) => userMcpPrefix !== null && entry.action.startsWith(`${userMcpPrefix}-`),
+  ),
+  ...disabledSkills.map((name): Rule => ({ action: "skill", resource: name, effect: "deny" })),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -804,6 +852,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+  const userMcpPrefixFor = (threadId: string) =>
+    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -921,6 +971,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       strandedSteers: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
+      userMcp: undefined,
       instructions: undefined,
     });
 
@@ -3716,6 +3767,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return { next, stream: yield* next.events.pipe(Effect.provideService(Scope.Scope, scope)) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
       const previous = currentScope;
+      const serverChanged = connection.url !== next.url;
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -3726,6 +3778,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turns: { ...session.capabilities.turns, supportsNativeGoals: supportsNativeGoals() },
         },
       };
+      if (serverChanged) {
+        for (const state of threads.values()) state.userMcp = undefined;
+      }
       currentScope = scope;
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
@@ -3955,16 +4010,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy.runtimeMode === "full-access" && !plan
           ? []
           : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
+      // Only a thread with servers of its own gets the allow rule for them.
+      const tools =
+        appThreadId === null
+          ? undefined
+          : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
       return sessionRules(
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
+        appThreadId !== null && (tools?.servers.length ?? 0) > 0
+          ? yield* userMcpPrefixFor(appThreadId)
+          : null,
+        tools?.disabledSkills,
       );
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
-      const rules = yield* rulesFor(state, policy, rootOf(state).providerThread.appThreadId);
+      const root = rootOf(state);
+      const appThreadId = root.providerThread.appThreadId;
+      let rules = yield* rulesFor(state, policy, appThreadId);
+      if (root.userMcp?.revoked && appThreadId !== null) {
+        const prefix = yield* userMcpPrefixFor(appThreadId);
+        rules = [
+          ...rules.filter((entry) => entry.action !== `${prefix}-*`),
+          rule(`${prefix}-*`, "deny"),
+        ];
+      }
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -4215,16 +4288,162 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
       Effect.suspend(() =>
         client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
-      ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true }));
+      ).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
+      );
 
+    const removeUserMcp = Effect.fnUntraced(function* (state: ThreadState) {
+      const registration = state.userMcp;
+      if (registration === undefined) return;
+      state.userMcp = { ...registration, revoked: true };
+      // Revoke the namespace before deleting credentials; a failed removal must
+      // not leave the old servers usable by this session, including its grants.
+      const appThreadId = state.providerThread.appThreadId;
+      if (appThreadId !== null) {
+        const prefix = yield* userMcpPrefixFor(appThreadId);
+        yield* Effect.forEach(
+          sessionsOf(state),
+          (session) =>
+            Effect.gen(function* () {
+              const rules = [
+                ...(session.rules ?? []).filter((entry) => entry.action !== `${prefix}-*`),
+                rule(`${prefix}-*`, "deny"),
+              ];
+              if (!sameRules(session.rules, rules)) {
+                yield* client.session
+                  .update({
+                    sessionID: Session.ID.make(session.sessionId),
+                    permissions: rules,
+                  })
+                  .pipe(
+                    Effect.timeout("5 seconds"),
+                    Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+                  );
+                session.rules = rules;
+              }
+            }),
+          { concurrency: 8, discard: true },
+        );
+      }
+      const remaining = yield* Effect.forEach(
+        registration.names,
+        (name) =>
+          removeMcp({ name, directory: registration.directory }).pipe(
+            Effect.as([] as string[]),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not remove an MCP server from OpenCode.", {
+                errorTag: causeErrorTag(cause),
+              }).pipe(Effect.as([name])),
+            ),
+          ),
+        { concurrency: 8 },
+      );
+      const names = remaining.flat();
+      state.userMcp = names.length === 0 ? undefined : { ...registration, names, revoked: true };
+      if (names.length > 0) {
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: "Could not revoke previous MCP servers in OpenCode. Retry before continuing.",
+        });
+      }
+    });
+
+    // Failed unloads stay in threads so closing the runtime retries cleanup.
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
-        [...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
-        removeMcp,
+        threads.values(),
+        (state) =>
+          Effect.gen(function* () {
+            if (state.mcp !== undefined)
+              yield* removeMcp(state.mcp).pipe(Effect.ignore({ log: true }));
+            yield* removeUserMcp(state).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not clean up OpenCode MCP registrations.", {
+                  errorTag: causeErrorTag(cause),
+                }),
+              ),
+            );
+          }),
         { concurrency: 8, discard: true },
       ),
     );
 
+    /**
+     * Registers the thread's servers from Settings → Tools, replacing the
+     * previous set when the directory or the settings changed. Each server is
+     * optional: one OpenCode rejects is logged and the turn still runs.
+     */
+    const prepareUserMcp = Effect.fnUntraced(function* (
+      state: ThreadState,
+      threadId: ThreadId,
+      directory: string,
+      mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+    ) {
+      // Unlike T3's own endpoint, the user's servers do not depend on reaching
+      // T3, so an external OpenCode server gets them too.
+      const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+      const current = state.userMcp;
+      const unchanged =
+        current !== undefined &&
+        !current.revoked &&
+        current.directory === directory &&
+        current.fingerprint === tools.fingerprint;
+      if (current !== undefined && !unchanged) {
+        yield* removeUserMcp(state);
+      }
+      if (tools.servers.length === 0) return;
+      const prefix = yield* userMcpPrefixFor(threadId);
+      const inventory = unchanged
+        ? yield* client.mcp.list({ location: { directory } }).pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.map(
+              (listed) => new Map(listed.data.map((entry) => [entry.name, entry.status.status])),
+            ),
+            Effect.orElseSucceed(() => new Map(current.names.map((name) => [name, "connected"]))),
+          )
+        : new Map<string, string>();
+      const names = unchanged ? [...current.names] : [];
+      state.userMcp = { names, directory, fingerprint: tools.fingerprint };
+      for (const server of tools.servers) {
+        const name = `${prefix}-${server.name}`;
+        const status = inventory.get(name);
+        if (status !== undefined && status !== "failed") continue;
+        // Even an unsuccessful request may have installed credential-bearing
+        // config. Keep it tracked until deletion succeeds.
+        if (!names.includes(name)) names.push(name);
+        yield* (
+          status === "failed"
+            ? client.mcp.connect({ server: name, location: { directory } })
+            : client.mcp.add({
+                server: name,
+                location: { directory },
+                config:
+                  server.transport.type === "stdio"
+                    ? new Mcp.LocalConfig({
+                        type: "local",
+                        command: [server.transport.command, ...server.transport.args],
+                        environment: mcpServerVariableRecord(server.transport.env),
+                      })
+                    : new Mcp.RemoteConfig({
+                        type: "remote",
+                        url: server.transport.url,
+                        headers: mcpServerVariableRecord(server.transport.headers),
+                      }),
+              })
+        ).pipe(
+          Effect.timeout(INVENTORY_TIMEOUT),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not connect an MCP server to OpenCode.", {
+              server: server.name,
+              errorTag: causeErrorTag(cause),
+            }),
+          ),
+        );
+      }
+    });
+
+    // OpenCode 2 has no per-prompt system field, so instructions live on the session.
     const prepareTurn = Effect.fnUntraced(function* (
       sessionId: string,
       state: ThreadState,
@@ -4244,7 +4463,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.directory !== wanted.directory ||
           state.mcp.credential !== wanted.credential)
       ) {
-        yield* removeMcp(state.mcp);
+        yield* removeMcp(state.mcp).pipe(Effect.ignore({ log: true }));
         state.mcp = undefined;
       }
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
@@ -4278,6 +4497,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
       }
+      yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
+      yield* writeRules(state, turnInput.runtimePolicy);
       const instructions = [
         buildRuntimeInstructions({ harness: "OpenCode", model: turnInput.modelSelection.model }),
         t3OrchestrationSystemPrompt(
@@ -5126,13 +5347,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           return;
         }
+        yield* removeUserMcp(state).pipe(
+          Effect.andThen(state.mcp === undefined ? Effect.void : removeMcp(state.mcp)),
+          Effect.mapError(
+            () =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: "Could not revoke MCP servers before unloading OpenCode.",
+              }),
+          ),
+        );
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {

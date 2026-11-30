@@ -823,6 +823,11 @@ function runBrowserAccessScenario(input: {
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
   readonly delegatedBy?: ThreadId;
+  readonly projectLookupFails?: boolean;
+  readonly toolsOverride?: boolean;
+  readonly projectToolsOverride?: boolean;
+  readonly disabledSkills?: ReadonlyArray<string>;
+  readonly settingsUnavailable?: boolean;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -833,14 +838,22 @@ function runBrowserAccessScenario(input: {
     const threadId = ThreadId.make("thread-provider-session-manager-browser-access");
     const layerProjectService = Layer.mock(ProjectService.ProjectService)({
       getById: (requestedProjectId) =>
-        Effect.succeed(
-          input.projectExists === false
-            ? Option.none()
-            : Option.some(makeBrowserAccessProject(requestedProjectId)),
-        ),
+        input.projectLookupFails
+          ? Effect.fail(
+              new ProjectService.ProjectOperationError({
+                operation: "read-project",
+                projectId: requestedProjectId,
+                cause: new Error("project store unavailable"),
+              }),
+            )
+          : Effect.succeed(
+              input.projectExists === false
+                ? Option.none()
+                : Option.some(makeBrowserAccessProject(requestedProjectId)),
+            ),
     });
 
-    yield* Effect.gen(function* () {
+    const opened = yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -862,9 +875,9 @@ function runBrowserAccessScenario(input: {
           ],
         });
       }
-      yield* manager
+      return yield* manager
         .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.ignore);
+        .pipe(Effect.result);
     }).pipe(
       Effect.provide(
         layerTest({
@@ -896,7 +909,7 @@ function runBrowserAccessScenario(input: {
       ),
     );
 
-    return (yield* Ref.get(mcpConfigs))[0];
+    return { config: (yield* Ref.get(mcpConfigs))[0], opened };
   });
 }
 
@@ -2819,7 +2832,7 @@ it.effect.each([
 
 it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", () =>
   Effect.gen(function* () {
-    const captured = yield* runBrowserAccessScenario({
+    const { config: captured } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: true,
       projectOverride: false,
     });
@@ -2830,7 +2843,7 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
 
 it.effect("ProviderSessionManagerV2 fails browser access closed for a missing project", () =>
   Effect.gen(function* () {
-    const captured = yield* runBrowserAccessScenario({
+    const { config: captured } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: true,
       projectOverride: true,
       projectExists: false,
@@ -5796,7 +5809,7 @@ it.effect(
   "ProviderSessionManagerV2 applies project device access independently of browser access",
   () =>
     Effect.gen(function* () {
-      const enabled = yield* runBrowserAccessScenario({
+      const { config: enabled } = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,
         projectOverride: false,
         deviceOverride: true,
@@ -5804,7 +5817,7 @@ it.effect(
       });
       assert.isTrue(enabled?.capabilities?.has("device"));
       assert.isFalse(enabled?.browserToolsAvailable);
-      const denied = yield* runBrowserAccessScenario({
+      const { config: denied } = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,
         projectOverride: false,
         deviceOverride: true,
@@ -5817,7 +5830,7 @@ it.effect(
 
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>
   Effect.gen(function* () {
-    const global = yield* runBrowserAccessScenario({
+    const { config: global } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       enableAgentDeviceAccess: true,
@@ -5827,7 +5840,7 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       global?.capabilities?.has("device"),
       "global agent device access granted device tools with device support off",
     );
-    const project = yield* runBrowserAccessScenario({
+    const { config: project } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       deviceOverride: true,
@@ -5837,7 +5850,7 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       project?.capabilities?.has("device"),
       "project agent device access granted device tools with device support off",
     );
-    const missingProject = yield* runBrowserAccessScenario({
+    const { config: missingProject } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       enableAgentDeviceAccess: true,
@@ -5854,7 +5867,7 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
 // Device instructions reach delegated children only because their own sessions hold `device`.
 it.effect("ProviderSessionManagerV2 gives a delegated child its project's device access", () =>
   Effect.gen(function* () {
-    const child = yield* runBrowserAccessScenario({
+    const { config: child } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       deviceOverride: true,
@@ -5872,7 +5885,7 @@ it.effect.each([
   { name: "a thread whose lineage cannot be read", enabled: true, child: false, granted: false },
 ] as const)("ProviderSessionManagerV2 decides question tools for $name", (input) =>
   Effect.gen(function* () {
-    const config = yield* runBrowserAccessScenario({
+    const { config } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: true,
       projectOverride: true,
       waitingCardsEnabled: input.enabled,

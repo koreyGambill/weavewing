@@ -615,26 +615,30 @@ describe("thread tool overrides", () => {
   });
 
   it("stores later tools where builds that predate them still read the thread", () => {
-    const encoded = encodeToolOverrides({
+    const overrides = {
       enabledBuiltinTools: ["Task", "SendMessage", "AskUserQuestion"],
       claudeAiConnectors: "on",
       omittedMcpServers: [],
-    });
+      mcpServers: { docs: false },
+      skills: { review: true },
+    } as const;
+    const encoded = encodeToolOverrides(overrides);
     expect(encoded).toEqual({
       enabledBuiltinTools: ["Task"],
       enabledLaterBuiltinTools: ["SendMessage", "AskUserQuestion"],
       claudeAiConnectors: "on",
       omittedMcpServers: [],
+      mcpServers: { docs: false },
+      skills: { review: true },
     });
     expect(decodeFirstBuildToolOverrides(encoded)).toEqual({
       enabledBuiltinTools: ["Task"],
       claudeAiConnectors: "on",
     });
-    expect(decodeToolOverrides(encoded).enabledBuiltinTools).toEqual([
-      "Task",
-      "SendMessage",
-      "AskUserQuestion",
-    ]);
+    expect(decodeToolOverrides(encoded)).toEqual(overrides);
+    expect(
+      decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides: encoded }).toolOverrides,
+    ).toEqual(overrides);
   });
 
   it("drops tool names a newer build stored that this build does not know", () => {

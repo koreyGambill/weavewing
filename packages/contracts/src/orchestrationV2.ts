@@ -3471,6 +3471,7 @@ export const OrchestrationV2Command = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     /** Only the server sets this, after resolving `worktreePath` from Xwing. */
     developmentEnvironment: Schema.optional(OrchestrationV2DevelopmentEnvironmentCheckout),
+    toolOverrides: Schema.optionalKey(ThreadToolOverrides),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -4883,7 +4884,7 @@ export class OrchestrationV2SetThreadToolOverridesError extends Schema.TaggedErr
       case "invalid-mcp-server":
         return "An MCP server name with a double underscore cannot be left out on its own.";
       case "failed":
-        return "Failed to reload the session with the new tools.";
+        return "Failed to restart the agent session with the new tools.";
     }
   }
 }
