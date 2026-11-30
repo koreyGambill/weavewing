@@ -250,8 +250,14 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
       <div className="space-y-1.5">
         {promptSection ? (
           open ? (
-            <div className="whitespace-pre-wrap wrap-break-word text-muted-foreground">
-              {promptSection.text}
+            <div
+              // Find indexes the prompt the message sent, so a stored prompt that differs is skipped.
+              data-thread-find-ignore={
+                question && question.prompt !== promptSection.text ? "" : undefined
+              }
+              className="whitespace-pre-wrap wrap-break-word text-muted-foreground"
+            >
+              {question?.prompt ?? promptSection.text}
             </div>
           ) : (
             <ClampedQuestion text={promptSection.text} />
@@ -262,7 +268,13 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
             question={question}
             threadRef={ctx.threadRef}
             chosenOptionIds={
-              mode === "answer" ? sentAnswerChosenOptionIds(question.options, record.choice) : []
+              mode === "answer"
+                ? sentAnswerChosenOptionIds(question, {
+                    messageId,
+                    answerRevision: record.answerRevision,
+                    choice: record.choice,
+                  })
+                : []
             }
           />
         ) : null}

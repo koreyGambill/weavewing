@@ -1945,7 +1945,13 @@ describe("MessagesTimeline sent references", () => {
     };
     setup({
       questions: [
-        { ...asked, id: "Q1", prompt: answer.question, state: "answered", answeredBy: "user" },
+        {
+          ...asked,
+          id: "Q1",
+          prompt: "Which cache should the nightly build use?",
+          state: "answered",
+          answeredBy: "user",
+        },
         {
           ...asked,
           id: "Q2",
@@ -1985,12 +1991,18 @@ describe("MessagesTimeline sent references", () => {
     ]);
     const options = () => document.querySelectorAll('[role="radiogroup"]');
 
+    await expect.element(screen.getByText(answer.question)).toBeVisible();
     const showQ1 = screen.getByRole("button", { name: "Show the full question Q1" });
     const before = showQ1.element().getBoundingClientRect();
     await userEvent.click(showQ1);
     const hideQ1 = screen.getByRole("button", { name: "Hide the full question Q1" });
     await expect.element(screen.getByText("Reused by every CI runner")).toBeVisible();
     expect(hideQ1.element().getBoundingClientRect().top).toBe(before.top);
+    // Open, the stored question's prompt replaces the one the record carried.
+    await expect
+      .element(screen.getByText("Which cache should the nightly build use?"))
+      .toBeVisible();
+    expect(screen.text()).not.toContain(answer.question);
     await expect.element(screen.getByText("ten minutes")).toBeVisible();
     await expect.element(screen.getByText("Fast on one machine only")).toBeVisible();
     await expect.element(screen.getByText("Always starts cold")).toBeVisible();
@@ -2027,6 +2039,7 @@ describe("MessagesTimeline sent references", () => {
     await userEvent.click(hideQ1);
     await expect.element(showQ1).toHaveAttribute("aria-expanded", "false");
     expect(options()).toHaveLength(1);
+    await expect.element(screen.getByText(answer.question)).toBeVisible();
     await expect.element(screen.getByText(answer.note)).toBeVisible();
   });
 

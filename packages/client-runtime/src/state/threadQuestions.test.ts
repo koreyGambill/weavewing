@@ -207,23 +207,52 @@ describe("thread questions", () => {
     ).not.toBe(first?.contextId);
   });
 
-  it("reads a sent answer's chosen options back from the labels it carried", () => {
-    // Labels that contain the separator, or start another label, still read back exactly.
+  it("marks the options a sent answer chose, and none when its labels read two ways", () => {
     const options = [
       { id: "a", label: "Yes", description: "" },
       { id: "b", label: "Yes, but later", description: "" },
       { id: "c", label: "No", description: "" },
     ];
-    const sent = (chosenOptionIds: string[]) =>
-      threadQuestionAnswerRecord(
+    const asked = (answer: ThreadQuestion["answer"] = null, extra: Partial<ThreadQuestion> = {}) =>
+      question("Q1", "answered", { options, multiSelect: true, answer, ...extra });
+    const sent = (chosenOptionIds: string[]) => ({
+      answerRevision: 1,
+      choice: threadQuestionAnswerRecord(
         "t1",
         question("Q1", "open", { options, multiSelect: true, answer: draft(chosenOptionIds) }),
-      )!.choice;
+      )!.choice,
+    });
+    // A label that contains the separator, or starts another label, still reads back one way.
     for (const chosen of [["a"], ["b"], ["a", "b"], ["b", "c"], ["a", "b", "c"]])
-      expect(sentAnswerChosenOptionIds(options, sent(chosen))).toEqual(chosen);
-    expect(sentAnswerChosenOptionIds(options, "")).toEqual([]);
-    expect(sentAnswerChosenOptionIds(options, "Maybe")).toEqual([]);
-    expect(sentAnswerChosenOptionIds(options, "Yes, Maybe")).toEqual([]);
+      expect(sentAnswerChosenOptionIds(asked(), sent(chosen))).toEqual(chosen);
+    for (const choice of ["", "Maybe", "Yes, Maybe"])
+      expect(sentAnswerChosenOptionIds(asked(), { answerRevision: 1, choice })).toEqual([]);
+
+    const ambiguous = [
+      { id: "yes", label: "Yes", description: "" },
+      { id: "later", label: "later", description: "" },
+      { id: "both", label: "Yes, later", description: "" },
+    ];
+    const record = { answerRevision: 4, choice: "Yes, later" };
+    expect(sentAnswerChosenOptionIds(asked(null, { options: ambiguous }), record)).toEqual([]);
+    // The stored answer settles it when this message sent it, by message or by draft revision.
+    const stored = draft(["both"], "", 4);
+    expect(sentAnswerChosenOptionIds(asked(stored, { options: ambiguous }), record)).toEqual([
+      "both",
+    ]);
+    expect(
+      sentAnswerChosenOptionIds(
+        asked({ ...stored, draftRevision: 9 }, { options: ambiguous, sentInMessageId: sentIn }),
+        { ...record, messageId: sentIn },
+      ),
+    ).toEqual(["both"]);
+    // A later answer, sent by another message, is not this message's choice.
+    expect(
+      sentAnswerChosenOptionIds(
+        asked(draft(["yes"], "", 9), { options: ambiguous, sentInMessageId: sentIn }),
+        { ...record, messageId: "message-0" },
+      ),
+    ).toEqual([]);
   });
 
   it("keeps composer answers in step with their questions", () => {

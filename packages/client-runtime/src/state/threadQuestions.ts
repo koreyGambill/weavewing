@@ -189,25 +189,40 @@ export function threadQuestionAnswerRecord(
 }
 
 /**
- * The options a sent answer chose, read back from the labels its record carried. Empty when the
- * labels no longer spell out a choice among the question's options.
+ * The options a sent answer chose: the stored answer when it is the one this message sent,
+ * otherwise read back from the labels the record carried. None when the labels no longer spell
+ * out a choice, or spell out more than one, as with options "Yes", "later" and "Yes, later".
  */
 export function sentAnswerChosenOptionIds(
-  options: ReadonlyArray<Pick<ThreadQuestion["options"][number], "id" | "label">>,
-  choice: string,
+  question: Pick<ThreadQuestion, "options" | "answer" | "sentInMessageId">,
+  sent: {
+    readonly messageId?: string;
+    readonly answerRevision: number;
+    readonly choice: string;
+  },
 ): ReadonlyArray<string> {
-  // Labels may contain the separator themselves, so a prefix that leads nowhere is backed out of.
-  const match = (from: number, rest: string): string[] | null => {
-    for (let index = from; index < options.length; index++) {
+  const stored = question.answer;
+  if (
+    stored !== null &&
+    ((sent.messageId !== undefined && question.sentInMessageId === sent.messageId) ||
+      (stored.draftRevision !== undefined && stored.draftRevision === sent.answerRevision))
+  )
+    return stored.chosenOptionIds;
+  const { options } = question;
+  const readings: string[][] = [];
+  const read = (from: number, rest: string, chosen: ReadonlyArray<string>) => {
+    for (let index = from; index < options.length && readings.length < 2; index++) {
       const option = options[index]!;
-      if (rest === option.label) return [option.id];
-      if (!rest.startsWith(`${option.label}${CHOICE_SEPARATOR}`)) continue;
-      const tail = match(index + 1, rest.slice(option.label.length + CHOICE_SEPARATOR.length));
-      if (tail !== null) return [option.id, ...tail];
+      if (rest === option.label) readings.push([...chosen, option.id]);
+      else if (rest.startsWith(`${option.label}${CHOICE_SEPARATOR}`))
+        read(index + 1, rest.slice(option.label.length + CHOICE_SEPARATOR.length), [
+          ...chosen,
+          option.id,
+        ]);
     }
-    return null;
   };
-  return choice === "" ? [] : (match(0, choice) ?? []);
+  if (sent.choice !== "") read(0, sent.choice, []);
+  return readings.length === 1 ? readings[0]! : [];
 }
 
 /**
