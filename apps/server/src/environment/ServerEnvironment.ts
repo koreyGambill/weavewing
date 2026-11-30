@@ -20,6 +20,7 @@ import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import { QaPaused } from "../evidence/QaPaused.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -302,8 +303,8 @@ export const make = Effect.gen(function* () {
       idleWorkCheckins: true,
       eventTriggers: true,
       notifications: true,
-      // QA is paused, so clients hide evidence and QA cards.
-      evidence: false,
+      // Without it, clients hide evidence and QA cards.
+      evidence: !(yield* QaPaused),
       xwingEnvironments: true,
       npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),

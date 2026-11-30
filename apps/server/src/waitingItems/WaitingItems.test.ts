@@ -232,18 +232,18 @@ it.effect(
       expect(yield* h.service.reconcile).toBe(4);
 
       expect(openQuestions()).toBe(2);
-      // QA is paused, so a thread's QA changes leave its mirror.
       expect(h.threads.get(asked)?.waitingCounts).toEqual({
         question: 1,
-        qa: 0,
+        qa: 1,
         task: 0,
         discussing: 0,
         liveQuestions: 2,
-        live: 2,
+        live: 3,
       });
       expect(h.threads.get(asked)?.waiting?.map((item) => [item.ref, item.state])).toEqual([
         ["Q1", "open"],
         ["Q2", "deferred"],
+        ["QA1", "open"],
       ]);
       expect(h.threads.get(shrunk)?.waitingCounts).toMatchObject({ question: 1, qa: 0, task: 0 });
       expect(h.threads.get(gone)?.waiting).toEqual([]);
@@ -252,7 +252,7 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("rebuilds a thread whenever its questions, tasks or QA change, leaving QA out", () =>
+it.effect("rebuilds a thread whenever its questions, tasks or QA change", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread-live");
     const h = yield* harness([threadId]);
@@ -283,9 +283,16 @@ it.effect("rebuilds a thread whenever its questions, tasks or QA change, leaving
     ]);
     yield* Queue.offer(h.qaChanges, threadId);
     yield* settle;
-    // QA is paused, so a QA change rebuilds the mirror without listing it.
+    expect(counts()).toMatchObject({ question: 1, qa: 1, task: 1 });
+
+    // A QA problem waits on the agent, so it stays listed but leaves the user's count.
+    h.qa.set(threadId, [
+      { kind: "qa", ref: "QA1", key: "landing-1/toast", title: "Toast count", state: "problem" },
+    ]);
+    yield* Queue.offer(h.qaChanges, threadId);
+    yield* settle;
     expect(counts()).toMatchObject({ question: 1, qa: 0, task: 1 });
-    expect(h.threads.get(threadId)?.waiting?.map((item) => item.ref)).toEqual(["Q1", "T1"]);
+    expect(h.threads.get(threadId)?.waiting?.map((item) => item.ref)).toEqual(["Q1", "QA1", "T1"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

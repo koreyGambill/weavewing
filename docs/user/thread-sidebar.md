@@ -219,7 +219,7 @@ and dropped items when you need them. These choices stay on this device. Your ow
 open items count in the thread's **Waiting on you** strip (see
 [Thread workspace](reviews.md#waiting-on-you)).
 
-QA is paused: agents are not offered the evidence tools and are not asked to record landings, so Evidence shows only what was recorded before the pause.
+QA is paused: agents are not offered the evidence tools and are not asked to record landings, and clients hide Evidence and QA cards. QA changes still pending are kept as they were, but nothing shows or counts them as waiting on you, holds a thread from settling over them, or mentions them to an agent until QA returns.
 
 **Evidence** is the proof behind each land: what you asked for, the commits,
 the checks that ran, the reviewer's verdict, captures and anything left unproven.

@@ -41,14 +41,16 @@ const make = Effect.gen(function* () {
 
   const rebuild = Effect.fn("WaitingItems.rebuild")(
     function* (threadId: ThreadId) {
-      // QA is paused, so the mirror leaves out QA changes and every client's strip drops them.
-      const mine = yield* threadWorkspace.waitingItems(threadId);
+      const [mine, qa] = yield* Effect.all(
+        [threadWorkspace.waitingItems(threadId), evidence.waitingQa(threadId)],
+        { concurrency: 2 },
+      );
       yield* orchestrator.dispatch({
         type: "thread.waiting.sync",
         commandId: CommandId.make(`waiting-sync:${yield* random.uuidV4()}`),
         threadId,
         // The orchestrator drops a sync that changes nothing.
-        items: mine.items,
+        items: [...mine.items, ...qa],
         ...(mine.answers === undefined ? {} : { answers: mine.answers }),
         ...(mine.answersRevision === undefined ? {} : { answersRevision: mine.answersRevision }),
       });

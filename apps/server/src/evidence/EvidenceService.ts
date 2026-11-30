@@ -58,6 +58,7 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { QaPaused } from "./QaPaused.ts";
 
 /** Captures must resolve under ~/evidence. This catches wrong paths; minting a URL needs `filesystem:read`, which is the real boundary. */
 const EVIDENCE_ROOT_NAME = "evidence";
@@ -134,19 +135,23 @@ export class EvidenceService extends Context.Service<
       input: EvidenceBulkSetQaInput,
     ) => Effect.Effect<EvidenceBulkSetQaResult, EvidenceError>;
     readonly subscribe: () => Stream.Stream<number>;
-    /** The thread's QA changes still waiting on someone: pending, discussed or a problem. */
+    /**
+     * The thread's QA changes still waiting on someone: pending, discussed or a problem. None
+     * while QA is paused.
+     */
     readonly waitingQa: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<WaitingItemSummary>, EvidenceError>;
     /**
      * The thread's QA changes an agent's turn names: each one still waiting on someone, and each
-     * one the user changed after `since` (every one the user changed when null).
+     * one the user changed after `since` (every one the user changed when null). None while QA is
+     * paused.
      */
     readonly qaForTurn: (
       threadId: ThreadId,
       since: string | null,
     ) => Effect.Effect<ReadonlyArray<QaForTurn>, EvidenceError>;
-    /** Every thread showing a QA change that still waits on someone. */
+    /** Every thread showing a QA change that still waits on someone. None while QA is paused. */
     readonly waitingQaThreads: () => Effect.Effect<ReadonlyArray<ThreadId>, EvidenceError>;
     /** The thread showing each QA change that moved, as it moves. */
     readonly qaThreadChanges: Stream.Stream<ThreadId>;
@@ -432,6 +437,7 @@ export function coveringLandings(
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const qaPaused = yield* QaPaused;
   const projections = yield* ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1113,6 +1119,7 @@ const make = Effect.gen(function* () {
   });
 
   const waitingQa = Effect.fn("EvidenceService.waitingQa")(function* (threadId: ThreadId) {
+    if (qaPaused) return [];
     const keyed = yield* readWaitingQa(threadId);
     const landingIds = [...new Set(keyed.map((item) => item.key.split("/", 1)[0]!))];
     const stored =
@@ -1135,6 +1142,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     since: string | null,
   ) {
+    if (qaPaused) return [];
     const rows = yield* sql<
       QaRow & { readonly record_json: string }
     >`SELECT q.landing_id, q.change_id, q.state, q.note, q.updated_at, q.by, q.ref,
@@ -1164,6 +1172,7 @@ const make = Effect.gen(function* () {
   }, Effect.mapError(passStorage));
 
   const waitingQaThreads = Effect.fn("EvidenceService.waitingQaThreads")(function* () {
+    if (qaPaused) return [];
     const rows = yield* sql<{
       readonly thread_id: string;
     }>`SELECT DISTINCT coalesce(l.qa_thread_id, l.thread_id) AS thread_id
