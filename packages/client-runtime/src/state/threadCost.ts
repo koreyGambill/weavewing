@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  OrchestrationV2ProviderTurn,
   ProviderInstanceId,
   ServerProvider,
   ThreadCost,
@@ -73,7 +74,7 @@ export function apiKeyThreadCost(
 
 /**
  * The thread-cost query to read, or null when the thread's provider is not billed by API key.
- * `settledAt` changes when a turn's usage settles and refetches; undefined (mid-turn) keeps the
+ * The revision changes when a turn's usage settles; undefined (mid-turn) keeps the
  * last answer.
  */
 export function threadApiCostQuery<A>(
@@ -86,7 +87,7 @@ export function threadApiCostQuery<A>(
     readonly threadId: ThreadId | null;
     readonly providerInstanceId: ProviderInstanceId | null;
     readonly providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "auth">>;
-    readonly settledAt: string | null | undefined;
+    readonly revision: string | null | undefined;
   },
 ): Atom.Atom<A> | null {
   if (input.threadId === null || !isApiKeyInstance(input.providers, input.providerInstanceId)) {
@@ -94,21 +95,34 @@ export function threadApiCostQuery<A>(
   }
   return revisionedQuery(
     threadCost({ environmentId: input.environmentId, input: { threadId: input.threadId } }),
-    input.settledAt,
+    input.revision,
+  );
+}
+
+export function threadCostLedgerRevision(
+  turns:
+    | ReadonlyArray<
+        Pick<OrchestrationV2ProviderTurn, "id" | "providerThreadId" | "model" | "turnTokenUsage">
+      >
+    | undefined,
+): string {
+  return JSON.stringify(
+    (turns ?? []).flatMap(({ id, providerThreadId, model, turnTokenUsage }) =>
+      turnTokenUsage === undefined || turnTokenUsage.localCommand === true
+        ? []
+        : [[id, providerThreadId, model ?? null, turnTokenUsage]],
+    ),
   );
 }
 
 /** What qualifies the amount: it is estimated, and which work is estimated or left out. */
 export function threadCostNotes(cost: ThreadApiCost): ReadonlyArray<string> {
-  const notes = [
-    `Estimated at list price from ${formatTokens(cost.tokens + cost.otherTokens)} reported tokens. Your bill may differ.`,
-  ];
+  if (cost.costUsd === null) return [];
+  const notes = ["Estimated at list price for usage with known rates. Your bill may differ."];
   if (cost.otherTokens > 0) {
-    notes.push(
-      `Subagents and compaction (${formatTokens(cost.otherTokens)} tokens) are estimated.`,
-    );
+    notes.push("Subagent and compaction costs are included when a rate is available.");
   }
-  if (cost.unpricedTokens > 0 && cost.costUsd !== null) {
+  if (cost.unpricedTokens > 0) {
     notes.push(`${formatTokens(cost.unpricedTokens)} tokens have no list price and are left out.`);
   }
   if (cost.excludesOtherInstances) notes.push("Turns on subscription providers are left out.");

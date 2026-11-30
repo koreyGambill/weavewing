@@ -7,16 +7,18 @@ import {
 import {
   apiKeyThreadCost,
   threadApiCostQuery,
+  threadCostLedgerRevision,
   threadCostNotes,
 } from "@t3tools/client-runtime/state/thread-cost";
 import {
   AuthOrchestrationReadScope,
+  type OrchestrationV2ThreadProjection,
   type ProviderInstanceId,
   type ScopedThreadRef,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { withUniwind } from "uniwind";
@@ -141,7 +143,8 @@ export function ComposerContextMeter({
               threadRef={threadRef}
               providerInstanceId={providerInstanceId}
               providers={providers}
-              settledAt={working ? undefined : usage.updatedAt}
+              providerTurns={projection?.providerTurns}
+              working={working}
             />
           </FitSheet>
         </Sheet>
@@ -155,21 +158,27 @@ function ThreadApiCostSection({
   threadRef,
   providerInstanceId,
   providers,
-  settledAt,
+  providerTurns,
+  working,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly settledAt: string | undefined;
+  readonly providerTurns: OrchestrationV2ThreadProjection["providerTurns"] | undefined;
+  readonly working: boolean;
 }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
+  const revision = useMemo(
+    () => (working || !canRead ? undefined : threadCostLedgerRevision(providerTurns)),
+    [working, canRead, providerTurns],
+  );
   const query = useEnvironmentQuery(
     threadApiCostQuery(serverEnvironment.threadCost, {
       environmentId: threadRef.environmentId,
       threadId: canRead ? threadRef.threadId : null,
       providerInstanceId,
       providers,
-      settledAt,
+      revision,
     }),
   );
   const cost = query.data === null ? null : apiKeyThreadCost(query.data, providers);

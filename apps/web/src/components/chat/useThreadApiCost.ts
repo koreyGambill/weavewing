@@ -24,6 +24,8 @@ export function useThreadApiCost(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settledAt: string | null | undefined;
 }): ThreadApiCost | null {
-  const query = useEnvironmentQuery(threadApiCostQuery(serverEnvironment.threadCost, input));
+  const query = useEnvironmentQuery(
+    threadApiCostQuery(serverEnvironment.threadCost, { ...input, revision: input.settledAt }),
+  );
   return query.data === null ? null : apiKeyThreadCost(query.data, input.providers);
 }
