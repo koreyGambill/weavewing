@@ -118,7 +118,7 @@ export const make = Effect.gen(function* () {
       const info = yield* fs.stat(link);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
       const content = yield* fs.readFileString(link);
-      return content.includes(DesktopCliShim.MARKER);
+      return DesktopCliShim.isOwnShim(content, environment);
     },
     Effect.orElseSucceed(() => false),
   );
@@ -131,7 +131,7 @@ export const make = Effect.gen(function* () {
       if (resolved !== ours) return false;
       const info = yield* fs.stat(candidate);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
-      return (yield* fs.readFileString(candidate)).includes(DesktopCliShim.MARKER);
+      return DesktopCliShim.isOwnShim(yield* fs.readFileString(candidate), environment);
     },
     Effect.orElseSucceed(() => false),
   );
@@ -254,11 +254,8 @@ export const make = Effect.gen(function* () {
     if (!environment.isPackaged) {
       return { supported: false, installedPath: null, onPath: false, launcherPath: null } as const;
     }
-    const launcherPath = (yield* exists(launcher))
-      ? launcher
-      : (yield* exists(legacyLauncher))
-        ? legacyLauncher
-        : null;
+    // Only the command this app writes: the older bin/t3 may be upstream's in a shared home.
+    const launcherPath = (yield* exists(launcher)) ? launcher : null;
     const found = yield* installedAt;
     // Our link into another T3 home is not this app's command; Install updates it in place.
     const installed =
@@ -401,7 +398,17 @@ export const make = Effect.gen(function* () {
     // A first launch put off for the shell PATH must not bring back what the user removed.
     yield* fs.writeFileString(firstLaunchMarker, "").pipe(Effect.ignore);
     if (windows) {
-      const owned = yield* ownedPathEntries;
+      // The record is in the shared T3 home, where upstream's app writes its bin folder too. That
+      // folder is removed only when its t3.cmd provably runs this app.
+      const recorded = yield* ownedPathEntries;
+      const legacyOurs = yield* fs.readFileString(legacyLauncher).pipe(
+        Effect.map((content) => DesktopCliShim.isOwnShim(content, environment)),
+        Effect.orElseSucceed(() => false),
+      );
+      const ours = (entry: string) =>
+        sameWindowsPath(entry, binDirectory) ||
+        (legacyOurs && sameWindowsPath(entry, path.dirname(legacyLauncher)));
+      const owned = recorded.filter(ours);
       if (owned.length > 0) {
         const entries = pathEntries(yield* readUserPath, ";");
         const kept = entries.filter(
@@ -409,11 +416,16 @@ export const make = Effect.gen(function* () {
         );
         if (kept.length !== entries.length) yield* writeUserPath(kept.join(";"));
       }
-      yield* fs.remove(ownedPathMarker).pipe(Effect.ignore);
+      const left = recorded.filter((entry) => !ours(entry));
+      yield* (
+        left.length === 0
+          ? fs.remove(ownedPathMarker)
+          : fs.writeFileString(ownedPathMarker, [...left, ""].join("\n"))
+      ).pipe(Effect.ignore);
       return yield* state;
     }
-    // A `t3` link an older app made into this home's launcher goes too. One into another home is
-    // that app's, and an upstream `t3` never carries the marker.
+    // A `t3` link an older app made into this home's launcher goes too, but only when that
+    // launcher provably runs this app: upstream's app writes the same file in a shared home.
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
       for (const name of [CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME]) {
         const link = path.join(directory, name);

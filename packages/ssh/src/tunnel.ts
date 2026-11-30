@@ -589,11 +589,12 @@ const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `managed_server_running() {
   ! ps -ww -o args= -p "$$" >/dev/null 2>&1
 }`;
 
-// A packaged desktop app writes bin/t3 in its home to run its own bundled CLI.
-// Its server is reached with that CLI, so it needs no download of this
-// client's version. A server an SSH launch started is left to the runner,
-// which may replace it.
-const REMOTE_DESKTOP_SERVER_SCRIPT = `DESKTOP_CLI="$DEFAULT_SERVER_HOME/bin/t3"
+// A packaged desktop app writes command/weavewing in its home to run its own
+// bundled CLI; older apps, and upstream's, wrote bin/t3. Its server is reached
+// with that CLI, so it needs no download of this client's version. A server an
+// SSH launch started is left to the runner, which may replace it.
+const REMOTE_DESKTOP_SERVER_SCRIPT = `DESKTOP_CLI="$DEFAULT_SERVER_HOME/command/weavewing"
+[ -x "$DESKTOP_CLI" ] || DESKTOP_CLI="$DEFAULT_SERVER_HOME/bin/t3"
 desktop_server_answers() {
   [ -x "$DESKTOP_CLI" ] || return 1
   DESKTOP_RUNTIME_INFO="$("$DESKTOP_CLI" __ssh-helper runtime-port "$DEFAULT_SERVER_HOME/userdata/server-runtime.json" 2>/dev/null)" || return 1

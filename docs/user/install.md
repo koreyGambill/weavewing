@@ -195,8 +195,9 @@ Welcome page or in **Settings → About** adds one line to your shell's startup 
 **Remove** takes it off, and the app does not add it again.
 
 The app never creates a `t3` command. A `t3` link or `PATH` entry that an earlier
-Weavewing app made keeps working, and **Remove** takes it off too. Any other `t3`,
-such as upstream T3 Code's, stays as it is.
+Weavewing app made keeps working, and **Remove** takes it off too when its launcher
+still runs this app. Any other `t3`, such as upstream T3 Code's in the same `~/.t3`,
+stays as it is.
 
 ### Windows Subsystem for Linux
 

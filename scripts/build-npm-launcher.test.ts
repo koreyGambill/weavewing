@@ -450,8 +450,8 @@ syncBuiltinESMExports();
 
         const release = yield* serveFakeRelease(root, undefined, RELEASE_TAG_PREFIX);
         const launcher = path.join(installed, "package/bin/weavewing.mjs");
-        const runIn = (home: string) =>
-          run(process.execPath, [launcher, "serve"], {
+        const runIn = (home: string, entry = launcher) =>
+          run(process.execPath, [entry, "serve"], {
             cwd: root,
             env: { PATH: hostPath, T3CODE_HOME: home, T3CODE_RELEASE_BASE_URL: release.baseUrl },
           });
@@ -472,6 +472,9 @@ syncBuiltinESMExports();
         const home = path.join(root, "home");
         const result = yield* runIn(home);
         assert.equal(result.stdout.trim(), `stub serve launcher=${launcher}`, result.stderr);
+        const legacy = yield* runIn(home, path.join(installed, "package/dist/bin.mjs"));
+        assert.equal(legacy.exitCode, result.exitCode, legacy.stderr);
+        assert.equal(legacy.stdout, result.stdout);
         assert.include(release.requests, `/${RELEASE_TAG_PREFIX}${VERSION}/SHA256SUMS`);
         assert.equal(
           (yield* fs.readFileString(

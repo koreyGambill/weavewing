@@ -29,6 +29,21 @@ const environmentFor = (
     appImagePath: Option.none(),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
+/** A shim as an older app wrote it into bin/t3: the shared marker, running `executable`. */
+const legacyShim = (input: {
+  readonly executable: string;
+  readonly shimPath: string;
+  readonly t3Home: string;
+  readonly windows?: boolean;
+}) =>
+  DesktopCliShim.renderCliShim({
+    target: input.windows
+      ? { kind: "windows", executable: input.executable, entry: "x" }
+      : { kind: "direct", executable: input.executable, entry: "x" },
+    shimPath: input.shimPath,
+    t3Home: input.t3Home,
+  }).replace(DesktopCliShim.MARKER, DesktopCliShim.LEGACY_MARKER);
+
 const commandIn = (
   input: {
     home: string;
@@ -387,10 +402,16 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped();
-        // An older app wrote the internal launcher and linked `t3` to it; upstream left its own t3.
+        // An older Weavewing app wrote bin/t3 for this app and linked `t3` to it; upstream left
+        // its own t3 elsewhere.
         const legacyLauncher = path.join(home, ".t3", "bin", "t3");
         yield* fs.makeDirectory(path.dirname(legacyLauncher), { recursive: true });
-        yield* fs.writeFileString(legacyLauncher, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
+        const ours = legacyShim({
+          executable: process.execPath,
+          shimPath: legacyLauncher,
+          t3Home: path.join(home, ".t3"),
+        });
+        yield* fs.writeFileString(legacyLauncher, ours, { mode: 0o755 });
         const legacyLink = path.join(home, ".local", "bin", "t3");
         yield* fs.makeDirectory(path.dirname(legacyLink), { recursive: true });
         yield* fs.symlink(legacyLauncher, legacyLink);
@@ -413,6 +434,26 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.readFileString(upstream)).toBe("upstream t3\n");
         expect(yield* fs.exists(legacyLauncher)).toBe(true);
 
+        // Upstream's app wrote the same file with the same marker, running its own app: its `t3`
+        // link and launcher are never retargeted or removed.
+        const sharedHome = yield* fs.makeTempDirectoryScoped();
+        const sharedLauncher = path.join(sharedHome, ".t3", "bin", "t3");
+        const upstreamShim = legacyShim({
+          executable: "/opt/T3 Code/t3code",
+          shimPath: sharedLauncher,
+          t3Home: path.join(sharedHome, ".t3"),
+        });
+        yield* fs.makeDirectory(path.dirname(sharedLauncher), { recursive: true });
+        yield* fs.writeFileString(sharedLauncher, upstreamShim, { mode: 0o755 });
+        const upstreamLink = path.join(sharedHome, ".local", "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(upstreamLink), { recursive: true });
+        yield* fs.symlink(sharedLauncher, upstreamLink);
+        const shared = yield* commandIn({ home: sharedHome, env });
+        yield* shared.install;
+        yield* shared.uninstall;
+        expect(yield* fs.readLink(upstreamLink)).toBe(sharedLauncher);
+        expect(yield* fs.readFileString(sharedLauncher)).toBe(upstreamShim);
+
         // A fresh app beside an upstream t3 still installs weavewing, and leaves that t3 alone.
         const freshHome = yield* fs.makeTempDirectoryScoped();
         const freshUpstream = path.join(freshHome, ".local", "bin", "t3");
@@ -427,7 +468,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
   );
 
   it.effect(
-    "puts only the weavewing folder on the Windows PATH and removes an older app's bin folder too",
+    "puts only the weavewing folder on the Windows PATH and removes an older app's bin folder, never upstream's",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -444,6 +485,17 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const marker = path.join(home, ".t3", "userdata", "cli-command-path-entry");
         yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
         yield* fs.writeFileString(marker, `${legacyDir}\n`);
+        const legacyCmd = DesktopCliShim.launcherPath(environment);
+        yield* fs.makeDirectory(legacyDir, { recursive: true });
+        const shimFor = (executable: string) =>
+          legacyShim({
+            executable,
+            shimPath: legacyCmd,
+            t3Home: environment.baseDir,
+            windows: true,
+          });
+        // Upstream's app wrote that t3.cmd in this shared home: its PATH entry stays.
+        yield* fs.writeFileString(legacyCmd, shimFor("C:\\Program Files\\T3 Code\\T3 Code.exe"));
         const { registry, spawner } = fakePowerShell(`C:\\Tools;${legacyDir}`);
         const command = yield* commandIn({ home, platform: "win32" }, spawner);
 
@@ -452,8 +504,48 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(registry.path).toBe(`C:\\Tools;${legacyDir};${commandDir}`);
         expect(path.basename(commandDir)).toBe("command");
         yield* command.uninstall;
+        expect(registry.path).toBe(`C:\\Tools;${legacyDir}`);
+        expect((yield* fs.readFileString(marker)).trim()).toBe(legacyDir);
+
+        // A t3.cmd that runs this app is an older Weavewing app's: its entry goes too.
+        yield* fs.writeFileString(legacyCmd, shimFor(process.execPath));
+        yield* command.install;
+        yield* command.uninstall;
         expect(registry.path).toBe("C:\\Tools");
       }),
+  );
+
+  it.effect("writes bin/t3 only to refresh one an older Weavewing app wrote for this app", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const legacyIn = (home: string) => path.join(home, ".t3", "bin", "t3");
+
+      // A fresh install creates no t3 at all.
+      const fresh = yield* fs.makeTempDirectoryScoped();
+      yield* (yield* commandIn({ home: fresh, env })).install;
+      expect(yield* fs.exists(legacyIn(fresh))).toBe(false);
+      expect(yield* fs.exists(path.join(fresh, ".t3", "command", "weavewing"))).toBe(true);
+
+      for (const [executable, refreshed] of [
+        ["/opt/T3 Code/t3code", false],
+        [process.execPath, true],
+      ] as const) {
+        const home = yield* fs.makeTempDirectoryScoped();
+        const shim = legacyShim({
+          executable,
+          shimPath: legacyIn(home),
+          t3Home: path.join(home, ".t3"),
+        });
+        yield* fs.makeDirectory(path.dirname(legacyIn(home)), { recursive: true });
+        yield* fs.writeFileString(legacyIn(home), shim, { mode: 0o755 });
+        yield* (yield* commandIn({ home, env })).install;
+        const after = yield* fs.readFileString(legacyIn(home));
+        expect(after === shim, executable).toBe(!refreshed);
+        expect(after.includes(DesktopCliShim.MARKER), executable).toBe(refreshed);
+      }
+    }),
   );
 
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>

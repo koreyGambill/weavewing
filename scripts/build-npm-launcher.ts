@@ -129,7 +129,11 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   const bin = path.join(stageDir, "bin", `${packageName}.mjs`);
   yield* fs.copyFile(path.join(sourceDir, "t3.mjs"), bin);
   yield* fs.chmod(bin, 0o755);
-  yield* fs.copyFile(path.join(sourceDir, "bin.mjs"), path.join(stageDir, "dist/bin.mjs"));
+  // Legacy background services still enter the npm package through this path.
+  yield* fs.writeFileString(
+    path.join(stageDir, "dist/bin.mjs"),
+    `import "../bin/${packageName}.mjs";\n`,
+  );
   const readme = yield* path.fromFileUrl(new URL("../apps/server/README.md", import.meta.url));
   if (yield* fs.exists(readme)) {
     yield* fs.copyFile(readme, path.join(stageDir, "README.md"));
