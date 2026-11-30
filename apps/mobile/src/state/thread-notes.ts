@@ -30,5 +30,8 @@ export async function persistThreadNote(environmentId: EnvironmentId, input: Thr
     { reportFailure: false },
   );
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  // The sheet may have reopened and read the old revision while this save was in flight.
+  const query = threadNoteGet({ environmentId, input: { threadId: input.threadId } });
+  if (appAtomRegistry.getNodes().has(query)) appAtomRegistry.refresh(query);
   return result.value;
 }
