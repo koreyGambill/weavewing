@@ -251,6 +251,8 @@ export interface ThreadComposerProps {
   readonly reportedModelSelection?: ModelSelection | null;
   readonly contextThreadRef: ScopedThreadRef | null;
   readonly hasCompactableConversation: boolean;
+  /** The context sheet's Compact action; null where this composer cannot compact its thread. */
+  readonly compactContext?: { readonly disabled: boolean; readonly onCompact: () => void } | null;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: {
     readonly tokens: number;
@@ -1165,6 +1167,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? []
                       }
                       working={props.activeThreadBusy}
+                      compact={props.compactContext ?? null}
                     />
                   ) : null}
                   {props.agents ? (

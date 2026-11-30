@@ -224,6 +224,8 @@ import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { canCompactThreadContext } from "./manual-compaction";
+import { isModelSelectionUnavailable, serverConfigForCwd } from "../../lib/modelOptions";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 
 export interface ThreadDetailScreenProps {
@@ -317,6 +319,8 @@ export interface ThreadDetailScreenProps {
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
+  /** Sends a standalone `/compact`; absent where this screen never compacts. */
+  readonly onCompactContext?: () => void;
   readonly offersSideChat: boolean;
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
@@ -1024,6 +1028,37 @@ function ThreadDetailBody(
     ) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
+  const compactProjectCwd = props.threadCwd ?? props.projectWorkspaceRoot;
+  const compactContext =
+    props.onCompactContext && !props.draftMode && props.canOperateThread
+      ? {
+          onCompact: props.onCompactContext,
+          disabled: !canCompactThreadContext({
+            connected: props.connectionStateLabel === "connected",
+            hasCompactableConversation,
+            provider: serverConfigForCwd(props.serverConfig, compactProjectCwd)?.providers.find(
+              (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+            ),
+            projectCwd: compactProjectCwd,
+            modelUnavailable: isModelSelectionUnavailable(
+              props.serverConfig,
+              props.selectedThread.modelSelection,
+              props.selectedThread.projectId,
+            ),
+            working:
+              props.activeThreadBusy ||
+              props.isCompacting ||
+              props.activeWorkStartedAt !== null ||
+              props.runlessWorkActive === true,
+            awaitingUser:
+              props.activePendingApprovals.length > 0 || props.activePendingUserInput !== null,
+            queuedMessageCount: props.selectedThreadQueueCount,
+            editingQueuedMessage: props.queuedRunEdit !== null,
+            pendingHandoff: props.pendingHandoff != null,
+            startingThread: props.creationState !== null,
+          }),
+        }
+      : null;
   const composerOverlapHeight =
     composerHeight ??
     COMPOSER_COLLAPSED_CHROME +
@@ -1977,6 +2012,7 @@ function ThreadDetailBody(
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
                         compactBeforeSend={props.compactBeforeSend ?? null}
+                        compactContext={compactContext}
                         hasCompactableConversation={
                           hasCompactableConversation && !props.isCompacting
                         }
