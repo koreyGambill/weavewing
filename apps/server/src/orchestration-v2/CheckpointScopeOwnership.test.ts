@@ -30,6 +30,7 @@ import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProjectStore from "./ProjectStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 const layerProjection = Layer.mergeAll(
@@ -292,6 +293,7 @@ const checkoutPeriodsLayer = (store: {
   );
   return Layer.mergeAll(
     CheckpointCaptureService.layer.pipe(
+      Layer.provide(ThreadCommandExecutor.layer),
       Layer.provide(
         Layer.effect(
           EventSink.EventSinkV2,

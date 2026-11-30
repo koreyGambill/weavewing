@@ -187,7 +187,7 @@ const runRewindScenario = (options: { readonly continuationBlocked: boolean }) =
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === runId &&
-            event.payload.status === "waiting",
+            event.payload.status === "completed",
         );
       yield* orchestrator.dispatch({
         type: "thread.create",

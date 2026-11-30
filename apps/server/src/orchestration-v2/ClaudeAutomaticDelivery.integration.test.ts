@@ -413,7 +413,7 @@ it.effect.each(deliveries)(
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === parent.id &&
-            event.payload.status === "waiting",
+            event.payload.status === "completed",
         );
         yield* Queue.offer(sdkMessages, toolResult("build", false));
         for (const id of statusIds)
@@ -430,7 +430,7 @@ it.effect.each(deliveries)(
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === queued.id &&
-              event.payload.status === "waiting",
+              event.payload.status === "completed",
           );
           const delivered =
             delivery === "child completion"
@@ -921,7 +921,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         });
         yield* worker.drain();
         yield* Fiber.join(running);
-        const waiting = yield* runUpdated(id, "waiting");
+        const waiting = yield* runUpdated(id, "completed");
         yield* Queue.offer(sdkMessages, backgroundTaskStarted(taskId));
         yield* Queue.offer(sdkMessages, result(`result-${id}`, false));
         yield* Fiber.join(waiting);
@@ -1001,7 +1001,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         (event) =>
           event.type === "run.updated" &&
           event.payload.id === secondContinuation.id &&
-          event.payload.status === "waiting",
+          event.payload.status === "completed",
       );
       yield* offerAndWait(result("wake-2-result", false));
       yield* Fiber.join(secondWaiting);
