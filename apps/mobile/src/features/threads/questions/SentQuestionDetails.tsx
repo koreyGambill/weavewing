@@ -8,10 +8,7 @@ import { View } from "react-native";
 
 import { ContextField } from "../../../components/ContextField";
 import { AppText as Text } from "../../../components/ui/AppText";
-import {
-  useThreadQuestionsWorkspace,
-  type QuestionThreadRef,
-} from "../../../state/thread-questions";
+import { useSentQuestionsWorkspace, type QuestionThreadRef } from "../../../state/thread-questions";
 import { QuestionText } from "../PendingUserInputCard";
 import { OptionRow, StatusBadge } from "./ThreadQuestionCard";
 
@@ -23,19 +20,25 @@ import { OptionRow, StatusBadge } from "./ThreadQuestionCard";
  */
 export function SentQuestionDetails(props: {
   readonly threadRef: QuestionThreadRef;
+  /** The message that sent the reference, so its own answer is told from a later one. */
+  readonly messageId: string | undefined;
   readonly questionId: string;
   readonly record: ArtifactAnswerContextRecord | WaitingItemContextRecord;
   readonly fallback: ReactNode;
 }) {
-  const { workspace } = useThreadQuestionsWorkspace(props.threadRef);
+  const { workspace } = useSentQuestionsWorkspace(props.threadRef);
   const question = workspace?.questions.find((entry) => entry.id === props.questionId);
   if (question === undefined) return props.fallback;
   const record = props.record;
   const chosen =
     record.kind === "artifact-answer"
-      ? sentAnswerChosenOptionIds(question.options, record.choice)
+      ? sentAnswerChosenOptionIds(question, {
+          ...(props.messageId === undefined ? {} : { messageId: props.messageId }),
+          answerRevision: record.answerRevision,
+          choice: record.choice,
+        })
       : [];
-  // A choice whose labels no longer match the options still says what was sent.
+  // A choice that marks no option, such as labels that read two ways, still says what was sent.
   const unmatchedChoice =
     record.kind === "artifact-answer" && chosen.length === 0 ? record.choice.trim() : "";
   const note = record.note?.trim() ?? "";

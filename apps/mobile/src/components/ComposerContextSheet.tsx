@@ -66,8 +66,8 @@ export function ComposerContextSheet(props: {
   readonly projectId?: ProjectId;
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
-  /** The thread of a sent message, so a question reference shows the question it is about. */
-  readonly questionThreadRef?: QuestionThreadRef;
+  /** The sent message holding the reference, so a question reference shows its question. */
+  readonly sentMessage?: { readonly threadRef: QuestionThreadRef; readonly messageId?: string };
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -288,7 +288,7 @@ export function ComposerContextSheet(props: {
             {record.kind === "artifact-answer" ? (
               <SentQuestionReference
                 record={record}
-                threadRef={props.questionThreadRef}
+                sentMessage={props.sentMessage}
                 fallback={
                   <>
                     <ContextField label="Question" value={record.question} />
@@ -322,7 +322,7 @@ export function ComposerContextSheet(props: {
             {record.kind === "waiting-item" ? (
               <SentQuestionReference
                 record={record}
-                threadRef={props.questionThreadRef}
+                sentMessage={props.sentMessage}
                 fallback={
                   <>
                     {sentContextSections(record).map((section, index) =>
@@ -425,15 +425,18 @@ export function ComposerContextSheet(props: {
 /** A question reference in a sent message shows its question; anything else shows `fallback`. */
 function SentQuestionReference(props: {
   readonly record: ArtifactAnswerContextRecord | WaitingItemContextRecord;
-  readonly threadRef: QuestionThreadRef | undefined;
+  readonly sentMessage:
+    | { readonly threadRef: QuestionThreadRef; readonly messageId?: string }
+    | undefined;
   readonly fallback: ReactNode;
 }) {
   const questionId = sentReferenceQuestionId(props.record);
-  return props.threadRef === undefined || questionId === null ? (
+  return props.sentMessage === undefined || questionId === null ? (
     props.fallback
   ) : (
     <SentQuestionDetails
-      threadRef={props.threadRef}
+      threadRef={props.sentMessage.threadRef}
+      messageId={props.sentMessage.messageId}
       questionId={questionId}
       record={props.record}
       fallback={props.fallback}
