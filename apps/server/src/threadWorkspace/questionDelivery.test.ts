@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  citedDiscussNotes,
   questionDeliveries,
   questionDiscussions,
   questionSentNotes,
@@ -427,6 +428,16 @@ describe("questionSentNotes", () => {
     ]);
   });
 
+  it("shows a steered note as sent until the turn it joined completes", () => {
+    const steer = message("m2", [reference("Q1", "and the cache?")], "user", { runId: "r1" });
+    const joined = (status: OrchestrationV2Run["status"]) =>
+      run("r1", "m1", status, { inputMessageIds: [MessageId.make("m2")], accepted: true });
+    expect(sent([steer], [joined("running")])).toEqual([["Q1", "m2", "and the cache?", "sent"]]);
+    expect(sent([steer], [joined("completed")])).toEqual([
+      ["Q1", "m2", "and the cache?", "received"],
+    ]);
+  });
+
   it("skips blank notes, uncited records and the agent's messages", () => {
     const runs = [run("r1", "m1", "queued")];
     expect(sent([message("m1", [reference("Q1", "  ")])], runs)).toEqual([]);
@@ -434,5 +445,27 @@ describe("questionSentNotes", () => {
       sent([message("m1", [reference("Q1", "yes")], "user", { text: "About Q1" })], runs),
     ).toEqual([]);
     expect(sent([message("m1", [reference("Q1", "yes")], "agent")], runs)).toEqual([]);
+  });
+});
+
+describe("citedDiscussNotes", () => {
+  it("reads the notes cited Discuss references carry, leaving out questions the message answers", () => {
+    const reference = (key: string, note: string): WaitingItemContextRecord => ({
+      version: 1,
+      kind: "waiting-item",
+      contextId: ComposerContextId.make(`waiting-item_${key}`),
+      label: `${key} · discuss · ${key}`,
+      itemKind: "question",
+      key,
+      ref: key,
+      title: key,
+      note,
+    });
+    const q1 = reference("Q1", "why?");
+    const q2 = reference("Q2", "and this?");
+    const q3 = reference("Q3", "answered too");
+    const records = [q1, q2, q3, record("Q3")];
+    const text = [q1, q3].map((entry) => formatComposerContextReference(entry)).join(" ");
+    expect(citedDiscussNotes(text, { records })).toEqual([{ questionId: "Q1", note: "why?" }]);
   });
 });

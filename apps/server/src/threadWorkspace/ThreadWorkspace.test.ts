@@ -1585,6 +1585,41 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("takes a sent Discuss note off only while the draft holds it, and puts it back", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [{ prompt: "Database?", options: [choice("pg", "Postgres")] }],
+    });
+    const draft = (notes: string) =>
+      h.service.questionDraft({ threadId, answers: { Q1: { chosenOptionIds: ["pg"], notes } } });
+    const accept = (id: string, note: string) =>
+      h.service.markDiscussed({
+        threadId,
+        messageId: MessageId.make(id),
+        questionIds: ["Q1"],
+        taskIds: [],
+        notes: [{ questionId: "Q1", note }],
+      });
+    const answer = () =>
+      h.service.get({ threadId }).pipe(Effect.map((w) => w.questions[0]?.answer));
+    yield* draft("Would it survive two writers?");
+    yield* accept("m1", "Would it survive two writers?");
+    expect(yield* answer()).toMatchObject({ chosenOptionIds: ["pg"], notes: "" });
+    // Typed on the card between the send and its acceptance: never overwritten.
+    yield* draft("Would it survive two writers? And a restore?");
+    yield* accept("m2", "Would it survive two writers?");
+    expect((yield* answer())?.notes).toBe("Would it survive two writers? And a restore?");
+    // A queued edit dropped the reference: the note returns to an empty draft only.
+    yield* h.service.restoreDiscussNotes(threadId, [{ questionId: "Q1", note: "Typed earlier." }]);
+    expect((yield* answer())?.notes).toBe("Would it survive two writers? And a restore?");
+    yield* draft("");
+    yield* h.service.restoreDiscussNotes(threadId, [{ questionId: "Q1", note: "Typed earlier." }]);
+    expect(yield* answer()).toMatchObject({ chosenOptionIds: ["pg"], notes: "Typed earlier." });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("keeps a draft note and lists what each Discuss message sent about it", () =>
   Effect.gen(function* () {
     const h = yield* harness();

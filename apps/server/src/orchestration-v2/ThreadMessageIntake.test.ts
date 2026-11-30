@@ -39,6 +39,8 @@ import {
 } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { dispatchCommand } from "./ThreadMessageIntake.ts";
+import type { DiscussNote } from "../threadWorkspace/questionDelivery.ts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const discussed: EvidenceService.MarkDiscussedInput[] = [];
 const layerEvidence = Layer.mock(EvidenceService.EvidenceService)({
@@ -50,9 +52,22 @@ const discussedWork: Array<{
   readonly questionIds: ReadonlyArray<string>;
   readonly taskIds: ReadonlyArray<string>;
 }> = [];
+// The notes each accepted message took off, the notes a queued run's message carries, and the
+// notes put back on cards.
+const discussNotes = {
+  takenOff: [] as Array<ReadonlyArray<DiscussNote>>,
+  queued: [] as ReadonlyArray<DiscussNote>,
+  restored: [] as Array<ReadonlyArray<DiscussNote>>,
+};
 const layerWorkspace = Layer.mock(ThreadWorkspace)({
-  markDiscussed: ({ messageId, questionIds, taskIds }) =>
-    Effect.sync(() => void discussedWork.push({ messageId, questionIds, taskIds })),
+  markDiscussed: ({ messageId, questionIds, taskIds, notes }) =>
+    Effect.sync(() => {
+      discussedWork.push({ messageId, questionIds, taskIds });
+      discussNotes.takenOff.push(notes ?? []);
+    }),
+  queuedRunDiscussNotes: () => Effect.succeed(discussNotes.queued),
+  restoreDiscussNotes: (_threadId, notes) =>
+    Effect.sync(() => void discussNotes.restored.push(notes)),
 });
 
 const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
@@ -560,4 +575,63 @@ it.effect("marks the items a user's Discuss message is about once it is accepted
       { messageId: "message-user", questionIds: ["Q2"], taskIds: ["task-1"] },
     ]);
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "takes a cited Discuss note off its card at intake, and puts it back if an edit drops it",
+  () =>
+    Effect.gen(function* () {
+      discussNotes.takenOff.length = 0;
+      discussNotes.restored.length = 0;
+      const accepted = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+      });
+      const reference: WaitingItemContextRecord = {
+        version: 1,
+        kind: "waiting-item",
+        contextId: ComposerContextId.make("waiting-item_Q19"),
+        label: "Q19 · discuss · Proxy?",
+        itemKind: "question",
+        key: "Q19",
+        ref: "Q19",
+        title: "Proxy?",
+        note: "why do we need the proxy?",
+      };
+      const cites = `${formatComposerContextReference(reference)} Thoughts?`;
+      // Sent from an outbox with no card open: the server takes the note off by itself.
+      yield* dispatchCommand({
+        type: "message.dispatch",
+        commandId: CommandId.make("command-discuss-note"),
+        threadId: ThreadId.make("thread-discuss"),
+        messageId: MessageId.make("message-discuss-note"),
+        text: cites,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        origin: { kind: "user" },
+        context: { version: 1, records: [reference] },
+        dispatchMode: { type: "queue_after_active" },
+      }).pipe(Effect.provide(accepted));
+      expect(discussNotes.takenOff).toEqual([
+        [{ questionId: "Q19", note: "why do we need the proxy?" }],
+      ]);
+      // The queued message is edited: one edit keeps the reference, the next drops it.
+      discussNotes.queued = [{ questionId: "Q19", note: "why do we need the proxy?" }];
+      const edit = (id: string, text: string, records: ReadonlyArray<WaitingItemContextRecord>) =>
+        dispatchCommand({
+          type: "queued-run.edit",
+          commandId: CommandId.make(id),
+          threadId: ThreadId.make("thread-discuss"),
+          runId: RunId.make("run-discuss"),
+          text,
+          context: { version: 1, records: [...records] },
+        }).pipe(Effect.provide(accepted));
+      yield* edit("command-edit-keep", `${cites} Still?`, [reference]);
+      expect(discussNotes.restored).toEqual([]);
+      yield* edit("command-edit-drop", "Never mind.", []);
+      expect(discussNotes.restored).toEqual([
+        [{ questionId: "Q19", note: "why do we need the proxy?" }],
+      ]);
+      discussNotes.queued = [];
+    }).pipe(Effect.provide(layerIntakeTest)),
 );

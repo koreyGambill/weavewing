@@ -4,6 +4,7 @@ import {
   threadQuestionAnswerable,
   type ComposerContextRecord,
   type MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -224,22 +225,102 @@ export function questionDiscussions(
   return discussions;
 }
 
+/** A note a user message's Discuss reference carried for one question. */
+export interface DiscussNote {
+  readonly questionId: string;
+  readonly note: string;
+}
+
 /**
- * Every note the user sent about a question, oldest first: each message whose text cites a
- * question's Discuss reference or comment carrying a note, with how far that message got.
+ * The notes a user message's question Discuss references carry, as its text cites them. A
+ * question the same message also answers is left out: its answer carries the draft's note.
+ */
+export function citedDiscussNotes(
+  text: string,
+  context: Pick<OrchestrationMessageContext, "records"> | undefined,
+): DiscussNote[] {
+  const records = context?.records ?? [];
+  const cited = new Set(
+    collectComposerContextReferences(text).map((occurrence) => occurrence.contextId),
+  );
+  const answered = new Set(
+    records.flatMap((record) =>
+      record.kind === "artifact-answer" &&
+      "artifactId" in record &&
+      record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID
+        ? [record.questionId]
+        : [],
+    ),
+  );
+  return records.flatMap((record) =>
+    cited.has(record.contextId) &&
+    record.kind === "waiting-item" &&
+    "itemKind" in record &&
+    record.itemKind === "question" &&
+    record.note !== undefined &&
+    record.note.trim() !== "" &&
+    !answered.has(record.key)
+      ? [{ questionId: record.key, note: record.note }]
+      : [],
+  );
+}
+
+const IN_PROGRESS: ReadonlySet<string> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/**
+ * Every note the user sent about a question, oldest first, with how far its message got. A
+ * message that joined a running turn counts as received only once that turn completed, since the
+ * adapter can still decline it until then.
  */
 export function questionSentNotes(
   messages: ReadonlyArray<Message & Pick<OrchestrationV2ConversationMessage, "createdAt">>,
   runs: ReadonlyArray<Run>,
   accepted: ReadonlySet<RunId>,
 ): ThreadQuestionSentNote[] {
+  const runsById = new Map(runs.map((run) => [run.id, run]));
+  const runsByMessage = new Map<string, Run[]>();
+  for (const run of runs)
+    for (const messageId of new Set([run.userMessageId, ...(run.inputMessageIds ?? [])])) {
+      const list = runsByMessage.get(messageId);
+      if (list === undefined) runsByMessage.set(messageId, [run]);
+      else list.push(run);
+    }
+  const settledRun = (run: Run): Run | undefined => {
+    let current: Run | undefined = run;
+    for (let depth = 0; current?.mergedIntoRunId !== undefined && depth <= 8; depth++)
+      current = runsById.get(current.mergedIntoRunId);
+    return current?.mergedIntoRunId === undefined ? current : undefined;
+  };
+  const delivery = (messageId: string): ThreadQuestionSentNote["delivery"] => {
+    let best: ThreadQuestionSentNote["delivery"] = "unsent";
+    for (const run of runsByMessage.get(messageId) ?? []) {
+      const target = settledRun(run);
+      if (target === undefined) continue;
+      const own = target === run && run.userMessageId === messageId;
+      const next = !accepted.has(target.id)
+        ? IN_PROGRESS.has(target.status)
+          ? "sent"
+          : "unsent"
+        : own || target.status === "completed"
+          ? "received"
+          : "sent";
+      if (next === "received") return next;
+      if (next === "sent") best = next;
+    }
+    return best;
+  };
   const sent: ThreadQuestionSentNote[] = [];
   for (const message of messages) {
     if (message.role !== "user" || message.createdBy !== "user" || !message.context) continue;
     const cited = new Set(
       collectComposerContextReferences(message.text).map((occurrence) => occurrence.contextId),
     );
-    const reach = messageReach(message, runs, accepted);
     for (const record of message.context.records) {
       if (!cited.has(record.contextId)) continue;
       const about =
@@ -255,7 +336,7 @@ export function questionSentNotes(
         ...about,
         messageId: message.id,
         sentAt: DateTime.formatIso(message.createdAt),
-        delivery: reach === "none" ? "unsent" : reach,
+        delivery: delivery(message.id),
       });
     }
   }
