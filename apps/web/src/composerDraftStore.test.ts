@@ -322,6 +322,59 @@ describe("composerDraftStore addImages", () => {
     expect(revokeSpy).not.toHaveBeenCalled();
   });
 
+  it("keeps the attachment identity and restores the original after draft hydration", async () => {
+    const store = useComposerDraftStore.getState();
+    const persisted = [
+      {
+        id: "shot",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,AQ==",
+      },
+      {
+        id: "sibling",
+        name: "sibling.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,Ag==",
+      },
+    ];
+    const [original, sibling] = hydrateImagesFromPersisted(persisted);
+    store.addImages(threadRef, [original!, sibling!]);
+    const originalDraft = store.getComposerDraft(threadRef)!;
+    await store.syncPersistedAttachments(threadRef, persisted);
+    const marked = new File([new Uint8Array([3])], "shot.webp", { type: "image/webp" });
+
+    const replacement = store.replaceImageFile(threadRef, "shot", original!.file, marked);
+    expect(replacement?.file).toBe(marked);
+    expect(store.replaceImageFile(threadRef, "shot", original!.file, marked)).toBeNull();
+    const draft = store.getComposerDraft(threadRef)!;
+    expect(draft.images.map(({ id }) => id)).toEqual(["shot", "sibling"]);
+    expect(draft.prompt).toBe(originalDraft.prompt);
+    expect(draft.persistedAttachments.some(({ id }) => id === "shot")).toBe(false);
+    const [rehydrated] = hydrateImagesFromPersisted([
+      {
+        id: "shot",
+        name: marked.name,
+        mimeType: marked.type,
+        sizeBytes: marked.size,
+        dataUrl: "data:image/webp;base64,Aw==",
+        original: persisted[0]!,
+      },
+    ]);
+    expect(rehydrated?.originalFile?.name).toBe("shot.png");
+    const reopened = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("reopened-draft"));
+    store.addImage(reopened, rehydrated!);
+    const resetAfterReload = store.replaceImageFile(reopened, "shot", rehydrated!.file, null);
+    expect(await resetAfterReload?.file.bytes()).toEqual(new Uint8Array([1]));
+
+    const restored = store.replaceImageFile(threadRef, "shot", marked, null);
+    expect(restored?.file).toBe(original!.file);
+    expect(restored?.originalFile).toBeUndefined();
+    expect(revokeSpy).toHaveBeenCalledWith(replacement?.previewUrl);
+  });
+
   it("deduplicates byte-identical images across calls and keeps distinct bytes", () => {
     // Hydrated copies get fresh lastModified values, like a restored stash or draft.
     const persisted = (id: string, fill: number) => ({
@@ -831,6 +884,78 @@ describe("composerDraftStore context persistence", () => {
       vi.resetModules();
     }
   });
+
+  it.each([
+    { budget: 1_700, keepsImage: true },
+    { budget: 800, keepsImage: false },
+  ])(
+    "saves text when draft images exceed the $budget-character storage quota",
+    async ({ budget, keepsImage }) => {
+      const storage = createMemoryStorage();
+      let maxChars = Infinity;
+      const quotaStorage = {
+        ...storage,
+        setItem(name: string, text: string) {
+          if (text.length > maxChars)
+            throw new DOMException("Storage is full", "QuotaExceededError");
+          storage.setItem(name, text);
+        },
+      };
+      vi.stubGlobal("localStorage", quotaStorage);
+      vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: quotaStorage }));
+      vi.useFakeTimers();
+      vi.resetModules();
+      try {
+        const { useComposerDraftStore: imageTab } = await import("./composerDraftStore");
+        const imageRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("marked-image-draft"));
+        const textRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other-text-draft"));
+        const image = {
+          id: "marked-image",
+          name: "screenshot.png",
+          mimeType: "image/png",
+          sizeBytes: 750,
+          dataUrl: `data:image/png;base64,${btoa("m".repeat(750))}`,
+          original: {
+            name: "screenshot.png",
+            mimeType: "image/png",
+            dataUrl: `data:image/png;base64,${btoa("o".repeat(750))}`,
+          },
+        };
+        const draft = imageTab.getState();
+        draft.setPrompt(imageRef, "Check the marked setting.");
+        draft.addImage(imageRef, hydrateImagesFromPersisted([image])[0]!);
+        await draft.syncPersistedAttachments(imageRef, [image]);
+        await vi.advanceTimersByTimeAsync(300);
+
+        vi.resetModules();
+        const { useComposerDraftStore: textTab } = await import("./composerDraftStore");
+        expect(
+          textTab.getState().getComposerDraft(imageRef)?.images[0]?.originalFile,
+        ).toBeDefined();
+        maxChars = budget;
+        textTab.getState().setPrompt(textRef, "Keep this unsent text.");
+        try {
+          await vi.advanceTimersByTimeAsync(300);
+        } catch (error) {
+          if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+        }
+
+        vi.resetModules();
+        const { useComposerDraftStore: reloaded } = await import("./composerDraftStore");
+        expect(reloaded.getState().getComposerDraft(textRef)?.prompt).toBe(
+          "Keep this unsent text.",
+        );
+        const restored = reloaded.getState().getComposerDraft(imageRef);
+        expect(restored?.prompt).toBe("Check the marked setting.");
+        expect(restored?.images.map(({ id }) => id)).toEqual(keepsImage ? [image.id] : []);
+        expect(restored?.images[0]?.originalFile).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    },
+  );
 
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
