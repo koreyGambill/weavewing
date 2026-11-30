@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off -- UI snooze presets use local calendar boundaries and Intl labels.
 import * as DateTime from "effect/DateTime";
+import { INDEFINITE_THREAD_SNOOZE_UNTIL, isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import { DEFAULT_SNOOZE_PRESETS, type SnoozePresetSetting } from "@t3tools/contracts/settings";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
@@ -215,6 +216,7 @@ export interface SnoozePreset {
 }
 
 export interface SnoozePresetOptions {
+  readonly includeIndefinite?: boolean;
   readonly presets?: ReadonlyArray<SnoozePresetSetting>;
   readonly formatTime?: (date: Date) => string;
 }
@@ -314,17 +316,24 @@ export function resolveSnoozePresets(
   // minute tie, and the stable sort keeps whichever comes first in settings.
   const wakeMinute = (preset: SnoozePreset) => Math.floor(Date.parse(preset.snoozedUntil) / 60_000);
   const seen = new Set<number>();
-  return (
-    (options.presets ?? DEFAULT_SNOOZE_PRESETS)
-      .flatMap((setting) => resolveSnoozePreset(setting, now, options.formatTime) ?? [])
-      // flatMap returned a new array; Hermes has no `toSorted`.
-      .sort((a, b) => wakeMinute(a) - wakeMinute(b))
-      .filter((preset) => {
-        if (seen.has(wakeMinute(preset))) return false;
-        seen.add(wakeMinute(preset));
-        return true;
-      })
-  );
+  const presets = (options.presets ?? DEFAULT_SNOOZE_PRESETS)
+    .flatMap((setting) => resolveSnoozePreset(setting, now, options.formatTime) ?? [])
+    // flatMap returned a new array; Hermes has no `toSorted`.
+    .sort((a, b) => wakeMinute(a) - wakeMinute(b))
+    .filter((preset) => {
+      if (seen.has(wakeMinute(preset))) return false;
+      seen.add(wakeMinute(preset));
+      return true;
+    });
+  if (options.includeIndefinite) {
+    presets.push({
+      id: "indefinite",
+      label: "Until I unsnooze",
+      whenLabel: "",
+      snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
+    });
+  }
+  return presets;
 }
 
 /**
@@ -348,6 +357,7 @@ export function pickSnoozePreset(input: {
 }
 
 export function snoozeWakeLabel(snoozedUntil: string, options: { readonly now: string }): string {
+  if (isIndefiniteThreadSnooze(snoozedUntil)) return "until you wake it";
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return "now";

@@ -16,6 +16,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CommandId,
+  INDEFINITE_THREAD_SNOOZE_UNTIL,
   ContextTransferId,
   EnvironmentId,
   EventId,
@@ -11809,7 +11810,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
         type: "thread.snooze",
         commandId: CommandId.make("runtime-layer-snoozed-thread-snooze-after-wake"),
         threadId,
-        snoozedUntil,
+        snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
       });
 
       yield* orchestrator.dispatch({
@@ -12500,6 +12501,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "archive",
     "replacement",
     "manual-snooze",
+    "indefinite-snooze",
     "invalid-snooze",
     "settled",
     "cancel-resume-keep-snooze",
@@ -12642,6 +12644,26 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         (thread) => thread.id === threadId,
       )!;
       assert.isNull(limitRecoveryCommand(shell, false, DateTime.toEpochMillis(now)));
+      if (scenario === "indefinite-snooze") {
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("recovery:indefinite-snooze"),
+          threadId,
+          snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("recovery:indefinite-snooze-update"),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, snooze: true },
+        });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          projection.thread.snoozedUntil,
+          DateTime.makeUnsafe(INDEFINITE_THREAD_SNOOZE_UNTIL),
+        );
+        return;
+      }
       if (scenario === "invalid-snooze") {
         const result = yield* orchestrator
           .dispatch({

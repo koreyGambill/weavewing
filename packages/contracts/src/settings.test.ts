@@ -16,6 +16,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
+  migrateSidebarRowItems,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -48,6 +49,29 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
+
+it.each(["sidebarRowItems", "threadRowItems"] as const)(
+  "migrates sidebar row visibility into %s without overwriting placements",
+  (key) => {
+    const migrated = migrateSidebarRowItems(
+      {
+        sidebarThreadRowItems: {
+          terminals: false,
+          environment: true,
+          branchName: true,
+          glyph: false,
+          unknown: true,
+        },
+        [key]: { machine: "details" },
+      },
+      key,
+    );
+    expect(migrated).toEqual({
+      [key]: { terminal: "hidden", machine: "details", branch: "title", glyph: "hidden" },
+    });
+    expect(migrateSidebarRowItems(migrated, key)).toBe(migrated);
+  },
+);
 
 it("keeps remote media opt-in and accepts changes in both directions", () => {
   expect(decodeServerSettings({}).autoLoadRemoteMedia).toBe(false);

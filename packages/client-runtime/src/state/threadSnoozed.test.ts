@@ -409,6 +409,31 @@ describe("resolveSnoozePresets", () => {
       (preset) => `${preset.label} ${preset.whenLabel}`,
     );
 
+  it("only offers the indefinite choice to callers that request it", () => {
+    const now = new Date(NOW);
+    expect(resolveSnoozePresets(now, { presets: [] })).toEqual([]);
+  });
+
+  it.each(["user-input", "approval"] as const)(
+    "surfaces a fresh %s during an indefinite snooze",
+    (pending) => {
+      const now = new Date(NOW);
+      const shown = resolveSnoozePresets(now, { presets: [], includeIndefinite: true });
+      const choice = pickSnoozePreset({ shown, id: "indefinite", now, presets: [] });
+      expect(choice?.whenLabel).toBe("");
+      expect(choice?.snoozedUntil).toBe("9999-12-31T23:59:59.000Z");
+      if (!choice) return;
+      const shell = makeShell({
+        snoozedUntil: choice.snoozedUntil,
+        pending,
+        pendingUserInputAt: "2026-04-10T11:00:00.000Z",
+      });
+      expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
+      expect(threadWokeAt(shell, { now: NOW })).not.toBeNull();
+      expect(snoozeWakeLabel(choice.snoozedUntil, { now: NOW })).toBe("until you wake it");
+    },
+  );
+
   it("lists custom presets soonest first and names the day when the label does not", () => {
     // Wednesday 20:00.
     expect(

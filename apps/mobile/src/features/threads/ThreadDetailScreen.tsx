@@ -53,6 +53,7 @@ import {
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
 import {
+  isIndefiniteThreadSnooze,
   AuthOrchestrationOperateScope,
   MessageId,
   type EnvironmentId,
@@ -397,7 +398,7 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     const nowMs = Date.now();
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
     const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
-    if (wokeAt === null && wakeAtMs > nowMs) {
+    if (wokeAt === null && wakeAtMs > nowMs && !isIndefiniteThreadSnooze(shell.snoozedUntil)) {
       const timer = setTimeout(
         () => get.refreshSelf(),
         Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
@@ -699,7 +700,7 @@ function ThreadDetailBody(
   const snoozedUntil = props.selectedThread.snoozedUntil;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
   useEffect(() => {
-    if (!snoozed || snoozedUntil === null) return;
+    if (!snoozed || snoozedUntil === null || isIndefiniteThreadSnooze(snoozedUntil)) return;
     const timer = setTimeout(
       () => setLifecycleNow(new Date().toISOString()),
       Math.min(Math.max(0, Date.parse(snoozedUntil) - Date.now()) + 50, 2_147_483_647),
@@ -898,7 +899,9 @@ function ThreadDetailBody(
       const state = lifecycleSnoozed ? "snoozed" : settled ? "settled" : "woke";
       const label =
         lifecycleSnoozed && snoozedUntil !== null
-          ? `Snoozed, wakes in ${snoozeWakeLabel(snoozedUntil, { now: lifecycleNow })}`
+          ? isIndefiniteThreadSnooze(snoozedUntil)
+            ? "Snoozed until you wake it"
+            : `Snoozed, wakes in ${snoozeWakeLabel(snoozedUntil, { now: lifecycleNow })}`
           : settled
             ? "Settled"
             : "Woke from snooze";

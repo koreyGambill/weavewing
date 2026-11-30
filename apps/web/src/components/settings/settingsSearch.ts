@@ -540,7 +540,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Thread row items",
     to: "/settings/general",
     searchTerms: [
-      "sidebar customize show hide order pull requests agents subagents changes diff branch worktree terminal provider machine automation waiting",
+      "sidebar customize show hide order glyph project activity time pull requests agents subagents changes diff branch worktree terminal provider machine automation waiting",
     ],
   },
   {

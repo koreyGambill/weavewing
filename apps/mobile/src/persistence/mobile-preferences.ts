@@ -14,7 +14,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { migrateSidebarRowItems, ToolCallVisibility } from "@t3tools/contracts/settings";
 import { SidebarGroupBy, SidebarThreadOrder } from "@t3tools/client-runtime/state/sidebar-grouping";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -468,7 +468,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       return null;
     }
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Preferences)
+      ? (migrateSidebarRowItems(parsed, "threadRowItems") as Preferences)
       : null;
   };
 

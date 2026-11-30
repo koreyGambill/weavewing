@@ -1,5 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  FIXED_THREAD_ROW_ITEMS,
   moveThreadRowItem,
   orderedThreadRowItems,
   resolveThreadRowPlacement,
@@ -58,6 +59,25 @@ export function ThreadRowSettingsSection() {
         title="Thread row items"
         footer="Tap an item to choose its line or move it. Thread details show every item."
       >
+        {FIXED_THREAD_ROW_ITEMS.map((item) => (
+          <SettingsSwitchRow
+            key={item.id}
+            label={item.label}
+            value={resolveThreadRowPlacement(placements, item) !== "hidden"}
+            disabled={!ready}
+            onValueChange={(value) =>
+              save({
+                transform: (current) => ({
+                  threadRowItems: setThreadRowPlacement(
+                    current.threadRowItems ?? NO_PLACEMENTS,
+                    item,
+                    value ? "title" : "hidden",
+                  ),
+                }),
+              })
+            }
+          />
+        ))}
         {items.map((item, index) => (
           <ThreadRowItemRow
             key={item.id}

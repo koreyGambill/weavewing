@@ -22,6 +22,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  isIndefiniteThreadSnooze,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   EVIDENCE_PROMPT_ORIGIN_EVENT,
   type ChatAttachment,
@@ -5723,6 +5724,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
+            !isIndefiniteThreadSnooze(thread.snoozedUntil) &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
               ? {
@@ -8647,9 +8649,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // Background wakes and delegated completions continue work the user already snoozed, so
-    // only a message someone actually sent ends the snooze.
-    if (projection.thread.snoozedUntil != null && !automaticWake) {
+    // Notifications and completion messages can continue work while the row is snoozed.
+    if (
+      projection.thread.snoozedUntil != null &&
+      !automaticWake &&
+      (command.createdBy === "user" || !isIndefiniteThreadSnooze(projection.thread.snoozedUntil))
+    ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -12448,7 +12453,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         !unchanged &&
         command.secretStatus === "saved" &&
-        projection.thread.snoozedUntil != null
+        projection.thread.snoozedUntil != null &&
+        !isIndefiniteThreadSnooze(projection.thread.snoozedUntil)
       ) {
         yield* emit(
           events,
@@ -12588,7 +12594,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
             type: "link_request",
           };
-      if (!unchanged && command.linkStatus === "linked" && projection.thread.snoozedUntil != null) {
+      if (
+        !unchanged &&
+        command.linkStatus === "linked" &&
+        projection.thread.snoozedUntil != null &&
+        !isIndefiniteThreadSnooze(projection.thread.snoozedUntil)
+      ) {
         yield* emit(
           events,
           command,

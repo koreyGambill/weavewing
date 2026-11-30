@@ -1,3 +1,4 @@
+import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
@@ -414,7 +415,9 @@ function InboxDetail({ item, now, onBack }: { item: InboxItem; now: number; onBa
             <VerificationChip notification={notification} />
             {tab === "snoozed" && notification.snoozedUntil ? (
               <Badge size="sm" variant="outline">
-                Snoozed until {new Date(notification.snoozedUntil).toLocaleString()}
+                {isIndefiniteThreadSnooze(notification.snoozedUntil)
+                  ? "Snoozed until you wake it"
+                  : `Snoozed until ${new Date(notification.snoozedUntil).toLocaleString()}`}
               </Badge>
             ) : null}
             {tab === "dismissed" ? (

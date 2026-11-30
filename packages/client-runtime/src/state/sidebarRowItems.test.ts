@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  FIXED_THREAD_ROW_ITEMS,
   isDefaultThreadRowItems,
   moveThreadRowItem,
   resolveThreadRowLayout,
@@ -60,6 +61,10 @@ describe("thread row items", () => {
 
   it("reports the defaults only with nothing overridden", () => {
     expect(isDefaultThreadRowItems(none)).toBe(true);
+    const [glyph] = FIXED_THREAD_ROW_ITEMS;
+    const placements = setThreadRowPlacement({}, glyph, "hidden");
+    expect(isDefaultThreadRowItems({ ...none, placements })).toBe(false);
+    expect(setThreadRowPlacement(placements, glyph, "title")).toEqual({});
     expect(isDefaultThreadRowItems({ placements: { agents: "hidden" }, order: [] })).toBe(false);
     expect(isDefaultThreadRowItems({ placements: {}, order: ["branch"] })).toBe(false);
   });
