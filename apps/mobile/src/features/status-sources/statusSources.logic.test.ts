@@ -4,6 +4,10 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  findEditableStatusSource,
+  statusSourceEditDraft,
+  statusSourceEditInput,
+  statusSourceSaveErrorMessage,
   statusEnvironmentResult,
   statusScreenView,
   statusItemPresentation,
@@ -199,5 +203,119 @@ describe("statusSourceStateText", () => {
       lastTransition: { from: "ok", to: "fail", at: "2026-11-26T10:00:00.000Z" },
     });
     expect(statusSourceStateText(superseded, now)).toBe("Passing");
+  });
+});
+
+function withConfig(config: Partial<StatusSource["config"]>, extra: Partial<StatusSource> = {}) {
+  const base = source(extra);
+  return { ...base, config: { ...base.config, ...config } };
+}
+
+describe("findEditableStatusSource", () => {
+  const groups = [
+    { environmentId: laptop, label: "Laptop", result: loaded([withConfig({ name: "Laptop CI" })]) },
+    { environmentId: desktop, label: "Desktop", result: loaded([withConfig({ name: "Desktop CI" })]) },
+  ];
+
+  it("resolves the row by owning environment and source ID", () => {
+    expect(findEditableStatusSource(groups, desktop, "ci")?.config.name).toBe("Desktop CI");
+    expect(findEditableStatusSource(groups, laptop, "ci")?.config.name).toBe("Laptop CI");
+  });
+
+  it("returns null once the source or its environment is gone", () => {
+    expect(findEditableStatusSource(groups, laptop, "deploys")).toBeNull();
+    expect(findEditableStatusSource(groups, oldServer, "ci")).toBeNull();
+    expect(
+      findEditableStatusSource(
+        [{ environmentId: laptop, label: "Laptop", result: { kind: "loading" } }],
+        laptop,
+        "ci",
+      ),
+    ).toBeNull();
+  });
+
+  it("never resolves a mirrored copy", () => {
+    const mirrored = source({ origin: { environmentId: desktop, label: "Desktop" } });
+    expect(
+      findEditableStatusSource(
+        [{ environmentId: laptop, label: "Laptop", result: loaded([mirrored]) }],
+        laptop,
+        "ci",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("statusSourceEditInput", () => {
+  const credentialed = withConfig({
+    kind: "command",
+    icon: "terminal",
+    target: "",
+    hasCredentials: true,
+    shared: false,
+  });
+
+  it("renames with the current kind and icon and leaves timings, target, headers and sharing out", () => {
+    const draft = { ...statusSourceEditDraft(credentialed), name: "  Nightly build  " };
+    expect(statusSourceEditInput(credentialed, draft)).toEqual({
+      kind: "save",
+      input: { id: "ci", name: "Nightly build", kind: "command", icon: "terminal" },
+    });
+  });
+
+  it("sends only the timing that changed", () => {
+    const draft = { ...statusSourceEditDraft(source()), intervalSeconds: "300" };
+    expect(statusSourceEditInput(source(), draft)).toEqual({
+      kind: "save",
+      input: { id: "ci", name: "CI", kind: "http-health", icon: "activity", intervalSeconds: 300 },
+    });
+    const timeout = { ...statusSourceEditDraft(source()), timeoutSeconds: "30" };
+    expect(statusSourceEditInput(source(), timeout)).toMatchObject({
+      input: { timeoutSeconds: 30 },
+    });
+  });
+
+  it("reports an unchanged form so nothing is sent", () => {
+    expect(statusSourceEditInput(source(), statusSourceEditDraft(source()))).toEqual({
+      kind: "unchanged",
+    });
+  });
+
+  it("rejects names and timings outside the contract ranges", () => {
+    const draft = statusSourceEditDraft(source());
+    for (const invalid of [
+      { ...draft, name: "   " },
+      { ...draft, name: "x".repeat(201) },
+      { ...draft, intervalSeconds: "29" },
+      { ...draft, intervalSeconds: "86401" },
+      { ...draft, intervalSeconds: "60.5" },
+      { ...draft, intervalSeconds: "" },
+      { ...draft, timeoutSeconds: "0" },
+      { ...draft, timeoutSeconds: "61" },
+      { ...draft, timeoutSeconds: "-5" },
+    ]) {
+      expect(statusSourceEditInput(source(), invalid).kind).toBe("invalid");
+    }
+    expect(statusSourceEditInput(source(), { ...draft, intervalSeconds: "86400", timeoutSeconds: "1" }).kind).toBe("save");
+  });
+
+  it("ignores timings for a webhook source, which is never polled", () => {
+    const webhook = withConfig({ kind: "webhook", target: "" });
+    const draft = { ...statusSourceEditDraft(webhook), intervalSeconds: "x", name: "Pushes" };
+    expect(statusSourceEditInput(webhook, draft)).toEqual({
+      kind: "save",
+      input: { id: "ci", name: "Pushes", kind: "webhook", icon: "activity" },
+    });
+  });
+});
+
+describe("statusSourceSaveErrorMessage", () => {
+  it("explains a source removed on the server", () => {
+    expect(
+      statusSourceSaveErrorMessage(new StatusSourcesError({ operation: "source-not-found" })),
+    ).toBe("This source was removed on the server.");
+    expect(statusSourceSaveErrorMessage(new Error("This connection requires settings.write."))).toBe(
+      "This connection requires settings.write.",
+    );
   });
 });

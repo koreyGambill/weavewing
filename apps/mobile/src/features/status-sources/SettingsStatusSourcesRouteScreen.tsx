@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationReadScope,
   resolveEnvironmentMachineKind,
+  type EnvironmentId,
   type StatusItem,
   type StatusSource,
 } from "@t3tools/contracts";
@@ -12,11 +13,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { statusSourcesForEnvironments } from "../../state/status-sources";
+import { statusSourcesForEnvironments, upsertStatusSource } from "../../state/status-sources";
 import { useSettingsEnvironmentMenu } from "../settings/components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -24,8 +26,11 @@ import {
   useSettingsEnvironmentFilter,
   type SettingsTarget,
 } from "../settings/settings-environment-filter";
+import { StatusSourceEditSheet } from "./StatusSourceEditSheet";
 import {
+  findEditableStatusSource,
   isStatusEnvironmentReadable,
+  isStatusSourceEditable,
   isStatusItemDisabled,
   statusEnvironmentResult,
   statusItemPresentation,
@@ -55,6 +60,11 @@ export function SettingsStatusSourcesRouteScreen() {
   const results = useAtomValue(statusSourcesForEnvironments(readableIds.join("\n")));
   const view = statusScreenView(environments, results.map(statusEnvironmentResult));
   const targetsById = new Map(selectedTargets.map((target) => [target.environmentId, target]));
+  const [editing, setEditing] = useState<StatusSourceEditTarget | null>(null);
+  const editedSource =
+    editing && view.kind === "groups"
+      ? findEditableStatusSource(view.groups, editing.environmentId, editing.source.config.id)
+      : null;
 
   return (
     <SettingsScreen title="Status" menus={[environmentMenu]}>
@@ -90,18 +100,36 @@ export function SettingsStatusSourcesRouteScreen() {
               target={
                 view.showEnvironmentHeaders ? targetsById.get(group.environmentId) : undefined
               }
+              onEdit={(source) => setEditing({ environmentId: group.environmentId, source })}
             />
           ))
         )}
       </ScrollView>
+      {editing ? (
+        <StatusSourceEditSheet
+          key={`${editing.environmentId}\n${editing.source.config.id}`}
+          environmentId={editing.environmentId}
+          source={editedSource}
+          initialSource={editing.source}
+          // Only this sheet's target is cleared, in case a late close follows another opening.
+          onClose={() => setEditing((current) => (current === editing ? null : current))}
+        />
+      ) : null}
     </SettingsScreen>
   );
+}
+
+interface StatusSourceEditTarget {
+  readonly environmentId: EnvironmentId;
+  /** The row as it was when Edit was pressed; the sheet reads the live row by its ID. */
+  readonly source: StatusSource;
 }
 
 function EnvironmentStatusSection(props: {
   readonly group: StatusEnvironmentGroup;
   /** Set when the page shows more than one environment, to head its checks. */
   readonly target: SettingsTarget | undefined;
+  readonly onEdit: (source: StatusSource) => void;
 }) {
   const { group, target } = props;
   return (
@@ -131,16 +159,30 @@ function EnvironmentStatusSection(props: {
         </Text>
       ) : (
         group.result.sources.map((source, index) => (
-          <StatusSourceRow key={source.config.id} source={source} first={index === 0} />
+          <StatusSourceRow
+            key={source.config.id}
+            environmentId={group.environmentId}
+            source={source}
+            first={index === 0}
+            onEdit={() => props.onEdit(source)}
+          />
         ))
       )}
     </SettingsSection>
   );
 }
 
-function StatusSourceRow(props: { readonly source: StatusSource; readonly first: boolean }) {
+function StatusSourceRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly source: StatusSource;
+  readonly first: boolean;
+  readonly onEdit: () => void;
+}) {
   const { source } = props;
   const [expanded, setExpanded] = useState(false);
+  const canEdit = useAtomValue(
+    upsertStatusSource.permissionAtom(props.environmentId, { kind: source.config.kind }),
+  );
   const state = statusStatePresentation(source.latest.state);
   const stateText = statusSourceStateText(source, useNowMinuteMs());
   const snoozeEndsAt =
@@ -223,6 +265,17 @@ function StatusSourceRow(props: { readonly source: StatusSource; readonly first:
             <Text className="text-sm text-foreground-muted">
               {`Notifications snoozed until ${new Date(snoozedUntil).toLocaleString()}`}
             </Text>
+          ) : null}
+          {isStatusSourceEditable(source) && canEdit ? (
+            <View className="items-start">
+              <Button
+                label="Edit"
+                icon="square.and.pencil"
+                size="compact"
+                accessibilityHint={`Edits the name and timing of ${source.config.name}`}
+                onPress={props.onEdit}
+              />
+            </View>
           ) : null}
         </View>
       ) : null}

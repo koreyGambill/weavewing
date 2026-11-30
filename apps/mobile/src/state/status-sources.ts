@@ -1,5 +1,8 @@
 import { WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
-import { createEnvironmentRpcSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "@t3tools/client-runtime/state/runtime";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -21,3 +24,12 @@ export const statusSourcesForEnvironments = Atom.family((key: string) =>
         ),
   ).pipe(Atom.withLabel(`mobile-status-sources:${key}`)),
 );
+
+/**
+ * Saves a source's settings. A command source also needs terminal operate, so read
+ * `permissionAtom(environmentId, { kind })` with the source's kind.
+ */
+export const upsertStatusSource = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "mobile-status-sources:upsert",
+  tag: WS_METHODS.statusSourcesUpsert,
+});
