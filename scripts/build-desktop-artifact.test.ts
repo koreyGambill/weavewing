@@ -592,6 +592,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it.effect("stages the repo-root LICENSE into every platform's resources", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const licensePath = path.resolve(import.meta.dirname, "..", "LICENSE");
+      const originalNotice = yield* fs.readFile(licensePath);
+      const stage = yield* fs.makeTempDirectoryScoped({ prefix: "weavewing-license-test-" });
       for (const platform of ["mac", "win", "linux"] as const) {
         const config = yield* createBuildConfig(
           platform,
@@ -607,11 +612,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           readonly to: string;
         }>;
         const licenseResource = extraResources.find((resource) => resource.to === "LICENSE");
-        assert.isDefined(licenseResource, `${platform} must stage the LICENSE resource`);
-        assert.isTrue(
-          licenseResource!.from.endsWith("/LICENSE"),
+        assert.strictEqual(
+          licenseResource?.from,
+          licensePath,
           `${platform} LICENSE must come from the repo root`,
         );
+        const resources = path.join(stage, platform);
+        yield* fs.makeDirectory(resources);
+        const stagedNotice = path.join(resources, licenseResource!.to);
+        yield* fs.copyFile(licenseResource!.from, stagedNotice);
+        assert.deepEqual(yield* fs.readFile(stagedNotice), originalNotice);
       }
     }).pipe(
       Effect.provide(
