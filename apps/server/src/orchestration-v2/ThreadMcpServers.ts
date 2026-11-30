@@ -5,12 +5,14 @@ import {
   T3_MCP_SERVER_NAME,
   type ThreadMcpServer,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -40,6 +42,7 @@ const LIVE_STATUS_READ_TIMEOUT = "3 seconds";
 function mergeThreadMcpServers(
   live: ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpServer> | undefined,
   probed: ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpServer>,
+  managed: ReadonlySet<string>,
 ): ReadonlyArray<ThreadMcpServer> {
   const byName = new Map<string, ThreadMcpServer>();
   for (const [servers, active] of [
@@ -47,7 +50,8 @@ function mergeThreadMcpServers(
     [probed, false],
   ] as const) {
     for (const server of servers) {
-      if (server.name === T3_MCP_SERVER_NAME || byName.has(server.name)) continue;
+      if (server.name === T3_MCP_SERVER_NAME || managed.has(server.name) || byName.has(server.name))
+        continue;
       byName.set(server.name, {
         name: server.name,
         connector: server.source === CLAUDE_AI_SOURCE,
@@ -63,6 +67,7 @@ function mergeThreadMcpServers(
 }
 
 const make = Effect.gen(function* () {
+  const settings = yield* ServerSettingsService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -88,6 +93,10 @@ const make = Effect.gen(function* () {
         reason: "unsupported-provider",
       });
     }
+    const configuration = yield* settings.getSettings.pipe(Effect.mapError(failed));
+    const managed = new Set(
+      Object.keys(resolveProjectSettings(configuration, thread.projectId).settings.mcpServers),
+    );
     const providerThread = records.providerThreads.find(
       (candidate) => candidate.id === thread.activeProviderThreadId,
     );
@@ -114,7 +123,7 @@ const make = Effect.gen(function* () {
     const needsProbe =
       live === undefined || !live.some((server) => server.source === CLAUDE_AI_SOURCE);
     if (!needsProbe || adapter.probeMcpServers === undefined) {
-      return { servers: mergeThreadMcpServers(live, []) };
+      return { servers: mergeThreadMcpServers(live, [], managed) };
     }
     const project = yield* projects.get(thread.projectId).pipe(Effect.mapError(failed));
     const cwd =
@@ -127,7 +136,7 @@ const make = Effect.gen(function* () {
             Effect.logWarning("Could not probe Claude MCP servers.", { cause }).pipe(Effect.as([])),
           ),
     );
-    return { servers: mergeThreadMcpServers(live, probed) };
+    return { servers: mergeThreadMcpServers(live, probed, managed) };
   });
 
   return ThreadMcpServers.of({ list });

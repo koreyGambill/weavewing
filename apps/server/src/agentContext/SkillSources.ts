@@ -1,5 +1,6 @@
 import {
   ClaudeSettings,
+  providerAgentTools,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ export interface SkillSourcesInput {
   readonly entry: ProviderInstanceConfig | undefined;
   readonly cwd: string | null;
   readonly configDir: string;
+  readonly disabledSkills?: ReadonlyArray<string>;
 }
 
 export interface SkillSourcesResult {
@@ -57,6 +59,27 @@ const make = Effect.gen(function* () {
         configDir: input.configDir,
         cwd: input.cwd,
       };
+      const disabled = new Set(
+        providerAgentTools(input.driver).skills
+          ? input.disabledSkills?.map((name) => name.toLowerCase())
+          : undefined,
+      );
+      const describe = (candidates: Parameters<typeof describeSkills>[0]) =>
+        provide(describeSkills(candidates, locations)).pipe(
+          Effect.map((skills) =>
+            skills.map((skill) =>
+              disabled.has(skill.name.toLowerCase())
+                ? {
+                    ...skill,
+                    listed: false,
+                    unlisted: "off" as const,
+                    listingBytes: 0,
+                    listingTokens: 0,
+                  }
+                : skill,
+            ),
+          ),
+        );
       // Claude's own roots, read directly: the registry keeps only the copy that wins a name.
       if (input.driver === "claudeAgent") {
         const settings = decodeClaudeSettings(input.entry?.config ?? {});
@@ -68,7 +91,7 @@ const make = Effect.gen(function* () {
         const candidates = yield* provide(
           discoverClaudeSkillCandidates(settings.value, input.cwd ?? undefined, env),
         );
-        return { support: "exact", skills: yield* provide(describeSkills(candidates, locations)) };
+        return { support: "exact", skills: yield* describe(candidates) };
       }
       if (input.cwd === null) return { support: "unsupported", skills: [] };
       const providers = yield* registry.refreshWorkspaceSnapshot({
@@ -80,12 +103,7 @@ const make = Effect.gen(function* () {
         ?.workspaceSnapshots?.find((entry) => entry.cwd === input.cwd);
       if (snapshot === undefined || snapshot.skills.length === 0)
         return { support: "unsupported", skills: [] };
-      const skills = yield* provide(
-        describeSkills(
-          snapshot.skills.map((skill) => ({ skill, shadowed: false })),
-          locations,
-        ),
-      );
+      const skills = yield* describe(snapshot.skills.map((skill) => ({ skill, shadowed: false })));
       return { support: input.driver === "codex" ? "exact" : "estimate", skills };
     }),
   });

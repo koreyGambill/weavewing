@@ -2620,6 +2620,7 @@ export function makeClaudeQueryOptions(input: {
       // A server-level rule, `mcp__<server>`, removes every tool the server offers.
       ...(input.toolOverrides?.omittedMcpServers ?? []).flatMap((server) => {
         const rule = claudeMcpServerRule(server);
+        if (input.mcpServers && Object.hasOwn(input.mcpServers, server)) return [];
         return rule === undefined || rule === claudeMcpServerRule(T3_MCP_SERVER_NAME) ? [] : [rule];
       }),
     ]),

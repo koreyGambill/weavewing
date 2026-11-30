@@ -25,6 +25,7 @@ import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/e
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -260,7 +261,8 @@ function ToolsPopoverContent({
     backgroundWork: thread.pendingBackgroundTasks.length > 0,
   });
   const [sending, setSending] = useState(false);
-  const reload = async () => {
+  const [skillFilter, setSkillFilter] = useState("");
+  const restart = async () => {
     setSending(true);
     setFailure(null);
     const result = await setToolOverrides({
@@ -271,7 +273,7 @@ function ToolsPopoverContent({
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      setFailure(error instanceof Error ? error.message : "Could not reload the session.");
+      setFailure(error instanceof Error ? error.message : "Could not restart the agent session.");
       return;
     }
     toastManager.add({ type: "success", title: threadToolOverridesNotice(staged) });
@@ -279,11 +281,13 @@ function ToolsPopoverContent({
   };
   return (
     // The popup caps its height at the space beside the anchor; the lists scroll inside that
-    // cap so the footer and its Reload session button stay in view.
+    // cap so the footer and its Restart agent session button stay in view.
     <div className="flex max-h-[calc(var(--available-height)-2px)] flex-col">
       <header className="shrink-0 border-b px-3 pt-2.5 pb-2">
         <h2 className="font-semibold text-sm">Tools for this thread</h2>
-        <p className="text-muted-foreground text-xs">Changes apply when the session reloads.</p>
+        <p className="text-muted-foreground text-xs">
+          Changes apply after the agent session restarts.
+        </p>
       </header>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
         {showClaudeTools &&
@@ -320,27 +324,49 @@ function ToolsPopoverContent({
           const entries = managed.filter((entry) => entry.kind === kind);
           if (entries.length === 0) return null;
           const title = kind === "skills" ? "Skills" : "MCP servers from Settings";
+          const query = kind === "skills" ? skillFilter.trim().toLowerCase() : "";
+          const visible = entries.filter(({ name }) => name.toLowerCase().includes(query));
           return (
             <section key={kind} aria-label={title}>
               <h3 className="border-y px-3 py-2 text-sm font-medium">{title}</h3>
-              <ul className="divide-y">
-                {entries.map(({ name, enabled }) => (
-                  <ToolSwitchRow
-                    key={name}
-                    label={name}
-                    description={
-                      staged[kind]?.[name] === undefined
-                        ? "Follows Settings"
-                        : "Set for this thread"
-                    }
-                    on={typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled}
-                    onChange={(on) => {
-                      const switches: Record<string, boolean> = { ...staged[kind] };
-                      if (on === enabled) delete switches[name];
-                      else switches[name] = on;
-                      onStage({ ...staged, [kind]: switches });
-                    }}
+              {kind === "skills" && entries.length > 10 && (
+                <div className="px-3 py-2">
+                  <Input
+                    size="sm"
+                    aria-label="Filter skills"
+                    placeholder="Filter skills"
+                    value={skillFilter}
+                    onChange={(event) => setSkillFilter(event.target.value)}
                   />
+                </div>
+              )}
+              {visible.length === 0 && (
+                <p className="px-3 py-2 text-xs text-muted-foreground">No matching skills.</p>
+              )}
+              <ul className="divide-y">
+                {visible.map(({ name, enabled }) => (
+                  <li key={name}>
+                    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-accent/50">
+                      <Switch
+                        size="sm"
+                        checked={
+                          typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled
+                        }
+                        onCheckedChange={(on) => {
+                          const switches: Record<string, boolean> = { ...staged[kind] };
+                          if (on === enabled) delete switches[name];
+                          else switches[name] = on;
+                          onStage({ ...staged, [kind]: switches });
+                        }}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
+                      {typeof staged[kind]?.[name] === "boolean" && (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          Set for this thread
+                        </span>
+                      )}
+                    </label>
+                  </li>
                 ))}
               </ul>
             </section>
@@ -352,7 +378,7 @@ function ToolsPopoverContent({
         permitted={permitted}
         failure={failure}
         sending={sending}
-        onReload={() => void reload()}
+        onRestart={() => void restart()}
       />
     </div>
   );
@@ -535,13 +561,13 @@ function ToolsFooter({
   permitted,
   failure,
   sending,
-  onReload,
+  onRestart,
 }: {
   state: ToolsFooterState;
   permitted: boolean;
   failure: string | null;
   sending: boolean;
-  onReload: () => void;
+  onRestart: () => void;
 }) {
   const blocked = state.kind === "running" || state.kind === "background";
   return (
@@ -549,19 +575,19 @@ function ToolsFooter({
       <div className="min-w-0 flex-1 text-xs" aria-live="polite">
         {state.kind === "running" ? (
           <p className="text-warning-foreground">
-            A turn is running. Stop it or wait for it to finish, then reload. Your switches are
-            kept.
+            A turn is running. Stop it or wait for it to finish, then restart the agent session.
+            Your switches are kept.
           </p>
         ) : state.kind === "background" ? (
           <p className="text-warning-foreground">
-            This session is running background agents or commands that a reload would end. Wait for
+            This session is running background agents or commands that a restart would end. Wait for
             them, or press Stop.
           </p>
         ) : state.kind === "unchanged" ? (
           <>
             <p>Nothing changed</p>
             <p className="text-muted-foreground">
-              Reload anyway to pick up changed settings, skills or MCP servers.
+              Restart the agent session to pick up changed settings, skills or MCP servers.
             </p>
           </>
         ) : (
@@ -582,9 +608,9 @@ function ToolsFooter({
         size="xs"
         variant={state.kind === "unchanged" ? "outline" : "default"}
         disabled={blocked || sending || !permitted}
-        onClick={onReload}
+        onClick={onRestart}
       >
-        Reload session
+        Restart agent session
       </Button>
     </footer>
   );

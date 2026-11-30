@@ -99,7 +99,7 @@ const renderControl = (
 
 const dialogOf = () => page.getByRole("dialog", { name: "Tools for this thread" });
 
-it("opens, switches and closes by keyboard, sending nothing until Reload session", async () => {
+it("opens, switches and closes by keyboard, sending nothing until Restart agent session", async () => {
   setup();
   await using screen = await renderControl();
   const trigger = screen.getByRole("button", { name: /Tools 8 off/ });
@@ -126,7 +126,7 @@ it("opens, switches and closes by keyboard, sending nothing until Reload session
   // Staged switches survive closing the popover.
   await userEvent.keyboard("{Enter}");
   await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
-  await userEvent.click(dialog.getByRole("button", { name: "Reload session" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   expect(state.run).toHaveBeenCalledWith({
     environmentId,
     input: {
@@ -142,18 +142,14 @@ it("opens, switches and closes by keyboard, sending nothing until Reload session
 });
 
 it.each([
-  [
-    "a running turn",
-    { ...idleThread, runtime: { status: "running" } },
-    "A turn is running. Stop it or wait for it to finish, then reload. Your switches are kept.",
-  ],
+  ["a running turn", { ...idleThread, runtime: { status: "running" } }, /^A turn is running\./],
   [
     "background work",
     { ...idleThread, pendingBackgroundTasks: [{}] },
-    "This session is running background agents or commands that a reload would end. Wait for them, or press Stop.",
+    /^This session is running background agents or commands/,
   ],
 ] as const)(
-  "disables Reload session during %s and keeps the switches",
+  "disables Restart agent session during %s and keeps the switches",
   async (_name, thread, text) => {
     setup();
     await using screen = await renderControl(thread);
@@ -162,7 +158,9 @@ it.each([
     await userEvent.click(dialog.getByRole("switch").nth(1));
     await expect.element(dialog.getByText(text)).toBeVisible();
     await expect.element(dialog.getByRole("switch").nth(1)).toBeChecked();
-    await expect.element(dialog.getByRole("button", { name: "Reload session" })).toBeDisabled();
+    await expect
+      .element(dialog.getByRole("button", { name: "Restart agent session" }))
+      .toBeDisabled();
   },
 );
 
@@ -176,7 +174,7 @@ it("saves and closes, with no pending state, and reads all on when nothing is le
   await userEvent.click(screen.getByRole("button", { name: /Tools all on/ }));
   const dialog = dialogOf();
   await userEvent.click(dialog.getByRole("switch").first());
-  await userEvent.click(dialog.getByRole("button", { name: "Reload session" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   await expect.element(dialog).not.toBeInTheDocument();
   expect(toast).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -243,11 +241,13 @@ it("gives no token sum for an unplaced left-out server with the connectors off",
     .toBeVisible();
 });
 
-it("disables Reload session without permission to operate the thread", async () => {
+it("disables Restart agent session without permission to operate the thread", async () => {
   setup(false);
   await using screen = await renderControl();
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
-  await expect.element(dialogOf().getByRole("button", { name: "Reload session" })).toBeDisabled();
+  await expect
+    .element(dialogOf().getByRole("button", { name: "Restart agent session" }))
+    .toBeDisabled();
 });
 
 it("says so, and requests nothing, without permission to list MCP servers", async () => {
@@ -275,7 +275,7 @@ it("shows the server's refusal in the footer and keeps the popover open", async 
   await using screen = await renderControl();
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
   const dialog = dialogOf();
-  await userEvent.click(dialog.getByRole("button", { name: "Reload session" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   await expect
     .element(dialog.getByText("A turn is running. Stop it or wait for it to finish, then reload."))
     .toBeVisible();
@@ -295,7 +295,7 @@ it("lists MCP servers only once open, and picks one connector in a single step",
   // With the provider keeping them out, picking one connector turns the group on for it alone.
   await userEvent.click(connectors.getByRole("switch").first());
   await expect.element(dialog.getByText("1 switched on, 1 MCP server off")).toBeVisible();
-  await userEvent.click(dialog.getByRole("button", { name: "Reload session" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   expect(state.run).toHaveBeenCalledWith({
     environmentId,
     input: {
@@ -368,7 +368,7 @@ it("follows an On default, turns the connectors off for the thread, and back cle
   await userEvent.click(group);
   await expect.element(dialog.getByText("Nothing changed")).toBeVisible();
   await userEvent.click(group);
-  await userEvent.click(dialog.getByRole("button", { name: "Reload session" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   expect(state.run).toHaveBeenCalledWith({
     environmentId,
     input: {
@@ -401,14 +401,14 @@ it.each([
   },
 );
 
-it("keeps Reload session in view while the lists scroll in a short window", async () => {
+it("keeps Restart agent session in view while the lists scroll in a short window", async () => {
   await page.viewport(640, 420);
   setup();
   await using screen = await renderControl();
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
   const dialog = dialogOf();
   await expect.element(page.getByRole("list", { name: "claude.ai connectors" })).toBeVisible();
-  const button = dialog.getByRole("button", { name: "Reload session" }).element();
+  const button = dialog.getByRole("button", { name: "Restart agent session" }).element();
   const tools = page.getByRole("list", { name: "Built-in tools" }).element();
   const scroller = tools.parentElement!;
   expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);

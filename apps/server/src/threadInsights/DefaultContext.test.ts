@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   type InstructionFootprint,
   ProjectId,
   ProviderInstanceId,
@@ -546,6 +547,7 @@ const serviceLayer = (input: {
         }),
         Layer.mock(ServerSettingsService)({
           getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
             providerInstances:
               input.codexHomePath === undefined
                 ? {}

@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -51,6 +51,8 @@ const serviceLayer = (home: string, repo: string, worktree: string, lookups: { c
         }),
         Layer.mock(ServerSettingsService)({
           getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            disabledSkills: ["notes"],
             providerInstances: {
               claudeAgent: { driver: "claudeAgent", config: { homePath: `${home}/.claude` } },
               codex: { driver: "codex", config: { homePath: `${home}/.codex` } },
@@ -205,7 +207,8 @@ it.effect("lists sources with their real paths, repository and generated text", 
         origin: { kind: "user" },
         repoRoot: null,
         editable: true,
-        listed: true,
+        listed: false,
+        listingTokens: 0,
       });
       // Each repository counts every changed file and names untracked ones that look like secrets.
       expect(overview.repos).toEqual([

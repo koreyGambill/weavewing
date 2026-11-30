@@ -22,7 +22,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ChevronRightIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -62,7 +62,6 @@ import {
   agentContextTotals,
   commitPrompt,
   commitThreadTarget,
-  groupSkills,
   joinSegments,
   pendingCommits,
   splitGenerated,
@@ -301,7 +300,7 @@ function EnvironmentAgentContext({
   );
 }
 
-/** Instructions and the standards index, then `children`, then commits and the long skill list. */
+/** Instructions and the standards index, then `children`, then commits and the skill listing estimate. */
 function AgentContextSections({
   environmentId,
   target,
@@ -327,6 +326,10 @@ function AgentContextSections({
     opener: HTMLElement;
   } | null>(null);
   const totals = agentContextTotals(overview);
+  const focusedSkill =
+    focusPath === undefined
+      ? undefined
+      : overview.skills.find((skill) => focusPath === skill.path || focusPath === skill.realPath);
   const home = homeOf([
     ...overview.instructions.map((file) => file.realPath),
     ...overview.skills.map((skill) => skill.realPath),
@@ -437,42 +440,32 @@ function AgentContextSections({
         )}
       </SettingsSection>
       <SettingsSection
-        title={`Skills (${overview.skills.length})`}
+        title="Skill listing"
         headerAction={
-          overview.skillsSupport === "unsupported" ? undefined : (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              listing ~{formatTokens(totals.listingTokens)} tok/turn
-              {overview.skillsSupport === "estimate" ? " (estimate)" : ""}
-              {totals.duplicates > 0 ? `, ${totals.duplicates} duplicated` : ""}
-            </span>
-          )
+          <Button
+            size="xs"
+            variant="outline"
+            render={<Link to="/settings/tools" search={{ tab: "skills" }} />}
+          >
+            Manage skill defaults
+          </Button>
         }
       >
-        {overview.skillsSupport === "unsupported" ? (
-          <p className="px-4 py-3 text-xs text-muted-foreground">
-            This provider reports no skills to T3 here.
-          </p>
-        ) : (
-          groupSkills(overview.skills).map((group) => (
-            <div key={group.label}>
-              <h3 className="px-4 pt-3 pb-1 text-3xs font-semibold tracking-wide text-muted-foreground uppercase">
-                {group.label}
-                {group.skills[0]?.origin.detail ? ` · ${group.skills[0].origin.detail}` : ""}
-              </h3>
-              {group.skills.map((skill) => (
-                <SkillRow
-                  key={`${skill.name}:${skill.path}`}
-                  skill={skill}
-                  focus={focusPath === skill.path || focusPath === skill.realPath}
-                  repo={repoOf(skill.repoRoot)}
-                  home={home}
-                  canEdit={canEdit}
-                  canRead={canRead}
-                  onOpen={open(skill, skill.name)}
-                />
-              ))}
-            </div>
-          ))
+        <p className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
+          {overview.skillsSupport === "unsupported"
+            ? "This provider reports no skills to T3 here."
+            : `~${formatTokens(totals.listingTokens)} tok/turn${overview.skillsSupport === "estimate" ? " (estimate)" : ""}`}
+        </p>
+        {focusedSkill && (
+          <SkillRow
+            skill={focusedSkill}
+            focus
+            repo={repoOf(focusedSkill.repoRoot)}
+            home={home}
+            canEdit={canEdit}
+            canRead={canRead}
+            onOpen={open(focusedSkill, focusedSkill.name)}
+          />
         )}
       </SettingsSection>
       {editing !== null && (
