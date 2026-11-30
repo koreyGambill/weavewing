@@ -96,3 +96,4 @@ export * from "./evidence.ts";
 export * from "./waitingItems.ts";
 export * from "./messageFollowUp.ts";
 export * from "./statusSources.ts";
+export * from "./throughput.ts";
