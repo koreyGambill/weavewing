@@ -36,17 +36,25 @@ Forks use Pi's CLI in the destination directory because RPC session switching re
 session's cwd. Provider switches still use portable handoff summaries.
 See the [adapter](../../packages/provider-pi/src/server/adapter.ts).
 
-By default an Antigravity instance shares the user's own `agy` sign-in, as Claude and Codex share
-`~/.claude` and `~/.codex`: it runs the CLI with `--gemini-dir ~/.gemini` and the CLI's default app
-data directory. T3 never writes there, so the CLI's own settings choose the sign-in method and its
-own credential storage applies. Sign-out is not offered for a shared instance, because it would
-sign the CLI out too. An instance with a private profile path gets its own account instead: the
-`antigravity-acp` app data directory, settings written from the instance's sign-in method, and
-file-based credential storage, since the native macOS keychain entry would otherwise be shared
-across instances. The agent resolves its user-global skill directories under that profile, so the
-profile links those two directories back to the user's real `~/.gemini`; MCP servers, hooks, and
-rules there stay out of it. Both kinds of launch remove ambient Google credentials from the
-environment, so an instance cannot silently use another account or billing project.
+A Google-account Antigravity instance without a profile path shares the user's own `agy` sign-in,
+as Claude and Codex share `~/.claude` and `~/.codex`: it runs the CLI with `--gemini-dir ~/.gemini`
+and the CLI's default app data directory. T3 never writes the CLI's settings or permissions there,
+so the CLI's own settings and credential storage apply; sign-in stores the CLI's credential there,
+and sessions write their conversations there. Sign-out is not offered for a shared instance,
+because it would sign the CLI out too, and instances that share it change credentials one at a
+time. Any other sign-in method keeps a private profile, so an API key or project is never paired
+with whichever account `~/.gemini` holds; so does the 1.4.5 harness, which cannot use the CLI
+sign-in. A private profile is the instance's profile path, or by default the per-instance folder
+every instance used before sharing existed. It has the `antigravity-acp` app data directory,
+settings written from the instance's sign-in method, and file-based credential storage, since the
+native macOS keychain entry would otherwise be shared across instances. The agent resolves its
+user-global skill directories under that profile, so the profile links those two directories back
+to the user's real `~/.gemini`; MCP servers, hooks, and rules there stay out of it. Both kinds of
+launch remove ambient Google credentials from the environment, so an instance cannot silently use
+another account or billing project. One resolver gives launch, sign-in and every reader the same
+folders. Readers look for a native session in the current profile, then in the per-instance
+folder, so work from before an upgrade stays readable. Cleanup removes only sessions whose
+recorded workspace is a Weavewing temporary folder.
 See [profile isolation](../../apps/server/src/provider/antigravityAuthSupport.ts).
 
 The [Antigravity installer](../../apps/server/src/provider/AntigravityInstallation.ts) outlives
@@ -59,7 +67,7 @@ and removal must respect those leases instead of replacing executables under a r
 Opening a provider session can start MCP servers, run hooks, or launch a login browser.
 [Grok probes](../../packages/provider-grok/src/server/status.ts) avoid authentication and
 session creation for this reason. Antigravity likewise reserves authenticated catalog sessions for
-explicit setup or model refresh; background checks use initialization only.
+explicit setup or model refresh; its status probe resolves the executable and never spawns ACP.
 
 [Antigravity sign-in](../../apps/server/src/provider/AntigravityAuth.ts) belongs to the initiating
 T3 auth session. It runs `agy acp --login`, which prints a Google link whose final page shows a

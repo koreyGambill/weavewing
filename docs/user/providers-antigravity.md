@@ -28,14 +28,17 @@ sign-in again and use the new link.
 The code is a temporary credential. Paste it only into the setup field. Weavewing confirms account
 access and loads models after Google accepts the code.
 
-Signing in stores the account where the instance keeps it: in `~/.gemini`, shared with the `agy`
-CLI, unless the instance has a private profile path.
+Signing in stores the account where the instance keeps it. A Google-account instance without a
+private profile path shares `~/.gemini` with the `agy` CLI: sign-in stores the CLI's credential
+there and sessions keep their conversations there, but Weavewing never changes the CLI's settings
+or folder permissions. Weavewing removes only the temporary sessions it creates to check access.
 
 ### Other sign-in methods
 
-The other methods need a private profile, because an instance that shares `~/.gemini` uses
-whatever the `agy` CLI is configured for. Set **Private profile path** to a folder for this
-instance, then choose **Sign-in method**:
+Only a Google account can share the `agy` CLI's sign-in. Every other method keeps this instance's
+own profile, so an API key or GCP project is never combined with whichever account `~/.gemini`
+holds. Without a **Private profile path**, that profile is the instance's own folder in the
+server's state folder. Choose **Sign-in method**:
 
 | Method                     | Credentials                                                                                  |
 | -------------------------- | -------------------------------------------------------------------------------------------- |
@@ -126,14 +129,11 @@ activity.
 
 ## Accounts and removal
 
-An instance without a private profile path shares the `agy` CLI's account, so every such
-instance uses the same Google sign-in. To use another account, add an Antigravity provider
-instance in **Settings > Providers** on web or desktop and give it a **Private profile path**;
-each private profile has its own sign-in. Downloaded runtimes are shared on the environment.
-
-Instances created before Weavewing shared the CLI sign-in kept a private profile under the
-server's state folder, in `providers/antigravity/`. Weavewing does not delete it. To keep using
-that account, set the instance's private profile path to that folder.
+A Google-account instance without a private profile path shares the `agy` CLI's account, so every
+such instance uses the same Google sign-in, and only one of them can sign in at a time. To use
+another account, add an Antigravity provider instance in **Settings > Providers** on web or
+desktop and give it a **Private profile path**; each private profile has its own sign-in.
+Downloaded runtimes are shared on the environment.
 
 | Action                    | Effect                                                                      |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -149,6 +149,20 @@ instance, sign out with the `agy` CLI.
 Before removing a managed runtime, disable its instances and cancel any active
 installation. Clear any explicit binary path pointing into that runtime. Removal
 is refused while the runtime is in use.
+
+### Threads from before the shared sign-in
+
+Before Weavewing shared the CLI sign-in, every instance kept its own profile in the server's
+state folder, under `providers/antigravity/`, in a folder named by a hash of the instance ID.
+Weavewing does not delete it, and still reads subagent work and turn results from it. Instances
+that use an API key, Agent Platform or Gemini Enterprise keep using that folder.
+
+A Google-account instance now uses `~/.gemini`, which does not hold its earlier native sessions.
+When an older thread continues, Antigravity cannot resume its native session, so Weavewing starts a
+new one and gives it the thread's history. The agent's own memory of that session, such as its
+plans and tool state, does not carry over. To resume older threads natively and keep that profile's
+Google account, set the instance's **Private profile path** to its folder under
+`providers/antigravity/`.
 
 ## Run a native goal
 
