@@ -1,3 +1,4 @@
+import { ThreadHandoffLink } from "./ThreadHandoffDialog";
 import { Button } from "../ui/button";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { nextThreadGlyphSeed, resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
@@ -471,6 +472,11 @@ export const ChatHeader = memo(function ChatHeader({
                 Delegated as the {activeThreadDelegateRole} sub-agent.
               </TooltipPopup>
             </Tooltip>
+          ) : null}
+          {activeThread?.continuedOn ? (
+            <ThreadHandoffLink thread={activeThread.continuedOn} direction="on" />
+          ) : activeThread?.continuedFrom ? (
+            <ThreadHandoffLink thread={activeThread.continuedFrom} direction="from" />
           ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <Tooltip>

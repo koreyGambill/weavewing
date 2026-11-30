@@ -5060,6 +5060,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
     }
+    if (command.type === "thread.archive" && command.handoff !== undefined) {
+      const sequence = yield* eventSink
+        .latestSequence({ threadId: command.threadId })
+        .pipe(mapDispatchError(command));
+      if (sequence !== command.handoff.snapshotSequence) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The source thread changed during the handoff.",
+        });
+      }
+    }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5504,13 +5516,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            ...(command.handoff !== undefined ? { continuedOn: command.handoff.target } : {}),
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
-        case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+        case "thread.unarchive": {
+          const { continuedOn: _continuedOn, ...rest } = thread;
+          return { ...rest, archivedAt: null, updatedAt: now };
+        }
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =

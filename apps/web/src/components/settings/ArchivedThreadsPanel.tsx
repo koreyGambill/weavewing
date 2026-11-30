@@ -14,6 +14,7 @@ import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { RelativeTime } from "../RelativeTime";
+import { ThreadHandoffLink } from "../chat/ThreadHandoffDialog";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -234,11 +235,18 @@ export function ArchivedThreadsPanel() {
                   }}
                   title={thread.title}
                   description={
-                    <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-                      {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
-                      Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
-                      {" \u00b7 Created "}
-                      <RelativeTime timestamp={thread.createdAt} />
+                    <span className="block">
+                      <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
+                        {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
+                        Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+                        {" · Created "}
+                        <RelativeTime timestamp={thread.createdAt} />
+                      </span>
+                      {thread.continuedOn ? (
+                        <span className="mt-0.5 block">
+                          <ThreadHandoffLink thread={thread.continuedOn} direction="on" />
+                        </span>
+                      ) : null}
                     </span>
                   }
                   control={

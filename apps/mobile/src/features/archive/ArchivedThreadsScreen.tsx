@@ -16,7 +16,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -29,6 +29,8 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
@@ -172,6 +174,27 @@ function ProjectGroupLabel(props: {
   );
 }
 
+function ArchivedContinuation({
+  target,
+}: {
+  readonly target: NonNullable<EnvironmentThreadShell["continuedOn"]>;
+}) {
+  const { presentation } = useEnvironmentPresentation(target.environmentId);
+  const openThread = useOpenLinkedThread();
+  const text = (
+    <Text className="text-xs text-foreground-tertiary" numberOfLines={1}>
+      Continued on {target.environmentLabel}
+    </Text>
+  );
+  return presentation?.connection.phase === "connected" ? (
+    <Pressable accessibilityRole="link" onPress={() => openThread(target)}>
+      {text}
+    </Pressable>
+  ) : (
+    text
+  );
+}
+
 function ArchivedThreadRow(props: {
   readonly environmentLabel: string | null;
   readonly isFirst: boolean;
@@ -232,6 +255,9 @@ function ArchivedThreadRow(props: {
               {subtitle.join(" · ")}
             </Text>
           </View>
+        ) : null}
+        {props.thread.continuedOn ? (
+          <ArchivedContinuation target={props.thread.continuedOn} />
         ) : null}
       </View>
     </View>

@@ -45,6 +45,10 @@ vi.mock("react", () => ({
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));
+vi.mock("../state/peerLinks", () => ({
+  openThreadHandoff: () => recordEffect("handoff-thread"),
+  readCanHandoffThread: () => false,
+}));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),

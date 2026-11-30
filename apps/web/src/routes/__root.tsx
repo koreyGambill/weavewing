@@ -1,3 +1,4 @@
+import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ChangeThreadFolderDialogHost } from "../components/chat/ChangeThreadFolderDialog";
 import { HandoffWorktreeDialogHost } from "../components/chat/HandoffWorktreeDialog";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
@@ -215,6 +216,7 @@ function RootRouteBranch() {
       <CustomSnoozeDialogHost />
       <GuestShareDialogHost />
       <ChangeThreadFolderDialogHost />
+      <ThreadHandoffDialogHost />
       <HandoffWorktreeDialogHost />
       <ProjectCloneToastCoordinator />
       <ReviewReminderCoordinator />

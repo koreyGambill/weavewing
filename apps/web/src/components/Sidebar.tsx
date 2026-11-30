@@ -1,3 +1,4 @@
+import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@t3tools/client-runtime/thread-glyphs";
 import { attachSidebarTree } from "../lib/sidebarTree";
@@ -3528,6 +3529,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
+              canHandoffThread:
+                thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
@@ -3745,6 +3748,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+            return;
+          case "handoff-thread":
+            openThreadHandoff(threadRef);
             return;
           case "archive": {
             if (confirmThreadArchive) {
