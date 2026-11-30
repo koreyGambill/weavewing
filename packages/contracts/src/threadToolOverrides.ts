@@ -51,6 +51,12 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     label: "ReportFindings",
     description: "Report review findings as a typed list",
   },
+  {
+    value: "AskUserQuestion",
+    estimatedTokens: 1_500,
+    label: "AskUserQuestion",
+    description: "Ask with Claude's own question prompt instead of T3 question cards",
+  },
 ] as const satisfies ReadonlyArray<{
   readonly value: string;
   readonly label: string;

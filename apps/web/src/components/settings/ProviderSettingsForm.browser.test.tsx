@@ -84,6 +84,7 @@ it("saves a ticked tool as kept and an unticked one as left out", async () => {
       "Workflow",
       "ScheduleWakeup",
       "ReportFindings",
+      "AskUserQuestion",
     ],
   });
   await userEvent.keyboard(" ");
@@ -97,6 +98,7 @@ it("saves a ticked tool as kept and an unticked one as left out", async () => {
       "Workflow",
       "ScheduleWakeup",
       "ReportFindings",
+      "AskUserQuestion",
     ],
   });
 });

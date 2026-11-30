@@ -696,7 +696,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     ]);
   });
 
-  it("leaves out all seven tools when nothing is saved", () => {
+  it("leaves out all eight tools, AskUserQuestion included, when nothing is saved", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-default-omitted-tools",
@@ -713,6 +713,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       "Workflow",
       "ScheduleWakeup",
       "ReportFindings",
+      "AskUserQuestion",
     ]);
   });
 
@@ -735,6 +736,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       "ArtifactComments",
       "Workflow",
       "ReportFindings",
+      "AskUserQuestion",
     ]);
   });
 
@@ -2287,7 +2289,7 @@ describe("ClaudeAdapterV2 resumeThread", () => {
 });
 
 describe("ClaudeAdapterV2 resume compaction", () => {
-  it.effect("resolves and cancels the SDK resume dialog through structured runtime input", () =>
+  it.effect("resolves and cancels the SDK resume dialog with AskUserQuestion left out", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2355,6 +2357,8 @@ describe("ClaudeAdapterV2 resume compaction", () => {
           attachments: [],
         }),
       );
+      // The model loses AskUserQuestion; the server's own resume dialog still asks through it.
+      assert.include(openedOptions?.disallowedTools ?? [], "AskUserQuestion");
       const callback = openedOptions?.onUserDialog;
       assert.isFunction(callback);
       const canUseTool = openedOptions?.canUseTool;
@@ -12926,6 +12930,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   "Workflow",
                   "ScheduleWakeup",
                   "ReportFindings",
+                  "AskUserQuestion",
                 ],
                 allowDangerouslySkipPermissions: true,
                 settings: {

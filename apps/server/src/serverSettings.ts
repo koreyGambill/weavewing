@@ -640,6 +640,43 @@ function foldLegacyProjectSettings(
   };
 }
 
+// Claude tool lists saved before AskUserQuestion was removable gain it once, so it is left out as
+// the default now is; the marker keeps a later choice to give Claude the tool. `listsChanged`
+// says whether the file needs a write: the marker alone persists with the next save.
+function foldClaudeAskUserQuestion(settings: ServerSettings): {
+  readonly settings: ServerSettings;
+  readonly listsChanged: boolean;
+} {
+  if (settings.claudeAskUserQuestionFolded) return { settings, listsChanged: false };
+  let listsChanged = false;
+  const providerInstances: Record<string, ProviderInstanceConfig> = {};
+  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+    const config = instance.config as { readonly omittedBuiltinTools?: unknown } | undefined;
+    const saved = config?.omittedBuiltinTools;
+    if (
+      instance.driver !== "claudeAgent" ||
+      !Array.isArray(saved) ||
+      saved.includes("AskUserQuestion")
+    ) {
+      providerInstances[instanceId] = instance;
+      continue;
+    }
+    listsChanged = true;
+    providerInstances[instanceId] = {
+      ...instance,
+      config: { ...config, omittedBuiltinTools: [...saved, "AskUserQuestion"] },
+    };
+  }
+  return {
+    settings: {
+      ...settings,
+      providerInstances: providerInstances as ServerSettings["providerInstances"],
+      claudeAskUserQuestionFolded: true,
+    },
+    listsChanged,
+  };
+}
+
 const make = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -861,8 +898,11 @@ const make = Effect.gen(function* () {
         ? settings
         : migrateLegacyProviderSettings(settings, legacyProviders, providerHistory),
     );
+    const claudeFold = settingsFileTrusted
+      ? foldClaudeAskUserQuestion(loaded)
+      : { settings: loaded, listsChanged: false };
     const folded = settingsFileTrusted
-      ? foldLegacyProjectSettings(loaded, legacyProjectRows)
+      ? foldLegacyProjectSettings(claudeFold.settings, legacyProjectRows)
       : loaded;
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
@@ -893,7 +933,8 @@ const make = Effect.gen(function* () {
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
     if (
-      migrated !== loaded ||
+      migrated !== claudeFold.settings ||
+      claudeFold.listsChanged ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {

@@ -2320,6 +2320,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("leaves AskUserQuestion out of saved Claude tool lists once and persists it", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          providerInstances: {
+            claudeAgent: {
+              driver: "claudeAgent",
+              config: { omittedBuiltinTools: ["Artifact", "Workflow"] },
+            },
+            claude_all: { driver: "claudeAgent", config: { omittedBuiltinTools: [] } },
+            claude_default: { driver: "claudeAgent", config: { launchArgs: "--x" } },
+            codex: { driver: "codex", config: { omittedBuiltinTools: ["Artifact"] } },
+          },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      assert.isTrue(settings.claudeAskUserQuestionFolded);
+      const configs = Object.fromEntries(
+        Object.entries(settings.providerInstances).map(([id, instance]) => [id, instance.config]),
+      );
+      assert.deepEqual(configs, {
+        claudeAgent: { omittedBuiltinTools: ["Artifact", "Workflow", "AskUserQuestion"] },
+        claude_all: { omittedBuiltinTools: ["AskUserQuestion"] },
+        // No saved list follows the default, which already leaves the tool out.
+        claude_default: { launchArgs: "--x" },
+        codex: { omittedBuiltinTools: ["Artifact"] },
+      });
+
+      const persisted = yield* decodeServerSettings(
+        JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),
+      );
+      assert.isTrue(persisted.claudeAskUserQuestionFolded);
+      assert.deepEqual(persisted.providerInstances[ProviderInstanceId.make("claude_all")]?.config, {
+        omittedBuiltinTools: ["AskUserQuestion"],
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps AskUserQuestion for Claude once the user gave it back after the fold", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const stored = JSON.stringify({
+        claudeAskUserQuestionFolded: true,
+        providerInstances: {
+          claudeAgent: { driver: "claudeAgent", config: { omittedBuiltinTools: ["Workflow"] } },
+        },
+      });
+      yield* fileSystem.writeFileString(serverConfig.settingsPath, stored);
+
+      const settings = yield* serverSettings.getSettings;
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("claudeAgent")]?.config, {
+        omittedBuiltinTools: ["Workflow"],
+      });
+      assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), stored);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("marks a fresh install folded and carries the marker into its first save", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+      assert.isTrue((yield* serverSettings.getSettings).claudeAskUserQuestionFolded);
+      assert.isFalse(yield* fileSystem.exists(serverConfig.settingsPath));
+
+      // A later list without AskUserQuestion is the user's choice, so a restart must keep it.
+      yield* serverSettings.updateSettings({ addProjectBaseDirectory: "~/Development" });
+      const persisted = yield* decodeServerSettings(
+        JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),
+      );
+      assert.isTrue(persisted.claudeAskUserQuestionFolded);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("leaves an unreadable settings.json untouched instead of folding over it", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
