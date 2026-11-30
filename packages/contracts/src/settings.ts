@@ -1046,7 +1046,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Built-in tools",
         description:
-          "Claude has the ticked tools. Unticked tools are left out of Claude's context to save tokens; the figures are estimates. Recommended, the default, leaves out all eight. Applies when a thread's Claude process next starts.",
+          "Claude has the ticked tools. Unticked tools are left out of Claude's context to save tokens; the figures are estimates. Recommended, the default, leaves out every one; a tool that duplicates a T3 tool goes only while T3 offers that tool. Applies when a thread's Claude process next starts.",
         providerSettingsForm: {
           control: "checklist",
           options: CLAUDE_REMOVABLE_BUILTIN_TOOLS,
@@ -1749,9 +1749,12 @@ export const ServerSettings = Schema.Struct({
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Fold once so restarts cannot undo a later choice to give Claude AskUserQuestion. */
-  claudeAskUserQuestionFolded: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+  /**
+   * Claude built-in tools already added to saved tool lists, each once, so restarts cannot undo a
+   * later choice to give Claude one back.
+   */
+  claudeBuiltinToolsFolded: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
   ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),

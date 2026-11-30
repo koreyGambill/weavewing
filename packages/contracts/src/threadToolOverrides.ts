@@ -3,10 +3,9 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 /**
- * Claude Code built-in tools a user may leave out of the sessions T3 starts. ToolSearch and Skill
- * are never offered: removing either loads more context than it saves. `description` says what the
- * tool lets Claude do. `estimatedTokens` is a measured estimate of the context each tool adds, not
- * an exact figure.
+ * Claude Code built-in tools a user may leave out; ToolSearch and Skill cost more to remove than
+ * they save. `estimatedTokens` is a measured estimate. A tool with `leftOutOnlyWith` duplicates a
+ * T3 tool and is left out only while T3 offers it: its question tools, or any T3 MCP tools.
  */
 export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
   {
@@ -56,12 +55,77 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     estimatedTokens: 1_500,
     label: "AskUserQuestion",
     description: "Ask with Claude's own prompt; left out only while Waiting-on-you cards are on",
+    leftOutOnlyWith: "question-tools",
+  },
+  {
+    value: "PushNotification",
+    estimatedTokens: 500,
+    label: "PushNotification",
+    description: "Send Claude's own push notifications instead of T3 notifications",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "CronCreate",
+    estimatedTokens: 1_200,
+    label: "CronCreate",
+    description: "Schedule Claude's own recurring prompts instead of T3 scheduled tasks",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "CronDelete",
+    estimatedTokens: 110,
+    label: "CronDelete",
+    description: "Delete Claude's own scheduled prompts",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "CronList",
+    estimatedTokens: 70,
+    label: "CronList",
+    description: "List Claude's own scheduled prompts",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "RemoteTrigger",
+    estimatedTokens: 500,
+    label: "RemoteTrigger",
+    description: "Manage claude.ai remote triggers instead of T3 scheduled tasks",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "EnterWorktree",
+    estimatedTokens: 1_000,
+    label: "EnterWorktree",
+    description: "Move Claude into a git worktree it creates instead of T3 worktrees",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "ExitWorktree",
+    estimatedTokens: 730,
+    label: "ExitWorktree",
+    description: "Leave a worktree EnterWorktree made",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "SendMessage",
+    estimatedTokens: 1_550,
+    label: "SendMessage",
+    description: "Message Claude's own agents and sessions instead of T3 threads",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "ListAgents",
+    estimatedTokens: 490,
+    label: "ListAgents",
+    description: "List the agents and sessions SendMessage can reach",
+    leftOutOnlyWith: "t3-tools",
   },
 ] as const satisfies ReadonlyArray<{
   readonly value: string;
   readonly label: string;
   readonly description: string;
   readonly estimatedTokens: number;
+  readonly leftOutOnlyWith?: "question-tools" | "t3-tools";
 }>;
 
 export const ClaudeRemovableBuiltinTool = Schema.Literals(

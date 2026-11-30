@@ -675,7 +675,7 @@ it("turns Codex's context rewind on unless a user turns it off", () => {
 });
 
 describe("Claude omitted built-in tools", () => {
-  it("leaves out all eight tools, including the artifact tools and AskUserQuestion, when nothing is saved", () => {
+  it("leaves out every removable tool, including the artifact tools, when nothing is saved", () => {
     expect(decodeClaudeSettings({}).omittedBuiltinTools).toEqual([
       "Artifact",
       "ArtifactData",
@@ -685,6 +685,15 @@ describe("Claude omitted built-in tools", () => {
       "ScheduleWakeup",
       "ReportFindings",
       "AskUserQuestion",
+      "PushNotification",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "EnterWorktree",
+      "ExitWorktree",
+      "SendMessage",
+      "ListAgents",
     ]);
   });
 
@@ -725,7 +734,7 @@ describe("Claude omitted built-in tools", () => {
     expect(decodeClaudeSettings({ claudeAiConnectors: "on" }).claudeAiConnectors).toBe("on");
   });
 
-  it("offers the eight measured tools and neither ToolSearch nor Skill", () => {
+  it("offers the measured tools and neither ToolSearch nor Skill", () => {
     expect(CLAUDE_REMOVABLE_BUILTIN_TOOLS.map((tool) => tool.value)).toEqual([
       "Artifact",
       "ArtifactData",
@@ -735,6 +744,15 @@ describe("Claude omitted built-in tools", () => {
       "ScheduleWakeup",
       "ReportFindings",
       "AskUserQuestion",
+      "PushNotification",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "EnterWorktree",
+      "ExitWorktree",
+      "SendMessage",
+      "ListAgents",
     ]);
   });
 });

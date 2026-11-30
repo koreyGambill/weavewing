@@ -102,13 +102,13 @@ describe("ProviderSettingsForm helpers", () => {
     expect(readChecklistSelection(cleared, field!)).toEqual([]);
   });
 
-  it("shows all eight built-in tools unticked when nothing is saved", () => {
+  it("shows every built-in tool unticked when nothing is saved", () => {
     const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
     const field = deriveProviderSettingsFields(claude!).find(
       (candidate) => candidate.key === "omittedBuiltinTools",
     )!;
     const options = field.options!.map((option) => option.value);
-    expect(options).toHaveLength(8);
+    expect(options).toHaveLength(17);
     expect(options.filter((option) => checklistOptionChecked(undefined, field, option))).toEqual(
       [],
     );
@@ -136,6 +136,15 @@ describe("ProviderSettingsForm helpers", () => {
         "ScheduleWakeup",
         "ReportFindings",
         "AskUserQuestion",
+        "PushNotification",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "RemoteTrigger",
+        "EnterWorktree",
+        "ExitWorktree",
+        "SendMessage",
+        "ListAgents",
       ],
     });
     expect(checklistOptionChecked(ticked, field, "Task")).toBe(true);
@@ -165,9 +174,9 @@ describe("ProviderSettingsForm helpers", () => {
     expect(nextProviderConfigWithPreset({ omittedBuiltinTools: [] }, field, recommended!)).toBe(
       undefined,
     );
-    // An explicit list of all eight still differs from following the default.
-    const allEight = { omittedBuiltinTools: field.options!.map((option) => option.value) };
-    expect(checklistPresetApplied(allEight, field, recommended!)).toBe(false);
+    // An explicit list of every tool still differs from following the default.
+    const everyTool = { omittedBuiltinTools: field.options!.map((option) => option.value) };
+    expect(checklistPresetApplied(everyTool, field, recommended!)).toBe(false);
 
     const artifactsOnly = nextProviderConfigWithPreset(reset, field, artifactToolsOnly!);
     expect(artifactsOnly).toEqual({
@@ -178,6 +187,15 @@ describe("ProviderSettingsForm helpers", () => {
         "ScheduleWakeup",
         "ReportFindings",
         "AskUserQuestion",
+        "PushNotification",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "RemoteTrigger",
+        "EnterWorktree",
+        "ExitWorktree",
+        "SendMessage",
+        "ListAgents",
       ],
     });
     expect(checklistOptionChecked(artifactsOnly, field, "Artifact")).toBe(true);

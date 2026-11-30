@@ -702,7 +702,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     ]);
   });
 
-  it("leaves out all eight tools when nothing is saved and T3 offers question tools", () => {
+  it("leaves out every removable tool when nothing is saved and T3 offers its replacements", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-default-omitted-tools",
@@ -722,6 +722,15 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       "ScheduleWakeup",
       "ReportFindings",
       "AskUserQuestion",
+      "PushNotification",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "EnterWorktree",
+      "ExitWorktree",
+      "SendMessage",
+      "ListAgents",
     ]);
   });
 
@@ -741,6 +750,36 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       ...t3,
     });
     assert.deepEqual(options.disallowedTools, ["Workflow"]);
+  });
+
+  it("drops the T3 duplicates with T3 tools on, and keeps them without T3 tools", () => {
+    const duplicates = [
+      "PushNotification",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "EnterWorktree",
+      "ExitWorktree",
+      "SendMessage",
+      "ListAgents",
+    ];
+    const disallowed = (t3: boolean) =>
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-t3-duplicates",
+        resume: false,
+        cwd: "/workspace",
+        settings: DEFAULT_CLAUDE_SETTINGS,
+        ...(t3 ? { mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } } } : {}),
+      }).disallowedTools ?? [];
+    const withT3 = disallowed(true);
+    assert.includeMembers(withT3, duplicates);
+    // T3 offers no question tools here, so AskUserQuestion stays.
+    assert.notInclude(withT3, "AskUserQuestion");
+    const withoutT3 = disallowed(false);
+    for (const tool of [...duplicates, "AskUserQuestion"]) assert.notInclude(withoutT3, tool);
+    assert.include(withoutT3, "Workflow");
   });
 
   it("keeps AskUserQuestion with question tools on when the user ticked it", () => {

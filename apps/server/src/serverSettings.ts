@@ -640,38 +640,52 @@ function foldLegacyProjectSettings(
   };
 }
 
-// Claude tool lists saved before AskUserQuestion was removable gain it once, so it is left out as
-// the default now is; the marker keeps a later choice to give Claude the tool. `listsChanged`
+// Removable Claude tools added after users could save a tool list. A saved list never offered
+// them, so each is folded into it once and left out as the default now is; append new ones here.
+const CLAUDE_BUILTIN_TOOLS_TO_FOLD = [
+  "AskUserQuestion",
+  "PushNotification",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "RemoteTrigger",
+  "EnterWorktree",
+  "ExitWorktree",
+  "SendMessage",
+  "ListAgents",
+];
+
+// `claudeBuiltinToolsFolded` keeps a later choice to give Claude a folded tool back. `listsChanged`
 // says whether the file needs a write: the marker alone persists with the next save.
-function foldClaudeAskUserQuestion(settings: ServerSettings): {
+function foldClaudeBuiltinTools(settings: ServerSettings): {
   readonly settings: ServerSettings;
   readonly listsChanged: boolean;
 } {
-  if (settings.claudeAskUserQuestionFolded) return { settings, listsChanged: false };
+  const pending = CLAUDE_BUILTIN_TOOLS_TO_FOLD.filter(
+    (tool) => !settings.claudeBuiltinToolsFolded.includes(tool),
+  );
+  if (pending.length === 0) return { settings, listsChanged: false };
   let listsChanged = false;
   const providerInstances: Record<string, ProviderInstanceConfig> = {};
   for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
     const config = instance.config as { readonly omittedBuiltinTools?: unknown } | undefined;
     const saved = config?.omittedBuiltinTools;
-    if (
-      instance.driver !== "claudeAgent" ||
-      !Array.isArray(saved) ||
-      saved.includes("AskUserQuestion")
-    ) {
+    const added = Array.isArray(saved) ? pending.filter((tool) => !saved.includes(tool)) : [];
+    if (instance.driver !== "claudeAgent" || !Array.isArray(saved) || added.length === 0) {
       providerInstances[instanceId] = instance;
       continue;
     }
     listsChanged = true;
     providerInstances[instanceId] = {
       ...instance,
-      config: { ...config, omittedBuiltinTools: [...saved, "AskUserQuestion"] },
+      config: { ...config, omittedBuiltinTools: [...saved, ...added] },
     };
   }
   return {
     settings: {
       ...settings,
       providerInstances: providerInstances as ServerSettings["providerInstances"],
-      claudeAskUserQuestionFolded: true,
+      claudeBuiltinToolsFolded: [...settings.claudeBuiltinToolsFolded, ...pending],
     },
     listsChanged,
   };
@@ -899,7 +913,7 @@ const make = Effect.gen(function* () {
         : migrateLegacyProviderSettings(settings, legacyProviders, providerHistory),
     );
     const claudeFold = settingsFileTrusted
-      ? foldClaudeAskUserQuestion(loaded)
+      ? foldClaudeBuiltinTools(loaded)
       : { settings: loaded, listsChanged: false };
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(claudeFold.settings, legacyProjectRows)
