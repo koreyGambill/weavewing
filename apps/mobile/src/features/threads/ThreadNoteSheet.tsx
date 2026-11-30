@@ -71,7 +71,7 @@ function ThreadNoteContent(props: Pick<ThreadNoteSheetProps, "environmentId" | "
   );
   const draft = useNoteDraft(key);
   const note = savedNote ?? query.successResult?.value ?? null;
-  const conflict = draft !== null && noteDraftConflicts(draft, note);
+  const conflict = draft !== null && noteDraftConflicts(draft, savedNote ?? query.data);
 
   const save = async () => {
     if (!canWrite || conflict) return;
