@@ -257,8 +257,23 @@ const checkoutPeriodsLayer = (store: {
     isGitRepository: () => Effect.succeed(true),
     hasCheckpointRef: ({ cwd, checkpointRef }) =>
       Effect.sync(() => store.captured.has(`${cwd} ${checkpointRef}`)),
-    captureCheckpoint: ({ cwd, checkpointRef }) =>
-      Effect.sync(() => void store.captured.add(`${cwd} ${checkpointRef}`)),
+    captureCheckpoint: ({ cwd, checkpointRef, previousCheckpointRef }) =>
+      Effect.sync(() => {
+        store.captured.add(`${cwd} ${checkpointRef}`);
+        if (
+          previousCheckpointRef === undefined ||
+          !store.captured.has(`${cwd} ${previousCheckpointRef}`)
+        )
+          return null;
+        return {
+          from: previousCheckpointRef,
+          to: checkpointRef,
+          fromCapturedAt: "0",
+          startHead: "",
+          endHead: "",
+          unchanged: false,
+        };
+      }),
     listAuthoredPaths: () => Effect.succeed(null),
     diffCheckpoints: (input) =>
       Effect.sync(() => {
