@@ -739,7 +739,8 @@ export const findWindowsShims = Effect.fn("cloud.pinned_runtime.find_windows_shi
   const same = (left: string, right: string) =>
     path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
   const directories = [
-    ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
+    environment["T3CODE_INSTALL_BIN_DIR"] ||
+      path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ].filter((entry) => entry.trim().length > 0);
   const versionsDir = path.dirname(path.dirname(executablePath));
@@ -753,22 +754,16 @@ export const findWindowsShims = Effect.fn("cloud.pinned_runtime.find_windows_shi
     : [];
   const candidates = [
     ...directories.flatMap((directory) =>
-      launcherFileNames("win32").map((name) => ({
-        shimPath: path.join(directory, name),
-        exact: false,
-      })),
+      launcherFileNames("win32").map((name) => path.join(directory, name)),
     ),
-    // A recorded shim may have any name, so only one exactly as the installer wrote it counts.
-    ...recorded.map((shimPath) => ({ shimPath, exact: true })),
+    ...recorded,
   ];
   const found: Array<string> = [];
-  for (const { shimPath, exact } of candidates) {
+  for (const shimPath of candidates) {
     if (found.some((other) => same(other, shimPath))) continue;
     const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
     if (Option.isNone(contents)) continue;
-    const target = exact
-      ? generatedWindowsShimTarget(contents.value)
-      : windowsShimTarget(contents.value);
+    const target = generatedWindowsShimTarget(contents.value);
     if (target !== undefined && same(target, executablePath)) found.push(shimPath);
   }
   return found;

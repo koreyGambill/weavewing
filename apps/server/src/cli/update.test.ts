@@ -373,16 +373,19 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect("finds a recorded custom shim off PATH, but only one exactly as written", () =>
+  it.effect("finds off-PATH installer shims and leaves edited wrappers alone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       const exe = path.join(root, "runtime/weavewing-versions/2.0.0/t3.exe");
       const custom = path.join(root, "tools/mytool.cmd");
-      const wrapper = path.join(root, "tools/wrapper.cmd");
+      const wrapper = path.join(root, "tools/t3.cmd");
+      const legacy = path.join(root, ".local/bin/t3.cmd");
       yield* fs.makeDirectory(path.dirname(custom), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(legacy), { recursive: true });
       yield* fs.writeFileString(custom, `@echo off\r\n"${exe}" %*`);
+      yield* fs.writeFileString(legacy, `@echo off\r\n"${exe}" %*`);
       yield* fs.writeFileString(wrapper, `@echo off\r\nset X=1\r\n"${exe}" %*`);
       yield* fs.makeDirectory(path.join(root, "runtime"), { recursive: true });
       yield* fs.writeFileString(
@@ -391,9 +394,10 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       );
 
       const found = yield* findWindowsShims(exe).pipe(
-        Effect.provideService(HostProcess.Environment, { Path: "" }),
+        Effect.provideService(HostProcess.Environment, { Path: path.dirname(wrapper) }),
+        Effect.provideService(HostProcess.HomeDirectory, root),
       );
-      assert.deepStrictEqual(found, [custom]);
+      assert.deepStrictEqual(found, [legacy, custom]);
     }),
   );
 

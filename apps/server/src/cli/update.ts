@@ -27,6 +27,7 @@ import {
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
   findWindowsShims,
+  generatedWindowsShimTarget,
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   isUnpublishedRelease,
@@ -38,7 +39,6 @@ import {
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
   resolveLauncherPath,
-  windowsShimTarget,
   writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
@@ -188,8 +188,13 @@ export const repointLaunchers = Effect.fn("cli.update.repoint_launchers")(functi
   if (platform === "win32") {
     for (const shimPath of yield* findWindowsShims(input.launchedAs)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-      const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-      if (quoted === undefined || !ownsTarget(quoted)) continue;
+      const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
+      if (
+        quoted === undefined ||
+        !ownsTarget(quoted) ||
+        path.resolve(quoted).toLowerCase() !== path.resolve(input.launchedAs).toLowerCase()
+      )
+        continue;
       yield* remember(shimPath);
       yield* fs
         .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
