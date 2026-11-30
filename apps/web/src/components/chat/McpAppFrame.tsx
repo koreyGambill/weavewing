@@ -1,3 +1,4 @@
+import { saveFileBlob } from "../media/mediaContent";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
   makeMcpAppHost,
@@ -65,16 +66,6 @@ if (typeof window !== "undefined") {
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
     window.addEventListener(type, note, true);
   }
-}
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  // Browsers may start downloading after the click's task; defer revocation.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function McpAppFrame(props: {
@@ -372,7 +363,7 @@ export function McpAppFrame(props: {
           if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
             throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
           }
-          saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
+          saveFileBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
         }
       },
       onRequestTeardown: () => {

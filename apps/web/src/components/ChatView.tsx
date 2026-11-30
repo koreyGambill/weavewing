@@ -1,3 +1,4 @@
+import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
 import { WorkspaceTitlebar } from "./WorkspaceTitlebar";
 import * as DateTime from "effect/DateTime";
@@ -1629,10 +1630,7 @@ export default function ChatView(props: ChatViewProps) {
         httpBaseUrl: connection.httpBaseUrl,
         createAssetUrl: createAttachmentAssetUrl,
       });
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = attachment.name;
-      anchor.click();
+      await downloadSignedAsset(url, attachment.name);
     } catch (error) {
       toastManager.add({
         type: "error",

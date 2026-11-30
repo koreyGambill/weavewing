@@ -28,7 +28,7 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaPng } from "./mediaContent";
+import { downloadMedia, downloadSignedAsset, readMediaPng } from "./mediaContent";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -58,7 +58,9 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 export function useMediaActions(source: MediaActionSource) {
   const hostEnvironmentId =
     source.asset &&
-    (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
+    (source.asset.resource._tag === "workspace-file" ||
+      source.asset.resource._tag === "media-file" ||
+      source.asset.resource._tag === "draft-workspace-file")
       ? source.asset.environmentId
       : null;
   const fileSession = useEnvironmentQuery(
@@ -76,7 +78,7 @@ export function useMediaActions(source: MediaActionSource) {
     reportFailure: false,
     refresh: true,
   });
-  const actionUrl = async () => {
+  const actionUrl = async (downloadResource?: AssetResource) => {
     assertCanReadMedia();
     if (!source.asset) {
       if (!source.src) throw new Error("This media is unavailable. Try reopening the preview.");
@@ -85,7 +87,10 @@ export function useMediaActions(source: MediaActionSource) {
     const { environmentId, resource } = source.asset;
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error("Reconnect to this environment and try again.");
-    const result = await createAssetUrl({ environmentId, input: { resource } });
+    const result = await createAssetUrl({
+      environmentId,
+      input: { resource: downloadResource ?? resource },
+    });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     assertCanReadMedia();
     const url = resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
@@ -93,7 +98,18 @@ export function useMediaActions(source: MediaActionSource) {
     return url;
   };
   const save = async () => {
-    await downloadMedia(await actionUrl(), mediaFileName(source));
+    const resource = source.asset?.resource;
+    const name = mediaFileName(source);
+    if (resource?._tag === "attachment") {
+      await downloadSignedAsset(
+        await actionUrl({ ...resource, fileName: name, disposition: "attachment" }),
+        name,
+      );
+    } else if (resource?._tag === "media-file" || resource?._tag === "draft-workspace-file") {
+      await downloadSignedAsset(await actionUrl({ ...resource, disposition: "attachment" }), name);
+    } else {
+      await downloadMedia(await actionUrl(), name);
+    }
   };
   const copyImage = async () => {
     assertCanReadMedia();
