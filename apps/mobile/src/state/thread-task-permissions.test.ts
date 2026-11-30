@@ -37,7 +37,7 @@ const state = vi.hoisted(() => ({
     context: undefined as OrchestrationMessageContext | undefined,
   },
   /** The thread's questions as the cards read them, and edits still waiting to save. */
-  questions: [] as ThreadQuestion[],
+  questions: [] as Array<Pick<ThreadQuestion, "id" | "answer">>,
   pendingNotes: {} as Record<string, string>,
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
@@ -262,7 +262,7 @@ describe("mobile Discuss notes", () => {
       {
         id: "Q19",
         answer: { chosenOptionIds: [], notes: "why do we need the proxy?", submittedAt: null },
-      } as ThreadQuestion,
+      },
     ];
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     expect(await composer.onSendMessage()).toBe("message");
