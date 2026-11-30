@@ -3756,8 +3756,9 @@ const make = Effect.gen(function* () {
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(
           (run) =>
-            run.status === "queued" &&
-            (run.delegatedTaskId === input.taskId || run.id === current.childRunId),
+            run.checkpointPending === true ||
+            (run.status === "queued" &&
+              (run.delegatedTaskId === input.taskId || run.id === current.childRunId)),
         )
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };
