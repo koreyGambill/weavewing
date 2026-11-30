@@ -97,6 +97,7 @@ describe("V2 preview upgrade", () => {
         [115, "EvidenceQaCards"],
         [116, "EvidencePrompts"],
         [117, "EvidenceQaRefs"],
+        [118, "TurnItemSearchMessageIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -237,6 +238,7 @@ describe("V2 preview upgrade", () => {
         [115, "EvidenceQaCards"],
         [116, "EvidencePrompts"],
         [117, "EvidenceQaRefs"],
+        [118, "TurnItemSearchMessageIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
