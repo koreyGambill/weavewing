@@ -209,7 +209,11 @@ beforeEach(() => {
   };
   state.freshPending = false;
   state.refreshArmed = false;
-  state.thread.lineage = { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null };
+  state.thread.lineage = {
+    rootThreadId: "thread",
+    parentThreadId: null,
+    relationshipToParent: null,
+  };
   state.thread.latestRun = null;
   state.projection = null;
   state.serverConfig = {
