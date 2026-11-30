@@ -16,13 +16,16 @@ Device approval polls every 4 seconds for 10 minutes, then backs off up to
 
 Foregrounding, a network change, an explicit retry, and an offline report can
 probe the established session. A unary request followed by 1.5 seconds without
-an inbound frame also triggers a probe. The OS can kill a suspended socket
-without a close event, so a probe still unanswered after 500 ms asks the host
-for its public descriptor over a fresh request. A failed host check repeats
-after one second because the pooled connection can also be stale. If the host
-answers while the socket stays silent, the supervisor replaces the socket even
-while the network reports offline. Remote routes allow 2.5 seconds from the
-start of the check because a live socket can stall after a lost packet.
+an inbound message triggers a probe with a 15-second deadline. Its reply can
+queue behind a large response on the same socket.
+
+The OS can kill a suspended socket without a close event. Wakeup, retry, and
+offline probes can ask the host for its public descriptor after 500 ms. A
+failed host check repeats after one second because the pooled connection can
+also be stale. If the host answers while the socket stays silent, the
+supervisor replaces the socket even while the network reports offline. Remote
+routes allow 2.5 seconds from the start of the check because a live socket can
+stall after a lost packet.
 
 Probe deadlines cover cases where the host check also goes unanswered. The
 web and desktop foreground probe skips the fresh request because a busy host

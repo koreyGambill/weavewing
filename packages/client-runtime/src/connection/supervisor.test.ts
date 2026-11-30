@@ -1053,20 +1053,24 @@ describe("EnvironmentSupervisor", () => {
   );
 
   it.effect.each([LAN_ENTRY, TARGET_ENTRY, RELAY_ENTRY, SSH_ENTRY])(
-    "replaces a stalled $target._tag socket after confirming its host still answers",
+    "allows a slow reply on $target._tag and replaces the socket if the next probe times out",
     (entry) =>
       Effect.gen(function* () {
         const pending = yield* Latch.make();
         const frames = yield* Ref.make(0);
-        const hostChecks = yield* Ref.make(0);
+        const probes = yield* Ref.make(0);
+        const probeReplies = yield* Queue.unbounded<void>();
         const harness = yield* makeHarness({
           prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
           initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
           awaitPendingRequest: (attempt) =>
             attempt === 1 ? pending.await.pipe(Effect.andThen(Ref.get(frames))) : Effect.never,
           inboundFrames: Ref.get(frames),
-          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
-          checkHost: () => Ref.update(hostChecks, (n) => n + 1).pipe(Effect.as("answered")),
+          probe: (attempt) =>
+            attempt === 1
+              ? Ref.update(probes, (n) => n + 1).pipe(Effect.andThen(Queue.take(probeReplies)))
+              : Effect.void,
+          checkHost: () => Effect.succeed("answered"),
         });
         const supervisor = yield* EnvironmentSupervisor.make(entry, {
           initiallyDesired: true,
@@ -1074,18 +1078,34 @@ describe("EnvironmentSupervisor", () => {
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
 
         yield* TestClock.adjust("10 seconds");
-        expect(yield* Ref.get(hostChecks)).toBe(0);
+        expect(yield* Ref.get(probes)).toBe(0);
         yield* pending.open;
         yield* TestClock.adjust("1 second");
         yield* pending.close;
         yield* Ref.update(frames, (n) => n + 1);
         yield* TestClock.adjust("5 seconds");
-        expect(yield* Ref.get(hostChecks)).toBe(0);
+        expect(yield* Ref.get(probes)).toBe(0);
 
         yield* pending.open;
-        yield* TestClock.adjust("4 seconds");
-        expect(yield* Ref.get(hostChecks)).toBe(1);
-        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+        // An incomplete WebSocket message holds up the probe reply on the same connection.
+        yield* TestClock.adjust("8 seconds");
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+        expect(yield* Ref.get(probes)).toBe(1);
+        yield* pending.close;
+        yield* Ref.update(frames, (n) => n + 1);
+        yield* Queue.offer(probeReplies, undefined);
+        yield* TestClock.adjust("15 seconds");
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+
+        yield* pending.open;
+        yield* TestClock.adjust("16499 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+        yield* TestClock.adjust("1 millis");
+        expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+          phase: "connected",
+          generation: 2,
+        });
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
