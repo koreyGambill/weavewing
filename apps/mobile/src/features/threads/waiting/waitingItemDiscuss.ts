@@ -24,7 +24,7 @@ const isWaitingItem = (record: ComposerContextRecord): record is WaitingItemCont
   record.kind === "waiting-item" && "itemKind" in record;
 
 /** The Discuss references a draft's text cites, in context order. */
-export function draftWaitingItemDiscusses(draft: {
+function draftWaitingItemDiscusses(draft: {
   readonly text: string;
   readonly context?: OrchestrationMessageContext | undefined;
 }): ReadonlyArray<WaitingItemContextRecord> {

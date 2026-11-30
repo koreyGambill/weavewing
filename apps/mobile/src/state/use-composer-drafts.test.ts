@@ -1099,6 +1099,11 @@ describe("mobile composer drafts", () => {
         text: "Looks off",
         context: undefined,
       });
+      const withBlankLine = "Looks off\n\n";
+      setComposerDraftText(draftKey, withBlankLine);
+      expect(addWaitingItemDiscuss(draftKey, record)).toBe(true);
+      removeWaitingItemDiscuss(draftKey, record.itemKind, record.key);
+      expect(getComposerDraftSnapshot(draftKey).text).toBe(withBlankLine);
     },
   );
 

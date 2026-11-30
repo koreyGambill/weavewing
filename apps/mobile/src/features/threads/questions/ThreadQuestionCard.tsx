@@ -27,6 +27,7 @@ import {
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import { QuestionText } from "../PendingUserInputCard";
 import {
   QUESTION_STATUS_LABELS,
@@ -54,6 +55,7 @@ export interface ThreadQuestionCardProps {
   readonly questionId: string;
   /** Resolves relative file links in the question's details. */
   readonly workspaceRoot?: string | null;
+  readonly composerActionsDisabled?: boolean;
   /** Runs once Answer or Discuss put a chip or reference in the composer, such as to close a sheet. */
   readonly onAddedToComposer?: () => void;
 }
@@ -71,6 +73,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
     <QuestionCard
       threadRef={props.threadRef}
       workspaceRoot={props.workspaceRoot ?? null}
+      composerActionsDisabled={props.composerActionsDisabled ?? false}
       onAddedToComposer={props.onAddedToComposer}
       question={question}
       revision={workspace.revision}
@@ -183,11 +186,14 @@ function QuestionCard(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
   readonly question: ThreadQuestion;
+  readonly composerActionsDisabled: boolean;
   readonly revision: number;
   readonly onAddedToComposer: (() => void) | undefined;
 }) {
   const { threadRef, question } = props;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
+  const canUseComposer = draftsLoaded && !props.composerActionsDisabled;
   const update = useAtomCommand(threadQuestionUpdate, { reportFailure: false });
   const { environmentId, threadId } = threadRef;
   const draftKey = scopedThreadKey(environmentId, threadId);
@@ -440,7 +446,7 @@ function QuestionCard(props: {
               ? undefined
               : "Puts a reference to this question in the composer to write about. It stays open."
           }
-          disabled={!canAct || !editable}
+          disabled={!usable || !canUseComposer}
           onPress={discussing ? stopDiscussing : discuss}
         />
         <View className="flex-1" />
@@ -454,8 +460,12 @@ function QuestionCard(props: {
           accessibilityHint={
             inComposer === "answer" ? undefined : "Adds the answer to your next message"
           }
-          tone={inComposer !== "answer" && usable && hasDraft ? "primary" : "secondary"}
-          disabled={!usable || (inComposer !== "answer" && !hasDraft)}
+          tone={
+            inComposer !== "answer" && usable && canUseComposer && hasDraft
+              ? "primary"
+              : "secondary"
+          }
+          disabled={!usable || !canUseComposer || (inComposer !== "answer" && !hasDraft)}
           onPress={() =>
             inComposer === "answer"
               ? removeQuestionRecordFromComposer(threadRef, question.id)

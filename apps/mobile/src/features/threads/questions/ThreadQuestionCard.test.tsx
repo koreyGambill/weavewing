@@ -12,7 +12,11 @@ import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   canAct: true,
-  question: null as ThreadQuestion | null,
+  draftsLoaded: true,
+  draftLoadedAtom: Symbol(),
+  draftListeners: new Set<() => void>(),
+  workspace: { revision: 1, questions: [] as ThreadQuestion[], items: [] },
+  refresh: vi.fn(),
   draft: { text: "", context: undefined } as {
     text: string;
     context: OrchestrationMessageContext | undefined;
@@ -25,7 +29,19 @@ vi.mock("react-native", () => ({
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.canAct }));
+vi.mock("@effect/atom-react", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useAtomValue: (atom: unknown) =>
+      useSyncExternalStore(
+        (listener) => {
+          if (atom === harness.draftLoadedAtom) harness.draftListeners.add(listener);
+          return () => harness.draftListeners.delete(listener);
+        },
+        () => (atom === harness.draftLoadedAtom ? harness.draftsLoaded : harness.canAct),
+      ),
+  };
+});
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -46,8 +62,10 @@ vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn(
 vi.mock("../../../state/thread-questions", () => ({
   threadQuestionDraft: { permissionAtom: () => null },
   threadQuestionUpdate: {},
+  useWaitingCardsEnabled: () => true,
   useThreadQuestionsWorkspace: () => ({
-    workspace: { revision: 1, questions: harness.question ? [harness.question] : [] },
+    workspace: harness.workspace,
+    refresh: harness.refresh,
   }),
 }));
 vi.mock("./questionDrafts", () => ({
@@ -58,8 +76,11 @@ vi.mock("./questionComposer", () => ({
   useQuestionsInComposer: () => new Map(),
   addQuestionRecordToComposer: vi.fn(),
   removeQuestionRecordFromComposer: vi.fn(),
+  syncQuestionRecordsInComposer: vi.fn(),
 }));
+vi.mock("./useFocusedQuestionsRefresh", () => ({ useFocusedQuestionsRefresh: vi.fn() }));
 vi.mock("../../../state/use-composer-drafts", () => ({
+  composerDraftsLoadedAtom: harness.draftLoadedAtom,
   useComposerDraft: () => harness.draft,
   getComposerDraftSnapshot: () => harness.draft,
   insertComposerDraftContext: harness.insert,
@@ -67,6 +88,7 @@ vi.mock("../../../state/use-composer-drafts", () => ({
 }));
 
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
+import { ThreadQuestionsSync } from "./ThreadQuestionsSync";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
 const reference = waitingItemDiscussRecord({
@@ -76,21 +98,28 @@ const reference = waitingItemDiscussRecord({
   title: "Which cache should we keep?",
 });
 
-function setup(input: { readonly canAct: boolean; readonly draftText: string | null }) {
+function setup(input: {
+  readonly canAct: boolean;
+  readonly draftText: string | null;
+  readonly draftsLoaded?: boolean;
+  readonly questionState?: ThreadQuestion["state"];
+}) {
   harness.canAct = input.canAct;
-  harness.question = {
+  harness.draftsLoaded = input.draftsLoaded ?? true;
+  const question: ThreadQuestion = {
     id: "Q1",
     prompt: "Which cache should we keep?",
     options: [],
     recommendedOptionIds: [],
     multiSelect: false,
-    state: "open",
+    state: input.questionState ?? "open",
     createdAt: "2026-01-01T00:00:00.000Z",
     closedAt: null,
     answer: null,
     answeredBy: null,
     replacedBy: null,
   };
+  harness.workspace = { revision: 1, questions: [question], items: [] };
   harness.draft =
     input.draftText === null
       ? { text: "", context: undefined }
@@ -99,10 +128,18 @@ function setup(input: { readonly canAct: boolean; readonly draftText: string | n
   harness.setText.mockClear();
 }
 
-async function renderCard() {
+async function renderCard(composerActionsDisabled = false) {
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () => root.render(<ThreadQuestionCard threadRef={threadRef} questionId="Q1" />));
+  await act(async () =>
+    root.render(
+      <ThreadQuestionCard
+        threadRef={threadRef}
+        questionId="Q1"
+        composerActionsDisabled={composerActionsDisabled}
+      />,
+    ),
+  );
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((item) => item.textContent === label);
   return { button, [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
@@ -137,4 +174,44 @@ it("keeps Discuss off on a connection that cannot answer questions", async () =>
   setup({ canAct: false, draftText: null });
   await using card = await renderCard();
   expect(card.button("Discuss")?.disabled).toBe(true);
+});
+
+it.each([
+  { reason: "the queued-message editor is active", draftsLoaded: true, editing: true },
+  { reason: "the saved draft is loading", draftsLoaded: false, editing: false },
+])("keeps Discuss off while $reason", async ({ draftsLoaded, editing }) => {
+  setup({ canAct: true, draftText: null, draftsLoaded });
+  await using card = await renderCard(editing);
+  expect(card.button("Discuss")?.disabled).toBe(true);
+});
+
+it("drops a saved reference to a closed question when the draft loads after its workspace", async () => {
+  setup({ canAct: true, draftText: null, draftsLoaded: false, questionState: "answered" });
+  const root = createRoot(document.createElement("div"));
+  const render = () =>
+    act(async () =>
+      root.render(
+        <ThreadQuestionsSync
+          {...threadRef}
+          latestRun={null}
+          waiting={undefined}
+          waitingCounts={undefined}
+        />,
+      ),
+    );
+  try {
+    await render();
+    expect(harness.setText).not.toHaveBeenCalled();
+    harness.draft = {
+      text: `Keep ${formatComposerContextReference(reference)} `,
+      context: { version: 1, records: [reference] },
+    };
+    await act(async () => {
+      harness.draftsLoaded = true;
+      harness.draftListeners.forEach((listener) => listener());
+    });
+    expect(harness.setText).toHaveBeenCalledWith("env:chat", "Keep");
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

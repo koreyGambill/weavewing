@@ -36,10 +36,8 @@ export function withoutContextReferences(text: string, contextIds: ReadonlySet<s
   for (const occurrence of occurrences.reverse()) {
     let { start, end } = occurrence;
     if (result[end] === " ") end += 1;
-    else if (result[start - 1] === " ") start -= 1;
+    if ((end === occurrence.end || end === result.length) && result[start - 1] === " ") start -= 1;
     result = result.slice(0, start) + result.slice(end);
-    // A reference that ended the text takes the whitespace before it too.
-    if (start >= result.length) result = result.trimEnd();
   }
   return result;
 }

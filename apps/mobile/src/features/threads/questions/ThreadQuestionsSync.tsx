@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
   ThreadId,
@@ -11,6 +12,7 @@ import {
   useWaitingCardsEnabled,
   useThreadQuestionsWorkspace,
 } from "../../../state/thread-questions";
+import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import { questionRefreshKey } from "./questionCard.logic";
 import {
   removeQuestionRecordsFromComposer,
@@ -33,10 +35,11 @@ export function ThreadQuestionsSync(props: {
   readonly waiting: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingCounts: WaitingCounts | undefined;
 }) {
-  const threadRef = { environmentId: props.environmentId, threadId: props.threadId };
-  const draftKey = scopedThreadKey(props.environmentId, props.threadId);
-  const { workspace, refresh } = useThreadQuestionsWorkspace(threadRef);
-  const enabled = useWaitingCardsEnabled(threadRef.environmentId);
+  const { environmentId, threadId } = props;
+  const draftKey = scopedThreadKey(environmentId, threadId);
+  const { workspace, refresh } = useThreadQuestionsWorkspace({ environmentId, threadId });
+  const enabled = useWaitingCardsEnabled(environmentId);
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   const refreshKey = questionRefreshKey(props.latestRun, props.waiting, props.waitingCounts);
   const seenKey = useRef<string | null>(null);
 
@@ -49,15 +52,15 @@ export function ThreadQuestionsSync(props: {
   useFocusedQuestionsRefresh(refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the composer's question chips and Discuss references live in the persisted draft store, so they follow server-side question changes: a closed or sent question drops its chip and reference, and a newer draft updates its chip
   useEffect(() => {
-    if (workspace == null) return;
-    syncQuestionRecordsInComposer(threadRef, workspace);
+    if (!draftsLoaded || workspace == null) return;
+    syncQuestionRecordsInComposer({ environmentId, threadId }, workspace);
     syncWaitingItemDiscusses(draftKey, workspace);
-  }, [threadRef, draftKey, workspace]);
+  }, [environmentId, threadId, draftKey, draftsLoaded, workspace]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- question chips and Discuss references persist in the draft store across a settings change; turning waiting cards off takes them out so they never send
   useEffect(() => {
-    if (enabled !== false) return;
-    removeQuestionRecordsFromComposer(threadRef);
+    if (!draftsLoaded || enabled !== false) return;
+    removeQuestionRecordsFromComposer({ environmentId, threadId });
     removeWaitingItemDiscusses(draftKey, "question");
-  }, [threadRef, draftKey, enabled]);
+  }, [environmentId, threadId, draftKey, draftsLoaded, enabled]);
   return null;
 }
