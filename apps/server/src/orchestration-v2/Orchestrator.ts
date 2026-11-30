@@ -96,6 +96,7 @@ import {
 import { claudeMcpServerRule } from "@t3tools/shared/mcpApp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextRewindSummaryModelText,
@@ -922,16 +923,6 @@ function workspacePreparationTurnItem(input: {
 }
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
   "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
-
-/** Sent as the user's message after the provider was told only that the call was declined. */
-function approvalDiscussMessage(feedback: string | undefined): string {
-  const ask =
-    "I declined that tool call only to discuss it, not to refuse it. Explain what it does and why you need it";
-  const text = feedback?.trim();
-  return text
-    ? `${ask}, answer what I ask below, then request it again.\n\n${text}`
-    : `${ask}, then request it again.`;
-}
 
 function withoutPreparationResult(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
@@ -13157,7 +13148,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: MessageId.make(`approval-discuss:${command.requestId}`),
-          text: approvalDiscussMessage(command.feedback),
+          text: approvalDiscussMessage({
+            action:
+              approvalTurnItem?.type === "approval_request" ? approvalTurnItem.prompt : undefined,
+            feedback: command.feedback,
+          }),
           attachments: [],
           createdBy: "user",
           creationSource: "server",
