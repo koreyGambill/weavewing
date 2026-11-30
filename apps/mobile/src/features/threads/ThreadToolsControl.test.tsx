@@ -3,7 +3,6 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ThreadMcpServer,
-  type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -183,10 +182,8 @@ async function mount(initial: ThreadToolsThread) {
     render,
     trigger,
     button,
-    toggle: (label: string) =>
-      act(async () => query(`input[aria-label='${label}']`)!.click()),
-    switchOn: (label: string) =>
-      query(`input[aria-label='${label}']`) as HTMLInputElement | null,
+    toggle: (label: string) => act(async () => query(`input[aria-label='${label}']`)!.click()),
+    switchOn: (label: string) => query(`input[aria-label='${label}']`) as HTMLInputElement | null,
     open: () => act(async () => trigger().click()),
     press: (label: string) => act(async () => button(label)!.click()),
     unmount: () => act(async () => root.unmount()),
@@ -207,7 +204,11 @@ it("stages switches and sends them only through Reload session", async () => {
     environmentId,
     input: {
       threadId: ThreadId.make("stage"),
-      toolOverrides: { enabledBuiltinTools: ["Task"], claudeAiConnectors: "default", omittedMcpServers: [] },
+      toolOverrides: {
+        enabledBuiltinTools: ["Task"],
+        claudeAiConnectors: "default",
+        omittedMcpServers: [],
+      },
     },
   });
   expect(view.container.textContent).toContain("Tools changed: Task (Agent) on.");
@@ -231,7 +232,9 @@ it("keeps staged switches across a reopen and resets them on another thread or p
   expect(view.switchOn("ScheduleWakeup")?.checked).toBe(false);
 
   await view.toggle("ScheduleWakeup");
-  await view.render(thread("second", { providerInstanceId: ProviderInstanceId.make("claude-work") }));
+  await view.render(
+    thread("second", { providerInstanceId: ProviderInstanceId.make("claude-work") }),
+  );
   expect(view.switchOn("ScheduleWakeup")?.checked).toBe(false);
   await view.unmount();
 });

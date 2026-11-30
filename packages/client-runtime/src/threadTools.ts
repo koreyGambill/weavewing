@@ -63,6 +63,7 @@ export interface ToolRow {
 export function toolRows(
   provider: Pick<ClaudeSettings, "omittedBuiltinTools">,
 ): ReadonlyArray<ToolRow> {
+  // filter and map copy the contract list, so sorting in place is safe; Hermes lacks toSorted.
   return CLAUDE_REMOVABLE_BUILTIN_TOOLS.filter((tool) =>
     provider.omittedBuiltinTools.includes(tool.value),
   )
@@ -72,7 +73,7 @@ export function toolRows(
       description: tool.description,
       estimatedTokens: tool.estimatedTokens,
     }))
-    .toSorted((left, right) => right.estimatedTokens - left.estimatedTokens);
+    .sort((left, right) => right.estimatedTokens - left.estimatedTokens);
 }
 
 export function isRowOn(row: ToolRow, overrides: ThreadToolOverrides | undefined): boolean {
