@@ -20,6 +20,7 @@ const GLOBAL_VIEW_IDS = [
   "automations",
   "calendar",
   "status",
+  "throughput",
 ] as const;
 
 export type ThreadViewId = (typeof THREAD_VIEW_IDS)[number];
@@ -45,6 +46,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   inbox: "Inbox",
   calendar: "Calendar",
   status: "Status",
+  throughput: "Throughput",
 };
 
 function isViewId(value: string): value is ViewId {
@@ -289,7 +291,9 @@ export function storedViewId(view: ViewId, section: ViewSectionId | null = null)
 
 /** Older builds open Inbox for views introduced after their panel IDs. */
 export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) {
-  if (view === "waiting" || view === "alerts") return { view: "inbox", selectedView: view };
+  if (view === "waiting" || view === "alerts" || view === "throughput") {
+    return { view: "inbox", selectedView: view };
+  }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
   // is stored behind a thread view they recognize; this build reads the real id from selectedView.
   if (view === "questions") return { view: storedViewId("checklist"), selectedView: view };

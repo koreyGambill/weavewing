@@ -46,6 +46,7 @@ import {
 import { HostedView, useOpenViewPage } from "../views/ViewPageHost";
 import {
   PANEL_VIEW_DEFINITIONS,
+  useUnavailableViews,
   canPromoteToTile,
   viewDefinition,
   type ViewDefinition,
@@ -798,7 +799,10 @@ function SideAreaStrip(props: { controls: ReactNode }) {
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
-  const visible = PANEL_VIEW_DEFINITIONS.filter((entry) => !hidden.includes(entry.id));
+  const unavailable = useUnavailableViews(thread);
+  const visible = PANEL_VIEW_DEFINITIONS.filter(
+    (entry) => !hidden.includes(entry.id) && !unavailable.includes(entry.id),
+  );
   const priority = visible.filter((entry) => entry.id === "alerts" || entry.id === "waiting");
   const groups = [
     { id: "priority", divider: false, entries: priority },
@@ -922,10 +926,12 @@ function ViewPicker({
   const trigger = useSideAreaOpenFocus<HTMLButtonElement>();
   const hidden = useToolSidebarStore((state) => state.hidden);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
-  const visibleViews = PANEL_VIEW_DEFINITIONS.filter((entry) => !hidden.includes(entry.id));
-  const hiddenViews = PANEL_VIEW_DEFINITIONS.filter((entry) => hidden.includes(entry.id));
+  const unavailable = useUnavailableViews(target.threadRef);
+  const offered = PANEL_VIEW_DEFINITIONS.filter((entry) => !unavailable.includes(entry.id));
+  const visibleViews = offered.filter((entry) => !hidden.includes(entry.id));
+  const hiddenViews = offered.filter((entry) => hidden.includes(entry.id));
   const Icon = definition.icon;
-  const menuViews = strip ? PANEL_VIEW_DEFINITIONS : visibleViews;
+  const menuViews = strip ? offered : visibleViews;
   const groups = [
     { label: "This thread", views: menuViews.filter((entry) => entry.scope === "thread") },
     { label: "Everywhere", views: menuViews.filter((entry) => entry.scope === "global") },

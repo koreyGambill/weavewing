@@ -12,7 +12,7 @@ import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmar
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { viewPagePaletteDefinitions } from "../views/viewPage.logic";
-import { VIEW_DEFINITIONS } from "../views/viewRegistry";
+import { VIEW_DEFINITIONS, useUnavailableViews } from "../views/viewRegistry";
 import { useInboxEnvironments } from "../state/inbox";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
@@ -639,6 +639,7 @@ function OpenCommandPaletteDialog(props: {
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : null;
   const queuedTrackTarget = useQueuedRunEditTarget(trackThreadRef);
+  const unavailableViews = useUnavailableViews(trackThreadRef);
   const trackDraftTarget =
     paletteRouteTarget?.kind === "draft"
       ? paletteRouteTarget.draftId
@@ -1883,6 +1884,7 @@ function OpenCommandPaletteDialog(props: {
   });
 
   for (const definition of viewPagePaletteDefinitions(VIEW_DEFINITIONS)) {
+    if (unavailableViews.includes(definition.id)) continue;
     actionItems.push({
       kind: "action",
       value: `action:view-page:${definition.id}`,
