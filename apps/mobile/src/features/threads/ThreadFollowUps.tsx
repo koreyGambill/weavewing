@@ -128,8 +128,10 @@ export function ThreadFollowUpsSheet(
   const [busy, setBusy] = useState(false);
   const thread = scopedThreadKey(environmentId, threadId);
   const [noteEdit, setNoteEdit] = useState<NoteEdit | null>(null);
+  const bookmarks = kind === "bookmark";
+  const canEditNotes = bookmarks && notes && canWrite;
   // Bookmark IDs are unique only within one environment, so an edit belongs to its thread.
-  const editing = noteEdit?.thread === thread ? noteEdit : null;
+  const editing = canEditNotes && noteEdit?.thread === thread ? noteEdit : null;
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
@@ -182,8 +184,6 @@ export function ThreadFollowUpsSheet(
   const saveNote = async (item: MessageFollowUp, text: string) => {
     if (await change(item, "note", text)) setNoteEdit(null);
   };
-  const bookmarks = kind === "bookmark";
-  const canEditNotes = bookmarks && notes && canWrite;
   const noun = bookmarks ? "bookmarks" : "follow-ups";
   const items = query.data?.filter((item) => (item.todo === false) === bookmarks) ?? [];
   return (
@@ -192,7 +192,11 @@ export function ThreadFollowUpsSheet(
       open={leavingTo === null}
       onClose={() => dismissal.complete(() => finish(leavingTo))}
     >
-      <FitSheet header={null} contentContainerClassName="gap-2 px-4 pt-2">
+      <FitSheet
+        header={null}
+        keyboardShouldPersistTaps="always"
+        contentContainerClassName="gap-2 px-4 pt-2"
+      >
         {query.error ? (
           <View className="items-start gap-2">
             <AppText className="text-sm text-danger-foreground">{query.error}</AppText>
