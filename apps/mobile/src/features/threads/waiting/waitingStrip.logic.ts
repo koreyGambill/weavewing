@@ -40,12 +40,12 @@ export function trackedAnswerCountLabel(count: number, status: "to read" | "owed
 /**
  * What the strip says, or null when nothing waits on the user, nothing is being discussed and
  * no answer is owed. Every number comes from the exact counts, never from how many rows the
- * thread lists; `listedAnswers` is how many tracked answers the sheet lists.
+ * thread lists. Pass the number of shell answer rows, or null once all answers are loaded.
  */
 export function waitingSummary(
   rows: ReadonlyArray<WaitingItemSummary> | undefined,
   counts: WaitingCounts | undefined,
-  listedAnswers = 0,
+  listedAnswers: number | null = 0,
 ): WaitingSummary | null {
   if (counts === undefined) return null;
   const live = (rows ?? []).filter((row) => isWaitingItemState(row.state));
@@ -66,7 +66,9 @@ export function waitingSummary(
     total,
     unlisted:
       (counts.live === undefined ? 0 : Math.max(0, counts.live - live.length)) +
-      Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers),
+      (listedAnswers === null
+        ? 0
+        : Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers)),
   };
 }
 

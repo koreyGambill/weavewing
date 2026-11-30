@@ -6,56 +6,38 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { RegistryContext } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
-import { startOpeningEnvironmentThread, useThreadTrackedAsks } from "./threads";
+import { startOpeningEnvironmentThread } from "./threads";
 
 const loads = vi.hoisted(() => [] as string[]);
-const threadStateOptions = vi.hoisted(
-  () =>
-    ({}) as {
-      current?: { readonly trackedAnswersVisible: (ref: ScopedThreadRef) => Atom.Atom<boolean> };
-    },
-);
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
-  const { Atom, AsyncResult } = await import("effect/reactivity");
-  const original = await importOriginal<typeof import("@t3tools/client-runtime/state/threads")>();
+  const { Atom } = await import("effect/reactivity");
   const stateAtom = Atom.family((key: string) =>
     Atom.make(() => {
       loads.push(key);
-      return AsyncResult.success(original.EMPTY_ENVIRONMENT_THREAD_STATE);
+      return null;
     }),
   );
   return {
-    ...original,
+    ...(await importOriginal<object>()),
     createThreadFamilyAtoms: () => ({}),
     createOlderSettledThreadAtoms: () => ({}),
     createThreadEnvironmentAtoms: () => ({}),
     createEnvironmentThreadDetailAtoms: () => ({}),
     createEnvironmentThreadShellAtoms: () => ({}),
-    createEnvironmentThreadStateAtoms: (
-      _runtime: unknown,
-      options: typeof threadStateOptions.current,
-    ) => {
-      threadStateOptions.current = options;
-      return {
-        stateAtom: (environmentId: string, threadId: string) =>
-          stateAtom(`${environmentId}:${threadId}`),
-      };
-    },
+    createEnvironmentThreadStateAtoms: () => ({
+      stateAtom: (environmentId: string, threadId: string) =>
+        stateAtom(`${environmentId}:${threadId}`),
+    }),
   };
 });
 
@@ -125,30 +107,4 @@ describe("startOpeningEnvironmentThread", () => {
     startOpeningEnvironmentThread(environmentId, otherThreadId);
     expect(loads).toEqual([threadKey, `${environmentId}:${otherThreadId}`]);
   });
-});
-
-it("asks the thread's subscription for tracked answers only while a reader is mounted", () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const ref = { environmentId, threadId };
-  const wanted = threadStateOptions.current!.trackedAnswersVisible(ref);
-  const release = appAtomRegistry.mount(wanted);
-  function Reader() {
-    useThreadTrackedAsks(ref);
-    return null;
-  }
-  const reader = (key: string) =>
-    createElement(
-      RegistryContext.Provider,
-      { value: appAtomRegistry },
-      createElement(Reader, { key }),
-    );
-  const root = createRoot(document.createElement("div"));
-  expect(appAtomRegistry.get(wanted)).toBe(false);
-  act(() => root.render([reader("first"), reader("second")]));
-  expect(appAtomRegistry.get(wanted)).toBe(true);
-  act(() => root.render([reader("first")]));
-  expect(appAtomRegistry.get(wanted)).toBe(true);
-  act(() => root.unmount());
-  expect(appAtomRegistry.get(wanted)).toBe(false);
-  release();
 });

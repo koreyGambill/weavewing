@@ -83,6 +83,7 @@ describe("waitingSummary", () => {
       total: 3,
       unlisted: 2,
     });
+    expect(waitingSummary([], counts({ answer: 1 }), null)?.unlisted).toBe(0);
   });
 });
 

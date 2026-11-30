@@ -60,9 +60,10 @@ describe("withReturnedAsks", () => {
     expect(withReturnedAsks([answered], new Map([["A1", closed]]))).toEqual([closed]);
   });
 
-  it("keeps the thread's copy once it is as new as the returned one", () => {
+  it("keeps the queried copy once it is as new as the returned one", () => {
     const reopened = { ...answered, userChangedAt: "2026-11-27T14:00:00Z" };
+    const queried = { ...closed };
     expect(withReturnedAsks([reopened], new Map([["A1", closed]]))).toEqual([reopened]);
-    expect(withReturnedAsks([closed], new Map([["A1", closed]]))?.[0]).toBe(closed);
+    expect(withReturnedAsks([queried], new Map([["A1", closed]]))?.[0]).toBe(queried);
   });
 });

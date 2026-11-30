@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef, TrackedAsk } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
@@ -26,6 +27,7 @@ const WAITING_NOTE: Partial<Record<TrackedAsk["state"], string>> = {
   queued: "Asked in a queued message. The agent owes an answer once it sends.",
   owed: "The agent owes an answer.",
 };
+const isArtifactId = Schema.is(Schema.String.check(Schema.isGUID()));
 
 /**
  * One tracked ask: the question, the latest answer and its pointer to more, with Got it while
@@ -88,7 +90,22 @@ export function TrackedAnswerCard(props: {
           {text(answer.text)}
         </Detail>
       )}
-      {more ? <Detail label="More">{text(more)}</Detail> : null}
+      {more ? (
+        <Detail label="More">
+          {more.startsWith("artifact:") || isArtifactId(more) ? (
+            <>
+              <Text className="font-sans text-sm text-foreground">
+                Open this artifact on web or desktop.
+              </Text>
+              <Text selectable className="font-mono text-xs text-foreground-muted">
+                {more}
+              </Text>
+            </>
+          ) : (
+            text(more)
+          )}
+        </Detail>
+      ) : null}
       {error === null ? null : (
         <Text selectable className="font-sans text-sm text-danger-foreground">
           {error}

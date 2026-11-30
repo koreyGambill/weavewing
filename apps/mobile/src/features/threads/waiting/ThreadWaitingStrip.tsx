@@ -28,7 +28,7 @@ import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
 import { evidenceThread } from "../../../state/evidence";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/query";
-import { useThreadTrackedAsks } from "../../../state/threads";
+import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { QA_STATUS_LABEL, findQaChange, qaHistory, qaHistoryCapped } from "./mobileQaCard.logic";
 import { useQaKeysInComposer } from "./qaDiscuss";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
@@ -180,12 +180,18 @@ function WaitingSheet(
 ) {
   const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = useState<string | null>(null);
-  // The asks Got it and Reopen returned, shown until the thread's own copy catches up.
+  // The asks Got it and Reopen returned, shown until the query catches up.
   const [returned, setReturned] = useState<ReadonlyMap<string, TrackedAsk>>(new Map());
-  const asks = withReturnedAsks(useThreadTrackedAsks(props.threadRef), returned);
+  const answersRead = useTrackedAnswers(props.threadRef, (props.answerRows?.length ?? 0) > 0);
+  const asks = withReturnedAsks(
+    answersRead.data?.entries.map(({ ask }) => ask),
+    returned,
+  );
   const answers = waitingAnswerRows(props.answerRows, asks);
   const answered = closedAnswers(asks);
-  const unlisted = waitingSummary(props.rows, props.counts, answers.length)?.unlisted ?? 0;
+  const unlisted =
+    waitingSummary(props.rows, props.counts, asks === undefined ? answers.length : null)
+      ?.unlisted ?? 0;
   const rememberReturned = (ask: TrackedAsk) =>
     setReturned((current) => new Map(current).set(ask.id, ask));
   const renderAnswer = (ask: TrackedAsk) => (
@@ -314,9 +320,17 @@ function WaitingSheet(
             })}
           </View>
         ))}
-        {answers.length === 0 ? null : (
+        {answers.length === 0 && answersRead.error === null ? null : (
           <View className="gap-1">
             <Text className="px-1 font-t3-bold text-xs text-foreground-muted">Answers</Text>
+            {answersRead.error === null ? null : (
+              <View className="items-start gap-2 px-1">
+                <Text selectable className="text-sm text-danger-foreground">
+                  Could not load answers. {answersRead.error}
+                </Text>
+                <Button label="Try again" size="compact" onPress={answersRead.refresh} />
+              </View>
+            )}
             {answers.map((row) => {
               // The same id under History, so an answer the user just closed stays open there.
               const id = `answer:${row.ref}`;
@@ -333,11 +347,10 @@ function WaitingSheet(
                     expanded={isOpen}
                     onPress={() => toggle(id)}
                   />
-                  {!isOpen ? null : row.ask === null ? (
+                  {isOpen && row.ask !== null ? renderAnswer(row.ask) : null}
+                  {isOpen && row.ask === null && answersRead.error === null ? (
                     <SlotNote text="Loading…" />
-                  ) : (
-                    renderAnswer(row.ask)
-                  )}
+                  ) : null}
                 </View>
               );
             })}
