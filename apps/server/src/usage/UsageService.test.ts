@@ -183,16 +183,7 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
 
 function usageFixtureInstances(settings: Parameters<typeof ServerSettings.layerTest>[0]) {
   const instances = settings?.providerInstances ?? {};
-  const defaults = [
-    "claudeAgent",
-    "codex",
-    "cursor",
-    "grok",
-    "opencode",
-    "antigravity",
-    "pi",
-    "muse",
-  ];
+  const defaults = ["claudeAgent", "codex", "cursor", "grok", "opencode", "antigravity", "pi"];
   return Object.fromEntries([
     ...defaults
       .filter((id) => !Object.hasOwn(instances, id))
@@ -1533,11 +1524,11 @@ describe("UsageService", () => {
                   ...settings.providerInstances,
                   [ProviderInstanceId.make("muse")]: {
                     driver: ProviderDriverKind.make("muse"),
-                    enabled: false,
+                    enabled: true,
                   },
                   [ProviderInstanceId.make("muse-alias")]: {
                     driver: ProviderDriverKind.make("muse"),
-                    enabled: false,
+                    enabled: true,
                   },
                 },
               },
@@ -1600,7 +1591,7 @@ describe("UsageService", () => {
                 ...settings.providerInstances,
                 [ProviderInstanceId.make("muse")]: {
                   driver: ProviderDriverKind.make("muse"),
-                  enabled: false,
+                  enabled: true,
                 },
               },
             },
