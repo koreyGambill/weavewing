@@ -62,7 +62,9 @@ import {
   getComposerDraftSnapshot,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
+  setSideChatRefreshArmed,
   useComposerDraft,
+  useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
@@ -72,8 +74,10 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerContextMeter } from "./ComposerContextMeter";
+import { ThreadToolsControl } from "./ThreadToolsControl";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -118,6 +122,7 @@ import {
   type NavigationWithFinishTransitioning,
 } from "./use-thread-settings-sheet-presentation";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
+import { threadToolsProvider } from "@t3tools/client-runtime/thread-tools";
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
 
@@ -251,6 +256,8 @@ export interface ThreadComposerProps {
   readonly reportedModelSelection?: ModelSelection | null;
   readonly contextThreadRef: ScopedThreadRef | null;
   readonly hasCompactableConversation: boolean;
+  /** The context sheet's Compact action; null where this composer cannot compact its thread. */
+  readonly compactContext?: { readonly disabled: boolean; readonly onCompact: () => void } | null;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: {
     readonly tokens: number;
@@ -260,6 +267,8 @@ export interface ThreadComposerProps {
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  /** This side chat's thread key while "Get newest context" is offered. */
+  readonly sideChatRefreshKey?: string | null;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
   readonly activeThreadBusy: boolean;
@@ -496,6 +505,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const { text: draftMessage, attachments: draftAttachments } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  const sideChatRefreshKey = props.sideChatRefreshKey ?? null;
+  const { sideChatRefresh, freshContext } = useComposerDraftSettings(sideChatRefreshKey);
+  const sideChatRefreshArmed = sideChatRefresh === true;
   const hasContent =
     draftMessage.trim().length > 0 ||
     draftAttachments.length > 0 ||
@@ -533,6 +545,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.activeThreadBusy &&
       (props.redirectsApproval || parseSideChatCommand(draftMessage) === null),
     canSteer: props.canSteerActiveTurn,
+    startsOwnTurn:
+      sideChatRefreshArmed &&
+      !freshContext &&
+      !props.redirectsApproval &&
+      !draftMessage.trimStart().startsWith("/"),
     followUpBehavior: props.followUpBehavior,
     deliveryDeferred:
       props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading,
@@ -709,6 +726,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
+  const handleCompactContext = () => {
+    const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+    if (!inFlightThreadIdsRef.current.has(threadKey)) props.compactContext?.onCompact();
+  };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (
       isSubmissionLocked ||
@@ -853,11 +874,60 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </View>
   );
 
+  const toolsProvider =
+    props.isDraft || props.contextThreadRef === null
+      ? null
+      : threadToolsProvider(props.serverConfig, props.selectedThread.providerInstanceId);
+  const toolsControl =
+    toolsProvider !== null && props.contextThreadRef !== null ? (
+      <ThreadToolsControl
+        size={usesLargeControls ? "large" : "regular"}
+        environmentId={props.contextThreadRef.environmentId}
+        thread={props.selectedThread}
+        provider={toolsProvider}
+        canOperate={props.canOperateThread}
+      />
+    ) : null;
+
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
       ? props.compactBeforeSend
       : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
+  const sideChatRefreshControl =
+    sideChatRefreshKey !== null &&
+    queuedEdit === null &&
+    (sideChatRefreshArmed ||
+      props.serverConfig?.environment.capabilities.sideChatContextRefresh === true) ? (
+      <ComposerInlineControl
+        size={usesLargeControls ? "large" : "regular"}
+        label="Newest context"
+        iconOnly
+        renderIcon={(size) => (
+          <View
+            className={`size-7 items-center justify-center rounded-full ${sideChatRefreshArmed ? "bg-primary/15" : ""}`}
+          >
+            <SymbolView
+              name="arrow.clockwise"
+              size={size}
+              tintColorClassName={
+                sideChatRefreshArmed ? "accent-primary-text" : "accent-icon-muted"
+              }
+              type="monochrome"
+            />
+          </View>
+        )}
+        selected={sideChatRefreshArmed}
+        showChevron={false}
+        accessibilityLabel="Get newest context"
+        accessibilityHint={
+          sideChatRefreshArmed
+            ? "Newest context will accompany your next message. Tap to cancel."
+            : "Sends the parent chat's newest context with your next message"
+        }
+        onPress={() => setSideChatRefreshArmed(sideChatRefreshKey, !sideChatRefreshArmed)}
+      />
+    ) : null;
   const compactControl =
     compactBeforeSend && compactTokens !== null ? (
       <ComposerInlineControl
@@ -1154,6 +1224,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {sideChatRefreshControl}
                   {modelControl}
                   {props.contextThreadRef ? (
                     <ComposerContextMeter
@@ -1167,21 +1238,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? []
                       }
                       working={props.activeThreadBusy}
-                    />
-                  ) : null}
-                  {props.agents ? (
-                    <ComposerInlineControl
-                      size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
-                      label={String(props.agents.liveCount)}
-                      icon="person.2"
-                      iconOnly={props.agents.liveCount === 0}
-                      emphasized={props.agents.liveCount > 0}
-                      showChevron={false}
-                      onPress={props.onOpenAgents}
+                      compact={
+                        props.compactContext
+                          ? { ...props.compactContext, onCompact: handleCompactContext }
+                          : null
+                      }
                     />
                   ) : null}
                 </Animated.View>
+                {/* Tools owns staged edits that must outlive the toolbar's entrance animation. */}
+                {toolsControl}
+                {props.agents ? (
+                  <ComposerInlineControl
+                    size={usesLargeControls ? "large" : "regular"}
+                    accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
+                    label={String(props.agents.liveCount)}
+                    icon="person.2"
+                    iconOnly={props.agents.liveCount === 0}
+                    emphasized={props.agents.liveCount > 0}
+                    showChevron={false}
+                    onPress={props.onOpenAgents}
+                  />
+                ) : null}
                 {showStopAction ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}

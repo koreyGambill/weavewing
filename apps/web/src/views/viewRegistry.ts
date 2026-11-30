@@ -25,7 +25,7 @@ import { EvidenceView } from "../components/evidence/EvidenceView";
 import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { ThreadViewBody } from "./ThreadViewBody";
-import { ArtifactsCount, ChecklistCount, LinksCount } from "./threadViewCounts";
+import { ArtifactsCount, ChecklistCount, LinksCount, QuestionsCount } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
 import { viewSupportsHost } from "./viewPage.logic";
 
@@ -126,6 +126,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "checklist",
     "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
     ChecklistCount,
+  ),
+  questions: threadView(
+    "questions",
+    "Every question the agent asked in this thread: read each one in full, choose an answer or add a note, and queue your answers. Agents ask them with question_ask; you answer here.",
+    QuestionsCount,
   ),
   artifacts: threadView(
     "artifacts",

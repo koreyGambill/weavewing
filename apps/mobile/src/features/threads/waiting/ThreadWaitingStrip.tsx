@@ -31,6 +31,7 @@ import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/q
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { QA_STATUS_LABEL, findQaChange, qaHistory, qaHistoryCapped } from "./mobileQaCard.logic";
 import { useWaitingItemKeysInComposer } from "./waitingItemDiscuss";
+import { AnswerArtifact } from "./AnswerArtifact";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
 import {
   ANSWER_STATE_LABEL,
@@ -194,12 +195,16 @@ function WaitingSheet(
       ?.unlisted ?? 0;
   const rememberReturned = (ask: TrackedAsk) =>
     setReturned((current) => new Map(current).set(ask.id, ask));
+  // The artifact an answer's More opened, shown over the list, which stays mounted beneath it
+  // so Back returns to the same answer and scroll position.
+  const [artifactId, setArtifactId] = useState<string | null>(null);
   const renderAnswer = (ask: TrackedAsk) => (
     <TrackedAnswerCard
       threadRef={props.threadRef}
       ask={ask}
       workspaceRoot={props.workspaceRoot}
       onChanged={rememberReturned}
+      onOpenArtifact={setArtifactId}
     />
   );
   // The question whose card the sheet shows in place of the list, opened from its row.
@@ -250,24 +255,25 @@ function WaitingSheet(
             paddingBottom: Math.max(20, insets.bottom),
           }}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Back to waiting and history"
-            onPress={() => setQuestion(null)}
-            className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
-          >
-            <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
-            <Text className="font-t3-medium text-sm text-primary-text">Waiting and history</Text>
-          </Pressable>
+          <BackToList onPress={() => setQuestion(null)} />
           {props.renderQuestion(question, props.onClose)}
         </ScrollView>
       </Sheet>
     );
   }
 
+  const hidden = artifactId !== null;
+  const closeArtifact = () => setArtifactId(null);
   return (
-    <Sheet title="Waiting and history" onClose={props.onClose}>
+    <Sheet
+      title={hidden ? "Artifact" : "Waiting and history"}
+      onClose={props.onClose}
+      {...(hidden ? { onBack: closeArtifact } : {})}
+    >
       <ScrollView
+        style={hidden ? { display: "none" } : undefined}
+        accessibilityElementsHidden={hidden}
+        importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -434,7 +440,39 @@ function WaitingSheet(
           </View>
         )}
       </ScrollView>
+      {artifactId === null ? null : (
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{
+            gap: 12,
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: Math.max(20, insets.bottom),
+          }}
+        >
+          {Platform.OS === "android" ? null : <BackToList onPress={closeArtifact} />}
+          <AnswerArtifact
+            threadRef={props.threadRef}
+            artifactId={artifactId}
+            workspaceRoot={props.workspaceRoot}
+          />
+        </ScrollView>
+      )}
     </Sheet>
+  );
+}
+
+function BackToList(props: { readonly onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Back to waiting and history"
+      onPress={props.onPress}
+      className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
+    >
+      <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
+      <Text className="font-t3-medium text-sm text-primary-text">Waiting and history</Text>
+    </Pressable>
   );
 }
 

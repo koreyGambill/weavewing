@@ -11,7 +11,14 @@ export const DESKTOP_APP_ID = "dev.weavewing.desktop";
  * update matching bind to it, so it must not change once a signed build ships.
  */
 export const MACOS_BUNDLE_ID = "dev.wingstack.weavewing.desktop";
-/** Where to get the `t3` CLI; the npm package `t3` is upstream's. */
+/**
+ * The command the install scripts, `install`, and the desktop app put on PATH. Release archives
+ * still carry a `t3` executable, because older installs and updaters download and run them.
+ */
+export const CLI_COMMAND_NAME = "weavewing";
+/** The command name earlier installs put on PATH; their launchers keep working and updating. */
+export const LEGACY_CLI_COMMAND_NAME = "t3";
+/** Where to get the `weavewing` CLI; the npm package `t3` is upstream's. */
 export const CLI_INSTALL_GUIDE_URL = `https://github.com/${RELEASE_REPOSITORY}/blob/main/docs/user/install.md#command-line`;
 
 /** The GitHub tag for a Weavewing release version. */

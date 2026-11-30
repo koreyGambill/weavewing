@@ -41,7 +41,9 @@ import {
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
   pinnedRuntimePaths,
+  pinnedRuntimeStoreOf,
   PinnedRuntimePreflightBlockedError,
+  recordRunningRuntime,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
@@ -88,7 +90,13 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
     const path = yield* Path.Path;
     const platform = yield* HostProcess.Platform;
     const executablePath = yield* HostProcess.ExecutablePath;
-    const { entryPath } = pinnedRuntimePaths(path, input.baseDir, packageJson.version, platform);
+    const { entryPath } = pinnedRuntimePaths(
+      path,
+      input.baseDir,
+      packageJson.version,
+      platform,
+      yield* pinnedRuntimeStoreOf(input.baseDir, executablePath),
+    );
     // The executable path is resolved, so it names the real path of a symlinked T3 home.
     const realEntryPath = yield* fs.realPath(entryPath).pipe(Effect.orElseSucceed(() => entryPath));
     if (!input.managed && executablePath !== entryPath && executablePath !== realEntryPath) {
@@ -205,7 +213,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     const launcherProtocol = launcher.protocol;
     if (capability === null || launcherProtocol === undefined) {
       return yield* failWith(
-        "Remote updates require the T3 Code background service. Run `t3 service install` on the server machine.",
+        "Remote updates require the T3 Code background service. Run `weavewing service install` on the server machine.",
       );
     }
 
@@ -221,7 +229,26 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
     return yield* Effect.gen(function* () {
       yield* reportProgress("downloading");
+      // A supervisor from before the private store starts runtimes only from the legacy one, and
+      // only such a supervisor starts a child from there; a service install moves to private.
+      const executable = yield* HostProcess.ExecutablePath;
+      const store = yield* pinnedRuntimeStoreOf(serverConfig.baseDir, executable).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      // After the commit, launchers into this runtime move only if it is provably ours; this
+      // process is that runtime, so it says so before anything changes.
+      yield* recordRunningRuntime({
+        baseDir: serverConfig.baseDir,
+        executable,
+        version: packageJson.version,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(HostProcess.Platform, platform),
+      );
       const paths = yield* ensurePinnedRuntimeInstalled({
+        store,
         baseDir: serverConfig.baseDir,
         version: targetVersion,
         fs,
@@ -306,6 +333,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           if (error._tag === "PinnedRuntimePreflightBlockedError") {
             return failWith(error.reason, error);
           }
+          if (error._tag === "PinnedRuntimeForeignError") return failWith(error.message, error);
           if (mirror !== undefined && isUnpublishedRelease(error)) {
             return failWith(
               `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,

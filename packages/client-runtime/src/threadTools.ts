@@ -30,6 +30,25 @@ export function claudeSettingsForInstance(
   }
 }
 
+/**
+ * The Claude settings that make a thread's Tools control available, or null when it is not:
+ * the environment must offer per-thread tools and the thread's instance must be Claude.
+ */
+export function threadToolsProvider(
+  config:
+    | {
+        readonly environment: { readonly capabilities: { readonly threadToolOverrides?: boolean } };
+        readonly settings: Pick<ServerSettings, "providerInstances">;
+      }
+    | null
+    | undefined,
+  instanceId: ProviderInstanceId,
+): ClaudeSettings | null {
+  return config?.environment.capabilities.threadToolOverrides === true
+    ? claudeSettingsForInstance(config.settings, instanceId)
+    : null;
+}
+
 export type ToolRowKey = ClaudeRemovableBuiltinTool;
 
 export interface ToolRow {
@@ -44,6 +63,7 @@ export interface ToolRow {
 export function toolRows(
   provider: Pick<ClaudeSettings, "omittedBuiltinTools">,
 ): ReadonlyArray<ToolRow> {
+  // filter and map copy the contract list, so sorting in place is safe; Hermes lacks toSorted.
   return CLAUDE_REMOVABLE_BUILTIN_TOOLS.filter((tool) =>
     provider.omittedBuiltinTools.includes(tool.value),
   )
@@ -53,7 +73,7 @@ export function toolRows(
       description: tool.description,
       estimatedTokens: tool.estimatedTokens,
     }))
-    .toSorted((left, right) => right.estimatedTokens - left.estimatedTokens);
+    .sort((left, right) => right.estimatedTokens - left.estimatedTokens);
 }
 
 export function isRowOn(row: ToolRow, overrides: ThreadToolOverrides | undefined): boolean {
@@ -201,7 +221,8 @@ export const EMPTY_TOOL_OVERRIDES: ThreadToolOverrides = {
   omittedMcpServers: [],
 };
 
-function sameToolOverrides(left: ThreadToolOverrides, right: ThreadToolOverrides): boolean {
+/** Whether two selections are equal, whatever the order of their lists. */
+export function sameToolOverrides(left: ThreadToolOverrides, right: ThreadToolOverrides): boolean {
   const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
     a.length === b.length && a.every((value) => b.includes(value));
   const sameSwitches = (
@@ -260,6 +281,22 @@ export function toolsFooterState(input: {
         (connectors ? CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS : 0),
     serversLeftOut: input.staged.omittedMcpServers.length,
   };
+}
+
+/** "1 switched on, 2 MCP servers off, about +3,300 tokens" for a changed footer. */
+export function toolsChangedSummary(
+  state: Extract<ToolsFooterState, { readonly kind: "changed" }>,
+): string {
+  const parts = [
+    ...(state.onCount === 0 ? [] : [`${state.onCount} switched on`]),
+    ...(state.serversLeftOut === 0
+      ? []
+      : [`${state.serversLeftOut} MCP ${state.serversLeftOut === 1 ? "server" : "servers"} off`]),
+  ];
+  const summary = parts.length === 0 ? "Nothing switched on" : parts.join(", ");
+  return state.estimatedTokens === undefined || state.estimatedTokens === 0
+    ? summary
+    : `${summary}, about +${formatTokenEstimate(state.estimatedTokens)} tokens`;
 }
 
 const RUNNING_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);

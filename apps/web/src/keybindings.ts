@@ -30,6 +30,16 @@ export interface ShortcutEventLike extends SharedShortcutEventLike {
   target?: EventTarget | null;
 }
 
+/** Whether an input method is composing, so the key belongs to the composition, not a shortcut. */
+export function isImeComposing(event: { isComposing?: boolean; keyCode?: number }): boolean {
+  return event.isComposing === true || event.keyCode === 229;
+}
+
+// Commands that act on the focused surface, so a binding runs only there whatever its `when` says.
+const COMMAND_FOCUS: Partial<Record<KeybindingCommand, keyof ShortcutMatchContext>> = {
+  "question.answer": "questionCardFocus",
+};
+
 export interface ShortcutMatchContext {
   terminalFocus: boolean;
   terminalOpen: boolean;
@@ -200,6 +210,8 @@ export function resolveShortcutCommand(
     )
       continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
+    const focus = COMMAND_FOCUS[binding.command];
+    if (focus !== undefined && context[focus] !== true) continue;
     if (
       !matchesKeybindingShortcut(
         event,

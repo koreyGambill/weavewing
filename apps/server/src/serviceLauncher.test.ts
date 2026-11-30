@@ -163,6 +163,11 @@ const writeFakeRuntime = (
       path.join(versionDir, ".install-complete"),
       `${path.basename(versionDir)}\n`,
     );
+    // Downloads record their release, which a legacy-store runtime needs to be selected.
+    yield* fs.writeFileString(
+      path.join(versionDir, ".install-source"),
+      `koreyGambill/weavewing weavewing-v${path.basename(versionDir)}\n`,
+    );
     return entryPath;
   });
 
@@ -1152,6 +1157,167 @@ process.exit(0);
     }),
   );
 
+  it.effect.each([
+    {
+      name: "only upstream's legacy copy",
+      private: "none",
+      legacy: "upstream",
+      spawned: undefined,
+    },
+    {
+      name: "only an unmarked legacy copy",
+      private: "none",
+      legacy: "unmarked",
+      spawned: undefined,
+    },
+    {
+      name: "a private marker without its executable",
+      private: "no-executable",
+      legacy: "own",
+      spawned: "legacy",
+    },
+    { name: "both stores complete", private: "complete", legacy: "own", spawned: "private" },
+    {
+      name: "a private copy beside upstream's",
+      private: "complete",
+      legacy: "upstream",
+      spawned: "private",
+    },
+  ] as const)("selects the runtime to start with $name", (fixture) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-select-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const spawnedPath = path.join(root, "spawned");
+      const child = (label: string) =>
+        `require("node:fs").writeFileSync(${JSON.stringify(spawnedPath)}, ${JSON.stringify(label)}); process.exit(0);`;
+      if (fixture.private !== "none") {
+        const entry = yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "weavewing-versions", "1.0.0"),
+          child("private"),
+        );
+        if (fixture.private === "no-executable") yield* fs.remove(entry);
+      }
+      const legacyDir = path.join(root, "runtime", "versions", "1.0.0");
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        legacyDir,
+        child(fixture.legacy === "own" ? "legacy" : "upstream"),
+      );
+      if (fixture.legacy === "upstream") {
+        yield* fs.writeFileString(
+          path.join(legacyDir, ".install-source"),
+          "pingdotgg/t3code v1.0.0\n",
+        );
+      }
+      if (fixture.legacy === "unmarked") yield* fs.remove(path.join(legacyDir, ".install-source"));
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
+      const failure = yield* Effect.promise(() =>
+        launcher.run().then(
+          () => "completed",
+          (cause: unknown) => String(cause),
+        ),
+      );
+      if (fixture.spawned === undefined) {
+        assert.include(failure, "runtime is missing or incomplete");
+        assert.isFalse(yield* fs.exists(spawnedPath));
+      } else {
+        assert.equal(yield* fs.readFileString(spawnedPath), fixture.spawned);
+      }
+    }),
+  );
+
+  // A supervisor from before the private store runs from runtime/versions, and its children stage
+  // there; one installed since runs from runtime/weavewing-versions. Each keeps its store across
+  // updates, since a remote update never replaces the supervisor or moves the unit's store.
+  it.effect.each(["versions", "weavewing-versions"] as const)(
+    "commits consecutive updates from the %s store and keeps the unit in that store",
+    (store) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-store-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const databasePath = path.join(root, "userdata", "state.sqlite");
+        const committedPath = path.join(root, "committed.log");
+        yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+        yield* fs.writeFileString(databasePath, "before trial");
+        const plan = {
+          ...unitPlan(root, "1.0.0"),
+          program: [`${root}/runtime/${store}/1.0.0/t3`, "__service-launcher"],
+        };
+        yield* fs.makeDirectory(path.dirname(plan.unitPath), { recursive: true });
+        yield* fs.writeFileString(plan.unitPath, renderBootServiceUnit(plan));
+        const unit = { path: plan.unitPath, reload: async () => {} };
+        const childSource = `
+const fs = require("node:fs");
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+const next = { "1.0.0": "1.1.0", "1.1.0": "1.2.0" }[context.childVersion];
+const request = () =>
+  process.send({ type: "request-update", targetVersion: next, dbPath: ${JSON.stringify(databasePath)} });
+if (context.update?.status === "pending") {
+  process.on("message", (message) => {
+    if (message.type !== "committed") return;
+    fs.appendFileSync(${JSON.stringify(committedPath)}, process.argv[1] + "\\n");
+    if (next === undefined) process.exit(0);
+    request();
+  });
+  process.send({ type: "prepared", updateId: context.update.id });
+} else {
+  request();
+}
+setInterval(() => {}, 1_000);
+`;
+        for (const version of ["1.0.0", "1.1.0", "1.2.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", store, version),
+            childSource,
+          );
+        }
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+          }),
+        );
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+          { serviceUnit: unit },
+        );
+        const failure = yield* Effect.promise(() =>
+          launcher.run().then(
+            () => "launcher unexpectedly completed",
+            (cause: unknown) => String(cause),
+          ),
+        );
+        assert.include(failure, "Active child exited unexpectedly (0)");
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.activeVersion, "1.2.0");
+        assert.equal(state.update?.status, "committed");
+        assert.deepStrictEqual(
+          (yield* fs.readFileString(committedPath)).trim().split("\n"),
+          ["1.1.0", "1.2.0"].map((version) => path.join(root, "runtime", store, version, "t3")),
+        );
+        assert.include(
+          yield* fs.readFileString(plan.unitPath),
+          `${root}/runtime/${store}/1.2.0/t3`,
+        );
+      }),
+  );
+
   const commitUpdate = (
     render = renderBootServiceUnit,
     missingUnit = false,
@@ -1307,6 +1473,16 @@ if (context.update?.status === "pending") {
         assert.equal(yield* fs.readFileString(unit.path), expected);
         assert.equal(unit.loadedContents, expected);
         assert.equal(unit.reloads, 2);
+
+        // The version matches, but the unit points at a different store without the runtime.
+        yield* fs.writeFileString(
+          unit.path,
+          expected.replace("/runtime/versions/1.1.0/", "/runtime/weavewing-versions/1.1.0/"),
+        );
+        yield* recover();
+        assert.equal(yield* fs.readFileString(unit.path), expected);
+        assert.equal(unit.loadedContents, expected);
+        assert.equal(unit.reloads, 3);
       }),
   );
 

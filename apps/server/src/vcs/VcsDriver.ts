@@ -18,6 +18,16 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
 }
 
+/** Commit range resolved while capturing a checkpoint with a predecessor. */
+export interface VcsCheckpointRange {
+  readonly from: string;
+  readonly to: string;
+  readonly fromCapturedAt: string;
+  readonly startHead: string;
+  readonly endHead: string;
+  readonly unchanged: boolean;
+}
+
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
@@ -30,6 +40,7 @@ export interface VcsDiffCheckpointsInput {
   readonly cwd: string;
   readonly fromCheckpointRef: CheckpointRef;
   readonly toCheckpointRef: CheckpointRef;
+  readonly range?: VcsCheckpointRange;
   readonly fallbackFromToHead?: boolean;
   readonly ignoreWhitespace: boolean;
   readonly format?: "patch" | "numstat";
@@ -43,6 +54,7 @@ export interface VcsListAuthoredPathsInput {
   readonly cwd: string;
   readonly fromCheckpointRef: CheckpointRef;
   readonly toCheckpointRef: CheckpointRef;
+  readonly range?: VcsCheckpointRange;
 }
 
 export interface VcsDeleteCheckpointRefsInput {
@@ -51,7 +63,9 @@ export interface VcsDeleteCheckpointRefsInput {
 }
 
 export interface VcsCheckpointOps {
-  readonly captureCheckpoint: (input: VcsCaptureCheckpointInput) => Effect.Effect<void, VcsError>;
+  readonly captureCheckpoint: (
+    input: VcsCaptureCheckpointInput,
+  ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;

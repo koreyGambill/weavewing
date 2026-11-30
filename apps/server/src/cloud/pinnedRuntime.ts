@@ -23,6 +23,12 @@ import {
 } from "@t3tools/shared/cliRelease";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  CLI_COMMAND_NAME,
+  LEGACY_CLI_COMMAND_NAME,
+  RELEASE_REPOSITORY,
+  releaseTag,
+} from "@t3tools/shared/releaseIdentity";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
@@ -47,17 +53,94 @@ export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): {
   return { command: paths.entryPath, args: [] };
 }
 
-export function pinnedRuntimeVersionsDir(path: Path.Path, baseDir: string): string {
-  return path.join(baseDir, PINNED_RUNTIME_DIR, "versions");
+/**
+ * Where a home's runtimes live. `private` is Weavewing's own. `legacy` is `runtime/versions`, which
+ * installs from before the rename used and upstream T3 Code shares: there a runtime can be
+ * upstream's under the same version, so Weavewing writes there only for a service supervisor that
+ * can start nothing else, and touches only runtimes it can prove are its own.
+ */
+export type PinnedRuntimeStore = "private" | "legacy";
+export const PINNED_RUNTIME_STORES: ReadonlyArray<PinnedRuntimeStore> = ["private", "legacy"];
+const PINNED_RUNTIME_STORE_DIRS = { private: "weavewing-versions", legacy: "versions" } as const;
+
+export function pinnedRuntimeVersionsDir(
+  path: Path.Path,
+  baseDir: string,
+  store: PinnedRuntimeStore = "private",
+): string {
+  return path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_STORE_DIRS[store]);
 }
+
+/** The record the install scripts and downloads leave beside `.install-complete`. */
+const PINNED_RUNTIME_SOURCE_FILE = ".install-source";
+const pinnedRuntimeSourceRecord = (version: string) =>
+  `${RELEASE_REPOSITORY} ${releaseTag(version)}`;
+
+/** Whether a runtime folder records this repository's release of `version`. */
+export const recordsOwnRelease = Effect.fn("cloud.pinned_runtime.records_own_release")(function* (
+  versionDir: string,
+  version: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const record = yield* fs
+    .readFileString(path.join(versionDir, PINNED_RUNTIME_SOURCE_FILE))
+    .pipe(Effect.option);
+  return Option.isSome(record) && record.value.trim() === pinnedRuntimeSourceRecord(version);
+});
+
+/** The store holding `executable`, in this home's spelling or its real path. */
+export const pinnedRuntimeStoreOf = Effect.fn("cloud.pinned_runtime.store_of")(function* (
+  baseDir: string,
+  executable: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const legacy = pinnedRuntimeVersionsDir(path, baseDir, "legacy");
+  const realLegacy = yield* fs.realPath(legacy).pipe(Effect.orElseSucceed(() => legacy));
+  return isVersionExecutable(path, legacy, executable) ||
+    isVersionExecutable(path, realLegacy, executable)
+    ? ("legacy" as const)
+    : ("private" as const);
+});
+
+/**
+ * Records this repository's release on the runtime that is running right now, which is this very
+ * build, so later ownership checks need no guessing. Only when `executable` is that folder's own
+ * entry; never over a record already there, whoever wrote it.
+ */
+export const recordRunningRuntime = Effect.fn("cloud.pinned_runtime.record_running")(
+  function* (input: {
+    readonly baseDir: string;
+    readonly executable: string;
+    readonly version: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const store = yield* pinnedRuntimeStoreOf(input.baseDir, input.executable);
+    const paths = pinnedRuntimePaths(path, input.baseDir, input.version, platform, store);
+    const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
+    const entry = yield* real(paths.entryPath);
+    if (entry === undefined || entry !== (yield* real(input.executable))) return;
+    yield* fs
+      .writeFileString(
+        path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE),
+        `${pinnedRuntimeSourceRecord(input.version)}\n`,
+        { flag: "wx" },
+      )
+      .pipe(Effect.ignore);
+  },
+);
 
 export function pinnedRuntimePaths(
   path: Path.Path,
   baseDir: string,
   version: string,
   platform: NodeJS.Platform,
+  store: PinnedRuntimeStore = "private",
 ): PinnedRuntimePaths {
-  const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir), version);
+  const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir, store), version);
   return {
     versionDir,
     entryPath: path.join(versionDir, platform === "win32" ? "t3.exe" : "t3"),
@@ -81,6 +164,19 @@ export class PinnedRuntimeInstallError extends Schema.TaggedError<PinnedRuntimeI
     return this.exitCode === undefined
       ? `Pinned runtime install failed while ${this.step}.`
       : `Pinned runtime install failed while ${this.step} (exit code ${this.exitCode}).`;
+  }
+}
+
+/**
+ * The legacy store already holds `version` that this repository cannot prove it installed, such as
+ * upstream T3 Code's, which an upstream `t3` may run. It is never reused or replaced.
+ */
+export class PinnedRuntimeForeignError extends Schema.TaggedError<PinnedRuntimeForeignError>()(
+  "PinnedRuntimeForeignError",
+  { versionDir: Schema.String, version: Schema.String },
+) {
+  override get message(): string {
+    return `${this.versionDir} already holds another build of ${this.version}, such as upstream T3 Code's, which a t3 command may run, so it was left alone. Install Weavewing into a separate home with \`weavewing service install --base-dir <directory>\` (or T3CODE_HOME=<directory>), or remove that folder if nothing runs it.`;
   }
 }
 
@@ -117,6 +213,8 @@ interface PinnedRuntimeInstallInput {
   readonly releaseBaseUrl?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
+  /** Defaults to the private store; only a supervisor that starts legacy runtimes needs `legacy`. */
+  readonly store?: PinnedRuntimeStore;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
 }
 
@@ -293,11 +391,70 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
 
+/** Whether the runtime at `paths` runs exactly the executable this repository's release ships. */
+const matchesReleasePayload = Effect.fn("cloud.pinned_runtime.matches_release_payload")(function* (
+  input: PinnedRuntimeInstallInput,
+  paths: PinnedRuntimePaths,
+) {
+  const { fs, path } = input;
+  const comparing = yield* fs
+    .makeTempDirectory({ directory: path.dirname(paths.versionDir), prefix: ".staging-" })
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new PinnedRuntimeInstallError({ step: "preparing the pinned runtime directory", cause }),
+      ),
+    );
+  return yield* Effect.gen(function* () {
+    yield* installFromArchive(input, comparing);
+    const read = (file: string) =>
+      fs
+        .readFile(file)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new PinnedRuntimeInstallError({ step: "comparing the release payload", cause }),
+          ),
+        );
+    const released = yield* read(path.join(comparing, path.basename(paths.entryPath)));
+    const present = yield* read(paths.entryPath);
+    return (
+      released.length === present.length && released.every((byte, index) => byte === present[index])
+    );
+  }).pipe(
+    Effect.ensuring(fs.remove(comparing, { recursive: true, force: true }).pipe(Effect.ignore)),
+  );
+});
+
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
   const { fs } = input;
-  const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
+  const store = input.store ?? "private";
+  const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform, store);
+  const foreign = new PinnedRuntimeForeignError({
+    versionDir: paths.versionDir,
+    version: input.version,
+  });
+  const recordsOwn = recordsOwnRelease(paths.versionDir, input.version).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, input.path),
+  );
+  const verifyLegacyRuntime = Effect.gen(function* () {
+    if (store !== "legacy" || (yield* recordsOwn)) return;
+    // Older updates wrote no record. Compare the release before adopting that runtime.
+    const sourcePath = input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE);
+    if (yield* fs.exists(sourcePath).pipe(Effect.orElseSucceed(() => true))) {
+      return yield* foreign;
+    }
+    if (!(yield* matchesReleasePayload(input, paths))) return yield* foreign;
+    const recorded = yield* fs
+      .writeFileString(sourcePath, `${pinnedRuntimeSourceRecord(input.version)}\n`, {
+        flag: "wx",
+      })
+      .pipe(Effect.isSuccess);
+    if (!recorded && !(yield* recordsOwn)) return yield* foreign;
+  });
   const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
     fs.exists(paths.versionDir),
     fs.exists(paths.entryPath),
@@ -310,6 +467,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const alreadyPinned =
     entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
   if (alreadyPinned) {
+    yield* verifyLegacyRuntime;
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
       if (platformKey === undefined) {
@@ -324,6 +482,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     return paths;
   }
   if (versionDirExists) {
+    if (store === "legacy" && !(yield* recordsOwn)) return yield* foreign;
     yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
       Effect.mapError(
         (cause) =>
@@ -371,6 +530,16 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);
     yield* fs
+      .writeFileString(
+        input.path.join(stagingDir, PINNED_RUNTIME_SOURCE_FILE),
+        `${pinnedRuntimeSourceRecord(input.version)}\n`,
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) => new PinnedRuntimeInstallError({ step: "recording the release source", cause }),
+        ),
+      );
+    yield* fs
       .writeFileString(stagingPaths.sentinelPath, `${input.version}\n`)
       .pipe(
         Effect.mapError(
@@ -407,7 +576,10 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         ),
       ),
     );
-    if (!published) yield* input.validate(paths);
+    if (!published) {
+      yield* verifyLegacyRuntime;
+      yield* input.validate(paths);
+    }
     return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
@@ -425,7 +597,16 @@ const PINNED_RUNTIME_PRUNED_PREFIX = ".pruned-";
  */
 const PINNED_RUNTIME_PRUNE_GRACE = Duration.hours(1);
 /**
- * One `t3` launcher path per line, appended by the install scripts and by any prune that finds a
+ * The file names a launcher written by the install scripts, `install`, or `update` can have, the
+ * current command first. Both run `<versions>/<version>/t3[.exe]`, so either may be this home's.
+ */
+const launcherFileNames = (platform: NodeJS.Platform) =>
+  [CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME].map((name) =>
+    platform === "win32" ? `${name}.cmd` : name,
+  );
+
+/**
+ * One launcher path per line, appended by the install scripts and by any prune that finds a
  * launcher on PATH. A service does not see the installer's `T3CODE_INSTALL_BIN_DIR` or the
  * interactive PATH, so this is how it finds a custom one, including installs that predate the file.
  */
@@ -508,7 +689,7 @@ export function isVersionExecutable(
 }
 
 /** The executable a `t3.cmd` shim written by the install script or `t3 update` runs. */
-export const windowsShimTarget = (contents: string) => /^"([^"]+)"/m.exec(contents)?.[1];
+const windowsShimTarget = (contents: string) => /^"([^"]+)"/m.exec(contents)?.[1];
 
 /** Like {@link windowsShimTarget}, but only for a shim exactly as written; never a user's wrapper. */
 export const generatedWindowsShimTarget = (contents: string) =>
@@ -538,20 +719,15 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 );
 
 /**
- * The `t3` this executable was started through on macOS or Linux: a legacy symlink into this
- * home's runtime/versions, or, since a script execs the executable and argv0 names it, an unedited
- * {@link posixLauncherScript} that runs it.
+ * Every symlink to this executable and unedited {@link posixLauncherScript} that execs it, among
+ * argv0, PATH, the default bin dir and the recorded launchers. A script hides which launcher ran
+ * it, so all are returned, in the order the shell finds them.
  */
-export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_launcher")(
+export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_launchers")(
   function* (input: { readonly launchedAs: string; readonly versionsDir: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
-    const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
-    if (Option.isSome(linkTarget)) {
-      const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-      return isVersionExecutable(path, input.versionsDir, resolved) ? input.launchedAs : undefined;
-    }
     const realPath = (file: string) =>
       fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
     const executable = yield* realPath(input.launchedAs);
@@ -561,38 +737,97 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
       realVersionsDir === undefined ||
       !isVersionExecutable(path, realVersionsDir, executable)
     ) {
-      return undefined;
+      return [];
     }
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(input.versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
     const cwd = yield* HostProcess.WorkingDirectory;
+    const names = launcherFileNames("linux");
+    const binDir =
+      environment["T3CODE_INSTALL_BIN_DIR"] ||
+      path.join(yield* HostProcess.HomeDirectory, ".local", "bin");
     const candidates = [
-      // PATH first, resolved like the shell does: it decides which t3 the user runs.
+      path.resolve(cwd, input.launchedAs),
+      // PATH first, resolved like the shell does: it decides which command the user runs.
       ...(environment["PATH"] ?? "")
         .split(":")
         .filter((directory) => directory.length > 0)
-        .map((directory) => path.resolve(cwd, directory, "t3")),
-      path.join(
-        environment["T3CODE_INSTALL_BIN_DIR"] ||
-          path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
-        "t3",
-      ),
+        .flatMap((directory) => names.map((name) => path.resolve(cwd, directory, name))),
+      ...names.map((name) => path.join(binDir, name)),
       ...recorded.split(/\r?\n/),
     ].filter((candidate) => path.isAbsolute(candidate));
+    const found: Array<string> = [];
     for (const candidate of candidates) {
-      // The script itself, so an alias that links to it keeps working.
-      const script = yield* realPath(candidate);
-      if (script === undefined) continue;
+      const resolved = yield* realPath(candidate);
+      if (resolved === undefined) continue;
+      // A symlink straight to the executable is a legacy launcher; it is repointed itself.
+      if (resolved === executable) {
+        const isLink = Option.isSome(yield* fs.readLink(candidate).pipe(Effect.option));
+        if (isLink && !found.includes(candidate)) found.push(candidate);
+        continue;
+      }
+      // Otherwise the script itself, so an alias that links to it keeps working.
+      if (found.includes(resolved)) continue;
       // Like the shell, pass over a script nobody can execute.
-      const info = yield* fs.stat(script).pipe(Effect.option);
+      const info = yield* fs.stat(resolved).pipe(Effect.option);
       if (Option.isNone(info) || (info.value.mode & 0o111) === 0) continue;
-      const target = yield* readPosixLauncherTarget(script);
-      if (target !== undefined && (yield* realPath(target)) === executable) return script;
+      const target: string | undefined = yield* readPosixLauncherTarget(resolved);
+      if (target !== undefined && (yield* realPath(target)) === executable) found.push(resolved);
     }
-    return undefined;
+    return found;
   },
 );
+
+/**
+ * Windows executables see their own path, so find the installer shims that run this executable:
+ * `weavewing.cmd` or `t3.cmd` on PATH or in the install bin dir, and any shim recorded in
+ * `runtime/launchers`, which can sit off PATH under any name.
+ */
+export const findWindowsShims = Effect.fn("cloud.pinned_runtime.find_windows_shims")(function* (
+  executablePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
+  const same = (left: string, right: string) =>
+    path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
+  const directories = [
+    environment["T3CODE_INSTALL_BIN_DIR"] ||
+      path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
+    ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
+  ].filter((entry) => entry.trim().length > 0);
+  const versionsDir = path.dirname(path.dirname(executablePath));
+  const recorded = /^(?:weavewing-)?versions$/.test(path.basename(versionsDir))
+    ? (yield* fs
+        .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+        .pipe(Effect.orElseSucceed(() => "")))
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => path.isAbsolute(line))
+    : [];
+  const candidates = [
+    ...directories.flatMap((directory) =>
+      launcherFileNames("win32").map((name) => path.join(directory, name)),
+    ),
+    ...recorded,
+  ];
+  const found: Array<string> = [];
+  for (const shimPath of candidates) {
+    if (found.some((other) => same(other, shimPath))) continue;
+    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
+    if (Option.isNone(contents)) continue;
+    const target = generatedWindowsShimTarget(contents.value);
+    if (target !== undefined && same(target, executablePath)) found.push(shimPath);
+  }
+  return found;
+});
+
+/** The first of {@link findPosixLaunchers}: the launcher the shell would run. */
+export const findPosixLauncher = (input: {
+  readonly launchedAs: string;
+  readonly versionsDir: string;
+}) => findPosixLaunchers(input).pipe(Effect.map((launchers) => launchers[0]));
 
 /** Writes {@link posixLauncherScript} at `launcher` in one rename, replacing a legacy symlink rather than writing through it. */
 export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_launcher")(
@@ -615,7 +850,7 @@ export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_la
   Effect.scoped,
 );
 
-/** Where the `t3` launchers written by the install scripts and `t3 update` point. */
+/** Where the launchers written by the install scripts, `install`, and `update` point. */
 const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targets")(function* (
   baseDir: string,
 ) {
@@ -624,7 +859,6 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
-  const launcherName = platform === "win32" ? "t3.cmd" : "t3";
   const launchersFile = path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_LAUNCHERS_FILE);
   const recorded = (yield* fs.readFileString(launchersFile).pipe(Effect.orElseSucceed(() => "")))
     .split(/\r?\n/)
@@ -634,14 +868,21 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(platform === "win32" ? ";" : ":"),
   ]
     .filter((directory) => path.isAbsolute(directory))
-    .map((directory) => path.join(directory, launcherName));
-  const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
+    .flatMap((directory) => launcherFileNames(platform).map((name) => path.join(directory, name)));
+  const stores: Array<{ readonly spelled: string; readonly real: string }> = [];
+  for (const store of PINNED_RUNTIME_STORES) {
+    const spelled = pinnedRuntimeVersionsDir(path, baseDir, store);
+    stores.push({
+      spelled,
+      real: yield* fs.realPath(spelled).pipe(Effect.orElseSucceed(() => spelled)),
+    });
+  }
   const inVersionsDir = (candidate: string) =>
-    launcherOwnsVersionsDir(path, versionsDir, candidate) ||
-    launcherOwnsVersionsDir(path, realVersionsDir, candidate);
+    stores.some(
+      ({ spelled, real }) =>
+        launcherOwnsVersionsDir(path, spelled, candidate) ||
+        launcherOwnsVersionsDir(path, real, candidate),
+    );
   const unrecorded: Array<string> = [];
   const targets: Array<string> = [];
   for (const launcher of [...recorded, ...found]) {
@@ -667,8 +908,11 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
     if (
       platform !== "win32" &&
       scriptTarget === undefined &&
-      (parent === versionsDir || parent === realVersionsDir) &&
-      target === path.join(realVersionsDir, path.basename(entryDir), path.basename(launcher))
+      stores.some(
+        ({ spelled, real }) =>
+          (parent === spelled || parent === real) &&
+          target === path.join(real, path.basename(entryDir), path.basename(launcher)),
+      )
     ) {
       continue;
     }
@@ -736,36 +980,38 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const entries = yield* fs.readDirectory(versionsDir).pipe(Effect.orElseSucceed(() => []));
-  // An interrupted prune has already renamed its runtime out of the way.
-  const pruned = new Set(
-    entries
-      .filter((entry) => entry.startsWith(PINNED_RUNTIME_PRUNED_PREFIX))
-      .map((entry) => path.join(versionsDir, entry)),
-  );
-
   const settledBefore =
     (yield* Clock.currentTimeMillis) - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
-  const completed: Array<string> = [];
-  for (const version of entries) {
-    if (!isExactServiceVersion(version)) continue;
-    const versionDir = path.join(versionsDir, version);
-    const sentinelPath = path.join(versionDir, ".install-complete");
-    const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
-    const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
-    const completedAt = yield* fs.stat(sentinelPath).pipe(
-      Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (
-      !isLink &&
-      Option.isSome(sentinel) &&
-      sentinel.value.trim() === version &&
-      completedAt !== undefined &&
-      completedAt < settledBefore
-    ) {
-      completed.push(version);
+  const pruned = new Set<string>();
+  const completed: Array<{ readonly versionsDir: string; readonly version: string }> = [];
+  for (const store of PINNED_RUNTIME_STORES) {
+    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir, store);
+    const entries = yield* fs.readDirectory(versionsDir).pipe(Effect.orElseSucceed(() => []));
+    // An interrupted prune has already renamed its runtime out of the way.
+    for (const entry of entries) {
+      if (entry.startsWith(PINNED_RUNTIME_PRUNED_PREFIX)) pruned.add(path.join(versionsDir, entry));
+    }
+    for (const version of entries) {
+      if (!isExactServiceVersion(version)) continue;
+      const versionDir = path.join(versionsDir, version);
+      const sentinelPath = path.join(versionDir, ".install-complete");
+      const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
+      const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
+      const completedAt = yield* fs.stat(sentinelPath).pipe(
+        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (
+        !isLink &&
+        Option.isSome(sentinel) &&
+        sentinel.value.trim() === version &&
+        completedAt !== undefined &&
+        completedAt < settledBefore &&
+        // The legacy store may hold upstream's runtimes; only provably own ones are pruned.
+        (store === "private" || (yield* recordsOwnRelease(versionDir, version)))
+      ) {
+        completed.push({ versionsDir, version });
+      }
     }
   }
   if (completed.length === 0) return pruned;
@@ -801,12 +1047,11 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     ...(yield* shellLauncherTargets(input.baseDir)),
     ...input.references,
   ].map(foldCase);
-  // Process executables are resolved, so they name the real path of a symlinked T3 home.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
-
-  for (const version of completed) {
+  for (const { versionsDir, version } of completed) {
+    // Process executables are resolved, so they name the real path of a symlinked T3 home.
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
     const versionDir = path.join(versionsDir, version);
     const prefixes = [versionDir, path.join(realVersionsDir, version)].map((dir) =>
       foldCase(dir + path.sep),

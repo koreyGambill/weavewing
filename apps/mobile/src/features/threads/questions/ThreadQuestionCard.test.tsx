@@ -65,6 +65,7 @@ vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => true,
   useThreadQuestionsWorkspace: () => ({
     workspace: harness.workspace,
+    sentNotes: [],
     refresh: harness.refresh,
   }),
 }));

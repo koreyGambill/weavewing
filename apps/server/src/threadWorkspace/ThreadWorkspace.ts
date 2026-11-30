@@ -13,6 +13,7 @@ import {
   artifactQuestionIsConsistent,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  threadQuestionAnswerable,
   threadQuestionTitle,
   questionWaitingItems,
   taskWaitingItems,
@@ -79,8 +80,11 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { migrateAnnotations } from "./ThreadMarks.ts";
 import {
+  citedDiscussNotes,
   questionDeliveries,
   questionDiscussions,
+  questionSentNotes,
+  type DiscussNote,
   runsWithProviderTurn,
   type QuestionDiscussion,
 } from "./questionDelivery.ts";
@@ -170,12 +174,31 @@ export class ThreadWorkspace extends Context.Service<
      * Marks the waiting questions and open user tasks a user's message took into chat through
      * their cards' Discuss, so they show as discussing until the user changes them again.
      */
+    /**
+     * Marks the questions and tasks an accepted user message discusses, and takes each note its
+     * Discuss references carried off the question's draft while the draft still holds that note,
+     * keeping the choice. A draft the user changed since the send keeps what it holds.
+     */
     readonly markDiscussed: (input: {
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly questionIds: ReadonlyArray<string>;
       readonly taskIds: ReadonlyArray<string>;
+      readonly notes?: ReadonlyArray<DiscussNote>;
     }) => Effect.Effect<void, ThreadWorkspaceError>;
+    /** The notes the Discuss references of a queued run's message carry, as its text cites them. */
+    readonly queuedRunDiscussNotes: (
+      threadId: ThreadId,
+      runId: RunId,
+    ) => Effect.Effect<ReadonlyArray<DiscussNote>, ThreadWorkspaceError>;
+    /**
+     * Puts notes back on questions whose drafts are empty, as when a queued edit drops the Discuss
+     * reference that carried them. A draft the user wrote since keeps what it holds.
+     */
+    readonly restoreDiscussNotes: (
+      threadId: ThreadId,
+      notes: ReadonlyArray<DiscussNote>,
+    ) => Effect.Effect<void, ThreadWorkspaceError>;
     /**
      * The thread's questions and user tasks as waiting items: every waiting one, plus questions
      * the user withdrew. Repairs answer delivery first and numbers tasks that have no ref yet.
@@ -453,14 +476,22 @@ const make = Effect.gen(function* () {
   // Answers ride ordinary user messages, so where each one went is read from the thread itself.
   // Written without a new revision: nothing the user or agent wrote changed.
   // A draft save reads too, so only a full read looks for messages carrying unsent drafts.
+  const threadRecords = (threadId: ThreadId) =>
+    orchestrator
+      .getThreadRecords(threadId, ["messages", "runs", "attempts", "providerTurns"], {
+        messageRoles: ["user"],
+      })
+      .pipe(Effect.mapError(storage));
   const deliverAnswers = Effect.fn("ThreadWorkspace.deliverAnswers")(function* (
     workspace: Workspace,
     scan: "drafts" | "sent",
+    /** The thread's records when the caller already read them. */
+    loaded?: Effect.Success<ReturnType<typeof threadRecords>>,
   ) {
     if (
       !workspace.questions.some(
         (question) =>
-          isWaiting(question) &&
+          threadQuestionAnswerable(question) &&
           (question.sentInMessageId !== undefined ||
             question.discussedInMessageId !== undefined ||
             (scan === "drafts" &&
@@ -469,11 +500,7 @@ const make = Effect.gen(function* () {
       )
     )
       return workspace;
-    const records = yield* orchestrator
-      .getThreadRecords(workspace.threadId, ["messages", "runs", "attempts", "providerTurns"], {
-        messageRoles: ["user"],
-      })
-      .pipe(Effect.mapError(storage));
+    const records = loaded ?? (yield* threadRecords(workspace.threadId));
     const accepted = runsWithProviderTurn(records.attempts, records.providerTurns);
     const deliveries = questionDeliveries(
       workspace.questions,
@@ -490,7 +517,7 @@ const make = Effect.gen(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
     let changed = false;
     const questions = workspace.questions.map((waiting): ThreadQuestion => {
-      if (!isWaiting(waiting)) return waiting;
+      if (!threadQuestionAnswerable(waiting)) return waiting;
       const question = discussedAs(
         waiting,
         discussions.get(waiting.id),
@@ -891,8 +918,21 @@ const make = Effect.gen(function* () {
     }
     return stored;
   });
+  // Only the client's fetch lists sent notes, so no other read scans the thread's messages for
+  // them; the one read serves answer delivery too.
   const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
-    return yield* enrich(yield* read(input.threadId, "drafts"));
+    yield* requireThread(input.threadId);
+    const stored = yield* load(input.threadId);
+    if (stored.questions.length === 0)
+      return yield* enrich(yield* deliverAnswers(stored, "drafts"));
+    const records = yield* threadRecords(stored.threadId);
+    const workspace = yield* deliverAnswers(stored, "drafts", records);
+    const sentNotes = questionSentNotes(
+      records.messages,
+      records.runs,
+      runsWithProviderTurn(records.attempts, records.providerTurns),
+    );
+    return yield* enrich({ ...workspace, sentNotes });
   }, lock.withPermit);
   const saveAsks = Effect.fn("ThreadWorkspace.saveAsks")(function* (
     current: Workspace,
@@ -1278,7 +1318,15 @@ const make = Effect.gen(function* () {
       const questions = current.questions.map((question) => {
         if (!questionIds.has(question.id) || !isWaiting(question)) return question;
         changed = true;
-        return { ...question, discussedInMessageId: input.messageId };
+        const sent = input.notes?.find((entry) => entry.questionId === question.id);
+        // Compared under the lock: a draft edited since the send is never overwritten.
+        const takeOff =
+          sent !== undefined && question.answer !== null && question.answer.notes === sent.note;
+        return {
+          ...question,
+          discussedInMessageId: input.messageId,
+          ...(takeOff && question.answer ? { answer: { ...question.answer, notes: "" } } : {}),
+        };
       });
       const items = current.items.map((item) => {
         if (!taskIds.has(item.id) || !isUserTask(item) || item.state !== "open") return item;
@@ -1287,6 +1335,37 @@ const make = Effect.gen(function* () {
       });
       // Like answer delivery, nothing the user or agent wrote changed, so the revision stays.
       if (changed) yield* write({ ...current, questions, items });
+    }, lock.withPermit),
+    queuedRunDiscussNotes: Effect.fn("ThreadWorkspace.queuedRunDiscussNotes")(
+      function* (threadId, runId) {
+        const records = yield* orchestrator
+          .getThreadRecords(threadId, ["runs", "messages"], { messageRoles: ["user"] })
+          .pipe(Effect.mapError(storage));
+        const run = records.runs.find((entry) => entry.id === runId);
+        const message = records.messages.find((entry) => entry.id === run?.userMessageId);
+        return message === undefined ? [] : citedDiscussNotes(message.text, message.context);
+      },
+    ),
+    restoreDiscussNotes: Effect.fn("ThreadWorkspace.restoreDiscussNotes")(function* (
+      threadId,
+      notes,
+    ) {
+      const current = yield* load(threadId);
+      let changed = false;
+      const questions = current.questions.map((question) => {
+        const sent = notes.find((entry) => entry.questionId === question.id);
+        if (sent === undefined || !isWaiting(question) || question.sentInMessageId !== undefined)
+          return question;
+        if ((question.answer?.notes ?? "").trim() !== "") return question;
+        changed = true;
+        return {
+          ...question,
+          answer: question.answer
+            ? { ...question.answer, notes: sent.note }
+            : { chosenOptionIds: [], notes: sent.note, submittedAt: null },
+        };
+      });
+      if (changed) yield* write({ ...current, questions });
     }, lock.withPermit),
     listRead: Effect.fn("ThreadWorkspace.listRead")(function* (input) {
       if (!input.allThreads && input.threadId === undefined)
@@ -1635,7 +1714,7 @@ const make = Effect.gen(function* () {
       const questions = [...current.questions];
       for (const [id, answer] of Object.entries(input.answers)) {
         const { index, question } = yield* findQuestion(current, id);
-        if (!isWaiting(question))
+        if (!threadQuestionAnswerable(question))
           return yield* invalid(`${id} is ${question.state}; reopen it to answer.`);
         if (question.sentInMessageId !== undefined)
           return yield* invalid(

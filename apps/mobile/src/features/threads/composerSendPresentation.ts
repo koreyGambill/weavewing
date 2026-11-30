@@ -28,6 +28,7 @@ export function resolveComposerSendPresentation(input: {
   readonly editingQueuedMessage: boolean;
   readonly running: boolean;
   readonly canSteer: boolean;
+  readonly startsOwnTurn?: boolean;
   readonly followUpBehavior: FollowUpBehavior;
   readonly deliveryDeferred: boolean;
 }): ComposerSendPresentation {
@@ -49,13 +50,14 @@ export function resolveComposerSendPresentation(input: {
       offersFollowUpChoice: false,
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  const canSteer = input.canSteer && !input.startsOwnTurn;
+  const action: ActiveTurnComposerAction = canSteer ? input.followUpBehavior : "queue";
   const alternate = alternateComposerDispatchAction(action);
   return {
     label: ACTION_LABEL[action],
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
-    alternate: input.canSteer ? alternate : null,
-    offersFollowUpChoice: input.canSteer,
+    alternate: canSteer ? alternate : null,
+    offersFollowUpChoice: canSteer,
   };
 }

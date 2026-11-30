@@ -112,7 +112,13 @@ describe("withComposerQuestionRecords", () => {
     const draft = withComposerQuestionRecords({ text: "Thanks" }, [answerOf()])!;
     const synced = syncComposerQuestionAnswers("thread-1", composerQuestionRecords(draft.context), {
       revision: 5,
-      questions: [question({ state: "withdrawn", closedAt: "2026-01-02T00:00:00Z" })],
+      questions: [
+        question({
+          state: "withdrawn",
+          closedAt: "2026-01-02T00:00:00Z",
+          userChangedAt: "2026-01-02T00:00:00Z",
+        }),
+      ],
     });
     expect(synced).toEqual([]);
     const next = withComposerQuestionRecords(draft, synced!)!;

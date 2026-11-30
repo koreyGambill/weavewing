@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
+import { CLI_COMMAND_NAME, CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -94,7 +94,7 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
   override get message(): string {
     return [
       `The running T3 Code server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
-      `Install t3 ${this.serverVersion} from ${CLI_INSTALL_GUIDE_URL}, then pair with it: \`${this.pairCommand}\`.`,
+      `Install Weavewing ${this.serverVersion} from ${CLI_INSTALL_GUIDE_URL}, then run \`${this.pairCommand}\`.`,
     ].join("\n");
   }
 }
@@ -560,7 +560,7 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `t3 pair${baseDirArgs}`,
+          pairCommand: `${CLI_COMMAND_NAME} pair${baseDirArgs}`,
         });
       }
 
@@ -582,7 +582,7 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           notes.push(
-            "This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale.",
+            "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, or re-run with --tailscale.",
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(

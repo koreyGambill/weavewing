@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { RELEASE_REPOSITORY, releaseTag } from "@t3tools/shared/releaseIdentity";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
@@ -70,8 +71,16 @@ interface ManagedChild {
   readonly process: NodeChildProcess.ChildProcess;
 }
 
-const runtimePaths = (baseDir: string, version: string) => {
-  const versionDir = NodePath.join(baseDir, "runtime", "versions", version);
+/**
+ * Weavewing's own runtime store first, then `runtime/versions`: runtimes from before the private
+ * store, and those a supervisor from before it had its children stage, are only there. Upstream
+ * T3 Code shares that one, so a version there counts only when it records this repository.
+ */
+const RUNTIME_STORE_DIRS = ["weavewing-versions", "versions"] as const;
+const LEGACY_STORE_DIR = "versions";
+
+const runtimePathsIn = (baseDir: string, version: string, storeDir: string) => {
+  const versionDir = NodePath.join(baseDir, "runtime", storeDir, version);
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const executableName = process.platform === "win32" ? "t3.exe" : "t3";
   return {
@@ -81,7 +90,35 @@ const runtimePaths = (baseDir: string, version: string) => {
   };
 };
 
-const runtimeSpawnArguments = (paths: ReturnType<typeof runtimePaths>) => ({
+type RuntimePaths = ReturnType<typeof runtimePathsIn>;
+
+/**
+ * The complete runtime for `version`: an executable beside its completion record, in the private
+ * store, else in the legacy one when it records this repository's release. Undefined otherwise.
+ */
+async function selectRuntime(baseDir: string, version: string): Promise<RuntimePaths | undefined> {
+  for (const storeDir of RUNTIME_STORE_DIRS) {
+    const paths = runtimePathsIn(baseDir, version, storeDir);
+    try {
+      const [entry, sentinel] = await Promise.all([
+        NodeFSP.stat(paths.entryPath),
+        NodeFSP.readFile(paths.sentinelPath, "utf8"),
+      ]);
+      if (!entry.isFile() || sentinel.trim() !== version) continue;
+      if (storeDir === LEGACY_STORE_DIR) {
+        const record = await NodeFSP.readFile(
+          NodePath.join(paths.versionDir, ".install-source"),
+          "utf8",
+        );
+        if (record.trim() !== `${RELEASE_REPOSITORY} ${releaseTag(version)}`) continue;
+      }
+      return paths;
+    } catch {}
+  }
+  return undefined;
+}
+
+const runtimeSpawnArguments = (paths: RuntimePaths) => ({
   command: paths.entryPath,
   args: ["serve"],
 });
@@ -203,28 +240,28 @@ async function serviceUnitFromEnvironment(
 }
 
 // systemd's ExecStart value, or the plist string or task argument before __service-launcher.
-// Only the version segment changes, so quoted or escaped paths stay as rendered.
+// Only the store and version segments change, so quoted or escaped paths stay as rendered.
 // The launch agent's PATH names a versions directory without the executable; leave it.
 const SERVICE_UNIT_PROGRAMS = [
-  /^(ExecStart=.*?[\\/]runtime[\\/]versions[\\/])([^\\/\s"]+)([\\/]t3)(?=["\s])/m,
-  /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
-  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
+  /^(ExecStart=.*?[\\/]runtime[\\/])((?:weavewing-)?versions)([\\/])([^\\/\s"]+)([\\/]t3)(?=["\s])/m,
+  /(<string>[^<]*?[\\/]runtime[\\/])((?:weavewing-)?versions)([\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
+  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/])((?:weavewing-)?versions)([\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
 ] as const;
 
 /**
- * The unit contents with their program pointed at `version`'s runtime. A unit
- * already at that version or a newer one is returned unchanged: `t3 update`
- * may have repointed it to a later version while this commit was in flight.
+ * Point the unit at the selected runtime. A newer version takes precedence because `update`
+ * may have repointed the unit while this commit was in flight.
  */
-function repointServiceUnit(contents: string, version: string): string {
+function repointServiceUnit(contents: string, version: string, storeDir: string): string {
   for (const program of SERVICE_UNIT_PROGRAMS) {
     const match = program.exec(contents);
     if (match === null) continue;
-    const [, prefix = "", current = "", suffix = ""] = match;
-    if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) {
-      return contents;
+    const [, prefix = "", currentStore, separator = "", current = "", suffix = ""] = match;
+    if (isExactServiceVersion(current)) {
+      const order = compareExactServiceVersions(current, version);
+      if (order > 0 || (order === 0 && currentStore === storeDir)) return contents;
     }
-    return contents.replace(program, () => `${prefix}${version}${suffix}`);
+    return contents.replace(program, () => `${prefix}${storeDir}${separator}${version}${suffix}`);
   }
   return contents;
 }
@@ -687,16 +724,7 @@ async function replaceFileDurably(filePath: string, contents: string): Promise<v
 }
 
 async function runtimeExists(baseDir: string, version: string): Promise<boolean> {
-  const paths = runtimePaths(baseDir, version);
-  try {
-    const [entry, sentinel] = await Promise.all([
-      NodeFSP.stat(paths.entryPath),
-      NodeFSP.readFile(paths.sentinelPath, "utf8"),
-    ]);
-    return entry.isFile() && sentinel.trim() === version;
-  } catch {
-    return false;
-  }
+  return (await selectRuntime(baseDir, version)) !== undefined;
 }
 
 function terminalUpdate<S extends TerminalStatus>(input: {
@@ -861,6 +889,7 @@ export class Launcher {
   readonly #completion = Promise.withResolvers<void>();
   readonly #backupSpaceProbe: Partial<BackupSpaceProbe> | undefined;
   readonly #serviceUnit: ServiceUnit | undefined;
+  readonly #selectedRuntimes = new Map<string, RuntimePaths>();
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
   #stateDirFreeProbes = 0;
@@ -1164,11 +1193,13 @@ export class Launcher {
       )
     )
       return;
-    if (!(await runtimeExists(this.#baseDir, version))) {
+    const paths = await selectRuntime(this.#baseDir, version);
+    if (paths === undefined) {
       throw new Error(`Selected t3@${version} runtime is missing or incomplete.`);
     }
     if (this.#stopping) return;
-    const paths = runtimePaths(this.#baseDir, version);
+    // The unit follows the runtime this child actually ran from.
+    this.#selectedRuntimes.set(version, paths);
     const context: ServiceLauncherContext = {
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: version,
@@ -1368,7 +1399,15 @@ export class Launcher {
         ) {
           return;
         }
-        const repointed = repointServiceUnit(contents, version);
+        const runtime =
+          this.#selectedRuntimes.get(version) ?? (await selectRuntime(this.#baseDir, version));
+        // Without a runtime to name, the unit keeps the one it has.
+        if (runtime === undefined) return;
+        const repointed = repointServiceUnit(
+          contents,
+          version,
+          NodePath.basename(NodePath.dirname(runtime.versionDir)),
+        );
         if (repointed !== contents) await replaceFileDurably(unit.path, repointed);
         // A previous rename may have succeeded before reload failed.
         await unit.reload();

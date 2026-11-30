@@ -121,6 +121,19 @@ If you do not want to answer, dismiss the question from its panel. Dismissing
 closes it without sending anything to Codex. This requires a Codex version that
 supports async questions.
 
+While **Waiting-on-you cards** are on, Weavewing turns off Codex's own question
+tool, and Codex asks through Weavewing's question cards instead. The panel above
+applies when they are off.
+
+## Let Codex run its own subagents
+
+Codex's multi-agent tool starts subagents of its own, which duplicates the
+subagents Weavewing's agents start for you. **Let Codex run its own subagents**
+in the Codex provider settings is off by default, which leaves that tool out of
+sessions that have Weavewing's tools. Turn it on to give Codex its own
+subagents; Weavewing still shows their work in the thread. A change applies when
+a thread's Codex session next starts.
+
 ## Approve app access
 
 Codex tools can request access to another app. Respond to the named app's request

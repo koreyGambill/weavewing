@@ -94,14 +94,14 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
   Option.match(owner, {
     onNone: () =>
-      `Another ${APP_BASE_NAME} server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`t3 update\`. If the older launcher cannot update, run \`t3 service uninstall\` and optionally reinstall with \`t3 service install\` from a current CLI. If \`t3\` is missing or outdated, install it from ${CLI_INSTALL_GUIDE_URL}, and pass \`--base-dir\` with the service's T3 home to each command. Then reopen ${APP_BASE_NAME}. You can also set a separate T3CODE_HOME and pair with the running server.`,
+      `Another ${APP_BASE_NAME} server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`weavewing update\`. If the older launcher cannot update, run \`weavewing service uninstall\` and optionally reinstall with \`weavewing service install\` from a current CLI. If \`weavewing\` is missing or outdated, install it from ${CLI_INSTALL_GUIDE_URL}, and pass \`--base-dir\` with the service's T3 home to each command. Then reopen ${APP_BASE_NAME}. You can also set a separate T3CODE_HOME and pair with the running server.`,
     onSome: (owner) => {
       const kind = owner.serviceManaged
         ? `The ${APP_BASE_NAME} background service`
-        : `Another ${APP_BASE_NAME} server (for example \`t3 serve\`, or one started over SSH)`;
+        : `Another ${APP_BASE_NAME} server (for example \`weavewing serve\`, or one started over SSH)`;
       const version = owner.serverVersion ? `, version ${owner.serverVersion}` : "";
       const stop = owner.serviceManaged
-        ? "Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home"
+        ? "Stop it with `weavewing service uninstall`, passing `--base-dir` with this T3 home"
         : `If a ${APP_BASE_NAME} app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server`;
       return `${kind} is using this T3 home (PID ${owner.pid}, port ${owner.port}${version}). ${stop}, and reopen ${APP_BASE_NAME}. You can also set a separate T3CODE_HOME and pair with the running server.`;
     },

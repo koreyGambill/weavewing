@@ -5,6 +5,7 @@ import { appAtomRegistry } from "./atom-registry";
 interface ThreadComposerError {
   readonly message: string;
   readonly messageId: string | null;
+  readonly source?: "compaction";
 }
 
 /** Draining can fail after navigation away; retain errors per thread until dismissed, retried, or delivered. */
@@ -16,10 +17,11 @@ export function setThreadComposerError(
   threadKey: string,
   message: string,
   messageId: string | null = null,
+  source?: ThreadComposerError["source"],
 ): void {
   appAtomRegistry.set(threadComposerErrorsAtom, {
     ...appAtomRegistry.get(threadComposerErrorsAtom),
-    [threadKey]: { message, messageId },
+    [threadKey]: { message, messageId, ...(source === undefined ? {} : { source }) },
   });
 }
 

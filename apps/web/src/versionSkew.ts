@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   ServerConfig,
+  ExecutionEnvironmentPlatformOs,
   ServerInstallation,
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
@@ -96,20 +97,31 @@ export function supportsDesktopAppUpdate(
   return serverConfig?.environment.capabilities.desktopAppUpdate === true;
 }
 
+/**
+ * The command that updates a server whose host reported how it was installed. Without that, it is
+ * null: the right command depends on the install, and the install guide covers each one.
+ */
 export function manualServerUpdateCommand(
   targetVersion: string,
-  installation?: ServerInstallation,
-): string {
+  installation: ServerInstallation | undefined,
+  hostOs?: ExecutionEnvironmentPlatformOs,
+): string | null {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  if (installation?.kind === "npm-global") {
+  if (installation === undefined) return null;
+  if (installation.kind === "npm-global") {
     return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
   }
-  if (installation?.kind === "t3-launcher") {
+  if (installation.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
+    if (hostOs === "windows") {
+      // PowerShell runs a quoted path only through the call operator.
+      const word = (value: string) => `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
+      return `& ${word(installation.launcher)} update --base-dir ${word(installation.baseDir)} ${targetVersion}`;
+    }
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
   const runner =
-    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
+    installation.kind === "pnpm-dlx" ? "pnpm dlx" : installation.kind === "bunx" ? "bunx" : "npx";
   return `${runner} t3@${targetVersion}`;
 }
 

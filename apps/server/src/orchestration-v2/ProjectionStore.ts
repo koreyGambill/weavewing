@@ -5129,7 +5129,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS active
                     WHERE active.thread_id = orchestration_v2_projection_runs.thread_id
-                      AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+                      AND (active.status IN ('preparing', 'starting', 'running', 'waiting')
+                        OR json_extract(active.payload_json, '$.checkpointPending') IS 1)
                   )
               `;
             case "delegated-completions":
@@ -5203,6 +5204,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 )
                 SELECT thread_id FROM orchestration_v2_projection_runs
                 WHERE status IN ('preparing', 'starting', 'running', 'waiting')
+                  OR CASE WHEN status = 'completed' AND json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.checkpointPending') IS 1
+                    ELSE 0 END
                 UNION
                 -- A held queue already went through recovery; rereading it on
                 -- every boot costs a projection read per held thread.
@@ -5637,6 +5641,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE run.thread_id = ${threadId}
                 AND (
                   run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  OR CASE WHEN run.status = 'completed' AND json_valid(run.payload_json)
+                    THEN json_extract(run.payload_json, '$.checkpointPending') IS 1
+                    ELSE 0 END
                   OR run.run_id = (
                     SELECT latest.run_id FROM orchestration_v2_projection_runs AS latest
                     WHERE latest.thread_id = ${threadId}
@@ -6679,7 +6686,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
-                AND status IN ('preparing', 'starting', 'running', 'waiting'))`;
+                AND (status IN ('preparing', 'starting', 'running', 'waiting')
+                  OR json_extract(payload_json, '$.checkpointPending') IS 1))`;
             return rows.length > 0;
           }),
         )
@@ -9068,7 +9076,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs active
                 WHERE active.thread_id = t.thread_id
-                  AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND (active.status IN ('preparing', 'starting', 'running', 'waiting')
+                    OR json_extract(active.payload_json, '$.checkpointPending') IS 1)
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request

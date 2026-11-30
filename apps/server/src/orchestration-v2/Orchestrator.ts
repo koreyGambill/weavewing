@@ -5202,9 +5202,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const automaticQueuedRuns = projection.runs.filter(
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
-      const runningRunExists = projection.runs.some((run) =>
-        ["preparing", "starting", "running", "waiting"].includes(run.status),
-      );
+      const runningRunExists = projection.runs.some(isActiveRun);
       const queuedMessageExists = projection.runs.some(
         (run) => run.status === "queued" && !automaticQueuedRuns.includes(run),
       );
@@ -6797,6 +6795,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `No stable source run was found for fork source ${command.sourcePoint.type}.`,
       });
     }
+    if (sourceRun?.checkpointPending === true) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The source run's checkpoint has not finished.",
+      });
+    }
     if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -7370,6 +7375,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* fail(
         `No stable source run was found for merge-back source ${command.sourcePoint.type}.`,
       );
+    }
+    if (sourceRun.checkpointPending === true) {
+      return yield* fail("The source run's checkpoint has not finished.");
     }
     if (sourceRun.status !== "completed" && sourceRun.status !== "waiting") {
       return yield* fail(
@@ -11207,6 +11215,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* fail(
           `No stable source run was found for context source ${contextSource.point.type}.`,
         );
+      }
+      if (sourceRun.checkpointPending === true) {
+        return yield* fail("The source run's checkpoint has not finished.");
       }
       if (!isForkableSourceRunStatus(sourceRun.status)) {
         return yield* fail(forkableSourceRunStatusError(sourceRun));
@@ -16529,6 +16540,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : undefined
           : delegatedTaskResultRun(taskRuns);
       if (childRun === undefined) return;
+      if (childRun.checkpointPending === true) return;
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
       if (terminalStatus === null) {
@@ -16840,11 +16852,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  // A waiting run has ended its turn, so its task waits only on the work it left.
+  // Cancellation can target the work a finished provider turn left before its checkpoint attaches.
   const progressAfterTurn = (child: Parameters<typeof delegatedTaskProgress>[0]) =>
     delegatedTaskProgress({
       ...child,
-      runs: child.runs.map((run) =>
+      runs: child.runs.map(({ checkpointPending: _pending, ...run }) =>
         run.status === "waiting" ? { ...run, status: "completed" as const } : run,
       ),
     });
@@ -17212,6 +17224,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["runs", "runtimeRequests", "subagents", "turnItems"],
       {
         runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+        includeLatestRun: true,
         turnItemTypes: ["subagent"],
         turnItemStatuses: ["pending", "running", "waiting"],
       },
@@ -17237,7 +17250,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         reason: "human-input",
       });
-    if (projection.runs.length > 0)
+    if (projection.runs.some((run) => run.status === "queued" || isActiveRun(run)))
       return yield* new OrchestratorIdleCheckinSkippedError({
         threadId: command.threadId,
         reason: "busy",
@@ -18168,8 +18181,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const awaitSourceCheckpoint = Effect.fn("Orchestrator.awaitSourceCheckpoint")(
+    function* (
+      threadId: ThreadId,
+      point: Extract<OrchestrationV2ServerCommand, { type: "thread.fork" }>["sourcePoint"],
+    ) {
+      if (point.type === "checkpoint" || point.type === "assistant_selection") return;
+      const { runs } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs"],
+        point.type === "run" ? { runIds: [point.runId] } : undefined,
+      );
+      const candidates =
+        point.type === "rewind" || point.type === "rewind_to_reply"
+          ? runs
+          : [point.type === "run" ? runs[0] : latestExecutedRun(runs)];
+      for (const run of candidates) {
+        if (run?.checkpointPending === true) {
+          yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${run.id}`);
+        }
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+  const dispatchWithReceipt = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+  ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    // Capture commits under the source thread lock.
+    if (command.type === "thread.fork" || command.type === "thread.merge_back") {
+      yield* awaitSourceCheckpoint(command.sourceThreadId, command.sourcePoint);
+    } else if (command.type === "delegated_task.request" && command.contextSource !== undefined) {
+      yield* awaitSourceCheckpoint(command.contextSource.threadId, command.contextSource.point);
+    }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
@@ -18231,7 +18276,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Take parent and child locks sequentially, never nested: delegation holds the parent
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
-      if (delegatedTaskTerminalStatus(run.status) !== null) {
+      if (run.checkpointPending !== true && delegatedTaskTerminalStatus(run.status) !== null) {
         // Before the parent hears of the failure: a pending continuation keeps the task open.
         if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
           yield* threadDispatch.withLock(threadId, retryContinuationStart(threadId, run.id)).pipe(
@@ -18489,6 +18534,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     .filter(
                       (run) =>
                         run.mergedIntoRunId === undefined &&
+                        run.checkpointPending !== true &&
                         delegatedTaskTerminalStatus(run.status) !== null &&
                         (run.inputMessageIds ?? [run.userMessageId]).some((id) =>
                           openDeliveryMessageIds.has(id),
@@ -18543,6 +18589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const run = delegatedTaskResultRun(runs);
         if (
           run === undefined ||
+          run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
           delegatedTaskAwaitsWork(runs, child)
         )
@@ -18654,7 +18701,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? child.thread.forkedFrom?.type === "node" &&
               child.thread.forkedFrom.nodeId === input.taskId &&
               progressAfterTurn(child).state !== "result_available"
-            : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
+            : followUpRun.checkpointPending === true ||
+              delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
               delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child);
         yield* threadDispatch.withLock(
           command.threadId,

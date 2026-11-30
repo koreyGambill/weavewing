@@ -36,6 +36,11 @@ function normalizeAppState(
   return "unknown";
 }
 
+// iOS can show Control Center or a system alert without suspending the app.
+function isForeground(state: string | null | undefined) {
+  return state === "active" || state === "inactive";
+}
+
 export const layerObserver = Layer.succeed(
   EnvironmentRpcSubscriptionObserver,
   EnvironmentRpcSubscriptionObserver.of({
@@ -57,7 +62,8 @@ export const layerReporter = Layer.effectDiscard(
 
     const report = Effect.gen(function* () {
       const observedAtMs = yield* Clock.currentTimeMillis;
-      const active = appState === "active";
+      const observedAppState = normalizeAppState(appState);
+      const foreground = isForeground(observedAppState);
       const entries = yield* SubscriptionRef.get(registry.entries);
       yield* Effect.forEach(
         entries.keys(),
@@ -69,10 +75,10 @@ export const layerReporter = Layer.effectDiscard(
                 environmentId: environmentId as EnvironmentId,
                 clientId,
                 clientKind: "mobile",
-                visible: active,
-                focused: active,
-                recentlyInteracted: active,
-                appState: normalizeAppState(appState),
+                visible: foreground,
+                focused: foreground,
+                recentlyInteracted: foreground,
+                appState: observedAppState,
                 scopes: [
                   ...BASELINE_SCOPES,
                   ...retainedMobileBackgroundScopes(environmentId as EnvironmentId),
@@ -93,8 +99,9 @@ export const layerReporter = Layer.effectDiscard(
       Effect.sync(() => {
         const removeScopeListener = onRetainedMobileBackgroundScopesChange(requestReport);
         const subscription = AppState.addEventListener("change", (nextState) => {
+          const wasForeground = isForeground(appState);
           appState = nextState;
-          requestReport();
+          if (wasForeground !== isForeground(nextState)) requestReport();
         });
         return { removeScopeListener, subscription };
       }),
@@ -113,9 +120,8 @@ export const layerReporter = Layer.effectDiscard(
       Stream.runForEach(() => report),
       Effect.forkScoped,
     );
-    yield* Effect.sync(requestReport).pipe(
-      Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)),
-      Effect.forkScoped,
-    );
+    yield* Effect.sync(() => {
+      if (isForeground(appState)) requestReport();
+    }).pipe(Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)), Effect.forkScoped);
   }),
 );

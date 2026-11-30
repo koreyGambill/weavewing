@@ -173,7 +173,7 @@ export const layer = Layer.effect(
                 Ref.set(
                   preflightErrorRef,
                   Option.some(
-                    `Another ${APP_BASE_NAME} server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try \`t3 update\` in the distro. If the older launcher cannot update, run \`t3 service uninstall\` and optionally reinstall with \`t3 service install\` from a current CLI in the distro. If \`t3\` is missing or outdated, install it from ${CLI_INSTALL_GUIDE_URL}, and pass \`--base-dir\` with the service's T3 home to each command.`,
+                    `Another ${APP_BASE_NAME} server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try \`weavewing update\` in the distro. If the older launcher cannot update, run \`weavewing service uninstall\` and optionally reinstall with \`weavewing service install\` from a current CLI in the distro. If \`weavewing\` is missing or outdated, install it from ${CLI_INSTALL_GUIDE_URL}, and pass \`--base-dir\` with the service's T3 home to each command.`,
                   ),
                 ),
               ),

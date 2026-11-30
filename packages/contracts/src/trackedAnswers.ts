@@ -16,6 +16,19 @@ export const TrackedAnswerText = Schema.String.check(
 );
 export const TrackedAnswerMore = Schema.String.check(Schema.isMaxLength(2000));
 
+const ARTIFACT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * The thread artifact an answer's More points to, written `artifact:<id>` or as a bare artifact
+ * id; null when More is anything else, which clients show as Markdown.
+ */
+export function trackedAnswerArtifactId(more: string | undefined): string | null {
+  const text = more?.trim();
+  if (!text) return null;
+  if (text.startsWith("artifact:")) return text.slice("artifact:".length).trim() || null;
+  return ARTIFACT_ID.test(text) ? text : null;
+}
+
 export const TrackedAskAbout = Schema.Struct({
   kind: Schema.Literals(["question", "qa", "task"]),
   key: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),

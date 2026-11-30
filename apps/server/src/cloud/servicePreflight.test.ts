@@ -30,9 +30,9 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   expect(reason).toContain(
     "install CLI version 9.8.7 from https://github.com/koreyGambill/weavewing/releases",
   );
-  expect(reason).toContain("t3 service install");
-  expect(reason).toContain("t3 --version");
-  expect(reason).toContain("which -a t3");
+  expect(reason).toContain("weavewing service install");
+  expect(reason).toContain("weavewing --version");
+  expect(reason).toContain("which -a weavewing");
 });
 
 // regression: #34502 every installed launcher was protocol 3, so protocol 4 blocked every remote update

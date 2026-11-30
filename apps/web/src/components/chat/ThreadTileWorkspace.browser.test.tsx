@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { WorkspaceTitlebarControlsHost } from "../WorkspaceTitlebar";
+import { WorkspaceStripControlsHost, WorkspaceTitlebarControlsHost } from "../WorkspaceTitlebar";
+import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { dispatchMenuAction } from "../../shortcuts/dispatcher";
 import {
   compileResolvedKeybindingsConfig,
@@ -99,6 +100,7 @@ async function setup(
   const noop = () => {};
   function Harness() {
     const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
+    const [stripHost, setStripHost] = useState<HTMLDivElement | null>(null);
     const panel = useRightPanelStore((state) =>
       selectThreadRightPanelState(state.byThreadKey, threadRef),
     );
@@ -164,8 +166,11 @@ async function setup(
     );
     return (
       <WorkspaceTitlebarControlsHost value={controlsHost}>
-        <div ref={setControlsHost} aria-label="Title bar controls" />
-        {workspace}
+        <WorkspaceStripControlsHost value={stripHost}>
+          <div ref={setControlsHost} aria-label="Title bar controls" />
+          <div ref={setStripHost} aria-label="Side panel strip" />
+          {workspace}
+        </WorkspaceStripControlsHost>
       </WorkspaceTitlebarControlsHost>
     );
   }
@@ -936,6 +941,31 @@ it("keeps layout actions in the palette and out of the title bar", async () => {
     expect.objectContaining({ kind: expect.any(String) }),
     target.id,
   );
+});
+
+it("offers layouts and link placement from the side panel strip's workspace menu", async () => {
+  const target = DEFAULT_TILE_LAYOUTS[0]!;
+  await using fixture = await setup(false, false, false, [target]);
+  const { screen } = fixture;
+  const strip = document.querySelector('[aria-label="Side panel strip"]')!;
+  expect(strip.querySelector('button[aria-label="Workspace settings"]')).not.toBeNull();
+  const openMenu = () =>
+    userEvent.click(screen.getByRole("button", { name: "Workspace settings", exact: true }));
+
+  await openMenu();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Save layout as…", exact: true }));
+  await expect
+    .element(screen.getByRole("dialog", { name: "Save layout", exact: true }))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+
+  await openMenu();
+  await expect
+    .element(screen.getByRole("menuitemradio", { name: "Tile 2", exact: true }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.click(screen.getByRole("menuitemradio", { name: "Tile 1", exact: true }));
+  await expect.poll(() => getClientSettings().linkTileDestination).toBe("tile-1");
+  await updateClientSettings({ linkTileDestination: "tile-2" });
 });
 
 it("runs leader commands from terminal focus and keeps keyboard resize active until Enter", async () => {

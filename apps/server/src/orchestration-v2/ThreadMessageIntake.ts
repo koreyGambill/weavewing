@@ -14,6 +14,7 @@ import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EvidenceService from "../evidence/EvidenceService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
+import { citedDiscussNotes, type DiscussNote } from "../threadWorkspace/questionDelivery.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
@@ -110,6 +111,8 @@ function discussedKeys(
 }
 
 // Discussing is a display mirror the next user action clears, so a failed write is only logged.
+// It also takes each sent Discuss note off its card, here where the server accepted the message,
+// so no client has to write the draft after sending.
 const markDiscussed = Effect.fn("ThreadMessageIntake.markDiscussed")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
 ) {
@@ -130,7 +133,12 @@ const markDiscussed = Effect.fn("ThreadMessageIntake.markDiscussed")(function* (
   if (questionIds.length > 0 || taskIds.length > 0) {
     const workspace = yield* ThreadWorkspace;
     yield* workspace
-      .markDiscussed({ ...target, questionIds, taskIds })
+      .markDiscussed({
+        ...target,
+        questionIds,
+        taskIds,
+        notes: citedDiscussNotes(command.text, command.context),
+      })
       .pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not mark questions or tasks as discussed", error),
@@ -155,7 +163,32 @@ const recordTrackedMessages = Effect.fn("ThreadMessageIntake.recordTrackedMessag
   yield* workspace.recordTrackedMessages(threadId, messages, false, editing);
 });
 
+/**
+ * Dispatches a command the user's client sent. A queued edit that drops a Discuss reference puts
+ * the note it carried back on the question's card when the card's note is empty, since the
+ * card gave the note up when the message was first accepted.
+ */
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
+  incoming: OrchestrationV2Command,
+) {
+  if (incoming.type !== "queued-run.edit") return yield* dispatchAccepted(incoming);
+  const workspace = yield* ThreadWorkspace;
+  const before = yield* workspace
+    .queuedRunDiscussNotes(incoming.threadId, incoming.runId)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<DiscussNote> => []));
+  const result = yield* dispatchAccepted(incoming);
+  const kept = new Set(
+    citedDiscussNotes(incoming.text, incoming.context).map((entry) => entry.questionId),
+  );
+  const dropped = before.filter((entry) => !kept.has(entry.questionId));
+  if (dropped.length > 0)
+    yield* workspace
+      .restoreDiscussNotes(incoming.threadId, dropped)
+      .pipe(Effect.catch((error) => Effect.logWarning("Could not restore Discuss notes", error)));
+  return result;
+});
+
+const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(function* (
   incoming: OrchestrationV2Command,
 ) {
   const command =

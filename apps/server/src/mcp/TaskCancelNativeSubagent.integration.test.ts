@@ -367,11 +367,12 @@ const cancelBackgroundOnlyTask = (
           completedAt: null,
           updatedAt: now,
         } as const;
-        const waiting = yield* watch(
+        const providerEnded = yield* watch(
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === child.turn.runId &&
-            event.payload.status === "waiting",
+            event.payload.status === "completed" &&
+            event.payload.checkpointPending === true,
         );
         const nativeSubagentEvents = [
           {
@@ -505,7 +506,7 @@ const cancelBackgroundOnlyTask = (
         ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
         const endTurn = Effect.gen(function* () {
           for (const event of turnEndEvents) yield* Queue.offer(child.events, event);
-          yield* Fiber.join(waiting);
+          yield* Fiber.join(providerEnded);
         });
         if (cancelAt !== "turn") yield* endTurn;
         const turnSettled =

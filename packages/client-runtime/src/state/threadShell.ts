@@ -549,6 +549,36 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
   });
 
+  // How many of each parent's direct subagents and delegated tasks are working, built once for
+  // every parent so a list of rows does not rescan every thread per row.
+  const workingChildAgentsByParentAtom = Atom.make((get) => {
+    const byParent = new Map<string, number>();
+    const count = (parent: ScopedThreadRef) => {
+      const key = threadKey(parent);
+      byParent.set(key, (byParent.get(key) ?? 0) + 1);
+    };
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      for (const thread of get(environmentThreadsAtom(environmentId))) {
+        if (thread.archivedAt !== null || thread.deletedAt !== null || !isChildRunLive(thread)) {
+          continue;
+        }
+        const parent = thread.lineage.parentThreadId;
+        if (parent !== null && thread.lineage.relationshipToParent === "subagent") {
+          count({ environmentId, threadId: parent });
+        } else if (thread.delegatedFrom !== undefined) {
+          count(thread.delegatedFrom);
+        }
+      }
+    }
+    return byParent;
+  }).pipe(Atom.withLabel("environment-working-child-agents-by-parent"));
+
+  const workingChildAgentCountAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => get(workingChildAgentsByParentAtom).get(key) ?? 0).pipe(
+      Atom.withLabel(`environment-working-child-agent-count:${key}`),
+    ),
+  );
+
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
   // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
@@ -784,6 +814,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+    /** How many of the thread's subagents and delegated tasks are working now. */
+    workingChildAgentCountAtom: (ref: ScopedThreadRef) =>
+      workingChildAgentCountAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
   };
 }

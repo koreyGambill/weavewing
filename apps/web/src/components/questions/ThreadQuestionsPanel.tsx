@@ -9,7 +9,7 @@ import {
   type ThreadQuestionSection,
 } from "@t3tools/client-runtime/state/thread-questions";
 import { threadQuestionTitle, type ScopedThreadRef } from "@t3tools/contracts";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
@@ -65,10 +65,20 @@ const SECTION_LABELS: Record<ThreadQuestionSection, string> = {
   closed: "Closed",
 };
 
-/** The panel while the environment's agent questions setting is on; nothing otherwise. */
-export function GatedThreadQuestionsPanel(props: Parameters<typeof ThreadQuestionsPanel>[0]) {
+/**
+ * The panel while the environment's agent questions setting is on. When it is off, `disabledFallback`
+ * (nothing by default) shows instead, so a host that always offers the panel can explain the blank.
+ */
+export function GatedThreadQuestionsPanel({
+  disabledFallback = null,
+  ...props
+}: Parameters<typeof ThreadQuestionsPanel>[0] & { readonly disabledFallback?: ReactNode }) {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.threadRef.environmentId));
-  return settings?.waitingCardsEnabled === true ? <ThreadQuestionsPanel {...props} /> : null;
+  return settings?.waitingCardsEnabled === true ? (
+    <ThreadQuestionsPanel {...props} />
+  ) : (
+    disabledFallback
+  );
 }
 
 /**
@@ -93,7 +103,7 @@ export function ThreadQuestionsPanel({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
-  const { workspace, error } = useThreadQuestionsWorkspace(threadRef, true);
+  const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
@@ -349,6 +359,9 @@ export function ThreadQuestionsPanel({
                             question={question}
                             threadRef={threadRef}
                             replaces={threadQuestionReplaced(allQuestions, question.id)}
+                            sentNotes={sentNotes.filter(
+                              (entry) => entry.questionId === question.id,
+                            )}
                             onReveal={revealQuestion}
                             actions={
                               <Button

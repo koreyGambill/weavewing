@@ -490,7 +490,9 @@ const make = Effect.gen(function* () {
   });
 
   const handle: EvidencePromptService["Service"]["handle"] = (event) =>
-    event.type !== "run.updated" || !ThreadManagement.isTerminalRunStatus(event.payload.status)
+    event.type !== "run.updated" ||
+    event.payload.checkpointPending === true ||
+    !ThreadManagement.isTerminalRunStatus(event.payload.status)
       ? Effect.void
       : evaluate(event.payload).pipe(
           Effect.catchCause((cause) =>

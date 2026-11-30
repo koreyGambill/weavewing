@@ -91,6 +91,11 @@ does the same. Change these shortcuts in **Settings → Keybindings** under
 or **Composer: Send and Start New Thread**. These bindings take priority over the
 send shortcut. Click the send button to use the configured follow-up behavior.
 
+In an agent question card, `mod+Enter` does what the card's **Answer** button does:
+it puts the answer in your message box, and does nothing while **Answer** is
+unavailable. It runs only while the card has the keyboard, so the composer keeps its
+own `mod+Enter`. Change it under **Question: Answer** in Keybindings.
+
 When a thread has queued messages, `mod+Shift+Enter` sends the first one as a steer
 while a turn is running, or as a new turn when the thread is stopped. Change it under
 **Queue: Send First Queued Message** in Keybindings.
@@ -209,11 +214,13 @@ its `when` to `false` selects the classic preset.
 
 Available context keys are `isMac`, `terminalFocus`, `terminalOpen`, `previewFocus`,
 `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`,
-`draftThreadRoute`, `turnRunning`, `editableFocus`, `isWeb`, and `isDesktop`.
+`draftThreadRoute`, `turnRunning`, `editableFocus`, `questionCardFocus`, `isWeb`, and
+`isDesktop`.
 In a thread, `rightPanelOpen` means that a surface tab is selected.
 `draftThreadRoute` is true on a draft thread, including a restored draft, until it is first sent.
 `editableFocus` is true while a text field, the composer, or another editor has
-the keyboard. `isWeb` is true in a browser tab. `isDesktop` is true in the
+the keyboard. `questionCardFocus` is true while an open agent question card, its
+options or its note has the keyboard. `isWeb` is true in a browser tab. `isDesktop` is true in the
 desktop app. Unknown keys evaluate to `false`.
 
 `mod+1` through `mod+9` jump to the first nine threads, and to models while the

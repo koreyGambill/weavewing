@@ -35,7 +35,6 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
-import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -220,14 +219,6 @@ describe("AntigravityAdapterV2 compaction", () => {
 
 describe("AntigravityAdapterV2 session open", () => {
   it.effect.each([
-    {
-      name: "browser sign-in",
-      cause: new EffectAcpErrors.AcpTransportError({
-        detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
-        cause: undefined,
-      }),
-      requiresSignIn: true,
-    },
     {
       name: "ACP authentication required",
       cause: EffectAcpErrors.AcpRequestError.authRequired(),

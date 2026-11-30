@@ -18,6 +18,17 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
   return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
 }
 
+/** Questions the agent asked in this thread that still wait on you. */
+export function QuestionsCount({ target, mark }: ViewCountProps) {
+  const shell = useThreadShell(target.threadRef);
+  const cards = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  const count =
+    target.threadRef && cards.includes(target.threadRef.environmentId)
+      ? (shell?.waitingCounts?.question ?? 0)
+      : 0;
+  return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
+}
+
 /** Questions agents asked in this thread's artifacts that still wait for an answer. */
 export function ArtifactsCount({ target, mark }: ViewCountProps) {
   const { questionCount } = useThreadToolSignals(target.threadRef);

@@ -13,16 +13,17 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
-  findPosixLauncher,
+  findPosixLaunchers,
+  findWindowsShims,
   generatedWindowsShimTarget,
   isVersionExecutable,
   pinnedRuntimeVersionsDir,
+  recordsOwnRelease,
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
-import { findWindowsShim } from "./update.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",
@@ -36,44 +37,96 @@ export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
 export interface UninstallPlan {
   readonly service: boolean;
   readonly otherHomeService: string | undefined;
-  readonly versionsDir: string;
+  readonly owned: OwnedRuntimes;
   readonly launchers: ReadonlyArray<string>;
-  readonly runtimeDir: string | undefined;
+  /** Folders to delete: the whole runtime folder, or only this install's runtimes in it. */
+  readonly removals: ReadonlyArray<string>;
   readonly userdataDir: string;
 }
 
-/** Delete only launchers targeting this home's runtime/versions. */
-export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(function* (input: {
+/**
+ * The runtimes uninstall may remove: the private store, and legacy runtimes that record this
+ * repository's release. Anything else in the legacy store may be upstream T3 Code's in a shared
+ * home, so it stays, along with any launcher into it.
+ */
+export interface OwnedRuntimes {
+  readonly runtimeDir: string;
+  /** Private store first, in this home's spelling and its real path. */
+  readonly privateDirs: ReadonlyArray<string>;
+  readonly ownLegacy: ReadonlyArray<string>;
+  readonly otherLegacy: ReadonlyArray<string>;
+}
+
+export const findOwnedRuntimes = Effect.fn("cli.uninstall.find_owned_runtimes")(function* (
+  baseDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const real = (dir: string) => fs.realPath(dir).pipe(Effect.orElseSucceed(() => dir));
+  const privateDir = pinnedRuntimeVersionsDir(path, baseDir, "private");
+  const legacyDir = pinnedRuntimeVersionsDir(path, baseDir, "legacy");
+  const ownLegacy: Array<string> = [];
+  const otherLegacy: Array<string> = [];
+  for (const entry of yield* fs.readDirectory(legacyDir).pipe(Effect.orElseSucceed(() => []))) {
+    const dir = path.join(legacyDir, entry);
+    if (yield* recordsOwnRelease(dir, entry)) ownLegacy.push(dir);
+    else otherLegacy.push(dir);
+  }
+  return {
+    runtimeDir: path.dirname(privateDir),
+    privateDirs: [privateDir, yield* real(privateDir)],
+    ownLegacy: [...ownLegacy, ...(yield* Effect.forEach(ownLegacy, real))],
+    otherLegacy,
+  } satisfies OwnedRuntimes;
+});
+
+/** Whether `target` is the executable of a runtime uninstall may remove. */
+const isOwnedTarget = (path: Path.Path, owned: OwnedRuntimes, target: string) =>
+  owned.privateDirs.some((dir) => isVersionExecutable(path, dir, target)) ||
+  owned.ownLegacy.some(
+    (dir) =>
+      isVersionExecutable(path, path.dirname(dir), target) &&
+      path.resolve(path.dirname(target)) === path.resolve(dir),
+  );
+
+/** The launchers this process may have started from, `weavewing` or `t3`, into a runtime it owns. */
+export const findOwnedLaunchers = Effect.fn("cli.uninstall.find_launchers")(function* (input: {
   readonly launchedAs: string | undefined;
-  readonly versionsDir: string;
+  readonly owned: OwnedRuntimes;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return undefined;
+  if (input.launchedAs === undefined) return [];
   if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs);
-    if (shimPath === undefined) return undefined;
-    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const target = Option.isSome(contents) ? generatedWindowsShimTarget(contents.value) : undefined;
-    return target !== undefined && isVersionExecutable(path, input.versionsDir, target)
-      ? shimPath
-      : undefined;
+    const owned: Array<string> = [];
+    for (const shimPath of yield* findWindowsShims(input.launchedAs)) {
+      const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      const target = Option.isSome(contents)
+        ? generatedWindowsShimTarget(contents.value)
+        : undefined;
+      if (target !== undefined && isOwnedTarget(path, input.owned, target)) owned.push(shimPath);
+    }
+    return owned;
   }
-  return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
+  const executable = yield* fs
+    .realPath(input.launchedAs)
+    .pipe(Effect.orElseSucceed(() => input.launchedAs!));
+  if (!isOwnedTarget(path, input.owned, executable)) return [];
+  return yield* findPosixLaunchers({
+    launchedAs: input.launchedAs,
+    versionsDir: path.dirname(path.dirname(executable)),
+  });
 });
 
-/** Whether `launcher` is a link, unedited `t3` script, or unedited `t3.cmd` into this home's runtime/versions. */
+/** Whether `launcher` is a link, unedited launcher script, or unedited `.cmd` shim into a runtime this install owns. */
 const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   launcher: string,
-  versionsDir: string,
+  owned: OwnedRuntimes,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
   // The link's own text keeps a pruned (dangling) target; the real path sees through a
   // symlinked T3 home.
   const targets =
@@ -92,32 +145,27 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
           yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined)),
           yield* readPosixLauncherTarget(launcher),
         ];
-  return targets.some(
-    (target) =>
-      target !== undefined &&
-      (isVersionExecutable(path, versionsDir, target) ||
-        isVersionExecutable(path, realVersionsDir, target)),
-  );
+  return targets.some((target) => target !== undefined && isOwnedTarget(path, owned, target));
 });
 
 /**
- * Launchers recorded in `runtime/launchers` by the install scripts and `t3 install` that still
- * point into this home's runtime/versions. npx can run a different version than the installed
+ * Launchers recorded in `runtime/launchers` by the install scripts and `install` that still
+ * point into a runtime this install owns. npx can run a different version than the installed
  * one, so the launcher this process started from does not always name them.
  */
 export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_launchers")(function* (
-  versionsDir: string,
+  owned: OwnedRuntimes,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const recorded = yield* fs
-    .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+    .readFileString(path.join(owned.runtimeDir, "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
-  const owned: Array<string> = [];
+  const launchers: Array<string> = [];
   for (const launcher of recorded.split(/\r?\n/).filter(Boolean)) {
-    if (yield* ownsLauncher(launcher, versionsDir)) owned.push(launcher);
+    if (yield* ownsLauncher(launcher, owned)) launchers.push(launcher);
   }
-  return owned;
+  return launchers;
 });
 
 // cmd.exe needs verbatim quoting and a literal path, with delayed expansion disabled.
@@ -153,23 +201,23 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const servesThisHome =
     installedBaseDir !== undefined &&
     path.resolve(installedBaseDir) === path.resolve(input.baseDir);
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const runtimeDir = path.dirname(versionsDir);
+  const owned = yield* findOwnedRuntimes(input.baseDir);
+  const exists = (dir: string) => fs.exists(dir).pipe(Effect.orElseSucceed(() => false));
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
-  const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
+  const launchedFrom = yield* findOwnedLaunchers({ launchedAs, owned });
+  const ownLegacy = [...new Set(owned.ownLegacy.filter((dir) => dir.startsWith(owned.runtimeDir)))];
+  const removals =
+    owned.otherLegacy.length === 0
+      ? (yield* exists(owned.runtimeDir))
+        ? [owned.runtimeDir]
+        : []
+      : [...((yield* exists(owned.privateDirs[0]!)) ? [owned.privateDirs[0]!] : []), ...ownLegacy];
   const plan: UninstallPlan = {
     service: servesThisHome,
     otherHomeService: servesThisHome ? undefined : installedBaseDir,
-    versionsDir,
-    launchers: [
-      ...new Set([
-        ...(launchedFrom === undefined ? [] : [launchedFrom]),
-        ...(yield* findRecordedLaunchers(versionsDir)),
-      ]),
-    ],
-    runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
-      ? runtimeDir
-      : undefined,
+    owned,
+    launchers: [...new Set([...launchedFrom, ...(yield* findRecordedLaunchers(owned))])],
+    removals,
     userdataDir: path.join(input.baseDir, "userdata"),
   };
   return plan;
@@ -186,7 +234,7 @@ export const uninstallCommand = Command.make("uninstall", {
   ),
 }).pipe(
   Command.withDescription(
-    "Remove t3 from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
+    "Remove Weavewing from this machine: the background service, its launchers, and every downloaded version. Your projects and threads are kept.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -216,11 +264,11 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const service = yield* BootService.BootService;
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
-  if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
-    yield* Console.log(`Nothing to remove: t3 is not installed for ${input.baseDir}.`);
+  if (!plan.service && plan.launchers.length === 0 && plan.removals.length === 0) {
+    yield* Console.log(`Nothing to remove: Weavewing is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
-        "  This t3 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t3`, or delete the checkout).",
+        "  This CLI runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g weavewing`, or delete the checkout).",
       );
     }
     yield* logOtherHomeService(plan);
@@ -230,8 +278,17 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   yield* Console.log("This will remove:");
   if (plan.service) yield* Console.log("  the background service (stopping it first)");
   for (const launcher of plan.launchers) yield* Console.log(`  the launcher at ${launcher}`);
-  if (plan.runtimeDir !== undefined) {
-    yield* Console.log(`  every downloaded version under ${plan.runtimeDir}`);
+  for (const removal of plan.removals) {
+    yield* Console.log(
+      removal === plan.owned.runtimeDir
+        ? `  every downloaded version under ${removal}`
+        : `  the downloaded runtimes in ${removal}`,
+    );
+  }
+  for (const other of plan.owned.otherLegacy) {
+    yield* Console.log(
+      `  but not ${other}: it may be upstream T3 Code's, which a t3 command may run. Delete it yourself if nothing does.`,
+    );
   }
   yield* Console.log(
     `Your projects, threads, and settings under ${plan.userdataDir} are kept. Delete that directory yourself if you want them gone too.`,
@@ -245,7 +302,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       });
     }
     const confirmed = yield* Prompt.run(
-      Prompt.Confirm({ message: "Remove t3 from this machine?", initial: false }),
+      Prompt.Confirm({ message: "Remove Weavewing from this machine?", initial: false }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     if (!confirmed) {
       yield* Console.log("Left as is.");
@@ -259,8 +316,8 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   }
   for (const launcher of plan.launchers) {
     // The prompt can wait a long time; never delete a file that replaced the launcher meanwhile.
-    if (!(yield* ownsLauncher(launcher, plan.versionsDir))) {
-      yield* Console.log(`Left ${launcher}: it no longer runs this t3.`);
+    if (!(yield* ownsLauncher(launcher, plan.owned))) {
+      yield* Console.log(`Left ${launcher}: it no longer runs this install.`);
       continue;
     }
     yield* fs
@@ -272,31 +329,28 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       );
     yield* Console.log(`Removed ${launcher}.`);
   }
-  if (plan.runtimeDir !== undefined) {
+  for (const removal of plan.removals) {
     // Windows refuses to unlink this running executable; a detached shell removes it after exit.
     if (platform === "win32") {
-      const runtimeDir = plan.runtimeDir;
       const comspec = environment["ComSpec"] ?? environment["COMSPEC"] ?? "cmd.exe";
       yield* Effect.try({
-        try: () => spawnWindowsRemoval(comspec, runtimeDir).unref(),
+        try: () => spawnWindowsRemoval(comspec, removal).unref(),
         catch: () =>
           new CliUninstallError({
-            reason: `Could not schedule removal of ${runtimeDir}. Delete it yourself once this window is closed.`,
+            reason: `Could not schedule removal of ${removal}. Delete it yourself once this window is closed.`,
           }),
       });
-      yield* Console.log(`${runtimeDir} will be removed once t3 exits.`);
+      yield* Console.log(`${removal} will be removed once this command exits.`);
     } else {
       yield* fs
-        .remove(plan.runtimeDir, { recursive: true, force: true })
+        .remove(removal, { recursive: true, force: true })
         .pipe(
-          Effect.mapError(
-            () => new CliUninstallError({ reason: `Could not remove ${plan.runtimeDir}.` }),
-          ),
+          Effect.mapError(() => new CliUninstallError({ reason: `Could not remove ${removal}.` })),
         );
-      yield* Console.log(`Removed ${plan.runtimeDir}.`);
+      yield* Console.log(`Removed ${removal}.`);
     }
   }
   yield* Console.log("");
-  yield* Console.log("t3 is uninstalled. Thanks for trying T3 Code.");
+  yield* Console.log("Weavewing is uninstalled. Thanks for trying it.");
   yield* logOtherHomeService(plan);
 });

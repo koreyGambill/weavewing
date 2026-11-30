@@ -62,9 +62,12 @@ export const wakeReason = Effect.fn("ScheduledTaskService.wakeReason")(function*
       ? `delegated task ${condition.task} finished (${row.status})`
       : null;
   }
-  const [run] = yield* sql<{ status: string }>`SELECT status FROM orchestration_v2_projection_runs
+  const [run] = yield* sql<{ status: string; checkpointPending: number | null }>`
+    SELECT status, json_extract(payload_json, '$.checkpointPending') AS checkpointPending
+    FROM orchestration_v2_projection_runs
     WHERE thread_id = ${condition.threadId} ORDER BY ordinal DESC LIMIT 1`;
   return run !== undefined &&
+    run.checkpointPending !== 1 &&
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
     ? `thread ${condition.threadId} finished (${run.status})`
     : null;

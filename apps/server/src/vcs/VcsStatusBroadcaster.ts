@@ -1027,7 +1027,12 @@ export const make = Effect.gen(function* () {
             ? fs.exists(headDirectory).pipe(Effect.map((exists) => !exists))
             : Effect.succeed(false),
         ),
-        Stream.filter((event) => path.basename(event.path) === "HEAD"),
+        // Attached commits and soft resets release HEAD.lock after advancing the ref.
+        // Ignore index writes, which can come from the status reads this watch starts.
+        Stream.filter((event) => {
+          const name = path.basename(event.path);
+          return name === "HEAD" || (name === "HEAD.lock" && event._tag === "Remove");
+        }),
         // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),

@@ -7,6 +7,7 @@ import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
   OrchestrationV2Command,
+  OrchestrationV2SetThreadToolOverridesInput,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -35,6 +36,29 @@ const encodeOrchestrationV2ProviderThreadJson = Schema.encodeSync(
 const decodeOrchestrationV2ProviderThread = Schema.decodeUnknownSync(OrchestrationV2ProviderThread);
 const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
+);
+
+const encodeToolOverrides = Schema.encodeSync(ThreadToolOverrides);
+const decodeToolOverrides = Schema.decodeUnknownSync(ThreadToolOverrides);
+const decodeSetToolOverridesInput = Schema.decodeUnknownSync(
+  OrchestrationV2SetThreadToolOverridesInput,
+);
+// The schema the first builds with thread tool overrides shipped, which ignores extra keys.
+const decodeFirstBuildToolOverrides = Schema.decodeUnknownSync(
+  Schema.Struct({
+    enabledBuiltinTools: Schema.Array(
+      Schema.Literals([
+        "Artifact",
+        "ArtifactData",
+        "ArtifactComments",
+        "Task",
+        "Workflow",
+        "ScheduleWakeup",
+        "ReportFindings",
+      ]),
+    ),
+    claudeAiConnectors: Schema.Literals(["default", "on", "off"]),
+  }),
 );
 
 describe("orchestration V2 contracts", () => {
@@ -562,17 +586,69 @@ describe("thread tool overrides", () => {
     expect(() => connectors({ claudeAiConnectors: "inherit" })).toThrow();
   });
 
-  it("refuses to switch on ToolSearch, Skill or an unknown tool", () => {
-    for (const tool of ["ToolSearch", "Skill", "Bash"]) {
+  it("refuses a write that names ToolSearch, Skill or an unknown tool", () => {
+    for (const tool of ["ToolSearch", "Skill", "Bash", "SendMesage"]) {
+      const toolOverrides = { enabledBuiltinTools: [tool, "Task"], claudeAiConnectors: "on" };
       expect(() =>
         decodeCommand({
           type: "thread.tool-overrides.set",
           commandId: "command-test",
           threadId: "thread-test",
-          toolOverrides: { enabledBuiltinTools: [tool], claudeAiConnectors: false },
+          toolOverrides,
         }),
       ).toThrow();
+      // The RPC input fails before the request reaches the thread, so its saved overrides stay.
+      expect(() =>
+        decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides }),
+      ).toThrow();
     }
+    expect(
+      decodeSetToolOverridesInput({
+        threadId: "thread-test",
+        toolOverrides: {
+          enabledBuiltinTools: ["Task"],
+          enabledLaterBuiltinTools: ["SendMessage"],
+          claudeAiConnectors: "on",
+        },
+      }).toolOverrides.enabledBuiltinTools,
+    ).toEqual(["Task", "SendMessage"]);
+  });
+
+  it("stores later tools where builds that predate them still read the thread", () => {
+    const overrides = {
+      enabledBuiltinTools: ["Task", "SendMessage", "AskUserQuestion"],
+      claudeAiConnectors: "on",
+      omittedMcpServers: [],
+      mcpServers: { docs: false },
+      skills: { review: true },
+    } as const;
+    const encoded = encodeToolOverrides(overrides);
+    expect(encoded).toEqual({
+      enabledBuiltinTools: ["Task"],
+      enabledLaterBuiltinTools: ["SendMessage", "AskUserQuestion"],
+      claudeAiConnectors: "on",
+      omittedMcpServers: [],
+      mcpServers: { docs: false },
+      skills: { review: true },
+    });
+    expect(decodeFirstBuildToolOverrides(encoded)).toEqual({
+      enabledBuiltinTools: ["Task"],
+      claudeAiConnectors: "on",
+    });
+    expect(decodeToolOverrides(encoded)).toEqual(overrides);
+    expect(
+      decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides: encoded }).toolOverrides,
+    ).toEqual(overrides);
+  });
+
+  it("drops tool names a newer build stored that this build does not know", () => {
+    expect(
+      decodeToolOverrides({
+        enabledBuiltinTools: ["Workflow", "FutureTool"],
+        enabledLaterBuiltinTools: ["ListAgents", "AnotherFutureTool"],
+        claudeAiConnectors: "default",
+      }).enabledBuiltinTools,
+    ).toEqual(["Workflow", "ListAgents"]);
   });
 });
 

@@ -114,6 +114,7 @@ import {
   ClaudeSettings,
   type ThreadToolOverrides,
   T3_MCP_SERVER_NAME,
+  CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
@@ -2609,6 +2610,8 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const hasT3Mcp = input.mcpServers?.[T3_MCP_SERVER_NAME] !== undefined;
+  const questionTools = hasT3Mcp && input.questionToolsAvailable === true;
   // The SDK removes disallowed tools from the model's context, not only their calls.
   const threadEnabledTools = input.toolOverrides?.enabledBuiltinTools ?? [];
   const disallowedTools = [
@@ -2616,6 +2619,11 @@ export function makeClaudeQueryOptions(input: {
       ...(input.disallowedTools ?? []),
       ...(input.settings?.omittedBuiltinTools ?? [])
         .filter((tool) => !threadEnabledTools.includes(tool))
+        // A tool that duplicates a T3 tool goes only while T3 offers the replacement.
+        .filter((tool) => {
+          const needs = CLAUDE_TOOL_REPLACEMENT.get(tool);
+          return needs === undefined || (needs === "question-tools" ? questionTools : hasT3Mcp);
+        })
         .flatMap((tool) => (tool === "Task" ? CLAUDE_NATIVE_SUBAGENT_TOOLS : [tool])),
       // A server-level rule, `mcp__<server>`, removes every tool the server offers.
       ...(input.toolOverrides?.omittedMcpServers ?? []).flatMap((server) => {
@@ -2680,7 +2688,7 @@ export function makeClaudeQueryOptions(input: {
       append: claudeSystemPromptAppend({
         hasT3Mcp: input.mcpServers?.["t3-code"] !== undefined,
         deviceTools: deviceInstructions,
-        questionTools: input.mcpServers !== undefined && input.questionToolsAvailable === true,
+        questionTools,
         launchAppend: launchAppendSystemPrompt,
       }),
     },
@@ -3768,6 +3776,11 @@ export interface ClaudeRuntimeQueryPolicy {
 
 /** Claude Code's own subagent tool; older CLIs call it Task. */
 const CLAUDE_NATIVE_SUBAGENT_TOOLS = ["Agent", "Task"] as const;
+const CLAUDE_TOOL_REPLACEMENT: ReadonlyMap<string, "question-tools" | "t3-tools"> = new Map(
+  CLAUDE_REMOVABLE_BUILTIN_TOOLS.flatMap((tool) =>
+    "leftOutOnlyWith" in tool ? [[tool.value, tool.leftOutOnlyWith] as const] : [],
+  ),
+);
 
 interface ClaudeBypassAvailability {
   readonly bypassDisabled: boolean;

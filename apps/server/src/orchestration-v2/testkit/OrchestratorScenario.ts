@@ -224,8 +224,10 @@ const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) 
   projection.runtimeRequests.find((request) => request.status === "pending");
 
 const hasActiveRun = (projection: OrchestrationV2ThreadProjection) =>
-  projection.runs.some((run) =>
-    ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
+  projection.runs.some(
+    (run) =>
+      run.checkpointPending === true ||
+      ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
   );
 
 const SCENARIO_WAIT_ATTEMPTS = 10_000;

@@ -1,5 +1,6 @@
 import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -12,7 +13,9 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   pinnedRuntimePaths,
+  pinnedRuntimeStoreOf,
   pinnedRuntimeVersionsDir,
+  recordsOwnRelease,
   readPosixLauncherTarget,
   writePosixLauncher,
 } from "./pinnedRuntime.ts";
@@ -151,6 +154,12 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
+/**
+ * After a committed update, moves the `weavewing` and `t3` launchers first on PATH or in the
+ * install bin dir to this runtime, the update's target. Only a launcher into this home's private
+ * store, or into a legacy runtime that records this repository's release, is ours to move: an
+ * upstream `t3` in a shared home points into the legacy store too.
+ */
 export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint_launchers")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
@@ -162,26 +171,41 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
       environment["T3CODE_INSTALL_BIN_DIR"] ||
       (environment["HOME"] ? path.join(environment["HOME"], ".local", "bin") : undefined);
     const candidates = new Set<string>();
-    if (installBinDir !== undefined) candidates.add(path.join(installBinDir, "t3"));
-    for (const directory of (environment["PATH"] ?? "").split(":")) {
-      if (directory.length === 0) continue;
-      const candidate = path.join(directory, "t3");
-      if (
-        yield* fs.exists(candidate).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not check the t3 command on PATH", {
-              launchedAs: candidate,
-              cause,
-            }).pipe(Effect.as(false)),
-          ),
-        )
-      ) {
-        candidates.add(candidate);
-        break;
+    for (const name of [CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME]) {
+      if (installBinDir !== undefined) candidates.add(path.join(installBinDir, name));
+      for (const directory of (environment["PATH"] ?? "").split(":")) {
+        if (directory.length === 0) continue;
+        const candidate = path.join(directory, name);
+        if (
+          yield* fs.exists(candidate).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not check a command on PATH", {
+                launchedAs: candidate,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          )
+        ) {
+          candidates.add(candidate);
+          break;
+        }
       }
     }
-    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-    const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
+    const target = pinnedRuntimePaths(
+      path,
+      input.baseDir,
+      input.targetVersion,
+      platform,
+      yield* pinnedRuntimeStoreOf(input.baseDir, yield* HostProcess.ExecutablePath),
+    );
+    const privateDir = pinnedRuntimeVersionsDir(path, input.baseDir, "private");
+    const legacyDir = pinnedRuntimeVersionsDir(path, input.baseDir, "legacy");
+    const inside = (versionsDir: string, current: string) => {
+      const relative = path.relative(versionsDir, current);
+      return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative)
+        ? relative.split(path.sep)[0]
+        : undefined;
+    };
     for (const launchedAs of candidates) {
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -194,19 +218,17 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
               () => Effect.succeedNone,
             ),
           );
-          // A legacy symlink, or the script install.sh and `t3 update` write.
+          // A legacy symlink, or the script the install scripts and `update` write.
           const current = Option.isSome(linkTarget)
             ? path.resolve(path.dirname(launchedAs), linkTarget.value)
             : yield* readPosixLauncherTarget(launchedAs);
           if (current === undefined) return;
-          const relative = path.relative(versionsDir, current);
-          if (
-            relative.length === 0 ||
-            relative === ".." ||
-            relative.startsWith(`..${path.sep}`) ||
-            path.isAbsolute(relative)
-          )
-            return;
+          const legacyVersion = inside(legacyDir, current);
+          const ours =
+            inside(privateDir, current) !== undefined ||
+            (legacyVersion !== undefined &&
+              (yield* recordsOwnRelease(path.join(legacyDir, legacyVersion), legacyVersion)));
+          if (!ours) return;
           yield* writePosixLauncher({
             launcher: launchedAs,
             executable: target.entryPath,
@@ -217,7 +239,7 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
         Effect.catchCause((cause) =>
           Cause.hasInterrupts(cause)
             ? Effect.interrupt
-            : Effect.logWarning("Could not move the t3 command to the updated version", {
+            : Effect.logWarning("Could not move the command to the updated version", {
                 launchedAs,
                 cause,
               }),

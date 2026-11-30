@@ -1601,23 +1601,29 @@ describe("SSH launch during desktop update", () => {
 describe("SSH launch on a host running the desktop app", () => {
   const unpublished = { archiveVersion: "1.2.3" } as const;
 
-  it.effect("connects to the app's server and pairs with its CLI without a download", () =>
-    Effect.gen(function* () {
-      const host = {
-        archive: true,
-        archiveMissing: true,
-        desktopApp: "running",
-        readyAt: 0,
-      } as const;
-      const launch = runLauncher(yield* captureLauncherFor(unpublished), host);
-      assert.deepEqual(launch.output, { remotePort: 4888, serverKind: "external" });
-      const pairing = runLauncher(yield* capturePairingFor(unpublished), host);
-      assert.deepEqual(pairing.output, { credential: "desktop" });
-      for (const { events } of [launch, pairing]) {
-        assert.notInclude(events, "download");
-        assert.isFalse(events.some((event) => event.startsWith("start ")));
-      }
-    }),
+  it.effect.each([
+    ["its weavewing command", "command"],
+    ["the bin/t3 an older app wrote", "legacy"],
+  ] as const)(
+    "connects to the app's server and pairs with %s without a download",
+    ([, desktopLauncher]) =>
+      Effect.gen(function* () {
+        const host = {
+          archive: true,
+          archiveMissing: true,
+          desktopApp: "running",
+          desktopLauncher,
+          readyAt: 0,
+        } as const;
+        const launch = runLauncher(yield* captureLauncherFor(unpublished), host);
+        assert.deepEqual(launch.output, { remotePort: 4888, serverKind: "external" });
+        const pairing = runLauncher(yield* capturePairingFor(unpublished), host);
+        assert.deepEqual(pairing.output, { credential: "desktop" });
+        for (const { events } of [launch, pairing]) {
+          assert.notInclude(events, "download");
+          assert.isFalse(events.some((event) => event.startsWith("start ")));
+        }
+      }),
   );
 
   it.effect.each([

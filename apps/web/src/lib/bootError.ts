@@ -3,7 +3,7 @@ import { CLI_INSTALL_GUIDE_URL, RELEASE_REPOSITORY } from "@t3tools/shared/relea
 import { APP_BASE_NAME } from "~/branding";
 
 // The npm package `t3` is upstream's, so the fallback is the installed CLI, with install help beside it.
-const FALLBACK_TRIAGE_COMMAND = "t3 triage";
+const FALLBACK_TRIAGE_COMMAND = "weavewing triage";
 const RELEASES_URL = `https://github.com/${RELEASE_REPOSITORY}/releases`;
 const ISSUE_URL = `https://github.com/${RELEASE_REPOSITORY}/issues/new`;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
@@ -26,13 +26,13 @@ function launcherCommand(launcherPath: string) {
     : `'${launcherPath.replaceAll("'", `'"'"'`)}'`;
 }
 
-/** Desktop can run its bundled launcher; everything else falls back to a `t3` on PATH. */
+/** Desktop can run its bundled launcher; everything else falls back to a `weavewing` on PATH. */
 export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
   try {
     const state = await bridge?.cliCommand.getState();
     // Windows reports onPath from its PATH entry alone; only an existing launcher proves it runs.
     if (state?.launcherPath) {
-      return state.onPath ? "t3 triage" : `${launcherCommand(state.launcherPath)} triage`;
+      return state.onPath ? "weavewing triage" : `${launcherCommand(state.launcherPath)} triage`;
     }
   } catch (error) {
     console.warn("Could not read the desktop CLI state.", error);
@@ -324,7 +324,7 @@ export function showBootError(error: unknown) {
   const installHint = element("p", {}, [
     element("a", {
       href: CLI_INSTALL_GUIDE_URL,
-      textContent: "No t3 command? Install it first",
+      textContent: "No weavewing command? Install it first",
       target: "_blank",
       rel: "noreferrer",
     }),

@@ -12,12 +12,31 @@ import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import * as scratchProject from "../hooks/useScratchProject";
 import { CommandPalette } from "./CommandPalette";
+import * as paletteLogic from "./CommandPalette.logic";
+
+function testEnvironments(threads: ReadonlyArray<Thread>, projects: ReadonlyArray<Project>) {
+  return [
+    ...new Set([
+      "local",
+      ...threads.map((thread) => thread.environmentId),
+      ...projects.map((project) => project.environmentId),
+    ]),
+  ].map((environmentId) => ({
+    environmentId,
+    label: environmentId,
+    connection: { phase: "connected" },
+    serverConfig: null,
+    entry: { target: { _tag: "PrimaryConnectionTarget" } },
+  }));
+}
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   primary: undefined as EnvironmentId | null | undefined,
+  environments: [] as ReturnType<typeof testEnvironments>,
+  providers: new Map(),
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
@@ -28,28 +47,15 @@ vi.mock("../state/entities", async (original) => ({
 }));
 
 vi.mock("../hooks/useScratchProject", { spy: true });
+vi.mock("./CommandPalette.logic", { spy: true });
 vi.mock("../state/environments", async (original) => ({
   ...(await original<typeof import("../state/environments")>()),
   usePrimaryEnvironmentId: () =>
     entities.primary === undefined
       ? (entities.threads[0]?.environmentId ?? entities.projects[0]?.environmentId ?? "local")
       : entities.primary,
-  useEnvironments: () => ({
-    environments: [
-      ...new Set([
-        "local",
-        ...entities.threads.map((thread) => thread.environmentId),
-        ...entities.projects.map((project) => project.environmentId),
-      ]),
-    ].map((environmentId) => ({
-      environmentId,
-      label: environmentId,
-      connection: { phase: "connected" },
-      serverConfig: null,
-      entry: { target: { _tag: "PrimaryConnectionTarget" } },
-    })),
-  }),
-  useEnvironmentProviders: () => new Map(),
+  useEnvironments: () => ({ environments: entities.environments }),
+  useEnvironmentProviders: () => entities.providers,
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -61,9 +67,32 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.threads = state.threads ?? [];
   entities.primary = state.primary;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
+  entities.environments = testEnvironments(entities.threads, entities.projects);
 }
 
 describe("CommandPalette open intents", () => {
+  it("filters a large thread list without rebuilding its items as the query changes", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const threads = Array.from({ length: 4_000 }, (_, index) =>
+      makeThreadFixture({
+        environmentId,
+        id: ThreadId.make(`thread-${index}`),
+        title: index === 0 ? "Kangaroo" : `Elephant ${index}`,
+      }),
+    );
+    setup({ threads });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    using buildItems = vi.spyOn(paletteLogic, "buildThreadActionItems");
+    openCommandPalette({ query: "elephant" });
+    await expect.element(page.getByRole("option", { name: /^Elephant/ }).first()).toBeVisible();
+    expect(buildItems).toHaveBeenCalled();
+    buildItems.mockClear();
+
+    await userEvent.fill(page.getByPlaceholder("Search thread messages and titles…"), "kangaroo");
+    await expect.element(page.getByRole("option", { name: /^Kangaroo/ })).toBeVisible();
+    expect(buildItems.mock.calls.length).toBe(0);
+  });
+
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");

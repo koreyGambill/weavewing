@@ -29,6 +29,21 @@ const environmentFor = (
     appImagePath: Option.none(),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
+/** A shim as an older app wrote it into bin/t3: the shared marker, running `executable`. */
+const legacyShim = (input: {
+  readonly executable: string;
+  readonly shimPath: string;
+  readonly t3Home: string;
+  readonly windows?: boolean;
+}) =>
+  DesktopCliShim.renderCliShim({
+    target: input.windows
+      ? { kind: "windows", executable: input.executable, entry: "x" }
+      : { kind: "direct", executable: input.executable, entry: "x" },
+    shimPath: input.shimPath,
+    t3Home: input.t3Home,
+  }).replace(DesktopCliShim.MARKER, DesktopCliShim.LEGACY_MARKER);
+
 const commandIn = (
   input: {
     home: string;
@@ -101,7 +116,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const command = yield* commandIn({ home, env });
-      const link = path.join(home, ".local", "bin", "t3");
+      const link = path.join(home, ".local", "bin", "weavewing");
 
       expect(yield* command.state).toEqual({
         supported: true,
@@ -113,9 +128,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* command.state).installedPath).toBe(link);
       const installed = yield* command.install;
       expect(installed.installedPath).toBe(link);
-      expect(installed.launcherPath).toBe(path.join(home, ".t3", "bin", "t3"));
+      expect(installed.launcherPath).toBe(path.join(home, ".t3", "command", "weavewing"));
       expect(installed.pathSetup).toEqual({ file: "~/.zshrc", added: false });
-      expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "t3"));
+      expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "command", "weavewing"));
       expect((yield* command.install).installedPath).toBe(link);
 
       // Add to PATH appends one line, once, and keeps a final line with no newline intact.
@@ -134,7 +149,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
       expect((yield* command.uninstall).installedPath).toBeNull();
       expect(yield* fs.exists(link)).toBe(false);
-      expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3"))).toBe(true);
+      expect(yield* fs.exists(path.join(home, ".t3", "command", "weavewing"))).toBe(true);
       // Removed stays removed: first launch never installs again.
       yield* command.installOnFirstLaunch;
       expect(yield* fs.exists(link)).toBe(false);
@@ -145,18 +160,18 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* later.install;
       yield* later.uninstall;
       yield* later.installOnFirstLaunch;
-      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "t3"))).toBe(false);
+      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "weavewing"))).toBe(false);
 
       // An app that ran before left its settings or launcher. Its user may have removed t3 or
       // chosen another, so first launch leaves it to Settings, where Install still works.
-      for (const left of ["userdata/desktop-settings.json", "bin/t3"]) {
+      for (const left of ["userdata/desktop-settings.json", "bin/t3", "command/weavewing"]) {
         const upgradedHome = yield* fs.makeTempDirectoryScoped();
         const leftFile = path.join(upgradedHome, ".t3", left);
         yield* fs.makeDirectory(path.dirname(leftFile), { recursive: true });
         yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
         const upgraded = yield* commandIn({ home: upgradedHome, env });
         yield* upgraded.installOnFirstLaunch;
-        const upgradedLink = path.join(upgradedHome, ".local", "bin", "t3");
+        const upgradedLink = path.join(upgradedHome, ".local", "bin", "weavewing");
         expect(yield* fs.exists(upgradedLink)).toBe(false);
         expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
       }
@@ -170,32 +185,33 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const command = yield* commandIn({ home, env });
-      const theirs = path.join(home, ".local", "bin", "t3");
+      const theirs = path.join(home, ".local", "bin", "weavewing");
       yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
-      yield* fs.writeFileString(theirs, "npm's t3\n");
+      yield* fs.writeFileString(theirs, "someone's weavewing\n");
       yield* fs.makeDirectory(path.join(home, "bin"), { recursive: true });
-      yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "t3"));
+      yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "weavewing"));
 
       const error = yield* Effect.flip(command.install);
-      expect(error.message).toContain("Another t3 command is already in");
+      expect(error.message).toContain("Another weavewing command is already in");
       yield* command.uninstall;
-      expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
-      expect(yield* fs.readLink(path.join(home, "bin", "t3"))).toBe(path.join(home, "gone"));
+      expect(yield* fs.readFileString(theirs)).toBe("someone's weavewing\n");
+      expect(yield* fs.readLink(path.join(home, "bin", "weavewing"))).toBe(path.join(home, "gone"));
 
       // A fresh install beside someone else's t3 (even off PATH or a dangling link) adds no second
       // t3 in ~/bin.
       for (const dangling of [false, true]) {
         const besideHome = yield* fs.makeTempDirectoryScoped();
-        const other = path.join(besideHome, ".local", "bin", "t3");
+        const other = path.join(besideHome, ".local", "bin", "weavewing");
         yield* fs.makeDirectory(path.dirname(other), { recursive: true });
         yield* dangling
           ? fs.symlink(path.join(besideHome, "gone"), other)
-          : fs.writeFileString(other, "npm's t3\n");
+          : fs.writeFileString(other, "someone's weavewing\n");
         yield* (yield* commandIn({ home: besideHome })).installOnFirstLaunch;
-        expect(yield* fs.exists(path.join(besideHome, "bin", "t3"))).toBe(false);
+        expect(yield* fs.exists(path.join(besideHome, "bin", "weavewing"))).toBe(false);
       }
 
-      const launcher = path.join(home, ".t3", "bin", "t3");
+      const launcher = path.join(home, ".t3", "command", "weavewing");
+      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.writeFileString(launcher, "npm's t3\n");
       env.PATH = path.dirname(launcher);
       expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: launcher });
@@ -217,7 +233,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const after = yield* commandIn({ home, baseDir: path.join(home, "new-t3"), env });
       // A first launch leaves another home's command alone; only Install takes it over.
       yield* after.installOnFirstLaunch;
-      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t3", "bin", "t3"));
+      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t3", "command", "weavewing"));
       // On PATH, it runs the other home's launcher. Settings offers Install (not Remove, and not
       // "another t3 runs first"), which updates that link in place.
       env.PATH = path.dirname(link!);
@@ -231,34 +247,37 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       // Behind another t3 the install fails, and the old link still works.
       const shadow = path.join(home, "shadow");
       yield* fs.makeDirectory(shadow);
-      yield* fs.writeFileString(path.join(shadow, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+      yield* fs.writeFileString(path.join(shadow, "weavewing"), "#!/bin/sh\n", { mode: 0o755 });
       env.PATH = shadow;
       yield* Effect.flip(after.install);
-      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t3", "bin", "t3"));
+      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t3", "command", "weavewing"));
       // Install takes it over, also with its folder first on PATH.
       env.PATH = path.dirname(link!);
       expect((yield* after.install).installedPath).toBe(link);
-      expect(yield* fs.readLink(link!)).toBe(path.join(home, "new-t3", "bin", "t3"));
+      expect(yield* fs.readLink(link!)).toBe(path.join(home, "new-t3", "command", "weavewing"));
       env.PATH = "";
       yield* after.uninstall;
-      expect(yield* fs.exists(path.join(home, ".local", "bin", "t3"))).toBe(false);
-      expect(yield* fs.exists(path.join(home, "bin", "t3"))).toBe(false);
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "weavewing"))).toBe(false);
+      expect(yield* fs.exists(path.join(home, "bin", "weavewing"))).toBe(false);
 
       // A folder already on PATH wins, even written with a trailing slash.
       env.PATH = `${path.join(home, "bin")}/`;
-      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "t3"));
+      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "weavewing"));
 
       // An old link of ours is updated where it is, not moved to a folder that may be off PATH.
-      yield* fs.writeFileString(path.join(home, "bin", "t3.staging"), "mine");
-      yield* fs.remove(path.join(home, "bin", "t3"));
-      yield* fs.symlink(path.join(home, "old-t3", "bin", "t3"), path.join(home, "bin", "t3"));
-      env.PATH = "";
-      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "t3"));
-      expect(yield* fs.readLink(path.join(home, "bin", "t3"))).toBe(
-        path.join(home, "new-t3", "bin", "t3"),
+      yield* fs.writeFileString(path.join(home, "bin", "weavewing.staging"), "mine");
+      yield* fs.remove(path.join(home, "bin", "weavewing"));
+      yield* fs.symlink(
+        path.join(home, "old-t3", "command", "weavewing"),
+        path.join(home, "bin", "weavewing"),
       );
-      expect(yield* fs.exists(path.join(home, ".local", "bin", "t3"))).toBe(false);
-      expect(yield* fs.readFileString(path.join(home, "bin", "t3.staging"))).toBe("mine");
+      env.PATH = "";
+      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "weavewing"));
+      expect(yield* fs.readLink(path.join(home, "bin", "weavewing"))).toBe(
+        path.join(home, "new-t3", "command", "weavewing"),
+      );
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "weavewing"))).toBe(false);
+      expect(yield* fs.readFileString(path.join(home, "bin", "weavewing.staging"))).toBe("mine");
     }),
   );
 
@@ -270,26 +289,26 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const home = yield* fs.makeTempDirectoryScoped();
       const shadow = path.join(home, "shadow");
       yield* fs.makeDirectory(shadow);
-      yield* fs.writeFileString(path.join(shadow, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+      yield* fs.writeFileString(path.join(shadow, "weavewing"), "#!/bin/sh\n", { mode: 0o755 });
       env.PATH = [shadow, `${path.join(home, ".local", "bin")}/`].join(":");
 
       const command = yield* commandIn({ home, env });
-      const theirs = path.join(shadow, "t3");
+      const theirs = path.join(shadow, "weavewing");
       expect((yield* command.state).shadowedBy).toBe(theirs);
       const error = yield* Effect.flip(command.install);
       expect(error.message).toContain(theirs);
       yield* command.installOnFirstLaunch;
-      expect(yield* fs.exists(path.join(home, ".local", "bin", "t3"))).toBe(false);
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "weavewing"))).toBe(false);
       expect(yield* fs.readFileString(theirs)).toBe("#!/bin/sh\n");
 
       // Its folder is already on PATH behind theirs; adding it again would change which t3 runs.
       yield* fs.makeDirectory(path.join(home, ".local", "bin"), { recursive: true });
       yield* fs.symlink(
-        path.join(home, ".t3", "bin", "t3"),
-        path.join(home, ".local", "bin", "t3"),
+        path.join(home, ".t3", "command", "weavewing"),
+        path.join(home, ".local", "bin", "weavewing"),
       );
       const behind = yield* command.state;
-      expect(behind.installedPath).toBe(path.join(home, ".local", "bin", "t3"));
+      expect(behind.installedPath).toBe(path.join(home, ".local", "bin", "weavewing"));
       expect(behind.pathSetup).toBeUndefined();
       // Off PATH behind theirs, adding the folder would still put ours first.
       env.PATH = shadow;
@@ -297,16 +316,16 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* Effect.flip(command.addToPath);
       expect(yield* fs.exists(path.join(home, ".zshrc"))).toBe(false);
       env.PATH = [shadow, `${path.join(home, ".local", "bin")}/`].join(":");
-      yield* fs.remove(path.join(home, ".local", "bin", "t3"));
+      yield* fs.remove(path.join(home, ".local", "bin", "weavewing"));
 
       // A first-launch install that failed is not retried behind the user's back.
       yield* fs.remove(theirs);
       yield* command.installOnFirstLaunch;
-      expect(yield* fs.exists(path.join(home, ".local", "bin", "t3"))).toBe(false);
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "weavewing"))).toBe(false);
       const installed = yield* command.install;
       expect(installed).toMatchObject({
         onPath: true,
-        installedPath: path.join(home, ".local", "bin", "t3"),
+        installedPath: path.join(home, ".local", "bin", "weavewing"),
       });
       expect(installed.shadowedBy).toBeUndefined();
     }),
@@ -323,25 +342,25 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const folder = path.join(home, "folder");
         const plain = path.join(home, "plain");
         const shadow = path.join(home, "shadow");
-        yield* fs.makeDirectory(path.join(folder, "t3"), { recursive: true });
+        yield* fs.makeDirectory(path.join(folder, "weavewing"), { recursive: true });
         yield* fs.makeDirectory(plain);
-        yield* fs.writeFileString(path.join(plain, "t3"), "notes\n");
+        yield* fs.writeFileString(path.join(plain, "weavewing"), "notes\n");
         // Root can execute mode 0o601; other users must honor the owner permissions.
-        yield* fs.chmod(path.join(plain, "t3"), process.getuid?.() === 0 ? 0o600 : 0o601);
+        yield* fs.chmod(path.join(plain, "weavewing"), process.getuid?.() === 0 ? 0o600 : 0o601);
         yield* fs.makeDirectory(shadow);
-        yield* fs.writeFileString(path.join(shadow, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(shadow, "weavewing"), "#!/bin/sh\n", { mode: 0o755 });
         env.PATH = [folder, plain, shadow, path.join(home, ".local", "bin")].join(":");
 
         const command = yield* commandIn({ home, env });
-        expect((yield* command.state).shadowedBy).toBe(path.join(shadow, "t3"));
+        expect((yield* command.state).shadowedBy).toBe(path.join(shadow, "weavewing"));
 
         const error = yield* Effect.flip(command.install);
-        expect(error.message).toContain(path.join(shadow, "t3"));
+        expect(error.message).toContain(path.join(shadow, "weavewing"));
 
         yield* fs.remove(shadow, { recursive: true });
         expect(yield* command.install).toMatchObject({
           onPath: true,
-          installedPath: path.join(home, ".local", "bin", "t3"),
+          installedPath: path.join(home, ".local", "bin", "weavewing"),
         });
       }),
   );
@@ -352,7 +371,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
-      const launcher = path.join(home, ".t3", "bin", "t3");
+      const launcher = path.join(home, ".t3", "command", "weavewing");
       env.PATH = [path.dirname(launcher), path.join(home, ".local", "bin")].join(":");
 
       const command = yield* commandIn({ home, env });
@@ -361,7 +380,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* fs.exists(launcher)).toBe(true);
       expect(installed).toMatchObject({
         onPath: true,
-        installedPath: path.join(home, ".local", "bin", "t3"),
+        installedPath: path.join(home, ".local", "bin", "weavewing"),
       });
       expect(installed.shadowedBy).toBeUndefined();
       expect(yield* command.state).toEqual(installed);
@@ -372,6 +391,160 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* command.state).toEqual(removed);
       expect(yield* fs.exists(installed.installedPath!)).toBe(false);
       expect(yield* fs.exists(launcher)).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "adds weavewing beside a t3 link an older app made, and removes both, never an upstream t3",
+    () =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        // An older Weavewing app wrote bin/t3 for this app and linked `t3` to it; upstream left
+        // its own t3 elsewhere.
+        const legacyLauncher = path.join(home, ".t3", "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(legacyLauncher), { recursive: true });
+        const ours = legacyShim({
+          executable: process.execPath,
+          shimPath: legacyLauncher,
+          t3Home: path.join(home, ".t3"),
+        });
+        yield* fs.writeFileString(legacyLauncher, ours, { mode: 0o755 });
+        const legacyLink = path.join(home, ".local", "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(legacyLink), { recursive: true });
+        yield* fs.symlink(legacyLauncher, legacyLink);
+        const upstream = path.join(home, "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(upstream), { recursive: true });
+        yield* fs.writeFileString(upstream, "upstream t3\n");
+        const command = yield* commandIn({ home, env });
+
+        // An upgraded app leaves the command to Settings, which offers to install weavewing.
+        yield* command.installOnFirstLaunch;
+        expect((yield* command.state).installedPath).toBeNull();
+        const link = path.join(home, ".local", "bin", "weavewing");
+        expect((yield* command.install).installedPath).toBe(link);
+        expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "command", "weavewing"));
+        expect(yield* fs.readLink(legacyLink)).toBe(legacyLauncher);
+
+        yield* command.uninstall;
+        expect(yield* fs.exists(link)).toBe(false);
+        expect(Option.isSome(yield* fs.readLink(legacyLink).pipe(Effect.option))).toBe(false);
+        expect(yield* fs.readFileString(upstream)).toBe("upstream t3\n");
+        expect(yield* fs.exists(legacyLauncher)).toBe(true);
+
+        // Upstream's app wrote the same file with the same marker, running its own app: its `t3`
+        // link and launcher are never retargeted or removed.
+        const sharedHome = yield* fs.makeTempDirectoryScoped();
+        const sharedLauncher = path.join(sharedHome, ".t3", "bin", "t3");
+        const upstreamShim = legacyShim({
+          executable: "/opt/T3 Code/t3code",
+          shimPath: sharedLauncher,
+          t3Home: path.join(sharedHome, ".t3"),
+        });
+        yield* fs.makeDirectory(path.dirname(sharedLauncher), { recursive: true });
+        yield* fs.writeFileString(sharedLauncher, upstreamShim, { mode: 0o755 });
+        const upstreamLink = path.join(sharedHome, ".local", "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(upstreamLink), { recursive: true });
+        yield* fs.symlink(sharedLauncher, upstreamLink);
+        const shared = yield* commandIn({ home: sharedHome, env });
+        yield* shared.install;
+        yield* shared.uninstall;
+        expect(yield* fs.readLink(upstreamLink)).toBe(sharedLauncher);
+        expect(yield* fs.readFileString(sharedLauncher)).toBe(upstreamShim);
+
+        // A fresh app beside an upstream t3 still installs weavewing, and leaves that t3 alone.
+        const freshHome = yield* fs.makeTempDirectoryScoped();
+        const freshUpstream = path.join(freshHome, ".local", "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(freshUpstream), { recursive: true });
+        yield* fs.writeFileString(freshUpstream, "upstream t3\n");
+        yield* (yield* commandIn({ home: freshHome, env })).installOnFirstLaunch;
+        expect(yield* fs.readLink(path.join(freshHome, ".local", "bin", "weavewing"))).toBe(
+          path.join(freshHome, ".t3", "command", "weavewing"),
+        );
+        expect(yield* fs.readFileString(freshUpstream)).toBe("upstream t3\n");
+      }),
+  );
+
+  it.effect(
+    "puts only the weavewing folder on the Windows PATH and removes an older app's bin folder, never upstream's",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const environment = environmentFor(path, {
+          home,
+          baseDir: path.join(home, ".t3"),
+          platform: "win32",
+        });
+        const legacyDir = path.dirname(DesktopCliShim.launcherPath(environment));
+        const commandDir = path.dirname(DesktopCliShim.commandPath(environment));
+        // An older app put its bin folder, which holds t3.cmd, on PATH and recorded it.
+        const marker = path.join(home, ".t3", "userdata", "cli-command-path-entry");
+        yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
+        yield* fs.writeFileString(marker, `${legacyDir}\n`);
+        const legacyCmd = DesktopCliShim.launcherPath(environment);
+        yield* fs.makeDirectory(legacyDir, { recursive: true });
+        const shimFor = (executable: string) =>
+          legacyShim({
+            executable,
+            shimPath: legacyCmd,
+            t3Home: environment.baseDir,
+            windows: true,
+          });
+        // Upstream's app wrote that t3.cmd in this shared home: its PATH entry stays.
+        yield* fs.writeFileString(legacyCmd, shimFor("C:\\Program Files\\T3 Code\\T3 Code.exe"));
+        const { registry, spawner } = fakePowerShell(`C:\\Tools;${legacyDir}`);
+        const command = yield* commandIn({ home, platform: "win32" }, spawner);
+
+        expect((yield* command.state).installedPath).toBeNull();
+        yield* command.install;
+        expect(registry.path).toBe(`C:\\Tools;${legacyDir};${commandDir}`);
+        expect(path.basename(commandDir)).toBe("command");
+        yield* command.uninstall;
+        expect(registry.path).toBe(`C:\\Tools;${legacyDir}`);
+        expect((yield* fs.readFileString(marker)).trim()).toBe(legacyDir);
+
+        // A t3.cmd that runs this app is an older Weavewing app's: its entry goes too.
+        yield* fs.writeFileString(legacyCmd, shimFor(process.execPath));
+        yield* command.install;
+        yield* command.uninstall;
+        expect(registry.path).toBe("C:\\Tools");
+      }),
+  );
+
+  it.effect("writes bin/t3 only to refresh one an older Weavewing app wrote for this app", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const legacyIn = (home: string) => path.join(home, ".t3", "bin", "t3");
+
+      // A fresh install creates no t3 at all.
+      const fresh = yield* fs.makeTempDirectoryScoped();
+      yield* (yield* commandIn({ home: fresh, env })).install;
+      expect(yield* fs.exists(legacyIn(fresh))).toBe(false);
+      expect(yield* fs.exists(path.join(fresh, ".t3", "command", "weavewing"))).toBe(true);
+
+      for (const [executable, refreshed] of [
+        ["/opt/T3 Code/t3code", false],
+        [process.execPath, true],
+      ] as const) {
+        const home = yield* fs.makeTempDirectoryScoped();
+        const shim = legacyShim({
+          executable,
+          shimPath: legacyIn(home),
+          t3Home: path.join(home, ".t3"),
+        });
+        yield* fs.makeDirectory(path.dirname(legacyIn(home)), { recursive: true });
+        yield* fs.writeFileString(legacyIn(home), shim, { mode: 0o755 });
+        yield* (yield* commandIn({ home, env })).install;
+        const after = yield* fs.readFileString(legacyIn(home));
+        expect(after === shim, executable).toBe(!refreshed);
+        expect(after.includes(DesktopCliShim.MARKER), executable).toBe(refreshed);
+      }
     }),
   );
 
@@ -389,9 +562,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       registry.failReads = false;
-      const launcherDir = DesktopCliShim.launcherPath(
+      const launcherDir = DesktopCliShim.commandPath(
         environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
-      ).replace(/[\\/]t3\.cmd$/, "");
+      ).replace(/[\\/]weavewing\.cmd$/, "");
       yield* command.install;
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
       yield* command.uninstall;
@@ -420,7 +593,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const launcherDir = path.dirname(
-        DesktopCliShim.launcherPath(
+        DesktopCliShim.commandPath(
           environmentFor(path, { home, baseDir: path.join(home, ".t3"), platform: "win32" }),
         ),
       );
@@ -432,11 +605,14 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* command.uninstall;
       expect(registry.path).toBe(userPath);
 
-      // A fresh install beside a standalone t3.cmd (from `t3 install`), even off PATH, leaves
-      // PATH alone.
+      // A fresh install beside a standalone weavewing.cmd (from `weavewing install`), even off
+      // PATH, leaves PATH alone.
       const besideHome = yield* fs.makeTempDirectoryScoped();
       yield* fs.makeDirectory(path.join(besideHome, ".local", "bin"), { recursive: true });
-      yield* fs.writeFileString(path.join(besideHome, ".local", "bin", "t3.cmd"), "@echo off\r\n");
+      yield* fs.writeFileString(
+        path.join(besideHome, ".local", "bin", "weavewing.cmd"),
+        "@echo off\r\n",
+      );
       const beside = fakePowerShell("C:\\Tools");
       yield* (yield* commandIn({ home: besideHome, platform: "win32" }, beside.spawner))
         .installOnFirstLaunch;
