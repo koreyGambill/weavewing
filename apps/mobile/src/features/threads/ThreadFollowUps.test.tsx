@@ -40,7 +40,9 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: () => null,
+  AppText: (props: { children?: ReactNode; accessibilityRole?: string }) => (
+    <span role={props.accessibilityRole}>{props.children}</span>
+  ),
   AppTextInput: (props: {
     accessibilityLabel?: string;
     editable?: boolean;
@@ -135,6 +137,8 @@ async function renderSheet(threadId: ThreadId) {
     editor,
     type,
     press,
+    error: () => container.querySelector('[role="alert"]')?.textContent ?? null,
+    dismiss: () => act(async () => root.render(null)),
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
   };
 }
@@ -279,7 +283,8 @@ it("saves, keeps on failure, cancels and removes a bookmark note", async () => {
   });
   await sheet.press("Save");
   expect(harness.update).toHaveBeenLastCalledWith(input("Second thought"));
-  expect(harness.alert).toHaveBeenCalledWith("Could not save note", "Bookmark not found.");
+  expect(sheet.error()).toContain("Bookmark not found.");
+  expect(harness.alert).not.toHaveBeenCalled();
   expect(sheet.editor()?.value).toBe("Second thought");
   expect(harness.refresh).not.toHaveBeenCalled();
 
@@ -344,4 +349,42 @@ it("keeps an unsaved note with its own thread across a thread switch", async () 
   harness.data = [bookmarkIn(first)];
   await sheet.show(first);
   expect(sheet.editor()).toBeNull();
+});
+
+it("lets another bookmark be edited if a refresh removes the active bookmark", async () => {
+  const threadId = ThreadId.make("refresh-thread");
+  const edited = bookmarkIn(threadId);
+  const remaining = { ...bookmarkIn(threadId, "Still here"), id: "remaining-bookmark" };
+  harness.notes = true;
+  harness.data = [edited, remaining];
+  await using sheet = await renderSheet(threadId);
+  await sheet.press("Add note");
+  await sheet.type("Local draft");
+
+  harness.data = [remaining];
+  await sheet.show(threadId);
+  expect(sheet.editor()).toBeNull();
+  await sheet.press("Edit note");
+  expect(sheet.editor()?.value).toBe("Still here");
+});
+
+it("leaves the current chat quiet when a dismissed sheet's save fails", async () => {
+  const threadId = ThreadId.make("dismissed-thread");
+  harness.notes = true;
+  harness.data = [bookmarkIn(threadId)];
+  harness.update.mockReset();
+  harness.alert.mockReset();
+  const reject = { _tag: "Failure", cause: Cause.fail(new Error("Bookmark not found.")) } as const;
+  let finishSave: (result: typeof reject) => void = () => {};
+  harness.update.mockImplementationOnce(() => new Promise((resolve) => (finishSave = resolve)));
+  await using sheet = await renderSheet(threadId);
+  await sheet.press("Add note");
+  await sheet.type("A note from the dismissed sheet");
+  await sheet.press("Save");
+  expect(sheet.editor()?.readOnly).toBe(true);
+  await sheet.dismiss();
+
+  await act(async () => finishSave(reject));
+  expect(sheet.error()).toBeNull();
+  expect(harness.alert).not.toHaveBeenCalled();
 });

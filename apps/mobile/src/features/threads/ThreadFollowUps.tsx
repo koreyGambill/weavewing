@@ -25,7 +25,12 @@ import { createInboxDismissal } from "../inbox/inboxDismissal";
 import { requestThreadMessageJump } from "./threadMessageJump";
 
 type ThreadTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type NoteEdit = { readonly thread: string; readonly bookmarkId: string; readonly text: string };
+type NoteEdit = {
+  readonly thread: string;
+  readonly bookmarkId: string;
+  readonly text: string;
+  readonly error: string | null;
+};
 export type MessageMarkKind = "bookmark" | "todo";
 const markKinds = ["bookmark", "todo"] as const;
 
@@ -130,8 +135,16 @@ export function ThreadFollowUpsSheet(
   const [noteEdit, setNoteEdit] = useState<NoteEdit | null>(null);
   const bookmarks = kind === "bookmark";
   const canEditNotes = bookmarks && notes && canWrite;
+  const noun = bookmarks ? "bookmarks" : "follow-ups";
+  const items = query.data?.filter((item) => (item.todo === false) === bookmarks) ?? [];
   // Bookmark IDs are unique only within one environment, so an edit belongs to its thread.
-  const editing = canEditNotes && noteEdit?.thread === thread ? noteEdit : null;
+  const editing =
+    canEditNotes &&
+    leavingTo === null &&
+    noteEdit?.thread === thread &&
+    items.some((item) => item.id === noteEdit.bookmarkId)
+      ? noteEdit
+      : null;
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
@@ -149,6 +162,7 @@ export function ThreadFollowUpsSheet(
     item: MessageFollowUp,
     action: MessageFollowUpUpdateInput["action"],
     note?: string,
+    onFailure?: (message: string) => void,
   ) => {
     if (changeDisabled) return false;
     setBusy(true);
@@ -169,23 +183,19 @@ export function ThreadFollowUpsSheet(
     }
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        action === "note"
-          ? "Could not save note"
-          : kind === "bookmark"
-            ? "Could not update bookmark"
-            : "Could not update follow-up",
-        error instanceof Error ? error.message : "Try again.",
-      );
+      const message = error instanceof Error ? error.message : "Try again.";
+      if (onFailure) onFailure(message);
+      else Dialog.alert("Could not update follow-up", message);
     }
     return false;
   };
   // A failed save keeps the editor and its text so the user can retry.
-  const saveNote = async (item: MessageFollowUp, text: string) => {
-    if (await change(item, "note", text)) setNoteEdit(null);
+  const saveNote = async (item: MessageFollowUp, edit: NoteEdit, text: string) => {
+    const saved = await change(item, "note", text, (error) => {
+      setNoteEdit((current) => (current === edit ? { ...current, error } : current));
+    });
+    if (saved) setNoteEdit((current) => (current === edit ? null : current));
   };
-  const noun = bookmarks ? "bookmarks" : "follow-ups";
-  const items = query.data?.filter((item) => (item.todo === false) === bookmarks) ?? [];
   return (
     <Sheet
       title={bookmarks ? "Bookmarks" : "Follow-ups"}
@@ -246,7 +256,12 @@ export function ThreadFollowUpsSheet(
                       className="size-11 items-center justify-center active:opacity-60"
                       onPress={() => {
                         if (item.id === undefined) return;
-                        setNoteEdit({ thread, bookmarkId: item.id, text: item.note ?? "" });
+                        setNoteEdit({
+                          thread,
+                          bookmarkId: item.id,
+                          text: item.note ?? "",
+                          error: null,
+                        });
                       }}
                     >
                       <SymbolView
@@ -268,12 +283,21 @@ export function ThreadFollowUpsSheet(
                       textAlignVertical="top"
                       className="max-h-40"
                       value={itemEdit.text}
-                      onChangeText={(text) => setNoteEdit({ ...itemEdit, text })}
+                      onChangeText={(text) => setNoteEdit({ ...itemEdit, text, error: null })}
                     />
                     {tooLong ? (
                       <AppText className="text-sm text-danger-foreground">
                         Notes can contain up to {MESSAGE_BOOKMARK_NOTE_MAX_LENGTH.toLocaleString()}{" "}
                         characters.
+                      </AppText>
+                    ) : null}
+                    {itemEdit.error ? (
+                      <AppText
+                        accessibilityRole="alert"
+                        accessibilityLiveRegion="polite"
+                        className="text-sm text-danger-foreground"
+                      >
+                        Could not save note. {itemEdit.error}
                       </AppText>
                     ) : null}
                     <View className="flex-row flex-wrap items-center gap-2">
@@ -289,7 +313,7 @@ export function ThreadFollowUpsSheet(
                           tone="danger"
                           size="compact"
                           disabled={changeDisabled}
-                          onPress={() => void saveNote(item, "")}
+                          onPress={() => void saveNote(item, itemEdit, "")}
                         />
                       ) : null}
                       <Button
@@ -300,7 +324,7 @@ export function ThreadFollowUpsSheet(
                         loading={busy}
                         onPress={() => {
                           if (itemEdit.text.trim() === (item.note ?? "")) setNoteEdit(null);
-                          else void saveNote(item, itemEdit.text);
+                          else void saveNote(item, itemEdit, itemEdit.text);
                         }}
                       />
                     </View>
