@@ -5,6 +5,7 @@ import {
   isThreadQuestionRecord,
   nextThreadQuestionImageNumber,
   sectionThreadQuestions,
+  sentAnswerChosenOptionIds,
   syncComposerQuestionAnswers,
   threadQuestionChipText,
   threadQuestionAnswerRecord,
@@ -204,6 +205,25 @@ describe("thread questions", () => {
     expect(
       threadQuestionAnswerRecord("t2", question("Q1", "open", { answer: draft(["a"]) }))?.contextId,
     ).not.toBe(first?.contextId);
+  });
+
+  it("reads a sent answer's chosen options back from the labels it carried", () => {
+    // Labels that contain the separator, or start another label, still read back exactly.
+    const options = [
+      { id: "a", label: "Yes", description: "" },
+      { id: "b", label: "Yes, but later", description: "" },
+      { id: "c", label: "No", description: "" },
+    ];
+    const sent = (chosenOptionIds: string[]) =>
+      threadQuestionAnswerRecord(
+        "t1",
+        question("Q1", "open", { options, multiSelect: true, answer: draft(chosenOptionIds) }),
+      )!.choice;
+    for (const chosen of [["a"], ["b"], ["a", "b"], ["b", "c"], ["a", "b", "c"]])
+      expect(sentAnswerChosenOptionIds(options, sent(chosen))).toEqual(chosen);
+    expect(sentAnswerChosenOptionIds(options, "")).toEqual([]);
+    expect(sentAnswerChosenOptionIds(options, "Maybe")).toEqual([]);
+    expect(sentAnswerChosenOptionIds(options, "Yes, Maybe")).toEqual([]);
   });
 
   it("keeps composer answers in step with their questions", () => {

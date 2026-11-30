@@ -125,3 +125,11 @@ export function threadQuestionReferenceMode(
   if (record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID) return "discuss";
   return null;
 }
+
+/** The agent question a sent reference answers or discusses, or null for any other reference. */
+export function sentReferenceQuestionId(record: KnownComposerContextRecord): string | null {
+  if (record.kind === "waiting-item") return record.itemKind === "question" ? record.key : null;
+  return record.kind === "artifact-answer" && threadQuestionReferenceMode(record) !== null
+    ? record.questionId
+    : null;
+}

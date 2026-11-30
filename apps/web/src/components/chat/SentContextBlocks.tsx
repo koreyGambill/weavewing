@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { sentAnswerChosenOptionIds } from "@t3tools/client-runtime/state/thread-questions";
 import {
+  sentReferenceQuestionId,
   threadQuestionReferenceMode,
   type SentContextBlock,
   type SentContextSection,
@@ -20,6 +22,11 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
 import { revealQuestionInChat } from "../questions/questionReveal";
+import {
+  SentQuestionOffer,
+  SentQuestionStatus,
+  useSentQuestion,
+} from "../questions/SentQuestionDetails";
 import { Button, InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { findRevealRef } from "./markdownFindContext";
@@ -48,6 +55,10 @@ const KIND_NAMES: Record<string, string> = {
 };
 
 const kindName = (block: SentContextBlock) => KIND_NAMES[block.kind] ?? block.kind;
+
+// An answer shows without a click; opening it, like opening a Discuss reference, shows the question.
+const canExpand = (block: SentContextBlock) =>
+  block.display === "expandable" || sentReferenceQuestionId(block.record) !== null;
 
 /**
  * Which of a message's references are open. Kept per mounted message, never persisted, so a
@@ -82,18 +93,26 @@ export function SentContextExpansionProvider(props: {
   return <SentContextExpansionCtx value={value}>{props.children}</SentContextExpansionCtx>;
 }
 
-const panelId = (expansion: SentContextExpansion, contextId: string) =>
-  `${expansion.panelIdPrefix}-${contextId}`;
+const panelId = (expansion: SentContextExpansion, block: SentContextBlock) => {
+  const questionId = sentReferenceQuestionId(block.record);
+  return block.display === "open" && questionId !== null
+    ? questionReferenceElementId(expansion.messageId, questionId)
+    : `${expansion.panelIdPrefix}-${block.contextId}`;
+};
 
 /** The control beside a reference chip that opens what it sent under the message. */
 export function SentContextExpandToggle(props: { contextId: string }) {
   const expansion = use(SentContextExpansionCtx);
   const block = expansion?.blocks.find(
-    (candidate) => candidate.contextId === props.contextId && candidate.display === "expandable",
+    (candidate) => candidate.contextId === props.contextId && canExpand(candidate),
   );
   if (!expansion || !block) return null;
   const open = expansion.expanded.has(block.contextId);
-  const action = `${open ? "Hide" : "Show"} what ${block.label} sent`;
+  const questionId = sentReferenceQuestionId(block.record);
+  const action =
+    questionId === null
+      ? `${open ? "Hide" : "Show"} what ${block.label} sent`
+      : `${open ? "Hide" : "Show"} the full question ${questionId}`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -103,7 +122,7 @@ export function SentContextExpandToggle(props: { contextId: string }) {
             variant="ghost-muted"
             aria-label={action}
             aria-expanded={open}
-            aria-controls={open ? panelId(expansion, block.contextId) : undefined}
+            aria-controls={open ? panelId(expansion, block) : undefined}
             data-scroll-anchor-ignore
             onClick={() => {
               expansion.setExpanded([block.contextId], !open);
@@ -184,19 +203,34 @@ function ClampedQuestion({ text }: { text: string }) {
   );
 }
 
-function AnswerBlock({ block, messageId }: { block: SentContextBlock; messageId: string }) {
-  const ctx = use(TimelineRowCtx);
+/** Scrolls the chat to the question's card, where the thread shows question cards. */
+function ShowQuestionButton({ questionId }: { questionId: string }) {
+  const { threadRef } = use(TimelineRowCtx);
   const enabledIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  if (threadRef === null || !enabledIds.includes(threadRef.environmentId)) return null;
+  return (
+    <InlineButton
+      tone="muted"
+      className="ms-auto"
+      onClick={() => revealQuestionInChat(scopedThreadKey(threadRef), questionId)}
+    >
+      Show question
+    </InlineButton>
+  );
+}
+
+function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: boolean }) {
+  const { block, messageId } = props;
+  const ctx = use(TimelineRowCtx);
   const record = block.record.kind === "artifact-answer" ? block.record : null;
   const mode = threadQuestionReferenceMode(block.record);
   const questionId = record && mode !== null ? record.questionId : null;
   const marked = useQuestionReferenceMark(ctx.threadRef, messageId, questionId ?? "");
+  const open = props.open && questionId !== null;
+  const question = useSentQuestion(ctx.threadRef, questionId, open);
   if (!record) return null;
-  const threadRef = ctx.threadRef;
-  const canShowQuestion =
-    questionId !== null && threadRef !== null && enabledIds.includes(threadRef.environmentId);
-  const [question, ...rest] = block.sections;
-  const promptSection = question?.label === null ? question : null;
+  const [prompt, ...rest] = block.sections;
+  const promptSection = prompt?.label === null ? prompt : null;
   const details = promptSection ? rest : block.sections;
   return (
     <div
@@ -205,23 +239,33 @@ function AnswerBlock({ block, messageId }: { block: SentContextBlock; messageId:
       data-marked={marked ? "" : undefined}
       className="rounded-lg border border-border/70 bg-background/50 px-3 py-2 text-sm transition-colors duration-500 data-marked:border-primary/60 data-marked:bg-primary/10"
     >
-      <div data-thread-find-ignore className="mb-1 flex items-center gap-2 text-xs">
+      <div data-thread-find-ignore className="mb-1 flex flex-wrap items-center gap-2 text-xs">
         <span className="min-w-0 truncate font-medium">
           {questionId ?? record.title}
           {mode === "discuss" ? <span className="text-muted-foreground"> · comment</span> : null}
         </span>
-        {canShowQuestion ? (
-          <InlineButton
-            tone="muted"
-            className="ms-auto"
-            onClick={() => revealQuestionInChat(scopedThreadKey(threadRef), questionId)}
-          >
-            Show question
-          </InlineButton>
-        ) : null}
+        {open && question ? <SentQuestionStatus question={question} /> : null}
+        {questionId === null ? null : <ShowQuestionButton questionId={questionId} />}
       </div>
       <div className="space-y-1.5">
-        {promptSection ? <ClampedQuestion text={promptSection.text} /> : null}
+        {promptSection ? (
+          open ? (
+            <div className="whitespace-pre-wrap wrap-break-word text-muted-foreground">
+              {promptSection.text}
+            </div>
+          ) : (
+            <ClampedQuestion text={promptSection.text} />
+          )
+        ) : null}
+        {open && question ? (
+          <SentQuestionOffer
+            question={question}
+            threadRef={ctx.threadRef}
+            chosenOptionIds={
+              mode === "answer" ? sentAnswerChosenOptionIds(question.options, record.choice) : []
+            }
+          />
+        ) : null}
         {details.map((section) => (
           <div key={section.label ?? ""} className="space-y-0.5">
             {section.label === "Answer" ? (
@@ -245,23 +289,31 @@ function ReferencePanel(props: {
   findActive: boolean;
 }) {
   const { block, expansion, findActive } = props;
+  const { threadRef } = use(TimelineRowCtx);
   const open = expansion.expanded.has(block.contextId);
+  const questionId = sentReferenceQuestionId(block.record);
+  const question = useSentQuestion(threadRef, questionId, open);
   const revealRef = findRevealRef(() => expansion.setExpanded([block.contextId], true));
   // Collapsed panels mount only while find is open, as hidden text find can reveal.
   if (!open && !findActive) return null;
+  const note = block.record.kind === "waiting-item" ? (block.record.note?.trim() ?? "") : "";
   return (
     <section
       ref={open ? undefined : revealRef}
-      id={panelId(expansion, block.contextId)}
+      id={panelId(expansion, block)}
       hidden={!open}
       aria-label={`${kindName(block)}: ${block.label}`}
       className="overflow-hidden rounded-lg border border-border/70 bg-background/50 text-sm"
     >
       <div
         data-thread-find-ignore
-        className="truncate border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground"
       >
-        <span className="font-medium text-foreground">{kindName(block)}</span> · {block.label}
+        <span className="min-w-0 truncate">
+          <span className="font-medium text-foreground">{kindName(block)}</span> · {block.label}
+        </span>
+        {question ? <SentQuestionStatus question={question} /> : null}
+        {questionId === null ? null : <ShowQuestionButton questionId={questionId} />}
       </div>
       {/* Find scrolls the list to a match, so the cap lifts while find is open. */}
       <div className={cn("space-y-2 px-3 py-2", !findActive && "max-h-80 overflow-auto")}>
@@ -272,6 +324,23 @@ function ReferencePanel(props: {
             <SectionBody section={section} />
           </div>
         ))}
+        {question ? (
+          <>
+            <div
+              data-thread-find-ignore
+              className="font-medium whitespace-pre-wrap wrap-break-word text-foreground"
+            >
+              {question.prompt}
+            </div>
+            <SentQuestionOffer question={question} threadRef={threadRef} chosenOptionIds={[]} />
+          </>
+        ) : null}
+        {note === "" ? null : (
+          <div data-thread-find-ignore className="space-y-0.5">
+            <SectionLabel>Note</SectionLabel>
+            <div className="whitespace-pre-wrap wrap-break-word">{note}</div>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -285,7 +354,7 @@ export function SentContextBlocks() {
   const expansion = use(SentContextExpansionCtx);
   const { findActive } = use(TimelineRowCtx);
   if (!expansion || expansion.blocks.length === 0) return null;
-  const expandable = expansion.blocks.filter((block) => block.display === "expandable");
+  const expandable = expansion.blocks.filter(canExpand);
   const allOpen = expandable.every((block) => expansion.expanded.has(block.contextId));
   return (
     <div data-thread-find-text="true" className="mt-2 flex flex-col gap-2">
@@ -309,7 +378,12 @@ export function SentContextBlocks() {
       ) : null}
       {expansion.blocks.map((block) =>
         block.display === "open" ? (
-          <AnswerBlock key={block.contextId} block={block} messageId={expansion.messageId} />
+          <AnswerBlock
+            key={block.contextId}
+            block={block}
+            messageId={expansion.messageId}
+            open={expansion.expanded.has(block.contextId)}
+          />
         ) : (
           <ReferencePanel
             key={block.contextId}

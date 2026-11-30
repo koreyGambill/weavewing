@@ -284,6 +284,8 @@ export const WaitingItemContextRecord = Schema.Struct({
   title: ShortString,
   /** A QA change's landing target commit. */
   sha: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  /** The note the item's card held when the user discussed it. */
+  note: Schema.optional(Schema.String),
 });
 export type WaitingItemContextRecord = typeof WaitingItemContextRecord.Type;
 
