@@ -503,6 +503,40 @@ describe("approval cards", () => {
     expect(labels(offered.menu)).toEqual(["This session"]);
   });
 
+  it("ends a discussion only when the agent asks for another approval after it, in its turn", () => {
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    const discussedA = approvalRequest("a", {
+      status: "resolved",
+      resolvedAt: at(2),
+      decision: "decline",
+      discussed: true,
+    });
+    const statusOfA = (
+      status: Parameters<typeof withTurn>[0],
+      others: OrchestrationV2ThreadProjection["runtimeRequests"],
+    ) =>
+      createApprovalCardsProjector()({
+        ...withTurn(status, [discussedA, ...others]),
+        turnItems: [],
+      }).statuses.get(discussedA.id);
+    // B was already open when the user discussed A.
+    expect(statusOfA("running", [approvalRequest("b", { createdAt: at(1) })])).toBe("discussing");
+    const question = {
+      ...approvalRequest("question", { createdAt: at(3) }),
+      kind: "user_input" as const,
+    };
+    expect(statusOfA("running", [question])).toBe("discussing");
+    expect(statusOfA("running", [approvalRequest("again", { createdAt: at(3) })])).toBe(
+      "discussed",
+    );
+    const otherTurn = approvalRequest("elsewhere", {
+      createdAt: at(3),
+      providerTurnId: ProviderTurnId.make("other-turn"),
+    });
+    expect(statusOfA("running", [otherTurn])).toBe("discussing");
+    expect(statusOfA("completed", [])).toBe("discussed");
+  });
+
   it("keeps the discussed card and its statuses while nothing they show changes", () => {
     const discussed = approvalRequest("discussed", {
       status: "resolved",

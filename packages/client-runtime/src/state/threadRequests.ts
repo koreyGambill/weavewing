@@ -129,23 +129,26 @@ function threadApproval(
 }
 
 /**
- * The status of every approval request in a thread. A discussed request is `discussing` while it
- * is the thread's newest request and its provider turn still runs, then `discussed`.
+ * The status of every approval request in a thread. A discussed request is `discussing` while its
+ * provider turn runs and the agent has not asked for another approval in that turn since the
+ * discussion; then it is `discussed`. Questions and other request kinds do not end a discussion.
  */
 function deriveApprovalStatuses(
   projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns">,
 ): Map<RuntimeRequestId, ThreadApprovalStatus> {
-  const newest = projection.runtimeRequests.reduce<OrchestrationV2RuntimeRequest | undefined>(
-    (latest, request) =>
-      latest === undefined || DateTime.isGreaterThanOrEqualTo(request.createdAt, latest.createdAt)
-        ? request
-        : latest,
-    undefined,
-  );
+  const approvals = projection.runtimeRequests.filter(isApprovalRequest);
+  const askedAgain = (discussed: ApprovalRequest) => {
+    const discussedAt = discussed.resolvedAt ?? discussed.createdAt;
+    return approvals.some(
+      (other) =>
+        other !== discussed &&
+        other.providerTurnId === discussed.providerTurnId &&
+        DateTime.isGreaterThan(other.createdAt, discussedAt),
+    );
+  };
   const statuses = new Map<RuntimeRequestId, ThreadApprovalStatus>();
-  for (const request of projection.runtimeRequests) {
-    if (!isApprovalRequest(request)) continue;
-    statuses.set(request.id, approvalStatus(request, request === newest, projection.providerTurns));
+  for (const request of approvals) {
+    statuses.set(request.id, approvalStatus(request, askedAgain, projection.providerTurns));
   }
   return statuses;
 }
@@ -169,8 +172,21 @@ export function createApprovalCardsProjector() {
     projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "turnItems">,
   ): ThreadApprovalCards => {
     const statuses = deriveApprovalStatuses(projection);
-    const discussingId = [...statuses].find(([, status]) => status === "discussing")?.[0];
-    const request = projection.runtimeRequests.find((candidate) => candidate.id === discussingId);
+    // Of several open discussions, the latest one keeps its card open.
+    const request = projection.runtimeRequests
+      .filter((candidate) => statuses.get(candidate.id) === "discussing")
+      .reduce<OrchestrationV2RuntimeRequest | undefined>(
+        (latest, candidate) =>
+          latest === undefined ||
+          DateTime.isGreaterThanOrEqualTo(
+            candidate.resolvedAt ?? candidate.createdAt,
+            latest.resolvedAt ?? latest.createdAt,
+          )
+            ? candidate
+            : latest,
+        undefined,
+      );
+    const discussingId = request?.id;
     const item =
       request === undefined
         ? undefined
@@ -199,7 +215,7 @@ export function createApprovalCardsProjector() {
 
 function approvalStatus(
   request: ApprovalRequest,
-  newest: boolean,
+  askedAgain: (discussed: ApprovalRequest) => boolean,
   providerTurns: ThreadStructure["providerTurns"],
 ): ThreadApprovalStatus {
   switch (request.status) {
@@ -213,7 +229,7 @@ function approvalStatus(
   }
   if (request.discussed) {
     const turn = providerTurns.find((candidate) => candidate.id === request.providerTurnId);
-    return newest && (turn?.status === "running" || turn?.status === "pending")
+    return (turn?.status === "running" || turn?.status === "pending") && !askedAgain(request)
       ? "discussing"
       : "discussed";
   }
