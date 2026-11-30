@@ -1,43 +1,13 @@
+import { discussesStillWaiting } from "@t3tools/client-runtime/state/waiting-item-references";
 import type {
   ScopedThreadRef,
   ThreadWorkspace,
   WaitingItemContextRecord,
 } from "@t3tools/contracts";
-import {
-  sanitizeComposerContextLabel,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 
 import { useComposerDraftStore, useComposerWaitingItems } from "../../composerDraftStore";
-import { discussesStillWaiting } from "./waitingStrip.logic";
 
 type ItemKind = WaitingItemContextRecord["itemKind"];
-
-/**
- * The Discuss reference for one waiting item, labelled `<ref> · discuss · <title>`. A QA change
- * passes its landing's commit as `sha`.
- */
-export function waitingItemDiscussRecord(item: {
-  readonly itemKind: ItemKind;
-  readonly key: string;
-  readonly ref: string;
-  readonly title: string;
-  readonly sha?: string;
-}): WaitingItemContextRecord {
-  // QA keys keep their earlier ids, so a reference already in a draft still matches its card.
-  const scopedKey = item.itemKind === "qa" ? item.key : `${item.itemKind}:${item.key}`;
-  return {
-    version: 1,
-    kind: "waiting-item",
-    contextId: toKindScopedComposerContextId("waiting-item", scopedKey),
-    label: sanitizeComposerContextLabel(`${item.ref} · discuss · ${item.title}`, "waiting-item"),
-    itemKind: item.itemKind,
-    key: item.key,
-    ref: item.ref,
-    title: item.title.slice(0, 2048),
-    ...(item.sha === undefined ? {} : { sha: item.sha }),
-  };
-}
 
 /** The keys of one kind's items this device's composer for the thread holds a Discuss for. */
 export function useWaitingItemsInComposer(

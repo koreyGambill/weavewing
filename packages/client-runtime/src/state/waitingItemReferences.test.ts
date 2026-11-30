@@ -4,16 +4,21 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   type ComposerContextRecord,
+  type ListItem,
+  type ThreadQuestion,
+  type WaitingItemContextRecord,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  discussesStillWaiting,
   itemReferences,
   nextReferencePosition,
   qaPointers,
   questionPointers,
   trackedAnswerPointers,
+  waitingItemDiscussRecord,
   waitingItemReferenceIndex,
 } from "./waitingItemReferences.ts";
 
@@ -185,5 +190,38 @@ describe("nextReferencePosition", () => {
 
   it("starts over when the list shrank past the one shown", () => {
     expect(nextReferencePosition(4, 2)).toBe(0);
+  });
+});
+
+describe("discussesStillWaiting", () => {
+  const reference = (itemKind: WaitingItemContextRecord["itemKind"], key: string) =>
+    waitingItemDiscussRecord({ itemKind, key, ref: key, title: key });
+  const question = (id: string, patch: Partial<ThreadQuestion> = {}) =>
+    ({ id, state: "open", ...patch }) as ThreadQuestion;
+  const task = (id: string, patch: Partial<ListItem> = {}) =>
+    ({ id, owner: "you", state: "open", ...patch }) as ListItem;
+
+  it("drops references to questions and tasks that no longer wait, and keeps QA", () => {
+    const records = [
+      reference("question", "Q1"),
+      reference("question", "Q2"),
+      reference("question", "Q3"),
+      reference("task", "t1"),
+      reference("task", "t2"),
+      reference("qa", "landing/change"),
+    ];
+    expect(
+      discussesStillWaiting(records, {
+        questions: [
+          question("Q1", { state: "deferred" }),
+          question("Q2", { state: "answered" }),
+          question("Q3", { sentInMessageId: MessageId.make("m") }),
+        ],
+        items: [task("t1"), task("t2", { state: "done" })],
+      })?.map((record) => record.key),
+    ).toEqual(["Q1", "t1", "landing/change"]);
+    expect(
+      discussesStillWaiting([reference("task", "t1")], { questions: [], items: [task("t1")] }),
+    ).toBeNull();
   });
 });

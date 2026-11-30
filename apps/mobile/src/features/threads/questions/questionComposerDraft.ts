@@ -28,7 +28,7 @@ export function composerQuestionRecords(
 }
 
 /** `text` without the references to `contextIds`, each with the space beside it. */
-function withoutReferences(text: string, contextIds: ReadonlySet<string>): string {
+export function withoutContextReferences(text: string, contextIds: ReadonlySet<string>): string {
   let result = text;
   const occurrences = collectComposerContextReferences(text).filter((occurrence) =>
     contextIds.has(occurrence.contextId),
@@ -36,10 +36,8 @@ function withoutReferences(text: string, contextIds: ReadonlySet<string>): strin
   for (const occurrence of occurrences.reverse()) {
     let { start, end } = occurrence;
     if (result[end] === " ") end += 1;
-    else if (result[start - 1] === " ") start -= 1;
+    if ((end === occurrence.end || end === result.length) && result[start - 1] === " ") start -= 1;
     result = result.slice(0, start) + result.slice(end);
-    // A reference that ended the text takes the whitespace before it too.
-    if (start >= result.length) result = result.trimEnd();
   }
   return result;
 }
@@ -66,7 +64,7 @@ export function withComposerQuestionRecords(
   });
   if (removed.size === 0 && added.length === 0 && !replaced) return null;
 
-  let text = withoutReferences(draft.text, removed);
+  let text = withoutContextReferences(draft.text, removed);
   for (const record of added) {
     text += `${text.length > 0 && !/\s$/.test(text) ? " " : ""}${formatComposerContextReference(record)} `;
   }

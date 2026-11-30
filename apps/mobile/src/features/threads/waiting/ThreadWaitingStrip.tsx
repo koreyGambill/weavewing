@@ -30,7 +30,7 @@ import { evidenceThread } from "../../../state/evidence";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/query";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { QA_STATUS_LABEL, findQaChange, qaHistory, qaHistoryCapped } from "./mobileQaCard.logic";
-import { useQaKeysInComposer } from "./qaDiscuss";
+import { useWaitingItemKeysInComposer } from "./waitingItemDiscuss";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
 import {
   ANSWER_STATE_LABEL,
@@ -222,7 +222,7 @@ function WaitingSheet(
         })
       : null,
   );
-  const inComposer = useQaKeysInComposer(props.draftKey);
+  const inComposer = useWaitingItemKeysInComposer(props.draftKey, "qa");
   const history = evidence.data === null ? [] : qaHistory(evidence.data.landings, listedQa);
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
   const renderCard: RenderQaCard = (landing, change, key) => (

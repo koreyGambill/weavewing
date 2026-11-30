@@ -6,6 +6,7 @@ import {
   type QaCardStatus,
   type QaChange,
 } from "@t3tools/client-runtime/qa-card";
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
   EVIDENCE_THREAD_LANDING_LIMIT,
   type EvidenceChangeQa,
@@ -13,10 +14,6 @@ import {
   type EvidenceVerification,
   type WaitingItemContextRecord,
 } from "@t3tools/contracts";
-import {
-  sanitizeComposerContextLabel,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 
 export const QA_STATUS_LABEL: Record<QaCardStatus, string> = {
@@ -150,18 +147,11 @@ export function qaDiscussRecord(
   landing: Pick<EvidenceLanding, "id" | "target">,
   change: QaChange,
 ): WaitingItemContextRecord {
-  const key = qaKey(landing.id, change.id);
-  const ref = qaRef(change);
-  const title = qaCardTitle(change);
-  return {
-    version: 1,
-    kind: "waiting-item",
-    contextId: toKindScopedComposerContextId("waiting-item", key),
-    label: sanitizeComposerContextLabel(`${ref} · discuss · ${title}`, "waiting-item"),
+  return waitingItemDiscussRecord({
     itemKind: "qa",
-    key,
-    ref,
-    title: title.slice(0, 2048),
+    key: qaKey(landing.id, change.id),
+    ref: qaRef(change),
+    title: qaCardTitle(change),
     sha: landing.target.sha,
-  };
+  });
 }

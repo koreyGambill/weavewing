@@ -37,7 +37,7 @@ import {
   qaNoteLabel,
   qaReviewLabel,
 } from "./mobileQaCard.logic";
-import { addQaDiscuss, removeQaDiscuss } from "./qaDiscuss";
+import { addWaitingItemDiscuss, removeWaitingItemDiscuss } from "./waitingItemDiscuss";
 
 /** One capture: its caption, opening the file in the app's image, video or document viewer. */
 function CaptureLink(props: {
@@ -175,15 +175,16 @@ export function WaitingQaCard(props: {
   };
   const settle = async (state: "confirmed" | "waived") => {
     if (!(await answer(state))) return;
-    if (props.draftKey !== null && props.inComposer) removeQaDiscuss(props.draftKey, record);
+    if (props.draftKey !== null && props.inComposer)
+      removeWaitingItemDiscuss(props.draftKey, "qa", record.key);
   };
   const discuss = () => {
     if (props.draftKey === null) return;
     if (props.inComposer) {
-      removeQaDiscuss(props.draftKey, record);
+      removeWaitingItemDiscuss(props.draftKey, "qa", record.key);
       return;
     }
-    if (addQaDiscuss(props.draftKey, record)) props.onDiscuss();
+    if (addWaitingItemDiscuss(props.draftKey, record)) props.onDiscuss();
     else setError("The message has too many references to add this one.");
   };
   const saveReason = async () => {

@@ -1752,6 +1752,7 @@ function ThreadDetailBody(
                             threadRef={questionThreadRef}
                             questionId={questionId}
                             workspaceRoot={props.threadCwd}
+                            composerActionsDisabled={props.queuedRunEdit !== null}
                             onDone={onDone}
                           />
                         )}

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import { LIST_ITEM_NOTE_MAX_LENGTH, type ListItem, type ScopedThreadRef } from "@t3tools/contracts";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -18,7 +19,6 @@ import {
   removeWaitingItemDiscuss,
   toggleWaitingItemDiscuss,
   useWaitingItemsInComposer,
-  waitingItemDiscussRecord,
 } from "../waiting/waitingItemComposer";
 import { taskCardOutcome, taskCardStatus } from "./taskCard.logic";
 import { TaskStatusBadge } from "./TaskStatusBadge";

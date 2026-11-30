@@ -8,7 +8,10 @@ import {
   threadQuestionStatus,
   withoutThreadQuestionImageMarkers,
 } from "@t3tools/client-runtime/state/thread-questions";
-import { questionPointers } from "@t3tools/client-runtime/state/waiting-item-references";
+import {
+  questionPointers,
+  waitingItemDiscussRecord,
+} from "@t3tools/client-runtime/state/waiting-item-references";
 import {
   threadQuestionRefLabel,
   threadQuestionTitle,
@@ -64,7 +67,6 @@ import {
   removeWaitingItemDiscuss,
   toggleWaitingItemDiscuss,
   useWaitingItemsInComposer,
-  waitingItemDiscussRecord,
 } from "../waiting/waitingItemComposer";
 
 const NOTE_SAVE_DELAY_MS = 600;

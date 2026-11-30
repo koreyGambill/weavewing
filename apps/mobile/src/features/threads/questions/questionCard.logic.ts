@@ -60,7 +60,7 @@ export const QUESTION_STATUS_LABELS: Record<ThreadQuestionStatus, string> = {
   deferred: "Deferred",
   drafted: "Drafted",
   "in-composer": "In composer",
-  "comment-in-composer": "Comment in composer",
+  "comment-in-composer": "In composer",
   sent: "Sent · waiting for the agent",
   discussing: "Discussing",
   received: "Received by the agent",

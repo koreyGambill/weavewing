@@ -14,6 +14,7 @@ export function ThreadQuestionPane(props: {
   readonly threadRef: QuestionThreadRef;
   readonly questionId: string;
   readonly workspaceRoot: string | null;
+  readonly composerActionsDisabled: boolean;
   readonly onDone: () => void;
 }) {
   const enabled = useWaitingCardsEnabled(props.threadRef.environmentId);
@@ -36,6 +37,7 @@ export function ThreadQuestionPane(props: {
       threadRef={props.threadRef}
       questionId={props.questionId}
       workspaceRoot={props.workspaceRoot}
+      composerActionsDisabled={props.composerActionsDisabled}
       onAddedToComposer={props.onDone}
     />
   );

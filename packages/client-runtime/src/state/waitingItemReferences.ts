@@ -5,9 +5,15 @@ import {
   type MessageId,
   type OrchestrationMessageContext,
   type ThreadQuestion,
+  type ThreadWorkspace,
   type TrackedAsk,
+  type WaitingItemContextRecord,
 } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  sanitizeComposerContextLabel,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 
 /** The waiting item a card shows, as its references name it. */
 export type ReferencedItem =
@@ -145,4 +151,56 @@ export const trackedAnswerPointers = (
  */
 export function nextReferencePosition(shown: number | null, count: number): number {
   return shown === null || shown < 0 || shown >= count - 1 ? 0 : shown + 1;
+}
+
+/**
+ * The Discuss reference for one waiting item, labelled `<ref> · discuss · <title>`. A QA change
+ * passes its landing's commit as `sha`.
+ */
+export function waitingItemDiscussRecord(item: {
+  readonly itemKind: WaitingItemContextRecord["itemKind"];
+  readonly key: string;
+  readonly ref: string;
+  readonly title: string;
+  readonly sha?: string;
+}): WaitingItemContextRecord {
+  // QA keys keep their earlier ids, so a reference already in a draft still matches its card.
+  const scopedKey = item.itemKind === "qa" ? item.key : `${item.itemKind}:${item.key}`;
+  return {
+    version: 1,
+    kind: "waiting-item",
+    contextId: toKindScopedComposerContextId("waiting-item", scopedKey),
+    label: sanitizeComposerContextLabel(`${item.ref} · discuss · ${item.title}`, "waiting-item"),
+    itemKind: item.itemKind,
+    key: item.key,
+    ref: item.ref,
+    title: item.title.slice(0, 2048),
+    ...(item.sha === undefined ? {} : { sha: item.sha }),
+  };
+}
+
+/**
+ * The composer's Discuss references without those for questions and tasks that no longer wait
+ * on the user, read from a workspace snapshot; null when every reference still applies. QA
+ * references are left alone, since the workspace does not hold QA.
+ */
+export function discussesStillWaiting(
+  records: ReadonlyArray<WaitingItemContextRecord>,
+  workspace: Pick<ThreadWorkspace, "questions" | "items">,
+): WaitingItemContextRecord[] | null {
+  const kept = records.filter((record) => {
+    if (record.itemKind === "question")
+      return workspace.questions.some(
+        (question) =>
+          question.id === record.key &&
+          (question.state === "open" || question.state === "deferred") &&
+          question.sentInMessageId === undefined,
+      );
+    if (record.itemKind === "task")
+      return workspace.items.some(
+        (item) => item.id === record.key && item.owner === "you" && item.state === "open",
+      );
+    return true;
+  });
+  return kept.length === records.length ? null : kept;
 }
