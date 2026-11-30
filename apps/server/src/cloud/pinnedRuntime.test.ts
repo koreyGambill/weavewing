@@ -72,6 +72,48 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+  it.effect.each(["incomplete", "published concurrently"] as const)(
+    "preserves an unowned legacy runtime that is %s",
+    (when) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "weavewing-legacy-" });
+        const legacy = pinnedRuntimePaths(path, baseDir, version, "linux", "legacy");
+        const foreignContents = "#!/bin/sh\necho 'upstream build'\n";
+        const seedForeign = Effect.gen(function* () {
+          yield* fs.makeDirectory(legacy.versionDir, { recursive: true });
+          yield* fs.writeFileString(legacy.entryPath, foreignContents);
+          if (when === "published concurrently") {
+            yield* fs.writeFileString(legacy.sentinelPath, `${version}\n`);
+          }
+        });
+        if (when === "incomplete") yield* seedForeign;
+        const validated: string[] = [];
+        const error = yield* ensurePinnedRuntimeInstalled({
+          baseDir,
+          version,
+          store: "legacy",
+          fs: {
+            ...fs,
+            rename: (from, to) =>
+              when === "published concurrently" && to === legacy.versionDir
+                ? seedForeign.pipe(Effect.andThen(fs.rename(from, to)))
+                : fs.rename(from, to),
+          },
+          path,
+          platform: "linux",
+          arch: "x64",
+          httpClient: releaseHttpClient(yield* validChecksums),
+          runner: extractingRunner(fs, path),
+          validate: (runtime) => Effect.sync(() => void validated.push(runtime.entryPath)),
+        }).pipe(Effect.flip);
+        assert.equal(error._tag, "PinnedRuntimeForeignError");
+        assert.equal(yield* fs.readFileString(legacy.entryPath), foreignContents);
+        assert.notInclude(validated, legacy.entryPath);
+      }),
+  );
+
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

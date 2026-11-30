@@ -1473,6 +1473,16 @@ if (context.update?.status === "pending") {
         assert.equal(yield* fs.readFileString(unit.path), expected);
         assert.equal(unit.loadedContents, expected);
         assert.equal(unit.reloads, 2);
+
+        // The version matches, but the unit points at a different store without the runtime.
+        yield* fs.writeFileString(
+          unit.path,
+          expected.replace("/runtime/versions/1.1.0/", "/runtime/weavewing-versions/1.1.0/"),
+        );
+        yield* recover();
+        assert.equal(yield* fs.readFileString(unit.path), expected);
+        assert.equal(unit.loadedContents, expected);
+        assert.equal(unit.reloads, 3);
       }),
   );
 

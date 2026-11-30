@@ -249,17 +249,17 @@ const SERVICE_UNIT_PROGRAMS = [
 ] as const;
 
 /**
- * The unit contents with their program pointed at `version`'s runtime in `storeDir`. A unit
- * already at that version or a newer one is returned unchanged: `update` may have repointed it to
- * a later version while this commit was in flight.
+ * Point the unit at the selected runtime. A newer version takes precedence because `update`
+ * may have repointed the unit while this commit was in flight.
  */
 function repointServiceUnit(contents: string, version: string, storeDir: string): string {
   for (const program of SERVICE_UNIT_PROGRAMS) {
     const match = program.exec(contents);
     if (match === null) continue;
-    const [, prefix = "", , separator = "", current = "", suffix = ""] = match;
-    if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) {
-      return contents;
+    const [, prefix = "", currentStore, separator = "", current = "", suffix = ""] = match;
+    if (isExactServiceVersion(current)) {
+      const order = compareExactServiceVersions(current, version);
+      if (order > 0 || (order === 0 && currentStore === storeDir)) return contents;
     }
     return contents.replace(program, () => `${prefix}${storeDir}${separator}${version}${suffix}`);
   }

@@ -440,6 +440,21 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, input.path),
   );
+  const verifyLegacyRuntime = Effect.gen(function* () {
+    if (store !== "legacy" || (yield* recordsOwn)) return;
+    // Older updates wrote no record. Compare the release before adopting that runtime.
+    const sourcePath = input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE);
+    if (yield* fs.exists(sourcePath).pipe(Effect.orElseSucceed(() => true))) {
+      return yield* foreign;
+    }
+    if (!(yield* matchesReleasePayload(input, paths))) return yield* foreign;
+    const recorded = yield* fs
+      .writeFileString(sourcePath, `${pinnedRuntimeSourceRecord(input.version)}\n`, {
+        flag: "wx",
+      })
+      .pipe(Effect.isSuccess);
+    if (!recorded && !(yield* recordsOwn)) return yield* foreign;
+  });
   const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
     fs.exists(paths.versionDir),
     fs.exists(paths.entryPath),
@@ -452,23 +467,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const alreadyPinned =
     entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
   if (alreadyPinned) {
-    // An older `t3 update` left no record. Such a runtime is ours only if its executable is this
-    // repository's release payload, byte for byte; then it gets the record it lacks. Anything
-    // else, or another release's record, may be upstream's under the same version.
-    if (store === "legacy" && !(yield* recordsOwn)) {
-      const sourcePath = input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE);
-      if (yield* fs.exists(sourcePath).pipe(Effect.orElseSucceed(() => true))) {
-        return yield* foreign;
-      }
-      if (!(yield* matchesReleasePayload(input, paths))) return yield* foreign;
-      const recorded = yield* fs
-        .writeFileString(sourcePath, `${pinnedRuntimeSourceRecord(input.version)}\n`, {
-          flag: "wx",
-        })
-        .pipe(Effect.isSuccess);
-      // Something else recorded it first; only this repository's record is acceptable.
-      if (!recorded && !(yield* recordsOwn)) return yield* foreign;
-    }
+    yield* verifyLegacyRuntime;
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
       if (platformKey === undefined) {
@@ -483,14 +482,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     return paths;
   }
   if (versionDirExists) {
-    // An unfinished folder with another release's record may be one upstream is installing.
-    const recordsOther =
-      store === "legacy" &&
-      (yield* fs
-        .exists(input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE))
-        .pipe(Effect.orElseSucceed(() => true))) &&
-      !(yield* recordsOwn);
-    if (recordsOther) return yield* foreign;
+    if (store === "legacy" && !(yield* recordsOwn)) return yield* foreign;
     yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
       Effect.mapError(
         (cause) =>
@@ -584,7 +576,10 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         ),
       ),
     );
-    if (!published) yield* input.validate(paths);
+    if (!published) {
+      yield* verifyLegacyRuntime;
+      yield* input.validate(paths);
+    }
     return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
