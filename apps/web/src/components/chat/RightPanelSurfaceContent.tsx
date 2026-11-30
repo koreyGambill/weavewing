@@ -13,7 +13,11 @@ import { lazy, Suspense } from "react";
 import SideChatPane from "./SideChatPane";
 import ChatView from "../ChatView";
 import { ComposerHandleContext } from "../../composerHandleContext";
-import { WorkspaceTitlebarControlsHost, WorkspaceTitlebarHost } from "../WorkspaceTitlebar";
+import {
+  WorkspaceStripControlsHost,
+  WorkspaceTitlebarControlsHost,
+  WorkspaceTitlebarHost,
+} from "../WorkspaceTitlebar";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { RelatedThreadWorkspaceContext, type SideChatParentPanel } from "../../lib/sideChatPane";
@@ -223,14 +227,16 @@ export function RightPanelSurfaceContent(props: {
           <RelatedThreadWorkspaceContext value={threadRef}>
             <WorkspaceTitlebarHost value={null}>
               <WorkspaceTitlebarControlsHost value={null}>
-                <ComposerHandleContext value={null}>
-                  <ChatView
-                    environmentId={surface.threadRef.environmentId}
-                    threadId={surface.threadRef.threadId}
-                    routeKind="server"
-                    reserveTitleBarControlInset={false}
-                  />
-                </ComposerHandleContext>
+                <WorkspaceStripControlsHost value={null}>
+                  <ComposerHandleContext value={null}>
+                    <ChatView
+                      environmentId={surface.threadRef.environmentId}
+                      threadId={surface.threadRef.threadId}
+                      routeKind="server"
+                      reserveTitleBarControlInset={false}
+                    />
+                  </ComposerHandleContext>
+                </WorkspaceStripControlsHost>
               </WorkspaceTitlebarControlsHost>
             </WorkspaceTitlebarHost>
           </RelatedThreadWorkspaceContext>
