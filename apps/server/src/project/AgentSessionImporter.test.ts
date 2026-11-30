@@ -1013,6 +1013,7 @@ it.effect("repeated imports reach linked-worktree sessions behind the scan budge
               providerInstances: {
                 [ProviderInstanceId.make("claudeAgent")]: {
                   driver: ProviderDriverKind.make("claudeAgent"),
+                  usageAccess: "allowed",
                   config: { homePath: claudeHome },
                 },
                 [ProviderInstanceId.make("codex")]: {
