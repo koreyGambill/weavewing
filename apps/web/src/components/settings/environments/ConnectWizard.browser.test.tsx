@@ -303,7 +303,7 @@ describe("PairDeviceForm", () => {
     );
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
-    using _timers = fakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    using _timers = fakeTimers({ now: NOW });
     const peerSkewMs = 4 * 60_000;
     const peerLifetimeMs = 90_500;
     recordServerClock(desktopId, {
