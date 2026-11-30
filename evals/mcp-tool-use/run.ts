@@ -127,7 +127,7 @@ import {
   serveStubs,
   type StubCall,
   streamTurns,
-} from "./claude-cli.ts";
+} from "../shared/claude-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
