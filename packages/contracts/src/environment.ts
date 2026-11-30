@@ -76,20 +76,10 @@ export type ServerSelfUpdateMethod = typeof ServerSelfUpdateMethod.Type;
 // Not trimmed: a path that differs from the installed one would update the wrong home.
 const InstalledPath = Schema.String.check(Schema.isNonEmpty());
 
-/** The npm package the server runs from. Absent means `t3`, which servers from before the rename and upstream report. */
-const NpmPackageName = Schema.optionalKey(TrimmedNonEmptyString);
-
 export const ServerInstallation = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literals(["npx", "pnpm-dlx", "bunx"]),
-    packageName: NpmPackageName,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("npm-global"),
-    prefix: TrimmedNonEmptyString,
-    packageName: NpmPackageName,
-  }),
-  // A launcher (script, or a legacy symlink) into a downloaded runtime, as the install script and `update` leave.
+  Schema.Struct({ kind: Schema.Literals(["npx", "pnpm-dlx", "bunx"]) }),
+  Schema.Struct({ kind: Schema.Literal("npm-global"), prefix: TrimmedNonEmptyString }),
+  // A launcher (script, or a legacy symlink) into a downloaded runtime, as the install script and `t3 update` leave.
   Schema.Struct({
     kind: Schema.Literal("t3-launcher"),
     launcher: InstalledPath,

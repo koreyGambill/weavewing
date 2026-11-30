@@ -18,6 +18,7 @@ import { afterEach, vi } from "vite-plus/test";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
+  findWindowsShims,
   pinnedRuntimePaths,
   posixLauncherScript,
   prunePinnedRuntimes,
@@ -27,7 +28,6 @@ import {
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
-  findWindowsShims,
   repointLaunchers,
   resolveMirrorVersion,
   resolveNewestVersion,

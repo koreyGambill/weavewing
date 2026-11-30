@@ -12,6 +12,7 @@ import { resolveCommandPath } from "@t3tools/shared/shell";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   findPosixLauncher,
+  findWindowsShims,
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
@@ -79,6 +80,21 @@ export const resolveServerInstallation = Effect.gen(function* () {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const entry = yield* fs.realPath(yield* resolveEntryPath);
+  // Windows has no symlinks or scripts to follow, so the installer's shim that runs this
+  // executable is the launcher; `update` needs it by its full path.
+  if (platform === "win32") {
+    const versionsDir = path.dirname(path.dirname(entry));
+    if (!/^t3\.exe$/i.test(path.basename(entry)) || path.basename(versionsDir) !== "versions") {
+      return null;
+    }
+    const launcher = (yield* findWindowsShims(entry))[0];
+    if (launcher === undefined) return null;
+    return {
+      kind: "t3-launcher",
+      launcher,
+      baseDir: path.dirname(path.dirname(versionsDir)),
+    } satisfies ServerInstallation;
+  }
   const runtime = PINNED_RUNTIME_ENTRY.exec(entry);
   if (runtime) {
     const launchedAs = yield* resolveLauncherPath;
@@ -108,16 +124,14 @@ export const resolveServerInstallation = Effect.gen(function* () {
   const match = /^(.*)\/lib\/node_modules\/(t3|weavewing)\/(?:dist\/bin\.mjs|bin\/\2\.mjs)$/.exec(
     entry,
   );
+  // Only upstream's `t3` is on the registry; a `weavewing` package came from a local tarball, so
+  // updating it has no registry command, and clients point to the install guide instead.
   if (!match) {
     const runner = detectCliRunner(entry);
-    if (runner === null) return null;
-    const packageName = npmPackageNameOf(entry);
-    return {
-      kind: runner === "pnpm dlx" ? "pnpm-dlx" : runner,
-      ...(packageName === LEGACY_CLI_COMMAND_NAME ? {} : { packageName }),
-    } satisfies ServerInstallation;
+    if (runner === null || npmPackageNameOf(entry) !== LEGACY_CLI_COMMAND_NAME) return null;
+    return { kind: runner === "pnpm dlx" ? "pnpm-dlx" : runner } satisfies ServerInstallation;
   }
-  if (platform === "win32") return null;
+  if (match[2] !== LEGACY_CLI_COMMAND_NAME) return null;
   const prefix = match[1] || "/";
   if (
     prefix.includes("/node_modules/") ||
@@ -126,28 +140,21 @@ export const resolveServerInstallation = Effect.gen(function* () {
   )
     return null;
 
-  const packageName = match[2]!;
-  const packageRoot = path.join(prefix, "lib/node_modules", packageName);
+  const packageRoot = path.join(prefix, "lib/node_modules/t3");
   const manifest = yield* fs
     .readFileString(path.join(packageRoot, "package.json"))
     .pipe(Effect.flatMap(decodeInstallManifest));
-  const binEntry = manifest.bin?.[packageName];
-  if (manifest.name !== packageName || binEntry === undefined) return null;
+  const binEntry = manifest.bin?.t3;
+  if (manifest.name !== "t3" || binEntry === undefined) return null;
   const bin = yield* fs.realPath(path.join(packageRoot, binEntry));
-  const globalBin = yield* fs.realPath(path.join(prefix, "bin", packageName));
+  const globalBin = yield* fs.realPath(path.join(prefix, "bin/t3"));
   if (globalBin !== bin || bin !== entry) return null;
-  return {
-    kind: "npm-global",
-    prefix,
-    ...(packageName === LEGACY_CLI_COMMAND_NAME ? {} : { packageName }),
-  } satisfies ServerInstallation;
+  return { kind: "npm-global", prefix } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
 
-/** The npm package a runner's cache holds, from its path: `weavewing` when the path names it, else `t3`. */
+/** The npm package a runner's cache holds, when its path names one. */
 const npmPackageNameOf = (entryPath: string) =>
-  /\/weavewing(?:\/|@)/.test(entryPath.replaceAll("\\", "/"))
-    ? CLI_COMMAND_NAME
-    : LEGACY_CLI_COMMAND_NAME;
+  /\/(?:node_modules|cache)\/(t3|weavewing)(?:\/|@)/.exec(entryPath.replaceAll("\\", "/"))?.[1];
 
 /**
  * The command this CLI goes by: an npm package's own bin name when it runs from one, since the
@@ -157,28 +164,10 @@ const commandNameOf = (entryPath: string) =>
   /\/node_modules\/(t3|weavewing)\//.exec(entryPath.replaceAll("\\", "/"))?.[1] ?? CLI_COMMAND_NAME;
 
 /** The original package spec is unavailable at startup; infer its channel from the version. */
-function suggestedPackageSpec(entryPath: string, version: string): string {
-  const name = npmPackageNameOf(entryPath);
+function suggestedPackageSpec(version: string): string {
   const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-  return channel === undefined ? name : `${name}@${channel}`;
+  return channel === undefined ? "t3" : `t3@${channel}`;
 }
-
-function formatCliCommand(input: {
-  readonly subcommand: string;
-  readonly entryPath: string;
-  readonly version: string;
-}): string {
-  const runner = detectCliRunner(input.entryPath);
-  if (runner === null) {
-    return `${commandNameOf(input.entryPath)} ${input.subcommand}`;
-  }
-  return `${runner} ${suggestedPackageSpec(input.entryPath, input.version)} ${input.subcommand}`;
-}
-
-export const resolveCliCommand = (subcommand: string) =>
-  Effect.map(resolveEntryPath, (entryPath) =>
-    formatCliCommand({ subcommand, entryPath, version: packageJson.version }),
-  );
 
 const shellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -192,6 +181,34 @@ const powershellWord = (value: string) =>
 
 export const hostShellWord = (platform: NodeJS.Platform, value: string) =>
   platform === "win32" ? powershellWord(value) : shellWord(value);
+
+function formatCliCommand(input: {
+  readonly subcommand: string;
+  readonly entryPath: string;
+  readonly version: string;
+  readonly platform: NodeJS.Platform;
+}): string {
+  const runner = detectCliRunner(input.entryPath);
+  if (runner === null) {
+    return `${commandNameOf(input.entryPath)} ${input.subcommand}`;
+  }
+  // Only upstream's `t3` can be fetched again by name; anything else runs from its own entry.
+  if (npmPackageNameOf(input.entryPath) !== LEGACY_CLI_COMMAND_NAME) {
+    return `node ${hostShellWord(input.platform, input.entryPath)} ${input.subcommand}`;
+  }
+  return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
+}
+
+export const resolveCliCommand = Effect.fn("invocation.resolveCliCommand")(function* (
+  subcommand: string,
+) {
+  return formatCliCommand({
+    subcommand,
+    entryPath: yield* resolveEntryPath,
+    version: packageJson.version,
+    platform: yield* HostProcess.Platform,
+  });
+});
 
 /** Script installs have no single launcher; desktop shims and standalone binaries do. */
 const resolveInstallLauncher = Effect.gen(function* () {
@@ -219,7 +236,12 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     // An empty subcommand names the root command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const entryPath = yield* resolveEntryPath;
-  const command = formatCliCommand({ subcommand, entryPath, version: packageJson.version });
+  const command = formatCliCommand({
+    subcommand,
+    entryPath,
+    version: packageJson.version,
+    platform,
+  });
   const commandName = commandNameOf(entryPath);
   if (command !== `${commandName} ${subcommand}`) {
     return { command: withArgs(command), launcher: false };

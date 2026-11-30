@@ -265,7 +265,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
     }),
   );
 
-  it.effect("names the weavewing package it runs from, globally or through a runner", () =>
+  it.effect("reports no registry install for a weavewing package and hints at its own entry", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -293,17 +293,55 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         manifest,
       );
       yield* fs.symlink(globalLauncher, path.join(prefix, "bin/weavewing"));
-      expect(yield* launchedFrom(globalLauncher)).toEqual({
-        kind: "npm-global",
-        prefix,
-        packageName: "weavewing",
-      });
+      // Only upstream's `t3` is on npm, so neither has a registry update command.
+      expect(yield* launchedFrom(globalLauncher)).toBeNull();
 
       const npxLauncher = path.join(root, "npm/_npx/hash/node_modules/weavewing/bin/weavewing.mjs");
       yield* fs.makeDirectory(path.dirname(npxLauncher), { recursive: true });
       yield* fs.writeFileString(npxLauncher, "");
       yield* fs.writeFileString(path.join(path.dirname(npxLauncher), "../package.json"), manifest);
-      expect(yield* launchedFrom(npxLauncher)).toEqual({ kind: "npx", packageName: "weavewing" });
+      expect(yield* launchedFrom(npxLauncher)).toBeNull();
+      expect(
+        yield* resolveHostCliCommand("pair").pipe(
+          Effect.provideService(HostProcess.ExecutablePath, executable),
+          Effect.provideService(HostProcess.Arguments, [executable, executable]),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: "",
+            T3CODE_NPM_LAUNCHER_PATH: npxLauncher,
+          }),
+          Effect.map(({ command }) => command),
+        ),
+      ).toBe(`node ${npxLauncher} pair`);
+    }),
+  );
+
+  it.effect("names the Windows shim that runs this executable, by its full path", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const executable = path.join(root, ".t3/runtime/versions/1.0.0/t3.exe");
+      const bin = path.join(root, "bin");
+      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+      yield* fs.makeDirectory(bin);
+      yield* fs.writeFileString(executable, "");
+      const resolve = resolveServerInstallation.pipe(
+        Effect.provideService(HostProcess.ExecutablePath, executable),
+        Effect.provideService(HostProcess.Arguments, [executable]),
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Environment, { Path: bin }),
+      );
+      // A copy started directly has no launcher to update.
+      expect(yield* resolve).toBeNull();
+      yield* fs.writeFileString(path.join(bin, "weavewing.cmd"), `@echo off\r\n"${executable}" %*`);
+      expect(yield* resolve).toEqual({
+        kind: "t3-launcher",
+        launcher: path.join(bin, "weavewing.cmd"),
+        baseDir: path.join(root, ".t3"),
+      });
     }),
   );
 

@@ -26,8 +26,7 @@ import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
-  generatedWindowsShimTarget,
-  launcherFileNames,
+  findWindowsShims,
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   isUnpublishedRelease,
@@ -202,56 +201,6 @@ export const repointLaunchers = Effect.fn("cli.update.repoint_launchers")(functi
     repointed.push(launcher);
   }
   return repointed;
-});
-
-/**
- * Windows executables see their own path, so find the installer shims that run this executable:
- * `weavewing.cmd` or `t3.cmd` on PATH or in the install bin dir, and any shim recorded in
- * `runtime/launchers`, which can sit off PATH under any name.
- */
-export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
-  executablePath: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const environment = yield* HostProcess.Environment;
-  const same = (left: string, right: string) =>
-    path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
-  const directories = [
-    ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
-    ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
-  ].filter((entry) => entry.trim().length > 0);
-  const versionsDir = path.dirname(path.dirname(executablePath));
-  const recorded =
-    path.basename(versionsDir) === "versions"
-      ? (yield* fs
-          .readFileString(path.join(path.dirname(versionsDir), "launchers"))
-          .pipe(Effect.orElseSucceed(() => "")))
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => path.isAbsolute(line))
-      : [];
-  const candidates = [
-    ...directories.flatMap((directory) =>
-      launcherFileNames("win32").map((name) => ({
-        shimPath: path.join(directory, name),
-        exact: false,
-      })),
-    ),
-    // A recorded shim may have any name, so only one exactly as the installer wrote it counts.
-    ...recorded.map((shimPath) => ({ shimPath, exact: true })),
-  ];
-  const found: Array<string> = [];
-  for (const { shimPath, exact } of candidates) {
-    if (found.some((other) => same(other, shimPath))) continue;
-    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isNone(contents)) continue;
-    const target = exact
-      ? generatedWindowsShimTarget(contents.value)
-      : windowsShimTarget(contents.value);
-    if (target !== undefined && same(target, executablePath)) found.push(shimPath);
-  }
-  return found;
 });
 
 const updateFlags = {
