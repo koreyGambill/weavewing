@@ -41,10 +41,13 @@ vi.mock("../../components/ui/FitSheet", () => ({
 vi.mock("../../components/ui/Sheet", () => ({
   Sheet: (props: { children?: ReactNode }) => <div>{props.children}</div>,
 }));
-vi.mock("../../components/ui/ListToggleRow", () => ({
-  ListToggleRow: (props: {
-    label: string;
-    description?: string;
+vi.mock("../../components/ui/ListRowLayout", () => ({
+  ListRowLayout: (props: { accessory?: ReactNode }) => <div>{props.accessory}</div>,
+}));
+vi.mock("../../components/ui/ThemedSwitch", () => ({
+  ThemedSwitch: (props: {
+    accessibilityLabel: string;
+    accessibilityHint?: string;
     value: boolean;
     disabled?: boolean;
     onValueChange: (value: boolean) => void;
@@ -52,8 +55,8 @@ vi.mock("../../components/ui/ListToggleRow", () => ({
     <label>
       <input
         type="checkbox"
-        aria-label={props.label}
-        aria-description={props.description}
+        aria-label={props.accessibilityLabel}
+        aria-description={props.accessibilityHint}
         checked={props.value}
         disabled={props.disabled}
         onChange={() => props.onValueChange(!props.value)}

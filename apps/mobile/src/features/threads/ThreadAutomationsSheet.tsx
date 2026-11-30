@@ -21,8 +21,9 @@ import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FitSheet } from "../../components/ui/FitSheet";
-import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Sheet } from "../../components/ui/Sheet";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -92,15 +93,22 @@ export function ThreadAutomationsSheet(props: {
         ) : (
           rows.map((task) => {
             const offHere = automationOffForThread(task, threadId);
+            const description = rowDescription(task, offHere);
             return (
-              <ListToggleRow
+              <ListRowLayout
                 key={task.id}
                 icon="calendar.badge.clock"
                 label={task.title}
-                description={rowDescription(task, offHere)}
-                value={task.enabled && !offHere}
-                disabled={!task.enabled || !canOperate || busyTaskId !== null}
-                onValueChange={(enabled) => void toggle(task, enabled)}
+                description={description}
+                accessory={
+                  <ThemedSwitch
+                    accessibilityLabel={task.title}
+                    accessibilityHint={description}
+                    value={task.enabled && !offHere}
+                    disabled={!task.enabled || !canOperate || busyTaskId !== null}
+                    onValueChange={(enabled) => void toggle(task, enabled)}
+                  />
+                }
               />
             );
           })
