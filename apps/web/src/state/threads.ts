@@ -15,7 +15,12 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -43,6 +48,12 @@ const trackedAnswerTimelineVisible = Atom.family((key: string) =>
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
   trackedAnswersVisible: (ref) => trackedAnswerTimelineVisible(scopedThreadKey(ref)),
 });
+
+/** Holds the same detail stream an open timeline reads. The caller releases its hold. */
+export function mountThreadDetail({ environmentId, threadId }: ScopedThreadRef): () => void {
+  return appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
+}
+
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
