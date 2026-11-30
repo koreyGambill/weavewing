@@ -152,6 +152,9 @@ export function threadQuestionsInComposer(
   );
 }
 
+/** Joins the chosen option labels in an answer record's `choice`. */
+const CHOICE_SEPARATOR = ", ";
+
 /**
  * The composer record that carries a question's draft, or null without a draft. Its context id
  * is fixed per question, so a changed draft replaces the chip instead of adding another.
@@ -180,9 +183,36 @@ export function threadQuestionAnswerRecord(
     choice: question.options
       .filter((option) => answer.chosenOptionIds.includes(option.id))
       .map((option) => option.label)
-      .join(", "),
+      .join(CHOICE_SEPARATOR),
     note: answer.notes,
   };
+}
+
+/**
+ * The options a sent answer chose: the stored answer when it is the one this message sent,
+ * otherwise the options whose labels the record's choice lists. None when a label contains the
+ * separator itself, since the choice then cannot be split back into labels.
+ */
+export function sentAnswerChosenOptionIds(
+  question: Pick<ThreadQuestion, "options" | "answer" | "sentInMessageId">,
+  sent: {
+    readonly messageId?: string;
+    readonly answerRevision: number;
+    readonly choice: string;
+  },
+): ReadonlyArray<string> {
+  const stored = question.answer;
+  if (
+    stored !== null &&
+    ((sent.messageId !== undefined && question.sentInMessageId === sent.messageId) ||
+      (stored.draftRevision !== undefined && stored.draftRevision === sent.answerRevision))
+  )
+    return stored.chosenOptionIds;
+  const { options } = question;
+  if (sent.choice === "" || options.some((option) => option.label.includes(CHOICE_SEPARATOR)))
+    return [];
+  const labels = new Set(sent.choice.split(CHOICE_SEPARATOR));
+  return options.filter((option) => labels.has(option.label)).map((option) => option.id);
 }
 
 /**

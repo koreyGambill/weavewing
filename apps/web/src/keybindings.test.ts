@@ -472,6 +472,18 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
+  it("answers a question only from a focused card, even with a binding that has no when", () => {
+    const keybindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([{ key: "mod+enter", command: "question.answer" }]),
+    );
+    const modEnter = event({ key: "Enter", ctrlKey: true });
+    const resolve = (context: Record<string, boolean>) =>
+      resolveShortcutCommand(modEnter, keybindings, { platform: "Linux", context });
+    assert.equal(resolve({ questionCardFocus: true }), "question.answer");
+    assert.equal(resolve({ composerFocus: true, turnRunning: true }), "composer.sendAlternate");
+    assert.equal(resolve({}), null);
+  });
+
   it.each(["Linux", "Win32", "MacIntel"])(
     "opens the project picker without taking the tile shortcut on %s",
     (platform) => {

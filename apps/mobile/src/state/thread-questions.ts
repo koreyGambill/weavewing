@@ -71,7 +71,18 @@ export function useWaitingCardsEnabled(environmentId: EnvironmentId): boolean | 
  * Reads nothing while waiting cards are off or the connection cannot read the thread.
  */
 export function useThreadQuestionsWorkspace(threadRef: QuestionThreadRef) {
-  const enabled = useWaitingCardsEnabled(threadRef.environmentId) === true;
+  return useWorkspace(threadRef, useWaitingCardsEnabled(threadRef.environmentId) === true);
+}
+
+/**
+ * The thread's questions for a sent reference the user opened, read whether or not waiting
+ * cards are on, since the message refers to them either way. Reads nothing without permission.
+ */
+export function useSentQuestionsWorkspace(threadRef: QuestionThreadRef) {
+  return useWorkspace(threadRef, true);
+}
+
+function useWorkspace(threadRef: QuestionThreadRef, enabled: boolean) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const active = enabled && canRead;
   const query = useEnvironmentQuery(

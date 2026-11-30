@@ -1,13 +1,24 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ResolvedKeybindingsConfig,
+  type ThreadQuestion,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import {
+  compileResolvedKeybindingsConfig,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
@@ -20,7 +31,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
         writes.refuseNext = false;
         return { _tag: "Failure", cause: new Error("Connection lost.") };
       }
-      return { _tag: "Success", value: null };
+      return { _tag: "Success", value: { revision: 1, questions: [] } };
     }) as never,
 }));
 vi.mock(import("../../state/threadQuestions"), async (original) => {
@@ -33,6 +44,18 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       permissionAtom: () => Atom.make(true),
     } as never,
   };
+});
+
+// The app's keybindings, which a test can replace to try a custom binding.
+const appKeybindings = vi.hoisted(() => ({
+  atom: null as Atom.Writable<ResolvedKeybindingsConfig> | null,
+}));
+vi.mock(import("../../state/server"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { mergeWithDefaultKeybindings } = await import("@t3tools/shared/keybindings");
+  const atom = Atom.make(mergeWithDefaultKeybindings([])).pipe(Atom.keepAlive);
+  appKeybindings.atom = atom;
+  return { ...(await original()), primaryServerKeybindingsAtom: atom };
 });
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
@@ -213,4 +236,86 @@ it("keeps a question's Discuss reference when the server refuses its dismissal",
   );
   expect(records()).toHaveLength(1);
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
+});
+
+const drafted: ThreadQuestion = {
+  ...answered,
+  state: "open",
+  closedAt: null,
+  answer: { chosenOptionIds: ["mac"], notes: "", submittedAt: null, draftRevision: 1 },
+  answeredBy: null,
+};
+
+function DraftedCard() {
+  // Re-renders when the composer changes, as the timeline row does.
+  useSyncExternalStore(useComposerDraftStore.subscribe, () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef),
+  );
+  return <ThreadQuestionCard question={drafted} threadRef={threadRef} />;
+}
+
+const queuedAnswers = () =>
+  (useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? []).map(
+    (record) => [record.questionId, record.choice],
+  );
+const mod = () => (navigator.platform.includes("Mac") ? "Meta" : "Control");
+// Starts each shortcut test with an empty composer and empties it again, even after a failure.
+const emptyComposer = () => {
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  return { [Symbol.dispose]: () => useComposerDraftStore.setState({ draftsByThreadKey: {} }) };
+};
+
+it("answers from the note with the answer shortcut, while Enter still starts a new line", async () => {
+  using _composer = emptyComposer();
+  // router: false because the card never navigates.
+  await using screen = await render(<DraftedCard />, { router: false });
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.click(note);
+  await userEvent.keyboard("First{Enter}Second");
+  await expect.element(note).toHaveValue("First\nSecond");
+  expect(queuedAnswers()).toEqual([]);
+
+  await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+  await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+});
+
+it("leaves the answer shortcut to an input method that is composing", async () => {
+  using _composer = emptyComposer();
+  // router: false because the card never navigates.
+  await using screen = await render(<DraftedCard />, { router: false });
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.click(note);
+  const mac = navigator.platform.includes("Mac");
+  // The shortcut's handler cancels the key it takes, so an uncancelled key reached no handler.
+  const composing = new KeyboardEvent("keydown", {
+    key: "Enter",
+    ctrlKey: !mac,
+    metaKey: mac,
+    isComposing: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(note.element().dispatchEvent(composing)).toBe(true);
+
+  await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+  await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+});
+
+it("answers through a leader binding for the shortcut", async () => {
+  using _composer = emptyComposer();
+  appAtomRegistry.set(
+    appKeybindings.atom!,
+    mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([{ key: "leader enter", command: "question.answer" }]),
+    ),
+  );
+  using _bindings = {
+    [Symbol.dispose]: () =>
+      appAtomRegistry.set(appKeybindings.atom!, mergeWithDefaultKeybindings([])),
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(<DraftedCard />, { router: false });
+  await userEvent.click(screen.getByRole("textbox", { name: "Note for Q8" }));
+  await userEvent.keyboard("{Control>}a{/Control}{Enter}");
+  await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
 });

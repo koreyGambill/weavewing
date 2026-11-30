@@ -163,6 +163,7 @@ export function ThreadCard({
   heading,
   onCollapse,
   controls,
+  ref,
   children,
 }: {
   readonly id: string | undefined;
@@ -173,11 +174,13 @@ export function ThreadCard({
   readonly onCollapse?: (() => void) | undefined;
   /** The header's right side, such as the status badge. */
   readonly controls?: ReactNode;
+  readonly ref?: Ref<HTMLElement> | undefined;
   readonly children?: ReactNode;
 }) {
   return (
     <section
       id={id}
+      ref={ref}
       aria-label={label}
       className={cn(
         "@container min-w-0 space-y-1.5 rounded-lg border border-border border-l-2 bg-background px-2.5 py-2",

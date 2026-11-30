@@ -21,6 +21,7 @@ import {
   THREAD_QUESTIONS_ARTIFACT_ID,
   ThreadId,
   type OrchestrationV2Subagent,
+  type ThreadQuestion,
 } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -85,6 +86,17 @@ vi.mock(import("~/state/query"), async (original) => ({
     isPending: false,
     isSuccess: false,
     refresh: () => {},
+  })) as never,
+}));
+
+// The stored questions a sent reference reads once it is opened.
+const storedQuestions = vi.hoisted(() => ({ value: [] as ReadonlyArray<unknown> }));
+vi.mock(import("~/state/threadQuestions"), async (original) => ({
+  ...(await original()),
+  useThreadQuestionsWorkspace: ((_threadRef: unknown, enabled: boolean) => ({
+    workspace: enabled ? { revision: 1, questions: storedQuestions.value } : null,
+    refresh: () => {},
+    error: null,
   })) as never,
 }));
 
@@ -278,9 +290,13 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
-function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
+function setup({
+  scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }>,
+  questions = [] as ReadonlyArray<ThreadQuestion>,
+} = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
+  storedQuestions.value = questions;
 }
 
 const TASK_ID = ScheduledTaskId.make("task-1");
@@ -1909,6 +1925,122 @@ describe("MessagesTimeline sent references", () => {
     await expect.element(screen.getByText("#save")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Collapse all" }));
     expect(screen.text()).not.toContain("#save");
+  });
+
+  it("opens the full question from an answer or a Discuss reference, in place", async () => {
+    const asked = {
+      details: "Runs take **ten minutes** cold.",
+      options: [
+        { id: "local", label: "Local cache", description: "Fast on one machine only" },
+        { id: "shared", label: "Shared cache", description: "Reused by every CI runner" },
+        { id: "none", label: "No cache", description: "Always starts cold" },
+      ],
+      recommendedOptionIds: ["local"],
+      multiSelect: false,
+      createdAt: CREATED_AT,
+      closedAt: CREATED_AT,
+      answer: null,
+      answeredBy: null,
+      replacedBy: null,
+    };
+    setup({
+      questions: [
+        {
+          ...asked,
+          id: "Q1",
+          prompt: "Which cache should the nightly build use?",
+          state: "answered",
+          answeredBy: "user",
+        },
+        {
+          ...asked,
+          id: "Q2",
+          kind: "task",
+          prompt: "Rotate the deploy key before Friday's release",
+          state: "replaced",
+          replacedBy: "Q4",
+        },
+      ],
+    });
+    const discuss = {
+      version: 1 as const,
+      kind: "waiting-item" as const,
+      contextId: ComposerContextId.make("waiting-item_question-q2"),
+      label: "Q2 · discuss · Rotate the deploy key",
+      itemKind: "question" as const,
+      key: "Q2",
+      ref: "Q2",
+      title: "Rotate the deploy key",
+      note: "Which key does staging use?",
+    };
+    // An answer to a question the thread no longer has.
+    const gone = {
+      ...answer,
+      contextId: ComposerContextId.make("answer_q9"),
+      label: "Q9: Pick a region",
+      questionId: "Q9",
+      question: "Which region should host the cache?",
+      choice: "us-east",
+      note: "Closest to the runners",
+    };
+    const sent = [answer, discuss, gone];
+    await using screen = await renderTimeline([
+      message(`About these ${sent.map(formatComposerContextReference).join(" ")}`, {
+        context: { version: 1, records: sent },
+      }),
+    ]);
+    const options = () => document.querySelectorAll('[role="radiogroup"]');
+
+    await expect.element(screen.getByText(answer.question)).toBeVisible();
+    const showQ1 = screen.getByRole("button", { name: "Show the full question Q1" });
+    const before = showQ1.element().getBoundingClientRect();
+    await userEvent.click(showQ1);
+    const hideQ1 = screen.getByRole("button", { name: "Hide the full question Q1" });
+    await expect.element(screen.getByText("Reused by every CI runner")).toBeVisible();
+    expect(hideQ1.element().getBoundingClientRect().top).toBe(before.top);
+    // Open, the stored question's prompt replaces the one the record carried.
+    await expect
+      .element(screen.getByText("Which cache should the nightly build use?"))
+      .toBeVisible();
+    expect(screen.text()).not.toContain(answer.question);
+    await expect.element(screen.getByText("ten minutes")).toBeVisible();
+    await expect.element(screen.getByText("Fast on one machine only")).toBeVisible();
+    await expect.element(screen.getByText("Always starts cold")).toBeVisible();
+    await expect.element(screen.getByText("Recommended")).toBeVisible();
+    await expect.element(screen.getByText("Received by the agent")).toBeVisible();
+    const [answerOptions] = options();
+    expect(
+      [...answerOptions!.querySelectorAll('[role="radio"]')].map((radio) =>
+        radio.getAttribute("aria-checked"),
+      ),
+    ).toEqual(["false", "true", "false"]);
+    // Find still counts only what the message sent.
+    expect(collectThreadFindRanges(screen.container, "starts cold")).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show the full question Q2" }));
+    await expect.element(screen.getByText(discuss.note)).toBeVisible();
+    await expect
+      .element(screen.getByText("Rotate the deploy key before Friday's release"))
+      .toBeVisible();
+    await expect.element(screen.getByText("Task")).toBeVisible();
+    await expect.element(screen.getByText("Replaced by Q4")).toBeVisible();
+    expect(options()).toHaveLength(2);
+    expect(options()[1]!.querySelector('[aria-checked="true"]')).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show the full question Q9" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Hide the full question Q9" }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText(gone.question)).toBeVisible();
+    await expect.element(screen.getByText(gone.choice)).toBeVisible();
+    await expect.element(screen.getByText(gone.note)).toBeVisible();
+    expect(options()).toHaveLength(2);
+
+    await userEvent.click(hideQ1);
+    await expect.element(showQ1).toHaveAttribute("aria-expanded", "false");
+    expect(options()).toHaveLength(1);
+    await expect.element(screen.getByText(answer.question)).toBeVisible();
+    await expect.element(screen.getByText(answer.note)).toBeVisible();
   });
 
   it("selects find matches after CRLF line endings in the body and in a reference", async () => {

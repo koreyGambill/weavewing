@@ -20,7 +20,7 @@ import {
 } from "@t3tools/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -38,6 +38,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionNoteBox } from "./QuestionNoteBox";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
+import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import {
   HelpButton,
   NextReferenceButton,
@@ -221,6 +222,10 @@ export function ThreadQuestionCard({
   };
 
   const closed = outcome !== null;
+  const cardRef = useRef<HTMLElement>(null);
+  const answerShortcut = useQuestionAnswerShortcut(cardRef, !closed, () => {
+    if (usable && !answerInComposer && hasDraft) void toComposer();
+  });
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const reopen = () => {
     setExpanded(false);
@@ -295,6 +300,7 @@ export function ThreadQuestionCard({
         />
       }
       onCollapse={closed ? () => setExpanded(false) : undefined}
+      ref={cardRef}
       controls={
         <>
           {actions}
@@ -448,7 +454,9 @@ export function ThreadQuestionCard({
                     : answerInComposer
                       ? HELP.cancel
                       : hasDraft
-                        ? HELP.answer
+                        ? answerShortcut
+                          ? `${HELP.answer} (${answerShortcut})`
+                          : HELP.answer
                         : HELP.answerDisabled
                 }
                 // A disabled primary button still reads as live, so Answer is primary only when usable.
