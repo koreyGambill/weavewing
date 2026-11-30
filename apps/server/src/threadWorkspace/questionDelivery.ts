@@ -1,6 +1,7 @@
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  type ComposerContextRecord,
   type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurn,
@@ -8,9 +9,14 @@ import {
   type OrchestrationV2RunAttempt,
   type RunId,
   type ThreadQuestion,
+  type WaitingItemContextRecord,
 } from "@t3tools/contracts";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
-type Message = Pick<OrchestrationV2ConversationMessage, "id" | "role" | "createdBy" | "context">;
+type Message = Pick<
+  OrchestrationV2ConversationMessage,
+  "id" | "role" | "createdBy" | "context" | "text" | "runId"
+>;
 type Run = Pick<
   OrchestrationV2Run,
   "id" | "status" | "userMessageId" | "inputMessageIds" | "mergedIntoRunId"
@@ -39,17 +45,54 @@ export function runsWithProviderTurn(
 
 type Reach = "none" | "sent" | "received";
 
-/** The card's Discuss reference to this question that the user's message carries, if any. */
-const discussReference = (message: Message, questionId: string) =>
-  message.role === "user" && message.createdBy === "user"
-    ? message.context?.records.find(
-        (record) =>
-          record.kind === "waiting-item" &&
-          "itemKind" in record &&
-          record.itemKind === "question" &&
-          record.key === questionId,
-      )
-    : undefined;
+const isQuestionReference = (
+  record: ComposerContextRecord,
+  questionId: string,
+): record is WaitingItemContextRecord =>
+  record.kind === "waiting-item" &&
+  "itemKind" in record &&
+  record.itemKind === "question" &&
+  record.key === questionId;
+
+/**
+ * The card's Discuss reference to this question in the user's message, when its text cites it:
+ * the provider text skips a record the text does not cite.
+ */
+function discussReference(
+  message: Message,
+  questionId: string,
+): WaitingItemContextRecord | undefined {
+  if (message.role !== "user" || message.createdBy !== "user") return undefined;
+  const record = message.context?.records.find((entry): entry is WaitingItemContextRecord =>
+    isQuestionReference(entry, questionId),
+  );
+  if (record === undefined) return undefined;
+  const cited = collectComposerContextReferences(message.text).some(
+    (occurrence) => occurrence.contextId === record.contextId,
+  );
+  return cited ? record : undefined;
+}
+
+/**
+ * Whether a provider received this message itself. A message that started its own run did once a
+ * provider accepted that turn. One steered into a running turn did only once that turn completed:
+ * until the adapter takes the steer it can still be declined, and the message then runs on its
+ * own, which decides instead.
+ */
+function providerReceived(
+  message: Message,
+  runs: ReadonlyArray<Run>,
+  accepted: ReadonlySet<RunId>,
+): boolean {
+  const own = runs.find(
+    (run) => run.userMessageId === message.id && run.mergedIntoRunId === undefined,
+  );
+  if (own !== undefined) return accepted.has(own.id);
+  const joined = runs.find(
+    (run) => run.id === message.runId && run.inputMessageIds?.includes(message.id) === true,
+  );
+  return joined !== undefined && joined.status === "completed" && accepted.has(joined.id);
+}
 
 function runReach(
   run: Run,
@@ -133,10 +176,10 @@ export interface QuestionDiscussion {
 }
 
 /**
- * Where each waiting question's discussion is: the user message carrying a comment on its
- * current note, or else the message already recorded as discussing it once a provider accepted
- * its turn and its note was consumed, or the answer the agent reopened to discuss. Only an accepted turn clears the note, and only while the
- * draft still holds what was sent; a message whose run ended unstarted discusses nothing.
+ * Where each waiting question's discussion is: a received message that delivered the draft's
+ * current note, which then clears; else a message carrying a comment on that note, the message
+ * recorded as discussing it, or the answer the agent reopened to discuss. A message whose run
+ * ended unstarted discusses nothing.
  */
 export function questionDiscussions(
   questions: ReadonlyArray<ThreadQuestion>,
@@ -176,29 +219,31 @@ export function questionDiscussions(
       message.id === question.discussedInMessageId &&
       (((answer === null || answer.notes === "") && commentOf(message) !== undefined) ||
         recordOf(message, THREAD_QUESTIONS_ARTIFACT_ID) !== undefined);
-    // A Discuss reference keeps the question discussing while its message can still reach the
-    // agent, and takes the note it carried once received, while the draft still holds that note.
+    // The draft's note was delivered once a message the provider received cites the question's
+    // Discuss reference carrying that same note. Read from the messages each time, so a late draft
+    // save or an edited queued message decides it, and the note clears only then.
+    const draftNote = answer === null || answer.notes.trim() === "" ? null : answer.notes;
+    const delivered =
+      draftNote === null
+        ? undefined
+        : messages.find(
+            (message) =>
+              discussReference(message, question.id)?.note === draftNote &&
+              providerReceived(message, runs, accepted),
+          );
+    if (delivered !== undefined) {
+      discussions.set(question.id, { messageId: delivered.id, clearNote: true });
+      continue;
+    }
+    // A Discuss reference keeps the question discussing while its message can still reach the agent.
     const referenced = messages.find(
       (message) =>
         message.id === question.discussedInMessageId &&
         discussReference(message, question.id) !== undefined &&
         messageReach(message, runs, accepted) !== "none",
     );
-    const referenceNote = (message: Message) => {
-      const record = discussReference(message, question.id);
-      return record !== undefined && "note" in record ? record.note : undefined;
-    };
     let found: QuestionDiscussion | undefined =
-      referenced === undefined
-        ? undefined
-        : {
-            messageId: referenced.id,
-            clearNote:
-              answer !== null &&
-              answer.notes.trim() !== "" &&
-              referenceNote(referenced) === answer.notes &&
-              messageReach(referenced, runs, accepted) === "received",
-          };
+      referenced === undefined ? undefined : { messageId: referenced.id, clearNote: false };
     for (const message of messages) {
       const current = isCurrent(message);
       if (!current && !consumed(message)) continue;

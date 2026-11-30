@@ -10,6 +10,7 @@ import {
   type OrchestrationV2Run,
   type ThreadQuestion,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -50,14 +51,18 @@ const record = (
   choice: "",
   note: "yes",
 });
+// The text cites every record, as a composer writes it; `runId` is the run the message is on.
 const message = (
   id: string,
   records: ReadonlyArray<ArtifactAnswerContextRecord | WaitingItemContextRecord>,
   createdBy: "user" | "agent" = "user",
+  extra: { readonly text?: string; readonly runId?: string } = {},
 ) => ({
   id: MessageId.make(id),
   role: "user" as const,
   createdBy,
+  text: extra.text ?? records.map((entry) => formatComposerContextReference(entry)).join(" "),
+  runId: extra.runId === undefined ? null : RunId.make(extra.runId),
   context: { version: 1 as const, records: [...records] },
 });
 // `accepted`: a provider turn exists for one of the run's attempts.
@@ -259,7 +264,7 @@ describe("questionDiscussions", () => {
     ).toEqual({});
   });
 
-  it("clears the note a Discuss reference carried once received, unless the draft changed", () => {
+  it("clears a note a Discuss reference delivered, read from the messages alone", () => {
     const reference: WaitingItemContextRecord = {
       version: 1,
       kind: "waiting-item",
@@ -272,18 +277,52 @@ describe("questionDiscussions", () => {
       note: "yes",
     };
     const m1 = message("m1", [reference]);
-    const marked = question("Q1", { discussedInMessageId: MessageId.make("m1") });
-    const received = [run("r1", "m1", "running", { accepted: true })];
-    expect(discussed([marked], [m1], [run("r1", "m1", "queued")])).toEqual({ Q1: "m1" });
-    expect(discussed([marked], [m1], received)).toEqual({ Q1: "m1:clear" });
-    // The user edited the note after sending, or the reference carried none: the draft stays.
+    // No marker: a draft save that landed after the send, or a queued edit, dropped it.
+    const unmarked = question("Q1");
+    expect(discussed([unmarked], [m1], [run("r1", "m1", "queued")])).toEqual({});
+    expect(discussed([unmarked], [m1], [run("r1", "m1", "running", { accepted: true })])).toEqual({
+      Q1: "m1:clear",
+    });
+    // The user edited the note after sending: what they wrote since stays.
     const edited = question("Q1", {
-      discussedInMessageId: MessageId.make("m1"),
       answer: { chosenOptionIds: [], notes: "yes, and more", submittedAt: null, draftRevision: 4 },
     });
-    expect(discussed([edited], [m1], received)).toEqual({ Q1: "m1" });
-    const { note: _note, ...bare } = reference;
-    expect(discussed([marked], [message("m1", [bare])], received)).toEqual({ Q1: "m1" });
+    expect(discussed([edited], [m1], [run("r1", "m1", "running", { accepted: true })])).toEqual({});
+    // A record the text does not cite never reached the provider text.
+    expect(
+      discussed(
+        [unmarked],
+        [message("m1", [reference], "user", { text: "About Q1" })],
+        [run("r1", "m1", "running", { accepted: true })],
+      ),
+    ).toEqual({});
+  });
+
+  it("clears a steered note only once the turn it steered completed with it", () => {
+    const reference: WaitingItemContextRecord = {
+      version: 1,
+      kind: "waiting-item",
+      contextId: ComposerContextId.make("waiting-item_Q1"),
+      label: "Q1 · discuss · Q1",
+      itemKind: "question",
+      key: "Q1",
+      ref: "Q1",
+      title: "Q1",
+      note: "yes",
+    };
+    const steer = message("m2", [reference], "user", { runId: "r1" });
+    const steered = (status: OrchestrationV2Run["status"]) =>
+      run("r1", "m1", status, { inputMessageIds: [MessageId.make("m2")], accepted: true });
+    // The run took the steer before the adapter did; it can still be declined.
+    expect(discussed([question("Q1")], [steer], [steered("running")])).toEqual({});
+    expect(discussed([question("Q1")], [steer], [steered("completed")])).toEqual({
+      Q1: "m2:clear",
+    });
+    // Declined, it runs on its own, and that run decides.
+    const resent = message("m2", [reference], "user", { runId: "r2" });
+    expect(
+      discussed([question("Q1")], [resent], [steered("completed"), run("r2", "m2", "queued")]),
+    ).toEqual({});
   });
 
   it("ends when the comment's turn ends before a provider accepted it", () => {

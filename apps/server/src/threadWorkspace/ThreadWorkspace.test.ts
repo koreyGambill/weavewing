@@ -40,6 +40,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Workspaces from "./ThreadWorkspace.ts";
 import fixture from "./testdata/legacy-workspace.json" with { type: "json" };
 
@@ -1219,7 +1220,8 @@ const userMessage = (
   createdBy: "user",
   creationSource: "web",
   origin: { kind: "user" },
-  text: "Answers",
+  // Cites every record, as a composer writes it; the provider text skips uncited records.
+  text: records.map((record) => formatComposerContextReference(record)).join(" "),
   context: { version: 1, records: [...records] },
   attachments: [],
   streaming: false,
@@ -1540,58 +1542,53 @@ it.effect("keeps a question waiting and counted when a message only discusses it
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect(
-  "clears the note a Discuss reference carried once its turn starts, not an edited one",
-  () =>
-    Effect.gen(function* () {
-      const h = yield* harness();
-      yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Proxy?" }] });
-      const discuss = (id: string, note: string): OrchestrationV2ConversationMessage =>
-        userMessage(id, [
-          {
-            version: 1,
-            kind: "waiting-item",
-            contextId: ComposerContextId.make("waiting-item_question-Q1"),
-            label: "Q1 · discuss · Proxy?",
-            itemKind: "question",
-            key: "Q1",
-            ref: "Q1",
-            title: "Proxy?",
-            note,
-          },
-        ]);
-      const draft = (notes: string) =>
-        h.service.questionDraft({ threadId, answers: { Q1: { chosenOptionIds: [], notes } } });
-      const send = (id: string, note: string) =>
-        Effect.gen(function* () {
-          h.messages.push(discuss(id, note));
-          h.threadRuns.push(threadRun(`r-${id}`, id, "queued"));
-          yield* h.service.markDiscussed({
-            threadId,
-            messageId: MessageId.make(id),
-            questionIds: ["Q1"],
-            taskIds: [],
-          });
+it.effect("clears a note a Discuss reference delivered, even when its save landed late", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Proxy?" }] });
+    const discuss = (id: string, note: string): OrchestrationV2ConversationMessage =>
+      userMessage(id, [
+        {
+          version: 1,
+          kind: "waiting-item",
+          contextId: ComposerContextId.make("waiting-item_question-Q1"),
+          label: "Q1 · discuss · Proxy?",
+          itemKind: "question",
+          key: "Q1",
+          ref: "Q1",
+          title: "Proxy?",
+          note,
+        },
+      ]);
+    const draft = (notes: string) =>
+      h.service.questionDraft({ threadId, answers: { Q1: { chosenOptionIds: [], notes } } });
+    const send = (id: string, note: string) =>
+      Effect.gen(function* () {
+        h.messages.push(discuss(id, note));
+        h.threadRuns.push(threadRun(`r-${id}`, id, "queued"));
+        yield* h.service.markDiscussed({
+          threadId,
+          messageId: MessageId.make(id),
+          questionIds: ["Q1"],
+          taskIds: [],
         });
-      yield* draft("why do we need the proxy?");
-      yield* send("m1", "why do we need the proxy?");
-      expect((yield* h.service.get({ threadId })).questions[0]?.answer?.notes).toBe(
-        "why do we need the proxy?",
-      );
-      h.acceptTurn("r-m1");
-      expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
-        discussedInMessageId: "m1",
-        answer: { notes: "" },
       });
-      // Edited after sending: the draft keeps what the user wrote since.
-      yield* draft("first thought");
-      yield* send("m2", "first thought");
-      yield* draft("first thought, revised");
-      h.acceptTurn("r-m2");
-      expect((yield* h.service.get({ threadId })).questions[0]?.answer?.notes).toBe(
-        "first thought, revised",
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+    const notes = () =>
+      h.service.get({ threadId }).pipe(Effect.map((w) => w.questions[0]?.answer?.notes));
+    // Sent while the card's last keystrokes were still saving; the save lands after the send.
+    yield* draft("why do we need");
+    yield* send("m1", "why do we need the proxy?");
+    yield* draft("why do we need the proxy?");
+    expect(yield* notes()).toBe("why do we need the proxy?");
+    h.acceptTurn("r-m1");
+    expect(yield* notes()).toBe("");
+    // Edited after sending: the draft no longer holds what was sent, so it stays.
+    yield* draft("first thought");
+    yield* send("m2", "first thought");
+    yield* draft("first thought, revised");
+    h.acceptTurn("r-m2");
+    expect(yield* notes()).toBe("first thought, revised");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("keeps a comment's note until its turn starts, and drops one edited in the queue", () =>

@@ -463,6 +463,8 @@ const make = Effect.gen(function* () {
           isWaiting(question) &&
           (question.sentInMessageId !== undefined ||
             question.discussedInMessageId !== undefined ||
+            // A Discuss reference may have delivered the note; no marker records that.
+            (question.answer?.notes.trim() ?? "") !== "" ||
             (scan === "drafts" &&
               question.answer !== null &&
               (question.answer.chosenOptionIds.length > 0 || question.answer.notes.trim()))),
