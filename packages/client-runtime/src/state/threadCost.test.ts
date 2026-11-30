@@ -1,13 +1,20 @@
 import {
   EnvironmentId,
   ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
   ThreadId,
   type ThreadCostEntry,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { apiKeyThreadCost, threadApiCostQuery, threadCostNotes } from "./threadCost.ts";
+import {
+  apiKeyThreadCost,
+  threadApiCostQuery,
+  threadCostLedgerRevision,
+  threadCostNotes,
+} from "./threadCost.ts";
 
 const providers = [
   {
@@ -66,18 +73,25 @@ describe("apiKeyThreadCost", () => {
 });
 
 describe("threadCostNotes", () => {
-  it("says which work is estimated or left out", () => {
-    expect(
-      threadCostNotes({
-        costUsd: 1.5,
-        tokens: 1_000,
-        unpricedTokens: 200,
-        otherTokens: 500,
-        excludesOtherInstances: true,
-      }),
-    ).toEqual([
-      "Estimated at list price from 1.50K reported tokens. Your bill may differ.",
-      "Subagents and compaction (500 tokens) are estimated.",
+  it("qualifies the total when some work has no known rate", () => {
+    const cost = apiKeyThreadCost(
+      {
+        instances: [
+          entry("claudeApi", {
+            costUsd: 1.5,
+            tokens: 1_000,
+            unpricedTokens: 200,
+            otherTokens: 500,
+            otherCostUsdEstimate: null,
+          }),
+          entry("codex"),
+        ],
+      },
+      providers,
+    );
+    expect(cost === null ? [] : threadCostNotes(cost)).toEqual([
+      "Estimated at list price for usage with known rates. Your bill may differ.",
+      "Subagent and compaction costs are included when a rate is available.",
       "200 tokens have no list price and are left out.",
       "Turns on subscription providers are left out.",
     ]);
@@ -92,7 +106,7 @@ describe("threadCostNotes", () => {
         otherTokens: 0,
         excludesOtherInstances: false,
       }),
-    ).toEqual(["Estimated at list price from 100 reported tokens. Your bill may differ."]);
+    ).toEqual([]);
   });
 });
 
@@ -104,13 +118,13 @@ describe("threadApiCostQuery", () => {
       return fetches;
     }).pipe(Atom.keepAlive);
     const registry = AtomRegistry.make();
-    const read = (providerInstanceId: string, settledAt: string | null | undefined) => {
+    const read = (providerInstanceId: string, revision: string | null | undefined) => {
       const atom = threadApiCostQuery(() => query, {
         environmentId: EnvironmentId.make("env"),
         threadId: ThreadId.make("thread"),
         providerInstanceId: ProviderInstanceId.make(providerInstanceId),
         providers,
-        settledAt,
+        revision,
       });
       return atom === null ? null : registry.get(atom);
     };
@@ -123,14 +137,29 @@ describe("threadApiCostQuery", () => {
     expect(fetches()).toBe(0);
   });
 
-  it("keeps the last answer mid-turn and refetches once the turn settles", async () => {
+  it("keeps the last answer mid-turn and refetches when the ledger changes without a context report", async () => {
     const { read, fetches } = setup();
-    expect(read("claudeApi", "turn-1")).toBe(1);
+    const turn = {
+      id: ProviderTurnId.make("turn-1"),
+      providerThreadId: ProviderThreadId.make("provider-thread"),
+      turnTokenUsage: {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 100,
+        outputTokens: 50,
+        hasSubagents: false,
+      },
+    } as const;
+    const revised = {
+      ...turn,
+      turnTokenUsage: { ...turn.turnTokenUsage, outputTokens: 75 },
+    };
+    expect(read("claudeApi", threadCostLedgerRevision([turn]))).toBe(1);
     expect(read("claudeApi", undefined)).toBe(1);
     await Promise.resolve();
     expect(fetches()).toBe(1);
-    read("claudeApi", "turn-2");
+    read("claudeApi", threadCostLedgerRevision([revised]));
     await Promise.resolve();
-    expect(read("claudeApi", "turn-2")).toBe(2);
+    expect(read("claudeApi", threadCostLedgerRevision([revised]))).toBe(2);
   });
 });
