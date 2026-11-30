@@ -15,6 +15,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -100,6 +101,8 @@ const offeredText = (message: SDKUserMessage | undefined) =>
 
 const runRewindScenario = (options: { readonly continuationBlocked: boolean }) =>
   Effect.gen(function* () {
+    const sourceRead = yield* Deferred.make<void>();
+    let watchSourceRead = false;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* checkpointWorkspace("context-rewind");
@@ -259,6 +262,41 @@ const runRewindScenario = (options: { readonly continuationBlocked: boolean }) =
       const parentEnded = yield* runEnded(parent.id);
       yield* Queue.offer(processes[0]!.frames, result("rewinding-done"));
       yield* Fiber.join(parentEnded);
+      if (options.continuationBlocked) {
+        watchSourceRead = true;
+        const rewind = yield* orchestrator
+          .dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("rewind-to-reply"),
+            sourceThreadId: threadId,
+            targetThreadId: ThreadId.make("thread:context-rewind-archive"),
+            sourcePoint: {
+              type: "rewind_to_reply",
+              runId: parent.id,
+              messageId: MessageId.make("reply"),
+            },
+            sideChat: true,
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+        const waited = yield* Effect.raceFirst(
+          Deferred.await(sourceRead).pipe(Effect.as(true)),
+          Fiber.join(rewind).pipe(Effect.as(false)),
+        );
+        watchSourceRead = false;
+        assert.isTrue(waited, "rewind should wait for its source checkpoint");
+        yield* worker.drain();
+        const result = yield* Fiber.join(rewind);
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.equal(result.failure._tag, "OrchestratorDispatchError");
+          if (result.failure._tag === "OrchestratorDispatchError") {
+            assert.notEqual(result.failure.cause, "The source run's checkpoint has not finished.");
+          }
+        }
+      }
+
       yield* worker.drain();
       yield* orchestrator.resumeQueuedRuns;
       yield* worker.drain();
@@ -268,7 +306,25 @@ const runRewindScenario = (options: { readonly continuationBlocked: boolean }) =
         ProviderReplayHarness.layerWithRegistry(
           { name: "context-rewind" },
           ProviderAdapterRegistry.layerSingle(adapter),
-          { runEffectWorker: false },
+          {
+            runEffectWorker: false,
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: (threadId, fields, filter) =>
+                store
+                  .getThreadRecords(threadId, fields, filter)
+                  .pipe(
+                    Effect.tap(() =>
+                      watchSourceRead &&
+                      filter === undefined &&
+                      fields.length === 1 &&
+                      fields[0] === "runs"
+                        ? Deferred.succeed(sourceRead, undefined)
+                        : Effect.void,
+                    ),
+                  ),
+            }),
+          },
         ),
       ),
     );

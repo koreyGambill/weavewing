@@ -18162,16 +18162,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   const awaitSourceCheckpoint = Effect.fn("Orchestrator.awaitSourceCheckpoint")(
-    function* (threadId: ThreadId, point: OrchestrationV2ThreadForkSourcePoint) {
-      if (point.type !== "run" && point.type !== "latest_stable") return;
+    function* (
+      threadId: ThreadId,
+      point: Extract<OrchestrationV2ServerCommand, { type: "thread.fork" }>["sourcePoint"],
+    ) {
+      if (point.type === "checkpoint" || point.type === "assistant_selection") return;
       const { runs } = yield* projectionStore.getThreadRecords(
         threadId,
         ["runs"],
         point.type === "run" ? { runIds: [point.runId] } : undefined,
       );
-      const run = point.type === "run" ? runs[0] : latestExecutedRun(runs);
-      if (run?.checkpointPending !== true) return;
-      yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${run.id}`);
+      const candidates =
+        point.type === "rewind" || point.type === "rewind_to_reply"
+          ? runs
+          : [point.type === "run" ? runs[0] : latestExecutedRun(runs)];
+      for (const run of candidates) {
+        if (run?.checkpointPending === true) {
+          yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${run.id}`);
+        }
+      }
     },
     (effect) => Effect.ignore(effect),
   );
@@ -18181,10 +18190,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Capture commits under the source thread lock.
-    if (
-      (command.type === "thread.fork" || command.type === "thread.merge_back") &&
-      (command.sourcePoint.type === "run" || command.sourcePoint.type === "latest_stable")
-    ) {
+    if (command.type === "thread.fork" || command.type === "thread.merge_back") {
       yield* awaitSourceCheckpoint(command.sourceThreadId, command.sourcePoint);
     } else if (command.type === "delegated_task.request" && command.contextSource !== undefined) {
       yield* awaitSourceCheckpoint(command.contextSource.threadId, command.contextSource.point);
