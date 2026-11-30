@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-/** The launcher install.sh, `t3 install`, and `t3 update` write; exec by absolute path. */
+/** The launcher install.sh, `weavewing install`, and `weavewing update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
@@ -43,7 +43,7 @@ describe.skipIf(!linuxX64)("installer home", () => {
     const home = NodePath.join(root, homeName);
     const version = "1.2.3";
     const target = NodePath.join(home, "runtime/versions", version);
-    const launcher = NodePath.join(root, "bin/t3");
+    const launcher = NodePath.join(root, "bin/weavewing");
     try {
       await NodeFSP.mkdir(target, { recursive: true });
       await markInstalled(target, version);
@@ -68,7 +68,7 @@ describe.skipIf(!linuxX64)("installer home", () => {
       expect(first.status, first.stdout + first.stderr).toBe(0);
       const { status, stdout, stderr } = install();
       expect(status, stdout + stderr).toBe(0);
-      expect(stderr).toContain(`Installed T3 Code ${version}`);
+      expect(stderr).toContain(`Installed Weavewing ${version}`);
       expect(await NodeFSP.readFile(launcher, "utf8")).toBe(
         launcherScript(NodePath.join(target, "t3")),
       );
@@ -146,7 +146,7 @@ describe.skipIf(!linuxX64)("installer channel lookup", () => {
         },
       );
       expect(code, output).toBe(0);
-      expect(output).toContain(`Installed T3 Code ${version}`);
+      expect(output).toContain(`Installed Weavewing ${version}`);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -194,7 +194,7 @@ describe.skipIf(!linuxX64)("installer archive download", () => {
         },
       );
       expect(code, output).not.toBe(0);
-      expect(output).toMatch(new RegExp(`t3 install: .*${archive.replaceAll(".", "\\.")}`));
+      expect(output).toMatch(new RegExp(`weavewing install: .*${archive.replaceAll(".", "\\.")}`));
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -203,7 +203,7 @@ describe.skipIf(!linuxX64)("installer archive download", () => {
   });
 });
 
-/** Runs an installer for a version that is already unpacked, so only the t3 command step runs. */
+/** Runs an installer for a version that is already unpacked, so only the command step runs. */
 async function installOver(input: {
   readonly script: "install.sh" | "install.ps1";
   readonly home: string;
@@ -235,19 +235,19 @@ async function installOver(input: {
   return { code: result.status, output: `${result.stdout}${result.stderr}`, target };
 }
 
-describe.skipIf(!linuxX64)("install.sh t3 command", () => {
+describe.skipIf(!linuxX64)("install.sh weavewing command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-"));
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
-      const link = NodePath.join(binDir, "t3");
+      const link = NodePath.join(binDir, "weavewing");
       await NodeFSP.mkdir(binDir, { recursive: true });
 
       await NodeFSP.writeFile(link, "#!/bin/sh\necho mine\n");
       const foreign = await installOver({ script: "install.sh", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain(`another t3 is already at ${link}`);
+      expect(foreign.output).toContain(`another weavewing is already at ${link}`);
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
       // Not even from inside the versions folder, where `.` would resolve into it.
       const fromVersions = await installOver({
@@ -305,7 +305,7 @@ describe.skipIf(!linuxX64)("install.sh t3 command", () => {
       expect(noShell.code, noShell.output).toBe(0);
       expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
 
-      // Its folder on PATH with a trailing slash is still this t3, not another one.
+      // Its folder on PATH with a trailing slash is still this command, not another one.
       const slashed = await installOver({
         script: "install.sh",
         home,
@@ -313,7 +313,7 @@ describe.skipIf(!linuxX64)("install.sh t3 command", () => {
         env: { HOME: root, PATH: `${binDir}/:/usr/bin:/bin` },
       });
       expect(slashed.code, slashed.output).toBe(0);
-      expect(slashed.output).toContain("Run t3 to use T3 Code here");
+      expect(slashed.output).toContain("Run weavewing to use Weavewing here");
 
       // A relative folder is made absolute, so the PATH command never follows the working directory.
       const relative = await installOver({
@@ -334,7 +334,7 @@ describe.skipIf(!linuxX64)("install.sh t3 command", () => {
       expect(await NodeFSP.readFile(link, "utf8")).toBe(edited);
 
       await NodeFSP.rm(link);
-      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      await NodeFSP.symlink(NodePath.join(home, "command/weavewing"), link);
       const overDesktop = await installOver({
         script: "install.sh",
         home: `${home}//`,
@@ -348,90 +348,126 @@ describe.skipIf(!linuxX64)("install.sh t3 command", () => {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
-});
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
-  it("replaces only its own t3.cmd, also in non-ASCII and bracketed paths", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
+  it("never writes a t3 in the bin folder, even one an older install of this home made", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-legacy-"));
     try {
-      // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
-      const home = NodePath.join(root, "José", ".t3");
-      const binDir = NodePath.join(root, "bin[t3]");
-      const shim = NodePath.join(binDir, "t3.cmd");
+      const home = NodePath.join(root, "home");
+      const binDir = NodePath.join(root, "bin");
       await NodeFSP.mkdir(binDir, { recursive: true });
-
-      const desktopShim = '@echo off\r\n"C:\\Program Files\\T3 Code\\T3 Code.exe" "x" %*\r\n';
-      await NodeFSP.writeFile(shim, desktopShim);
-      const foreign = await installOver({ script: "install.ps1", home, binDir });
-      expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain("another t3 is already at");
-      expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
-
-      // A hand-edited wrapper may set its own environment; replacing it would drop that.
-      const edited = `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "t3.exe")}" %*`;
-      await NodeFSP.writeFile(shim, edited, "utf8");
-      const wrapper = await installOver({ script: "install.ps1", home, binDir });
-      expect(wrapper.code).not.toBe(0);
-      expect(await NodeFSP.readFile(shim, "utf8")).toBe(edited);
-
-      const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\t3.exe" %*`;
-      await NodeFSP.writeFile(shim, climbing, "utf8");
-      const outside = await installOver({ script: "install.ps1", home, binDir });
-      expect(outside.code).not.toBe(0);
-      expect(await NodeFSP.readFile(shim, "utf8")).toBe(climbing);
-
-      const older = NodePath.join(home, "runtime", "versions", "1.0.0", "t3.exe");
-      await NodeFSP.writeFile(shim, `@echo off\r\n"${older}" %*`, "utf8");
-      const upgrade = await installOver({ script: "install.ps1", home, binDir });
-      expect(upgrade.code, upgrade.output).toBe(0);
-      expect(await NodeFSP.readFile(shim, "utf8")).toContain(
-        NodePath.join(upgrade.target, "t3.exe"),
-      );
-
-      const again = await installOver({ script: "install.ps1", home, binDir });
-      expect(again.code, again.output).toBe(0);
-
-      // Another t3 first on PATH still runs, so the installer names this one in full.
-      const otherBin = NodePath.join(root, "other");
-      await NodeFSP.mkdir(otherBin);
-      await NodeFSP.writeFile(NodePath.join(otherBin, "t3.cmd"), "@echo off\r\n");
-      // Windows spells it Path; a second PATH key would be ambiguous.
-      const pathKey =
-        Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-      const shadowed = await installOver({
-        script: "install.ps1",
+      // A generated launcher into this home cannot be told from upstream's in the same home.
+      const legacy = NodePath.join(binDir, "t3");
+      const legacyScript = launcherScript(NodePath.join(home, "runtime/versions/1.0.0/t3"));
+      await NodeFSP.writeFile(legacy, legacyScript, { mode: 0o755 });
+      // It runs first on PATH, and the new command does not shadow it.
+      const installed = await installOver({
+        script: "install.sh",
         home,
         binDir,
-        env: { [pathKey]: `${otherBin};${process.env[pathKey] ?? ""}` },
+        env: { HOME: root, PATH: `${binDir}:/usr/bin:/bin` },
       });
-      expect(shadowed.code, shadowed.output).toBe(0);
-      expect(shadowed.output).toContain(
-        `Another t3 at ${NodePath.join(otherBin, "t3.cmd")} runs first`,
+      expect(installed.code, installed.output).toBe(0);
+      expect(await NodeFSP.readFile(legacy, "utf8")).toBe(legacyScript);
+      expect(await NodeFSP.readFile(NodePath.join(binDir, "weavewing"), "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
       );
-
-      // Its own folder on PATH with a trailing separator is already on PATH.
-      const slashed = await installOver({
-        script: "install.ps1",
-        home,
-        binDir,
-        env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
-      });
-      expect(slashed.code, slashed.output).toBe(0);
-      expect(slashed.output).toContain("to use T3 Code here");
-      // The same when the install folder itself is given with a trailing separator.
-      const bothSlashed = await installOver({
-        script: "install.ps1",
-        home,
-        binDir: `${binDir}\\`,
-        env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
-      });
-      expect(bothSlashed.code, bothSlashed.output).toBe(0);
-      expect(bothSlashed.output).toContain("to use T3 Code here");
+      expect(installed.output).toContain("Run weavewing to use Weavewing here");
+      expect(installed.output).not.toContain("runs first");
+      // Recorded, so a prune by either command keeps what the new one runs.
+      expect(await NodeFSP.readFile(NodePath.join(home, "runtime/launchers"), "utf8")).toBe(
+        `${NodePath.join(binDir, "weavewing")}\n`,
+      );
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
 });
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "install.ps1 weavewing command",
+  () => {
+    it("replaces only its own weavewing.cmd, also in non-ASCII and bracketed paths", async () => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
+      try {
+        // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
+        const home = NodePath.join(root, "José", ".t3");
+        const binDir = NodePath.join(root, "bin[t3]");
+        const shim = NodePath.join(binDir, "weavewing.cmd");
+        await NodeFSP.mkdir(binDir, { recursive: true });
+
+        const desktopShim = '@echo off\r\n"C:\\Program Files\\T3 Code\\T3 Code.exe" "x" %*\r\n';
+        await NodeFSP.writeFile(shim, desktopShim);
+        const foreign = await installOver({ script: "install.ps1", home, binDir });
+        expect(foreign.code).not.toBe(0);
+        expect(foreign.output).toContain("another weavewing is already at");
+        expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
+
+        // A hand-edited wrapper may set its own environment; replacing it would drop that.
+        const edited = `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "t3.exe")}" %*`;
+        await NodeFSP.writeFile(shim, edited, "utf8");
+        const wrapper = await installOver({ script: "install.ps1", home, binDir });
+        expect(wrapper.code).not.toBe(0);
+        expect(await NodeFSP.readFile(shim, "utf8")).toBe(edited);
+
+        const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\t3.exe" %*`;
+        await NodeFSP.writeFile(shim, climbing, "utf8");
+        const outside = await installOver({ script: "install.ps1", home, binDir });
+        expect(outside.code).not.toBe(0);
+        expect(await NodeFSP.readFile(shim, "utf8")).toBe(climbing);
+
+        const older = NodePath.join(home, "runtime", "versions", "1.0.0", "t3.exe");
+        await NodeFSP.writeFile(shim, `@echo off\r\n"${older}" %*`, "utf8");
+        const upgrade = await installOver({ script: "install.ps1", home, binDir });
+        expect(upgrade.code, upgrade.output).toBe(0);
+        expect(await NodeFSP.readFile(shim, "utf8")).toContain(
+          NodePath.join(upgrade.target, "t3.exe"),
+        );
+
+        const again = await installOver({ script: "install.ps1", home, binDir });
+        expect(again.code, again.output).toBe(0);
+
+        // Another weavewing first on PATH still runs, so the installer names this one in full.
+        const otherBin = NodePath.join(root, "other");
+        await NodeFSP.mkdir(otherBin);
+        await NodeFSP.writeFile(NodePath.join(otherBin, "weavewing.cmd"), "@echo off\r\n");
+        // Windows spells it Path; a second PATH key would be ambiguous.
+        const pathKey =
+          Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+        const shadowed = await installOver({
+          script: "install.ps1",
+          home,
+          binDir,
+          env: { [pathKey]: `${otherBin};${process.env[pathKey] ?? ""}` },
+        });
+        expect(shadowed.code, shadowed.output).toBe(0);
+        expect(shadowed.output).toContain(
+          `Another weavewing at ${NodePath.join(otherBin, "weavewing.cmd")} runs first`,
+        );
+
+        // Its own folder on PATH with a trailing separator is already on PATH.
+        const slashed = await installOver({
+          script: "install.ps1",
+          home,
+          binDir,
+          env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
+        });
+        expect(slashed.code, slashed.output).toBe(0);
+        expect(slashed.output).toContain("to use Weavewing here");
+        // The same when the install folder itself is given with a trailing separator.
+        const bothSlashed = await installOver({
+          script: "install.ps1",
+          home,
+          binDir: `${binDir}\\`,
+          env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
+        });
+        expect(bothSlashed.code, bothSlashed.output).toBe(0);
+        expect(bothSlashed.output).toContain("to use Weavewing here");
+      } finally {
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
+  },
+);
 
 describe.skipIf(!linuxX64)("installer checksum", () => {
   it.each(
@@ -531,14 +567,14 @@ describe.skipIf(!linuxX64)("installer checksum", () => {
               await NodeFSP.readFile(NodePath.join(versions, version, ".install-complete"), "utf8"),
             ).toBe("1.2.3\n");
             expect(
-              NodeChildProcess.execFileSync(NodePath.join(root, "bin/t3"), ["--version"], {
+              NodeChildProcess.execFileSync(NodePath.join(root, "bin/weavewing"), ["--version"], {
                 encoding: "utf8",
               }).trim(),
             ).toBe("t3 v1.2.3");
           } else {
             expect(code).not.toBe(0);
             expect(output).toContain("checksum mismatch");
-            expect(output).not.toContain("Installed T3 Code");
+            expect(output).not.toContain("Installed Weavewing");
             expect(await NodeFSP.readdir(versions)).toEqual([]);
           }
         } finally {
@@ -629,7 +665,7 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
       expect(first.status, first.stderr).toBe(0);
       expect(first.stderr).not.toContain("already downloaded");
       expect(
-        NodeChildProcess.execFileSync(NodePath.join(root, "bin/t3"), ["--version"], {
+        NodeChildProcess.execFileSync(NodePath.join(root, "bin/weavewing"), ["--version"], {
           encoding: "utf8",
         }).trim(),
       ).toBe("t3 v1.2.3 fork");
@@ -653,8 +689,8 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer platforms", () => {
   it.each([
-    ["Linux", "aarch64", "there is no t3 CLI for linux-arm64"],
-    ["Darwin", "x86_64", "there is no t3 CLI or desktop app for Intel Macs"],
+    ["Linux", "aarch64", "there is no Weavewing CLI for linux-arm64"],
+    ["Darwin", "x86_64", "there is no Weavewing CLI or desktop app for Intel Macs"],
   ])("stops on %s %s before any download", async (system, machine, message) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-platform-"));
     try {
@@ -681,7 +717,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer plat
         },
       );
       expect(status).not.toBe(0);
-      expect(stderr).toContain(`t3 install: ${message}`);
+      expect(stderr).toContain(`weavewing install: ${message}`);
       expect(stderr).not.toContain("Downloading");
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });

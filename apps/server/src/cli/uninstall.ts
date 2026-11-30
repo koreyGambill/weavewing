@@ -13,7 +13,7 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
-  findPosixLauncher,
+  findPosixLaunchers,
   generatedWindowsShimTarget,
   isVersionExecutable,
   pinnedRuntimeVersionsDir,
@@ -22,7 +22,7 @@ import {
 } from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
-import { findWindowsShim } from "./update.ts";
+import { findWindowsShims } from "./update.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",
@@ -42,28 +42,35 @@ export interface UninstallPlan {
   readonly userdataDir: string;
 }
 
-/** Delete only launchers targeting this home's runtime/versions. */
-export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(function* (input: {
+/** The launchers this process may have started from, `weavewing` or `t3`, that target this home's runtime/versions. */
+export const findOwnedLaunchers = Effect.fn("cli.uninstall.find_launchers")(function* (input: {
   readonly launchedAs: string | undefined;
   readonly versionsDir: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return undefined;
+  if (input.launchedAs === undefined) return [];
   if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs);
-    if (shimPath === undefined) return undefined;
-    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const target = Option.isSome(contents) ? generatedWindowsShimTarget(contents.value) : undefined;
-    return target !== undefined && isVersionExecutable(path, input.versionsDir, target)
-      ? shimPath
-      : undefined;
+    const owned: Array<string> = [];
+    for (const shimPath of yield* findWindowsShims(input.launchedAs)) {
+      const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      const target = Option.isSome(contents)
+        ? generatedWindowsShimTarget(contents.value)
+        : undefined;
+      if (target !== undefined && isVersionExecutable(path, input.versionsDir, target)) {
+        owned.push(shimPath);
+      }
+    }
+    return owned;
   }
-  return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
+  return yield* findPosixLaunchers({
+    launchedAs: input.launchedAs,
+    versionsDir: input.versionsDir,
+  });
 });
 
-/** Whether `launcher` is a link, unedited `t3` script, or unedited `t3.cmd` into this home's runtime/versions. */
+/** Whether `launcher` is a link, unedited launcher script, or unedited `.cmd` shim into this home's runtime/versions. */
 const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   launcher: string,
   versionsDir: string,
@@ -156,17 +163,12 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const runtimeDir = path.dirname(versionsDir);
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
-  const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
+  const launchedFrom = yield* findOwnedLaunchers({ launchedAs, versionsDir });
   const plan: UninstallPlan = {
     service: servesThisHome,
     otherHomeService: servesThisHome ? undefined : installedBaseDir,
     versionsDir,
-    launchers: [
-      ...new Set([
-        ...(launchedFrom === undefined ? [] : [launchedFrom]),
-        ...(yield* findRecordedLaunchers(versionsDir)),
-      ]),
-    ],
+    launchers: [...new Set([...launchedFrom, ...(yield* findRecordedLaunchers(versionsDir))])],
     runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
       ? runtimeDir
       : undefined,

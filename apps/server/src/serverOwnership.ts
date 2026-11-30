@@ -61,7 +61,7 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A T3 Code background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`t3 update\` and let it restart (or run \`t3 service restart\` if the update is already installed). If the older launcher cannot update, run \`t3 service uninstall\`, then reinstall with \`t3 service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and if \`t3\` is not installed or is outdated, install it from ${CLI_INSTALL_GUIDE_URL}. Then retry. No server was stopped.`;
+    return `A T3 Code background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`weavewing update\` and let it restart (or run \`weavewing service restart\` if the update is already installed). If the older launcher cannot update, run \`weavewing service uninstall\`, then reinstall with \`weavewing service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and if \`weavewing\` is not installed or is outdated, install it from ${CLI_INSTALL_GUIDE_URL}. Then retry. No server was stopped.`;
   }
 }
 

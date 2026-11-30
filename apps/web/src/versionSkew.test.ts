@@ -27,6 +27,18 @@ describe("versionSkew", () => {
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
     ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    // A weavewing package names itself; a server from before the rename names none, so `t3`.
+    expect(
+      manualServerUpdateCommand("0.0.45", {
+        kind: "npm-global",
+        prefix: "/opt/node",
+        packageName: "weavewing",
+      }),
+    ).toBe("npm install --global --prefix '/opt/node' weavewing@0.0.45");
+    expect(manualServerUpdateCommand("0.0.45", { kind: "npx", packageName: "weavewing" })).toBe(
+      "npx weavewing@0.0.45",
+    );
+    expect(manualServerUpdateCommand("0.0.45", { kind: "bunx" })).toBe("bunx t3@0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

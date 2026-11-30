@@ -14,6 +14,7 @@ import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 
 import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { RELEASE_REPOSITORY, RELEASE_TAG_PREFIX } from "@t3tools/shared/releaseIdentity";
 
 import { buildNpmLauncher } from "./build-npm-launcher.ts";
 
@@ -55,6 +56,7 @@ if [ "$1" = "--version" ]; then echo "${VERSION}"; exit 0; fi
 echo "stub $* launcher=$T3CODE_NPM_LAUNCHER_PATH"
 exit 7
 `,
+  tagPrefix = "v",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -80,9 +82,9 @@ exit 7
     const failure = failures.shift();
     if (failure !== undefined) {
       response.writeHead(failure).end("upstream timed out");
-    } else if (request.url === `/v${VERSION}/SHA256SUMS`) {
+    } else if (request.url === `/${tagPrefix}${VERSION}/SHA256SUMS`) {
       response.end(`${checksum}  ${archiveName}\n`);
-    } else if (request.url === `/v${VERSION}/${archiveName}`) {
+    } else if (request.url === `/${tagPrefix}${VERSION}/${archiveName}`) {
       response.writeHead(200, { "Content-Length": archive.length }).end(archive);
     } else {
       response.writeHead(404).end();
@@ -410,6 +412,62 @@ syncBuiltinESMExports();
             assert.include(failed.stderr, "musl");
           }
         }
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "builds a weavewing package that runs this repository's release and never an upstream one",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-test-" });
+        const output = yield* buildNpmLauncher({
+          version: VERSION,
+          outputDir: path.join(root, "out"),
+          packageName: "weavewing",
+        });
+        assert.equal(output.tarball, path.join(root, "out", "weavewing.tgz"));
+        const manifest = yield* decodeManifest(
+          yield* fs.readFileString(path.join(output.packageDir, "package.json")),
+        );
+        assert.equal(manifest.name, "weavewing");
+        // Only the weavewing command: installing it never claims or shadows a `t3`.
+        assert.deepStrictEqual(manifest.bin, { weavewing: "./bin/weavewing.mjs" });
+        assert.isAbove(npmReleaseDatabaseMigration(manifest) ?? 0, 0);
+
+        const installed = path.join(root, "installed");
+        yield* fs.makeDirectory(installed);
+        const hostPath = (yield* HostProcess.Environment).PATH;
+        const unpack = yield* run("tar", ["-xzf", output.tarball, "-C", installed], {
+          cwd: root,
+          env: { PATH: hostPath },
+        });
+        assert.equal(unpack.exitCode, 0, unpack.stderr);
+        assert.deepStrictEqual(yield* fs.readDirectory(path.join(installed, "package/bin")), [
+          "weavewing.mjs",
+        ]);
+
+        const release = yield* serveFakeRelease(root, undefined, RELEASE_TAG_PREFIX);
+        const home = path.join(root, "home");
+        // Upstream's npm launcher left the same version, with no record of where it came from.
+        const versionDir = path.join(home, "runtime/versions", VERSION);
+        yield* fs.makeDirectory(versionDir, { recursive: true });
+        yield* fs.writeFileString(path.join(versionDir, ".install-complete"), `${VERSION}\n`);
+        yield* fs.writeFileString(path.join(versionDir, "t3"), "#!/bin/sh\necho upstream\n", {
+          mode: 0o755,
+        });
+        const launcher = path.join(installed, "package/bin/weavewing.mjs");
+        const result = yield* run(process.execPath, [launcher, "serve"], {
+          cwd: root,
+          env: { PATH: hostPath, T3CODE_HOME: home, T3CODE_RELEASE_BASE_URL: release.baseUrl },
+        });
+        assert.equal(result.stdout.trim(), `stub serve launcher=${launcher}`, result.stderr);
+        assert.include(release.requests, `/${RELEASE_TAG_PREFIX}${VERSION}/SHA256SUMS`);
+        assert.equal(
+          (yield* fs.readFileString(path.join(versionDir, ".install-source"))).trim(),
+          `${RELEASE_REPOSITORY} ${RELEASE_TAG_PREFIX}${VERSION}`,
+        );
       }),
   );
 

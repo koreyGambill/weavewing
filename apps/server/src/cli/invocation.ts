@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import type { ServerInstallation } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -19,7 +20,7 @@ const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
-/** Detection is best-effort; callers must fail closed to a plain `t3` command. */
+/** Detection is best-effort; callers must fail closed to a plain `weavewing` command. */
 export function detectCliRunner(entryPath: string): CliRunner | null {
   const path = entryPath.replaceAll("\\", "/");
   if (path.includes("/_npx/")) {
@@ -38,16 +39,20 @@ export function detectCliRunner(entryPath: string): CliRunner | null {
   return null;
 }
 
+/** npm packages of this CLI: upstream's `t3`, and the `weavewing` build of this fork. Each package's bin has its own name. */
+const NPM_PACKAGE_NAMES = [CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME];
+const isNpmPackageName = (name: string) => NPM_PACKAGE_NAMES.includes(name);
+
 const InstallManifest = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
-  bin: Schema.optionalKey(Schema.Struct({ t3: Schema.String })),
+  bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(InstallManifest));
 
 /**
  * `T3CODE_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
- * version to avoid claiming another `t3` invocation is the npm install.
+ * version to avoid claiming another invocation is the npm install.
  */
 export const resolveEntryPath = Effect.gen(function* () {
   const npmLauncher = (yield* HostProcess.Environment).T3CODE_NPM_LAUNCHER_PATH?.trim();
@@ -59,7 +64,7 @@ export const resolveEntryPath = Effect.gen(function* () {
       .pipe(Effect.flatMap(decodeInstallManifest), Effect.option);
     if (
       Option.isSome(manifest) &&
-      manifest.value.name === "t3" &&
+      isNpmPackageName(manifest.value.name) &&
       manifest.value.version === packageJson.version
     ) {
       return npmLauncher;
@@ -100,12 +105,17 @@ export const resolveServerInstallation = Effect.gen(function* () {
       baseDir: linked[1] || "/",
     } satisfies ServerInstallation;
   }
-  const match = /^(.*)\/lib\/node_modules\/t3\/(?:dist\/bin\.mjs|bin\/t3\.mjs)$/.exec(entry);
+  const match = /^(.*)\/lib\/node_modules\/(t3|weavewing)\/(?:dist\/bin\.mjs|bin\/\2\.mjs)$/.exec(
+    entry,
+  );
   if (!match) {
     const runner = detectCliRunner(entry);
-    return runner === null
-      ? null
-      : ({ kind: runner === "pnpm dlx" ? "pnpm-dlx" : runner } satisfies ServerInstallation);
+    if (runner === null) return null;
+    const packageName = npmPackageNameOf(entry);
+    return {
+      kind: runner === "pnpm dlx" ? "pnpm-dlx" : runner,
+      ...(packageName === LEGACY_CLI_COMMAND_NAME ? {} : { packageName }),
+    } satisfies ServerInstallation;
   }
   if (platform === "win32") return null;
   const prefix = match[1] || "/";
@@ -116,21 +126,41 @@ export const resolveServerInstallation = Effect.gen(function* () {
   )
     return null;
 
-  const packageRoot = path.join(prefix, "lib/node_modules/t3");
+  const packageName = match[2]!;
+  const packageRoot = path.join(prefix, "lib/node_modules", packageName);
   const manifest = yield* fs
     .readFileString(path.join(packageRoot, "package.json"))
     .pipe(Effect.flatMap(decodeInstallManifest));
-  if (manifest.name !== "t3" || !manifest.bin) return null;
-  const bin = yield* fs.realPath(path.join(packageRoot, manifest.bin.t3));
-  const globalBin = yield* fs.realPath(path.join(prefix, "bin/t3"));
+  const binEntry = manifest.bin?.[packageName];
+  if (manifest.name !== packageName || binEntry === undefined) return null;
+  const bin = yield* fs.realPath(path.join(packageRoot, binEntry));
+  const globalBin = yield* fs.realPath(path.join(prefix, "bin", packageName));
   if (globalBin !== bin || bin !== entry) return null;
-  return { kind: "npm-global", prefix } satisfies ServerInstallation;
+  return {
+    kind: "npm-global",
+    prefix,
+    ...(packageName === LEGACY_CLI_COMMAND_NAME ? {} : { packageName }),
+  } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
 
+/** The npm package a runner's cache holds, from its path: `weavewing` when the path names it, else `t3`. */
+const npmPackageNameOf = (entryPath: string) =>
+  /\/weavewing(?:\/|@)/.test(entryPath.replaceAll("\\", "/"))
+    ? CLI_COMMAND_NAME
+    : LEGACY_CLI_COMMAND_NAME;
+
+/**
+ * The command this CLI goes by: an npm package's own bin name when it runs from one, since the
+ * `t3` package installs only `t3`, and otherwise `weavewing`.
+ */
+const commandNameOf = (entryPath: string) =>
+  /\/node_modules\/(t3|weavewing)\//.exec(entryPath.replaceAll("\\", "/"))?.[1] ?? CLI_COMMAND_NAME;
+
 /** The original package spec is unavailable at startup; infer its channel from the version. */
-function suggestedPackageSpec(version: string): string {
+function suggestedPackageSpec(entryPath: string, version: string): string {
+  const name = npmPackageNameOf(entryPath);
   const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-  return channel === undefined ? "t3" : `t3@${channel}`;
+  return channel === undefined ? name : `${name}@${channel}`;
 }
 
 function formatCliCommand(input: {
@@ -140,9 +170,9 @@ function formatCliCommand(input: {
 }): string {
   const runner = detectCliRunner(input.entryPath);
   if (runner === null) {
-    return `t3 ${input.subcommand}`;
+    return `${commandNameOf(input.entryPath)} ${input.subcommand}`;
   }
-  return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
+  return `${runner} ${suggestedPackageSpec(input.entryPath, input.version)} ${input.subcommand}`;
 }
 
 export const resolveCliCommand = (subcommand: string) =>
@@ -176,7 +206,8 @@ const resolveInstallLauncher = Effect.gen(function* () {
 });
 
 /**
- * Uses this install's `t3` on PATH, the originating runner, or its absolute launcher path.
+ * Uses this install's `weavewing` on PATH, then a `t3` on PATH that is provably this install's (an
+ * install from before the rename), the originating runner, or its absolute launcher path.
  * Arguments are quoted for POSIX shells or PowerShell on Windows.
  */
 export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand")(function* (
@@ -185,28 +216,35 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
 ) {
   const platform = yield* HostProcess.Platform;
   const withArgs = (prefix: string) =>
-    // An empty subcommand names the root `t3` command.
+    // An empty subcommand names the root command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
-  const command = yield* resolveCliCommand(subcommand);
-  if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  const onPath = yield* resolveCommandPath("t3");
-  if (onPath !== null) {
-    const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
-    const fs = yield* FileSystem.FileSystem;
-    const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
-    // Windows `t3.cmd` shims are text files that never realpath to the executable they run.
-    const own = shim
-      ? yield* real(shim)
-      : platform !== "win32" && (yield* HostProcess.IsExecutable)
-        ? yield* resolveEntryPath.pipe(
-            Effect.flatMap((entry) =>
-              real(entry).pipe(Effect.map((resolved) => resolved ?? entry)),
-            ),
-          )
-        : null;
-    if (own === null || own === (yield* real(onPath))) {
-      return { command: withArgs(command), launcher: false };
-    }
+  const entryPath = yield* resolveEntryPath;
+  const command = formatCliCommand({ subcommand, entryPath, version: packageJson.version });
+  const commandName = commandNameOf(entryPath);
+  if (command !== `${commandName} ${subcommand}`) {
+    return { command: withArgs(command), launcher: false };
+  }
+  const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
+  const fs = yield* FileSystem.FileSystem;
+  const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
+  // Windows `.cmd` shims are text files that never realpath to the executable they run.
+  const own = shim
+    ? yield* real(shim)
+    : platform !== "win32" && (yield* HostProcess.IsExecutable)
+      ? ((yield* real(entryPath)) ?? entryPath)
+      : null;
+  /** What a command on PATH runs: itself, or the executable an unedited launcher script execs. */
+  const runs = Effect.fn("invocation.resolveHostCliCommand.runs")(function* (onPath: string) {
+    const target = platform === "win32" ? undefined : yield* readPosixLauncherTarget(onPath);
+    return [yield* real(onPath), ...(target === undefined ? [] : [yield* real(target)])];
+  });
+  for (const name of new Set([commandName, CLI_COMMAND_NAME, LEGACY_CLI_COMMAND_NAME])) {
+    const onPath = yield* resolveCommandPath(name);
+    if (onPath === null) continue;
+    // Unverifiable, another name could be another install's, such as upstream's `t3`, so only
+    // this CLI's own command name is trusted then.
+    const ours = own === null ? name === commandName : (yield* runs(onPath)).includes(own);
+    if (ours) return { command: withArgs(`${name} ${subcommand}`), launcher: false };
   }
   const launcher = yield* resolveInstallLauncher;
   if (Option.isNone(launcher)) return { command: withArgs(command), launcher: false };
@@ -229,7 +267,7 @@ export const resolveHostCliHint = (
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node
- * (nvm, fnm, a tarball) and with it `npx` or a global `t3`, so the command
+ * (nvm, fnm, a tarball) and with it `npx` or a global npm install, so the command
  * carries PATH through unless Node is on root's PATH too. An absolute launcher
  * needs neither.
  */

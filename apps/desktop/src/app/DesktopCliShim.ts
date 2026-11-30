@@ -7,6 +7,7 @@ import * as Random from "effect/Random";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 import { APP_BASE_NAME } from "./DesktopBranding.ts";
+import { CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
 
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
@@ -118,6 +119,10 @@ export const renderCliShim = (input: {
   ].join("\n");
 };
 
+/**
+ * The internal launcher, `<home>/bin/t3`. SSH launches run it by this path, and older apps linked
+ * the `t3` command to it, so it keeps its name.
+ */
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
   environment.path.join(
     environment.baseDir,
@@ -125,13 +130,27 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
+/**
+ * The `weavewing` command the app links or puts on PATH. It has a folder of its own, because on
+ * Windows the whole folder goes on PATH, and a `t3` there would shadow another one.
+ */
+export const commandPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  environment.path.join(
+    environment.baseDir,
+    "command",
+    environment.platform === "win32" ? `${CLI_COMMAND_NAME}.cmd` : CLI_COMMAND_NAME,
+  );
+
+/**
+ * Writes the internal launcher and the `weavewing` command. Returns the command, which the server
+ * names in its hints, or the launcher when only that could be written.
+ */
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = environment.path;
   const windows = environment.platform === "win32";
-  const shimPath = launcherPath(environment);
   const entry = path.join(environment.serverRoot, SERVER_ENTRY);
   const target: CliShimTarget = windows
     ? { kind: "windows", executable: process.execPath, entry }
@@ -143,29 +162,36 @@ export const install = Effect.gen(function* () {
         }),
         onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
       });
-  const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 
-  return yield* Effect.gen(function* () {
-    const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
-      yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
-      return Option.none<string>();
-    }
-    if (Option.getOrUndefined(existing) !== content) {
-      yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
-      // Unique per call: backend startup and the first-launch command install can race here.
-      const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
-      yield* fs.writeFileString(staging, content, { mode: 0o755 });
-      yield* fs.rename(staging, shimPath);
-      yield* logInfo("installed t3 launcher", { shimPath });
-    }
-    return Option.some(shimPath);
-  }).pipe(
-    Effect.catchCause((cause) =>
-      logWarning("could not install t3 launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
-        Effect.as(Option.none<string>()),
+  const writeShim = Effect.fn("desktop.cliShim.writeShim")(
+    function* (shimPath: string) {
+      const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
+      const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+        yield* logWarning("leaving a launcher the app did not write", { shimPath });
+        return Option.none<string>();
+      }
+      if (Option.getOrUndefined(existing) !== content) {
+        yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
+        // Unique per call: backend startup and the first-launch command install can race here.
+        const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+        yield* fs.writeFileString(staging, content, { mode: 0o755 });
+        yield* fs.rename(staging, shimPath);
+        yield* logInfo("installed launcher", { shimPath });
+      }
+      return Option.some(shimPath);
+    },
+    (effect, shimPath) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          logWarning("could not install launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
+            Effect.as(Option.none<string>()),
+          ),
+        ),
       ),
-    ),
-    Effect.withSpan("desktop.cliShim.install"),
   );
-});
+
+  const launcher = yield* writeShim(launcherPath(environment));
+  const command = yield* writeShim(commandPath(environment));
+  return Option.orElse(command, () => launcher);
+}).pipe(Effect.withSpan("desktop.cliShim.install"));

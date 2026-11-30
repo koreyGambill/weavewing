@@ -157,7 +157,7 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
 }
 
 function steps(host: string, located: Located, failure: ConnectionAttemptError | null): string[] {
-  const checkHost = `On ${host}, check Settings > Privacy or run \`t3 connect status\`.`;
+  const checkHost = `On ${host}, check Settings > Privacy or run \`weavewing connect status\`.`;
   switch (located.cause) {
     case "offline":
       return [`Connect this device to the internet. ${PRODUCT_NAME} reconnects on its own.`];

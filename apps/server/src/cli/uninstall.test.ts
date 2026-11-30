@@ -16,7 +16,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import {
-  findOwnedLauncher,
+  findOwnedLaunchers,
   findRecordedLaunchers,
   spawnWindowsRemoval,
   uninstallCommand,
@@ -99,20 +99,20 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       yield* fs.symlink(exe, ours);
       yield* fs.symlink(otherExe, theirs);
 
-      assert.equal(yield* findOwnedLauncher({ launchedAs: ours, versionsDir }), ours);
-      assert.isUndefined(yield* findOwnedLauncher({ launchedAs: theirs, versionsDir }));
-      assert.isUndefined(yield* findOwnedLauncher({ launchedAs: copy, versionsDir }));
-      assert.isUndefined(yield* findOwnedLauncher({ launchedAs: undefined, versionsDir }));
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: ours, versionsDir }), [ours]);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: theirs, versionsDir }), []);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: copy, versionsDir }), []);
+      assert.deepStrictEqual(yield* findOwnedLaunchers({ launchedAs: undefined, versionsDir }), []);
       // A script launcher execs by absolute path, so argv0 names the executable.
       const scriptDir = path.join(root, "script-bin");
       const script = path.join(scriptDir, "t3");
       yield* fs.makeDirectory(scriptDir);
       yield* fs.writeFileString(script, posixLauncherScript(exe), { mode: 0o755 });
-      assert.equal(
-        yield* findOwnedLauncher({ launchedAs: exe, versionsDir }).pipe(
+      assert.deepStrictEqual(
+        yield* findOwnedLaunchers({ launchedAs: exe, versionsDir }).pipe(
           Effect.provideService(HostProcess.Environment, { PATH: scriptDir }),
         ),
-        script,
+        [script],
       );
       const editedScript = path.join(scriptDir, "t3-edited");
       yield* fs.writeFileString(editedScript, `${posixLauncherScript(exe)}# mine\n`);
@@ -125,12 +125,12 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
         fs
           .writeFileString(shim, contents)
           .pipe(
-            Effect.andThen(findOwnedLauncher({ launchedAs: exe, versionsDir })),
+            Effect.andThen(findOwnedLaunchers({ launchedAs: exe, versionsDir })),
             Effect.provideService(HostProcess.Platform, "win32"),
             Effect.provideService(HostProcess.Environment, { PATH: shimDir }),
           );
-      assert.equal(yield* windowsOwner(`@echo off\r\n"${exe}" %*`), shim);
-      assert.isUndefined(yield* windowsOwner(`@echo off\r\nset FOO=1\r\n"${exe}" %*`));
+      assert.deepStrictEqual(yield* windowsOwner(`@echo off\r\n"${exe}" %*`), [shim]);
+      assert.deepStrictEqual(yield* windowsOwner(`@echo off\r\nset FOO=1\r\n"${exe}" %*`), []);
 
       // npx can run another version than the installed one, so uninstall also reads the
       // recorded launchers: through a symlinked home, and dangling after a prune.

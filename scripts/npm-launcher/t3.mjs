@@ -6,9 +6,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const { version } = JSON.parse(
+const manifest = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
 );
+const { version } = manifest;
+// Upstream's `t3` package has no release block; the `weavewing` build names its own repository,
+// whose release tags carry a prefix and whose archives keep upstream's names.
+const fork = manifest.t3code?.release;
+const release = fork ?? { repository: "pingdotgg/t3code", tagPrefix: "v", product: "T3 Code" };
+const command = Object.keys(manifest.bin ?? { t3: "" })[0];
+const tag = `${release.tagPrefix}${version}`;
+// Upstream publishes archives with the same names and versions, so the fork's build reuses a
+// version folder only when it records the fork's release, as install.sh does.
+const sourceRecord = fork === undefined ? undefined : `${release.repository} ${tag}`;
 
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
@@ -64,7 +74,7 @@ async function download(url, file) {
         shown = step;
         const percent = total ? ` ${step}%` : "";
         process.stderr.write(
-          `\r\x1b[2Kt3: downloading T3 Code ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
+          `\r\x1b[2K${command}: downloading ${release.product} ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
         );
       }
     }
@@ -78,9 +88,10 @@ async function download(url, file) {
 async function install(dir, key) {
   const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
-    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
+    process.env.T3CODE_RELEASE_BASE_URL ||
+    `https://github.com/${release.repository}/releases/download`
   ).replace(/\/+$/, "");
-  const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
+  const sums = await (await get(`${base}/${tag}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
   const line = sums
     .split(/\r?\n/)
@@ -93,7 +104,7 @@ async function install(dir, key) {
   const staging = fs.mkdtempSync(`${dir}.staging-`);
   try {
     const file = path.join(staging, archive);
-    if ((await download(`${base}/v${version}/${archive}`, file)) !== line[1].toLowerCase()) {
+    if ((await download(`${base}/${tag}/${archive}`, file)) !== line[1].toLowerCase()) {
       throw new Error(`checksum mismatch for ${archive}`);
     }
     // Windows' own tar.exe reads zip; a Git-for-Windows tar on PATH cannot.
@@ -122,6 +133,9 @@ async function install(dir, key) {
           `--version exited with ${validate.signal || validate.status}`,
       );
     }
+    if (sourceRecord !== undefined) {
+      fs.writeFileSync(path.join(staging, ".install-source"), `${sourceRecord}\n`);
+    }
     fs.writeFileSync(path.join(staging, ".install-complete"), `${version}\n`);
     publish(staging, dir);
   } finally {
@@ -131,7 +145,11 @@ async function install(dir, key) {
 
 const isComplete = (dir) => {
   try {
-    return fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() === version;
+    return (
+      fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() === version &&
+      (sourceRecord === undefined ||
+        fs.readFileSync(path.join(dir, ".install-source"), "utf8").trim() === sourceRecord)
+    );
   } catch {
     return false;
   }
@@ -152,7 +170,7 @@ function publish(staging, dir) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     throw new Error(
-      `another t3 is installing ${version}. If none is running, delete ${lock} and try again.`,
+      `another ${command} is installing ${version}. If none is running, delete ${lock} and try again.`,
       { cause: error },
     );
   }
@@ -178,8 +196,8 @@ async function main() {
   const key = `${process.platform}-${process.arch}`;
   if (!SUPPORTED.includes(key)) {
     throw new Error(
-      `no T3 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/pingdotgg/t3code/releases",
+      `no ${release.product} CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
+        `The desktop app is at https://github.com/${release.repository}/releases`,
     );
   }
   const dir = path.join(t3Home(), "runtime", "versions", version);
@@ -240,7 +258,7 @@ function killTree(child) {
 
 function executableError(key, detail) {
   return new Error(
-    `could not run T3 Code ${version} for ${key}: ${detail}` +
+    `could not run ${release.product} ${version} for ${key}: ${detail}` +
       (process.platform === "linux"
         ? "\nThe Linux release requires glibc; musl-based systems such as Alpine are not supported. Use a glibc-based Linux environment."
         : ""),
@@ -248,7 +266,7 @@ function executableError(key, detail) {
 }
 
 function fail(error) {
-  process.stderr.write(`t3: ${error.message}\n`);
+  process.stderr.write(`${command}: ${error.message}\n`);
   process.exit(1);
 }
 

@@ -50,7 +50,7 @@ is found, it reads **Set up an agent** and opens by itself:
   **Settings → Providers**.
 - **Browse** opens the ACP Registry for more agents.
 
-On the desktop app, when the folder of the `t3` command is not on your `PATH`,
+On the desktop app, when the folder of the `weavewing` command is not on your `PATH`,
 **Add to PATH** adds one line to your shell's startup file.
 
 The setup terminal uses the home directory and environment configured for the
@@ -65,7 +65,7 @@ without one. Checked projects are still imported.
 Select **Set up** and scan the code with your phone. It opens upstream T3 Code's app in the App
 Store on an iPhone and Google Play on Android. Open **Settings → Privacy** to choose a remote
 connection route. On a desktop host, turn on **Allow remote devices**. For a server
-started with `t3 serve`, restart it with `--lan`. Then use **Open pairing** to create
+started with `weavewing serve`, restart it with `--lan`. Then use **Open pairing** to create
 a one-time pairing link or QR code.
 
 Upstream's store app sends crash reports to upstream by default. Turn them off before pairing

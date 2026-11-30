@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -28,7 +27,8 @@ import {
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
-  repointLauncher,
+  findWindowsShims,
+  repointLaunchers,
   resolveMirrorVersion,
   resolveNewestVersion,
   runUpdate,
@@ -214,13 +214,13 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
 
-      const repointed = yield* repointLauncher({
+      const repointed = yield* repointLaunchers({
         launchedAs: launcher,
         baseDir: root,
         targetEntryPath: newExe,
       });
 
-      assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
+      assert.deepStrictEqual(repointed, [launcher]);
       assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(newExe));
       // Replaced, not written through.
       assert.equal(yield* fs.readFileString(oldExe), "");
@@ -253,17 +253,14 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         yield* fs.writeFileString(launcher, posixLauncherScript(entry("1.0.0")), { mode: 0o755 });
         yield* fs.symlink(launcher, alias);
         const repoint = (environment: Record<string, string>) =>
-          repointLauncher({
+          repointLaunchers({
             // The script execs by absolute path, so argv0 names the executable.
             launchedAs: entry("1.0.0"),
             baseDir: home,
             targetEntryPath: entry("2.0.0"),
           }).pipe(Effect.provideService(HostProcess.Environment, environment));
 
-        assert.equal(
-          Option.getOrUndefined(yield* repoint({ PATH: path.dirname(alias) })),
-          launcher,
-        );
+        assert.deepStrictEqual(yield* repoint({ PATH: path.dirname(alias) }), [launcher]);
         assert.equal(yield* fs.readLink(alias), launcher);
         const args = ["two words", "it's quoted", "", "*", "$HOME"];
         assert.equal(
@@ -277,7 +274,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         yield* fs.makeDirectory(path.dirname(unrunnable), { recursive: true });
         yield* fs.writeFileString(unrunnable, posixLauncherScript(entry("2.0.0")), { mode: 0o644 });
         yield* fs.writeFileString(launcher, posixLauncherScript(entry("2.0.0")), { mode: 0o755 });
-        const relative = yield* repointLauncher({
+        const relative = yield* repointLaunchers({
           launchedAs: entry("2.0.0"),
           baseDir: home,
           targetEntryPath: entry("1.0.0"),
@@ -287,15 +284,112 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
           }),
           Effect.provideService(HostProcess.WorkingDirectory, root),
         );
-        assert.equal(Option.getOrUndefined(relative), launcher);
+        assert.deepStrictEqual(relative, [launcher]);
         assert.equal(yield* fs.readFileString(unrunnable), posixLauncherScript(entry("2.0.0")));
 
         // An edited script is the user's own wrapper now.
         const edited = `${posixLauncherScript(entry("1.0.0"))}# mine\n`;
         yield* fs.writeFileString(launcher, edited);
-        assert.isTrue(Option.isNone(yield* repoint({ PATH: path.dirname(launcher) })));
+        assert.deepStrictEqual(yield* repoint({ PATH: path.dirname(launcher) }), []);
         assert.equal(yield* fs.readFileString(launcher), edited);
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "moves a weavewing and a t3 script that run the same executable together, and only the one that runs it otherwise",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" }),
+        );
+        const entry = (version: string) => path.join(root, "runtime/versions", version, "t3");
+        for (const version of ["1.0.0", "2.0.0", "3.0.0"]) {
+          yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
+          yield* fs.writeFileString(entry(version), "", { mode: 0o755 });
+        }
+        const bin = path.join(root, "bin");
+        const current = path.join(bin, "weavewing");
+        const legacy = path.join(bin, "t3");
+        yield* fs.makeDirectory(bin, { recursive: true });
+        const repoint = (from: string, to: string) =>
+          repointLaunchers({ launchedAs: from, baseDir: root, targetEntryPath: to }).pipe(
+            Effect.provideService(HostProcess.Environment, { PATH: bin }),
+          );
+
+        // An install from before the rename left t3 on 1.0.0; the new installer added weavewing.
+        yield* fs.writeFileString(legacy, posixLauncherScript(entry("1.0.0")), { mode: 0o755 });
+        yield* fs.writeFileString(current, posixLauncherScript(entry("2.0.0")), { mode: 0o755 });
+        assert.deepStrictEqual(yield* repoint(entry("2.0.0"), entry("3.0.0")), [current]);
+        assert.equal(yield* readPosixLauncherTarget(legacy), entry("1.0.0"));
+        assert.deepStrictEqual(yield* repoint(entry("1.0.0"), entry("3.0.0")), [legacy]);
+        assert.equal(yield* readPosixLauncherTarget(current), entry("3.0.0"));
+
+        // Both now run 3.0.0, so which one ran this cannot be told; both move.
+        assert.deepStrictEqual(yield* repoint(entry("3.0.0"), entry("2.0.0")), [current, legacy]);
+        assert.equal(yield* readPosixLauncherTarget(current), entry("2.0.0"));
+        assert.equal(yield* readPosixLauncherTarget(legacy), entry("2.0.0"));
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("finds the weavewing.cmd and t3.cmd shims that run this executable", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const exe = path.join(root, "runtime/versions/2.0.0/t3.exe");
+      const other = path.join(root, "runtime/versions/1.0.0/t3.exe");
+      const shim = (target: string) => `@echo off\r\n"${target}" %*`;
+      const bin = path.join(root, "bin");
+      const elsewhere = path.join(root, "elsewhere");
+      for (const directory of [bin, elsewhere]) {
+        yield* fs.makeDirectory(directory, { recursive: true });
+      }
+      yield* fs.writeFileString(path.join(bin, "weavewing.cmd"), shim(exe));
+      yield* fs.writeFileString(path.join(bin, "t3.cmd"), shim(exe));
+      yield* fs.writeFileString(path.join(elsewhere, "t3.cmd"), shim(other));
+
+      const found = yield* findWindowsShims(exe).pipe(
+        Effect.provideService(HostProcess.Environment, { Path: `${elsewhere};${bin};${bin}` }),
+      );
+      assert.deepStrictEqual(found, [path.join(bin, "weavewing.cmd"), path.join(bin, "t3.cmd")]);
+    }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "keeps the runtime an unrecorded weavewing script on PATH runs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" }),
+        );
+        yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
+        for (const version of ["1.0.0", "2.0.0", "3.0.0"]) {
+          const directory = path.join(root, "runtime/versions", version);
+          yield* fs.makeDirectory(directory, { recursive: true });
+          yield* fs.writeFileString(path.join(directory, "t3"), "");
+          yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
+          yield* fs.utimes(path.join(directory, ".install-complete"), 0, 0);
+        }
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin);
+        const script = (version: string) =>
+          posixLauncherScript(path.join(root, "runtime/versions", version, "t3"));
+        yield* fs.writeFileString(path.join(bin, "weavewing"), script("1.0.0"), { mode: 0o755 });
+        yield* fs.writeFileString(path.join(bin, "t3"), script("2.0.0"), { mode: 0o755 });
+
+        const removed = yield* prunePinnedRuntimes({ baseDir: root, keep: [] }).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, unrelatedLsof),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HostProcess.Environment, { PATH: bin }),
+          Effect.provideService(HostProcess.HomeDirectory, root),
+        );
+
+        assert.deepStrictEqual(removed, ["3.0.0"]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect.each([
@@ -328,7 +422,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       yield* fs.symlink(path.join(root, "runtime/versions/1.0.0/t3"), launcher);
 
       const launchersFile = path.join(root, "runtime/launchers");
-      yield* repointLauncher({
+      yield* repointLaunchers({
         launchedAs: launcher,
         baseDir: root,
         targetEntryPath: path.join(root, "runtime/versions/2.0.0/t3"),
@@ -384,7 +478,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const path = yield* Path.Path;
       const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
 
-      yield* repointLauncher({
+      yield* repointLaunchers({
         launchedAs: path.relative(path.resolve("."), launcher),
         baseDir: root,
         targetEntryPath: newExe,
@@ -401,7 +495,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       // Appending to a directory fails the way a read-only or full disk would.
       yield* fs.makeDirectory(launchersFile);
 
-      const result = yield* repointLauncher({
+      const result = yield* repointLaunchers({
         launchedAs: launcher,
         baseDir: root,
         targetEntryPath: newExe,
@@ -419,7 +513,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
 
-        yield* repointLauncher({
+        yield* repointLaunchers({
           launchedAs: launcher,
           baseDir: root,
           targetEntryPath: newExe,
@@ -469,12 +563,12 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       yield* fs.symlink(otherHome, otherLauncher);
 
       for (const launchedAs of [copy, foreign, otherLauncher, undefined]) {
-        const repointed = yield* repointLauncher({
+        const repointed = yield* repointLaunchers({
           launchedAs,
           baseDir: root,
           targetEntryPath: newExe,
         });
-        assert.equal(repointed._tag, "None", launchedAs ?? "undefined");
+        assert.deepStrictEqual(repointed, [], launchedAs ?? "undefined");
       }
       assert.equal(yield* fs.readLink(foreign), elsewhere);
       assert.equal(yield* fs.readLink(otherLauncher), otherHome);
@@ -599,7 +693,7 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
 
       assert.include(
         output,
-        `Background service still running the version before ${version}. Run \`t3 service restart\` when you are ready to switch it to ${version}.`,
+        `Background service still running the version before ${version}. Run \`weavewing service restart\` when you are ready to switch it to ${version}.`,
       );
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
