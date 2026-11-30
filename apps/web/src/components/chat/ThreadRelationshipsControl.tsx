@@ -86,6 +86,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
+import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -946,6 +947,9 @@ export function ThreadRelationshipsPanel(props: {
           fallbackIcon={RelationshipIcon}
           status={rowStatus}
         />
+        {node?.thread ? (
+          <ThreadGlyph threadId={threadId} seed={node.thread.glyphSeed} className="size-3.5" />
+        ) : null}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
             {threadTitle}

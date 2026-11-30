@@ -59,6 +59,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 }));
 
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveThreadGlyph } from "@t3tools/client-runtime/thread-glyphs";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
@@ -514,4 +515,38 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
   viewport.scrollTop = 0;
   await userEvent.wheel(list, { delta: { y: 300 } });
   await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+});
+
+it("marks a subagent row with its thread's glyph", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const childId = ThreadId.make("glyph-child");
+  state.projection = projection;
+  state.relatedShells = [
+    {
+      id: childId,
+      title: "Glyph child",
+      glyphSeed: 7,
+      forkedFrom: null,
+      lineage: { parentThreadId: projection.thread.id, relationshipToParent: "subagent" },
+      activityRunStatus: "running",
+      status: "running",
+    },
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  const glyph = resolveThreadGlyph(childId, 7);
+  await expect
+    .element(
+      screen
+        .getByRole("button", { name: /Glyph child/ })
+        .getByRole("img", { name: `${glyph.colorName} ${glyph.name}` }),
+    )
+    .toBeVisible();
 });
