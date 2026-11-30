@@ -9,7 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { readTrustedPairingInvite } from "@t3tools/shared/remote";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
@@ -88,11 +88,13 @@ function setup(policies: ReadonlyArray<readonly [EnvironmentId, ManagedPolicySum
   useUiStateStore.setState({ defaultAdvertisedEndpointKey: null });
 }
 
+const NOW = Date.parse("2026-06-01T12:00:00.000Z");
+
 function issuedGrant(prefix: string, expiresInMs = 5 * 60_000) {
   return AsyncResult.success({
     id: `${prefix}-grant`,
     credential: `${prefix}-code`,
-    expiresAt: DateTime.makeUnsafe(Date.now() + expiresInMs),
+    expiresAt: DateTime.makeUnsafe(NOW + expiresInMs),
   });
 }
 
@@ -142,6 +144,13 @@ function trustedModel(...groups: ReadonlyArray<ReadonlyArray<ReachServer>>) {
 }
 
 describe("PairDeviceForm", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const denial = managedCapabilityDenial(remoteClientsOff, "remoteClients")!;
 
   it("follows the chosen server's policy, not the primary's", async () => {
@@ -303,7 +312,7 @@ describe("PairDeviceForm", () => {
       .mockResolvedValueOnce(issuedGrant("desktop", 90_000));
     await userEvent.click(screen.getByRole("button", { name: "Create link" }));
     await expect.element(screen.getByRole("textbox", { name: "Pairing invitation" })).toBeVisible();
-    await expect.element(screen.getByText(/^Expires in 1m/)).toBeVisible();
+    await expect.element(screen.getByText("Expires in 1m 30s", { exact: true })).toBeVisible();
 
     state.revokePairingLink.mockResolvedValue(AsyncResult.success({ revoked: true }));
     await userEvent.click(screen.getByRole("button", { name: "Revoke all" }));
