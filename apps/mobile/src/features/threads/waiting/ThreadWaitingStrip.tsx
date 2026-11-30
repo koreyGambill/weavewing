@@ -349,7 +349,11 @@ function WaitingSheet(
                   />
                   {isOpen && row.ask !== null ? renderAnswer(row.ask) : null}
                   {isOpen && row.ask === null && answersRead.error === null ? (
-                    <SlotNote text="Loading…" />
+                    <SlotNote
+                      text={
+                        answersRead.isPending ? "Loading…" : "This connection cannot read answers."
+                      }
+                    />
                   ) : null}
                 </View>
               );

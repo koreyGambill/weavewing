@@ -11,7 +11,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
-import { useEnvironmentScope } from "./session";
+import { environmentSession, useEnvironmentScope } from "./session";
 import { environmentThreads } from "./threads";
 
 const answersRevision = Atom.family((key: string) => {
@@ -36,11 +36,17 @@ const readThreadAsks = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime
 export function useTrackedAnswers(ref: ScopedThreadRef, hasWaitingAnswers: boolean) {
   const revision = useAtomValue(answersRevision(threadKey(ref)));
   const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
-  return useEnvironmentQuery(
+  const sessionUnknown = useAtomValue(
+    environmentSession.sessionStateAtom(ref.environmentId),
+    (result) => result._tag === "Initial",
+  );
+  const query = useEnvironmentQuery(
     canRead && (revision !== undefined || hasWaitingAnswers)
       ? readThreadAsks({ environmentId: ref.environmentId, input: { threadId: ref.threadId } })
       : null,
   );
+  // The read scope may still be granted, so the read has not been ruled out yet.
+  return !canRead && sessionUnknown ? { ...query, isPending: true } : query;
 }
 
 export const threadUpdateAsk = createEnvironmentRpcCommand(connectionAtomRuntime, {
