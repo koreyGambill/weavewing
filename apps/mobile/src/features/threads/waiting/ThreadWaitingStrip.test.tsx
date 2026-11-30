@@ -1,4 +1,10 @@
-import { EnvironmentId, ThreadId, type TrackedAnswerWaitingRow } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type TrackedAnswerWaitingRow,
+  type TrackedAsk,
+} from "@t3tools/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,6 +13,7 @@ const harness = vi.hoisted(() => ({
   rows: undefined as ReadonlyArray<TrackedAnswerWaitingRow> | undefined,
   refresh: vi.fn(),
   read: { error: null as string | null, isPending: false },
+  asks: null as { entries: ReadonlyArray<{ ask: TrackedAsk }> } | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -17,7 +24,9 @@ vi.mock("react-native", () => ({
     </button>
   ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ScrollView: ({ children, style }: { children: ReactNode; style?: { display?: string } }) => (
+    <div hidden={style?.display === "none"}>{children}</div>
+  ),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -42,10 +51,19 @@ vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: null, error: null }),
 }));
 vi.mock("../../../state/tracked-answers", () => ({
-  useTrackedAnswers: () => ({ data: null, ...harness.read, refresh: harness.refresh }),
+  useTrackedAnswers: () => ({ data: harness.asks, ...harness.read, refresh: harness.refresh }),
 }));
 vi.mock("./waitingItemDiscuss", () => ({ useWaitingItemKeysInComposer: () => new Set() }));
-vi.mock("./TrackedAnswerCard", () => ({ TrackedAnswerCard: () => null }));
+vi.mock("./TrackedAnswerCard", () => ({
+  TrackedAnswerCard: (props: { onOpenArtifact: (id: string) => void }) => (
+    <button type="button" onClick={() => props.onOpenArtifact("artifact-1")}>
+      Open artifact
+    </button>
+  ),
+}));
+vi.mock("./AnswerArtifact", () => ({
+  AnswerArtifact: (props: { artifactId: string }) => <p>Artifact {props.artifactId}</p>,
+}));
 vi.mock("./WaitingQaCard", () => ({ WaitingQaCard: () => null }));
 
 import { ThreadWaitingStrip } from "./ThreadWaitingStrip";
@@ -108,6 +126,45 @@ it.each([true, false])("offers retry on a read failure with waiting rows: %s", a
     await act(async () => retry?.click());
     expect(harness.refresh).toHaveBeenCalledOnce();
   } finally {
+    await unmount();
+  }
+});
+
+it("returns from an answer's artifact to the same expanded answer in the still-mounted list", async () => {
+  harness.rows = [{ ref: "A1", title: "Where is the plan?", state: "answered" }];
+  harness.read = { error: null, isPending: false };
+  harness.asks = {
+    entries: [
+      {
+        ask: {
+          id: "A1",
+          question: "Where is the plan?",
+          askedInMessageId: MessageId.make("message-1"),
+          state: "answered",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          closedAt: null,
+          answers: [],
+          followUps: [],
+        },
+      },
+    ],
+  };
+  const { container, unmount } = await renderOpenSheet();
+  try {
+    await act(async () => findButton(container, "Where is the plan?")?.click());
+    const open = findButton(container, "Open artifact");
+    await act(async () => open?.click());
+    expect(container.textContent).toContain("Artifact artifact-1");
+    // The list stays mounted, hidden, so its scroll position and expanded answer survive.
+    expect(open !== undefined && container.contains(open)).toBe(true);
+    expect(open?.closest("[hidden]")).not.toBeNull();
+
+    await act(async () => findButton(container, "Waiting and history")?.click());
+    expect(container.textContent).not.toContain("Artifact artifact-1");
+    expect(findButton(container, "Open artifact")).toBe(open);
+    expect(open?.closest("[hidden]")).toBeNull();
+  } finally {
+    harness.asks = null;
     await unmount();
   }
 });
