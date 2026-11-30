@@ -8649,11 +8649,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // Background wakes and delegated completions leave timed snoozes in place.
+    // Notifications and completion messages can continue work while the row is snoozed.
     if (
       projection.thread.snoozedUntil != null &&
-      !isIndefiniteThreadSnooze(projection.thread.snoozedUntil) &&
-      !automaticWake
+      !automaticWake &&
+      (command.createdBy === "user" || !isIndefiniteThreadSnooze(projection.thread.snoozedUntil))
     ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
@@ -13071,7 +13071,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
-        if (thread.snoozedUntil != null && !isIndefiniteThreadSnooze(thread.snoozedUntil)) {
+        if (thread.snoozedUntil != null) {
           yield* emitEvent({
             type: "thread.unsnoozed",
             threadId: command.threadId,
