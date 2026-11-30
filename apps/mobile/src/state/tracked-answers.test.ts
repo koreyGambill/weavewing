@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -62,11 +63,31 @@ it("stops pending once the session answers without the read scope", () => {
   expect(harness.mounted).toEqual([null]);
 });
 
-it("reads the thread's answers once the read scope is granted", () => {
-  harness.session = AsyncResult.success({ authenticated: true, scopes: [] });
+it("reads an answer revision even without waiting rows", () => {
+  harness.session = AsyncResult.success({
+    authenticated: true,
+    scopes: [AuthOrchestrationReadScope],
+  });
+  harness.canRead = true;
+  expect(useTrackedAnswers(ref, false).isPending).toBe(true);
+  expect(harness.mounted).toEqual([
+    { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+  ]);
+});
+
+it("resumes reading answers when the session recovers from a transient failure", () => {
+  harness.session = AsyncResult.failure(Cause.fail(new Error("Session lookup failed")));
+  harness.canRead = false;
+  expect(useTrackedAnswers(ref, true).isPending).toBe(false);
+
+  harness.session = AsyncResult.success({
+    authenticated: true,
+    scopes: [AuthOrchestrationReadScope],
+  });
   harness.canRead = true;
   expect(useTrackedAnswers(ref, true).isPending).toBe(true);
   expect(harness.mounted).toEqual([
+    null,
     { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
   ]);
 });
