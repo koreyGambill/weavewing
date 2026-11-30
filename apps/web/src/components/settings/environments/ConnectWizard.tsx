@@ -391,6 +391,7 @@ export function PairDeviceForm({
   const [chosen, setChosen] = useState<EnvironmentId | null>(null);
   const [failedCleanup, setFailedCleanup] = useState<ReadonlyArray<IssuedPairingGrant>>([]);
   const [retryingCleanup, setRetryingCleanup] = useState(false);
+  const [unrevokedGrants, setUnrevokedGrants] = useState<ReadonlyArray<IssuedPairingGrant>>([]);
   const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
     reportFailure: false,
   });
@@ -400,26 +401,48 @@ export function PairDeviceForm({
         revokePairingLink({ environmentId, input: { id } }),
       ),
     );
-    const failures = grants.filter((_, index) => {
+    const failures: Array<IssuedPairingGrant> = [];
+    const unrevoked: Array<IssuedPairingGrant> = [];
+    grants.forEach((grant, index) => {
       const outcome = outcomes[index];
-      return outcome?.status !== "fulfilled" || outcome.value._tag !== "Success";
+      if (outcome?.status !== "fulfilled" || outcome.value._tag !== "Success") {
+        failures.push(grant);
+      } else if (!outcome.value.value.revoked) {
+        unrevoked.push(grant);
+      }
     });
-    setFailedCleanup((previous) => [
-      ...previous.filter(
+    const withoutAttempted = (previous: ReadonlyArray<IssuedPairingGrant>) =>
+      previous.filter(
         (entry) =>
           !grants.some(
             (grant) => grant.environmentId === entry.environmentId && grant.id === entry.id,
           ),
-      ),
-      ...failures,
-    ]);
+      );
+    setFailedCleanup((previous) => [...withoutAttempted(previous), ...failures]);
+    if (unrevoked.length > 0) {
+      setUnrevokedGrants((previous) => [...withoutAttempted(previous), ...unrevoked]);
+    }
   };
+  const grantLabels = (grants: ReadonlyArray<IssuedPairingGrant>) =>
+    [...new Set(grants.map((grant) => grant.label))].join(", ");
+  const unrevokedNotice =
+    unrevokedGrants.length > 0 ? (
+      <div className="space-y-2">
+        <p role="status" className="text-xs text-warning-foreground">
+          No unused grant was left to revoke on {grantLabels(unrevokedGrants)}. A device may already
+          have used it, or it was revoked earlier. Remove any device that should not have access in
+          Settings → Environments.
+        </p>
+        <Button type="button" size="sm" variant="outline" onClick={() => setUnrevokedGrants([])}>
+          Dismiss
+        </Button>
+      </div>
+    ) : null;
   const cleanupWarning =
     failedCleanup.length > 0 ? (
       <div className="space-y-2">
         <p role="alert" className="text-xs text-warning-foreground">
-          Could not revoke unused pairing grants on{" "}
-          {[...new Set(failedCleanup.map((grant) => grant.label))].join(", ")}.
+          Could not revoke unused pairing grants on {grantLabels(failedCleanup)}.
         </p>
         <Button
           type="button"
@@ -444,6 +467,7 @@ export function PairDeviceForm({
     return (
       <div className="space-y-3">
         {cleanupWarning}
+        {unrevokedNotice}
         <p className="text-sm text-muted-foreground">
           This app cannot hand out access on any server. Pair from a device with full access to one.
         </p>
@@ -465,6 +489,7 @@ export function PairDeviceForm({
   return (
     <div className="space-y-3">
       {cleanupWarning}
+      {unrevokedNotice}
       <PairDeviceFields
         key={server.input.environmentId}
         trustedGroups={trustedGroups}
@@ -474,6 +499,7 @@ export function PairDeviceForm({
         qr={qr}
         onServerChange={setChosen}
         revokeUnused={revokeUnused}
+        onUnrevoked={(grant) => setUnrevokedGrants((previous) => [...previous, grant])}
       />
     </div>
   );
@@ -487,6 +513,7 @@ function PairDeviceFields({
   qr,
   onServerChange,
   revokeUnused,
+  onUnrevoked,
 }: {
   readonly server: ReachServer;
   readonly candidates: ReadonlyArray<ReachServer>;
@@ -495,6 +522,7 @@ function PairDeviceFields({
   readonly qr: boolean;
   readonly onServerChange: (environmentId: EnvironmentId) => void;
   readonly revokeUnused: (grants: ReadonlyArray<IssuedPairingGrant>) => Promise<void>;
+  readonly onUnrevoked: (grant: IssuedPairingGrant) => void;
 }) {
   const environmentId = server.input.environmentId;
   const session = useEnvironmentSessionState(environmentId);
@@ -716,7 +744,11 @@ function PairDeviceFields({
               setRevoking(true);
               void revokePairingLink({ environmentId, input: { id } }).then((result) => {
                 setRevoking(false);
-                if (result._tag === "Success") setCreated(null);
+                if (result._tag !== "Success") return;
+                if (!result.value.revoked) {
+                  onUnrevoked({ environmentId, label: server.input.label, id });
+                }
+                setCreated(null);
               });
             }}
             canRevoke
