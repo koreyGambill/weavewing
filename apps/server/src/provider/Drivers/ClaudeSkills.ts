@@ -443,12 +443,11 @@ const resolveSyncedPluginBucket = Effect.fn("resolveSyncedPluginBucket")(functio
   config: Pick<ClaudeSettings, "homePath">,
   configDirPath: string,
   environment: NodeJS.ProcessEnv,
-  allowStoredAccount: boolean,
 ) {
   const accountConfigPath = yield* claudeAccountConfigPath(
     config.homePath.trim() || environment.CLAUDE_CONFIG_DIR?.trim() ? configDirPath : undefined,
   );
-  const account = allowStoredAccount ? yield* readClaudeOauthAccount(accountConfigPath) : undefined;
+  const account = yield* readClaudeOauthAccount(accountConfigPath);
   const organizationId = environment.CLAUDE_CODE_ORGANIZATION_UUID ?? account?.organizationUuid;
   // A stored claude.ai login names its own account; an injected token uses the env account.
   const environmentAccountId = environment.CLAUDE_CODE_ACCOUNT_UUID;
@@ -737,9 +736,8 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
-  allowStoredAccount = false,
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
-  return (yield* discoverClaudeSkillCandidates(config, cwd, environment, allowStoredAccount))
+  return (yield* discoverClaudeSkillCandidates(config, cwd, environment))
     .filter((candidate) => !candidate.shadowed)
     .map((candidate) => candidate.skill);
 });
@@ -749,7 +747,6 @@ export const discoverClaudeSkillCandidates = Effect.fn("discoverClaudeSkillCandi
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
-  allowStoredAccount = false,
 ): Effect.fn.Return<ReadonlyArray<ClaudeSkillCandidate>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -765,7 +762,7 @@ export const discoverClaudeSkillCandidates = Effect.fn("discoverClaudeSkillCandi
       .exists(path.join(configDirPath, "plugins", "synced"))
       .pipe(Effect.orElseSucceed(() => false)));
   const syncedBucket = hasSyncedPlugins
-    ? yield* resolveSyncedPluginBucket(config, configDirPath, env, allowStoredAccount)
+    ? yield* resolveSyncedPluginBucket(config, configDirPath, env)
     : undefined;
   // Claude applies its settings `env` over the inherited environment.
   const inlinePluginDirectories =
