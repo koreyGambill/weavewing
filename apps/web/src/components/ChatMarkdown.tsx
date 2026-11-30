@@ -1814,11 +1814,12 @@ function PreviewableCodeFence(props: {
               className="mt-1 border-t border-border/70 bg-background px-3 py-3"
             />
           ) : (
-            <div className="flex h-80 border-t border-border/70">
+            <div className="border-t border-border/70">
               <DocumentPages
                 html={props.code}
                 name={`${props.format.toUpperCase()} preview`}
                 markup
+                maxHeight={320}
               />
             </div>
           )}

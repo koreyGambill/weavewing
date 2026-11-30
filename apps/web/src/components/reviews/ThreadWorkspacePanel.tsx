@@ -376,8 +376,8 @@ function ArtifactDocument({
         className="space-y-6"
       >
         {version.format === "html" ? (
-          <div className="flex h-96 w-full overflow-hidden rounded border border-border">
-            <DocumentPages name={version.title} html={version.content} markup />
+          <div className="w-full overflow-hidden rounded border border-border">
+            <DocumentPages name={version.title} html={version.content} markup maxHeight={384} />
           </div>
         ) : (
           parts.map(({ part, question: entry }) => (
