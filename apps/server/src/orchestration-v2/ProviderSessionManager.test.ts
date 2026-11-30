@@ -2832,7 +2832,7 @@ it.effect.each([
 
 it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", () =>
   Effect.gen(function* () {
-    const captured = yield* runBrowserAccessScenario({
+    const { config: captured } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: true,
       projectOverride: false,
     });
@@ -2843,7 +2843,7 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
 
 it.effect("ProviderSessionManagerV2 fails browser access closed for a missing project", () =>
   Effect.gen(function* () {
-    const captured = yield* runBrowserAccessScenario({
+    const { config: captured } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: true,
       projectOverride: true,
       projectExists: false,
@@ -5830,7 +5830,7 @@ it.effect(
 
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>
   Effect.gen(function* () {
-    const global = yield* runBrowserAccessScenario({
+    const { config: global } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       enableAgentDeviceAccess: true,
@@ -5840,7 +5840,7 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       global?.capabilities?.has("device"),
       "global agent device access granted device tools with device support off",
     );
-    const project = yield* runBrowserAccessScenario({
+    const { config: project } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       deviceOverride: true,
@@ -5850,7 +5850,7 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       project?.capabilities?.has("device"),
       "project agent device access granted device tools with device support off",
     );
-    const missingProject = yield* runBrowserAccessScenario({
+    const { config: missingProject } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       enableAgentDeviceAccess: true,
@@ -5867,7 +5867,7 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
 // Device instructions reach delegated children only because their own sessions hold `device`.
 it.effect("ProviderSessionManagerV2 gives a delegated child its project's device access", () =>
   Effect.gen(function* () {
-    const child = yield* runBrowserAccessScenario({
+    const { config: child } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: false,
       projectOverride: false,
       deviceOverride: true,
@@ -5885,7 +5885,7 @@ it.effect.each([
   { name: "a thread whose lineage cannot be read", enabled: true, child: false, granted: false },
 ] as const)("ProviderSessionManagerV2 decides question tools for $name", (input) =>
   Effect.gen(function* () {
-    const config = yield* runBrowserAccessScenario({
+    const { config } = yield* runBrowserAccessScenario({
       enableAgentBrowserAccess: true,
       projectOverride: true,
       waitingCardsEnabled: input.enabled,

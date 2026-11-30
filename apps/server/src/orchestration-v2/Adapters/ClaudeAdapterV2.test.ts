@@ -3581,7 +3581,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
         canonical: undefined,
         native,
       }),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, PortScanner.layerTest)),
     );
 
   it.effect("commits queued delivery before interruptible protocol logging", () =>
@@ -26023,12 +26023,18 @@ describe("ClaudeAdapterV2 user tools", () => {
                   backgroundTasks: () => Effect.succeed(false),
                   stopTask: () => Effect.void,
                   setPermissionMode: () => Effect.void,
+                  renameSession: () => Effect.void,
+                  mcpServerStatus: Effect.succeed([]),
+                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   interrupt: Effect.void,
                   close: Effect.void,
                 };
               }),
             forkSession: () => Effect.die("unused"),
             subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
             assertComplete: Effect.void,
           },
         });
@@ -26134,7 +26140,12 @@ describe("ClaudeAdapterV2 user tools", () => {
         });
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
     ),
