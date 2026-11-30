@@ -3084,7 +3084,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       optimisticMessages: [],
     });
   const props = baseProps();
-  const onRespondToApproval = vi.fn(async () => {});
+  const onRespondToApproval = vi.fn(async () => undefined);
   const ui = (overrides: Partial<TimelineProps> = {}) => (
     <MessagesTimeline
       {...props}

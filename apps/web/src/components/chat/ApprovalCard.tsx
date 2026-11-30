@@ -8,6 +8,7 @@ import {
   fullAccessOverrideExplanation,
   type ThreadApprovalStatus,
 } from "@t3tools/client-runtime/state/thread-requests";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
 import {
   EllipsisIcon,
@@ -71,13 +72,19 @@ export function ApprovalCard({
   readonly disabled?: boolean;
   readonly isResponding?: boolean;
   /** Absent shows the card without actions, as for a viewer who cannot operate the thread. */
+  /** A `Failure` result means the answer was refused, so a Discuss note is kept for another try. */
   readonly onRespond?:
-    | ((decision: ProviderApprovalDecision, feedback?: string) => Promise<unknown>)
+    | ((
+        decision: ProviderApprovalDecision,
+        feedback?: string,
+      ) => Promise<AtomCommandResult<unknown, unknown> | undefined>)
     | undefined;
 }) {
   const presentation = APPROVAL_KIND_COPY[approval.requestKind];
   const KindIcon = APPROVAL_ICONS[approval.requestKind];
   const [discussNote, setDiscussNote] = useState<string | null>(null);
+  // Remounting the form after a refused Discuss puts focus back in the note, which autofocuses.
+  const [discussAttempt, setDiscussAttempt] = useState(0);
   // The form replaces the buttons, so closing it hands focus back to Discuss once it remounts.
   const refocusDiscuss = useRef(false);
   const discussButton = (node: HTMLButtonElement | null) => {
@@ -164,6 +171,7 @@ export function ApprovalCard({
       ) : null}
       {answerable && discussNote !== null ? (
         <CardReasonForm
+          key={discussAttempt}
           label={`What to ask about this ${presentation.detailLabel.toLowerCase()}`}
           placeholder="What do you want to know? (optional)"
           submitLabel="Discuss"
@@ -172,10 +180,12 @@ export function ApprovalCard({
           disabled={blocked}
           onChange={setDiscussNote}
           onCancel={closeDiscuss}
-          onSave={() => {
+          onSave={async () => {
+            if (blocked || onRespond === undefined) return;
             const note = discussNote.trim();
-            respond("discuss", note === "" ? undefined : note);
-            setDiscussNote(null);
+            const result = await onRespond("discuss", note === "" ? undefined : note);
+            if (result?._tag === "Failure") setDiscussAttempt((attempt) => attempt + 1);
+            else setDiscussNote(null);
           }}
         />
       ) : answerable ? (

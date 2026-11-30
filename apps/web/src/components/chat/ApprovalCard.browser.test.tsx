@@ -1,6 +1,8 @@
 import "~/index.css";
 
 import { RuntimeRequestId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -19,7 +21,7 @@ const approval: PendingApproval = {
 };
 
 it("discusses with an optional note: Enter sends, Escape closes back to Discuss", async () => {
-  const onRespond = vi.fn(async () => {});
+  const onRespond = vi.fn(async () => undefined);
   await using screen = await render(
     <ApprovalCard approval={approval} status="waiting" onRespond={onRespond} />,
   );
@@ -39,4 +41,18 @@ it("discusses with an optional note: Enter sends, Escape closes back to Discuss"
   await userEvent.click(discuss);
   await userEvent.keyboard("{Enter}");
   expect(onRespond).toHaveBeenLastCalledWith("discuss", undefined);
+});
+
+it("keeps a refused Discuss note and puts focus back in it", async () => {
+  const onRespond = vi.fn(async () => AsyncResult.failure(Cause.fail(new Error("Offline"))));
+  await using screen = await render(
+    <ApprovalCard approval={approval} status="waiting" onRespond={onRespond} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Discuss", exact: true }));
+  await userEvent.keyboard("Is it tracked?");
+  await userEvent.click(screen.getByRole("button", { name: "Discuss", exact: true }));
+  expect(onRespond).toHaveBeenCalledWith("discuss", "Is it tracked?");
+  const note = screen.getByRole("textbox", { name: "What to ask about this command" });
+  await expect.element(note).toHaveValue("Is it tracked?");
+  await expect.element(note).toHaveFocus();
 });

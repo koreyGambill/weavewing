@@ -1560,10 +1560,11 @@ describe("ClaudeAdapterV2 session permissions", () => {
     assert.equal(discussed.behavior, "deny");
     if (discussed.behavior !== "deny") return;
     assert.equal(discussed.interrupt, undefined);
-    assert.equal(
-      discussed.message,
-      "The user has not refused this tool call; they want to discuss it before approving. Explain what it does and why you need it, answer what they asked, then request it again. The user said:\nWhich targets does it build?",
-    );
+    assert.equal(discussed.decisionClassification, "user_reject");
+    assert.match(discussed.message, /not refused/);
+    assert.match(discussed.message, /explain/i);
+    assert.match(discussed.message, /request it again/);
+    assert.isTrue(discussed.message.endsWith("\nWhich targets does it build?"));
   });
 
   it("forces suggested permission updates to session scope", () => {

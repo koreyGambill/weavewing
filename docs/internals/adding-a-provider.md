@@ -35,9 +35,15 @@ capabilities, never the driver kind.
   request needs a way to decline that the provider honors.
 - **Approval purpose and discussion.** Put the command or action in `prompt` and the agent's own
   stated reason in `purpose`; the provider's safety note goes in `reason`. Set `supportsDiscuss`
-  on a request when declining it leaves the turn running. An adapter that sets `supportsFeedback`
-  receives `discuss` with the user's text and must deny without interrupting; for any other, the
-  orchestrator sends a plain `decline` and then the discussion as a message, steered or queued.
+  on a request the provider can decline once without ending the turn, such as an ACP request
+  that offers `reject_once`. That decline is all it needs; delivering the discussion is separate.
+  An adapter that sets `supportsFeedback` receives `discuss` with the user's text and must deny
+  without interrupting, so the agent reads the discussion in the same turn. For any other, the
+  orchestrator sends a plain `decline` and then the discussion as the user's message, which
+  steers the running turn only where the provider supports active steering. ACP agents do not,
+  so the message waits until the turn ends. An adapter whose decline reply is written apart from
+  its answer, like Codex's, must finish answering only once the reply is written, so the steer
+  cannot overtake it.
 - **Interaction modes.** Hide the plan toggle (`showInteractionModeToggle: false`) unless the
   provider's plan output becomes T3's proposed-plan card.
 

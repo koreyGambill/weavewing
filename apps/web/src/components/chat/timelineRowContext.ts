@@ -23,6 +23,7 @@ import type { ItemReference } from "@t3tools/client-runtime/state/waiting-item-r
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadApprovalStatus } from "@t3tools/client-runtime/state/thread-requests";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { useEffect, useRef, createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -67,7 +68,7 @@ export interface TimelineRowSharedState {
         requestId: RuntimeRequestId,
         decision: ProviderApprovalDecision,
         feedback?: string,
-      ) => Promise<unknown>)
+      ) => Promise<AtomCommandResult<unknown, unknown> | undefined>)
     | undefined;
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
