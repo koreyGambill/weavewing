@@ -470,6 +470,8 @@ export interface ComposerDraft {
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
   readonly freshContext?: boolean;
+  /** "Get newest context" armed this side chat: its next eligible message carries the parent's newest context. */
+  readonly sideChatRefresh?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
 }
@@ -507,6 +509,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
+  | "sideChatRefresh"
   | "workspaceSelection"
   | "project"
 >;
@@ -541,6 +544,7 @@ const ComposerDraftSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
+  sideChatRefresh: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
 });
@@ -721,6 +725,7 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
+    draft.sideChatRefresh !== true &&
     draft.workspaceSelection === undefined
   );
 }
@@ -1677,6 +1682,15 @@ export function isFreshSessionPending(draftKey: string): boolean {
   return getComposerDraftSnapshot(draftKey).freshContext === true;
 }
 
+export function setSideChatRefreshArmed(draftKey: string, armed: boolean): void {
+  if ((getComposerDraftSnapshot(draftKey).sideChatRefresh === true) === armed) return;
+  updateComposerDraftSettings(draftKey, { sideChatRefresh: armed ? true : undefined });
+}
+
+export function isSideChatRefreshArmed(draftKey: string): boolean {
+  return getComposerDraftSnapshot(draftKey).sideChatRefresh === true;
+}
+
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
@@ -1926,6 +1940,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
+    a.sideChatRefresh === b.sideChatRefresh &&
     a.workspaceSelection === b.workspaceSelection
   );
 }
@@ -1956,6 +1971,7 @@ export function undoComposerDraftMergeState(
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
+      | "sideChatRefresh"
       | "workspaceSelection",
   >(
     key: K,
@@ -1977,6 +1993,7 @@ export function undoComposerDraftMergeState(
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
+    sideChatRefresh: undoSetting("sideChatRefresh"),
     workspaceSelection: undoSetting("workspaceSelection"),
   };
   return withComposerDraft(current, draftKey, draft);
@@ -2227,7 +2244,7 @@ export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUplo
 
 type ComposerDraftSettings = Pick<
   ComposerDraft,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
+  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext" | "sideChatRefresh"
 >;
 const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
@@ -2238,6 +2255,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
       freshContext: draft.freshContext,
+      sideChatRefresh: draft.sideChatRefresh,
     };
   }).pipe(
     Atom.withEquality(
@@ -2245,7 +2263,8 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
         a.modelSelection === b.modelSelection &&
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
-        a.freshContext === b.freshContext,
+        a.freshContext === b.freshContext &&
+        a.sideChatRefresh === b.sideChatRefresh,
     ),
   ),
 );

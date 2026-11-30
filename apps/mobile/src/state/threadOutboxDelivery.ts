@@ -464,6 +464,7 @@ export async function restoreRejectedQueuedMessage(
       ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
       ...(queuedMessage.interactionMode ? { interactionMode: queuedMessage.interactionMode } : {}),
       ...(queuedMessage.freshContext ? { freshContext: true } : {}),
+      ...(queuedMessage.refreshSideChatContext ? { sideChatRefresh: true } : {}),
       ...(queuedMessage.creation
         ? {
             workspaceSelection: {
@@ -960,6 +961,7 @@ export function createThreadOutboxDelivery(): {
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
+        ...(queuedMessage.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
         resendAfterSocketLoss: false,
       },
     });

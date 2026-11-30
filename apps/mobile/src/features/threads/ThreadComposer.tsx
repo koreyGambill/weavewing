@@ -62,7 +62,9 @@ import {
   getComposerDraftSnapshot,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
+  setSideChatRefreshArmed,
   useComposerDraft,
+  useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
@@ -260,6 +262,8 @@ export interface ThreadComposerProps {
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  /** This side chat's thread key while "Get newest context" is offered. */
+  readonly sideChatRefreshKey?: string | null;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
   readonly activeThreadBusy: boolean;
@@ -856,6 +860,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? props.compactBeforeSend
       : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
+  const sideChatRefreshKey = props.sideChatRefreshKey ?? null;
+  const sideChatRefreshArmed =
+    useComposerDraftSettings(sideChatRefreshKey).sideChatRefresh === true;
+  const sideChatRefreshControl =
+    sideChatRefreshKey !== null && queuedEdit === null ? (
+      <ComposerInlineControl
+        size={usesLargeControls ? "large" : "regular"}
+        icon="arrow.clockwise"
+        label="Newest context"
+        iconOnly={!sideChatRefreshArmed}
+        selected={sideChatRefreshArmed}
+        showChevron={false}
+        accessibilityLabel="Get newest context"
+        accessibilityHint={
+          sideChatRefreshArmed
+            ? "Newest context will accompany your next message. Tap to cancel."
+            : "Sends the parent chat's newest context with your next message"
+        }
+        onPress={() => setSideChatRefreshArmed(sideChatRefreshKey, !sideChatRefreshArmed)}
+      />
+    ) : null;
   const compactControl =
     compactBeforeSend && compactTokens !== null ? (
       <ComposerInlineControl
@@ -1152,6 +1177,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {sideChatRefreshControl}
                   {modelControl}
                   {props.contextThreadRef ? (
                     <ComposerContextMeter

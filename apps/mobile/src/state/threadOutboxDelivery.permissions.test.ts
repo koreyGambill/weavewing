@@ -162,6 +162,7 @@ vi.mock("./use-composer-drafts", async () => {
 
 import { appAtomRegistry } from "./atom-registry";
 import { environmentSession } from "./session";
+import { updateComposerDraftSettings } from "./use-composer-drafts";
 import { dispatchingQueuedMessageIdAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
 
@@ -668,5 +669,44 @@ describe("compaction before a queued send", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(state.start.mock.calls[0]?.[0].input).toMatchObject(compactTurn);
     expect(remaining()).toEqual([queued]);
+  });
+});
+
+describe("side-chat newest context", () => {
+  it("resends the captured refresh under the same command after a transport failure", async () => {
+    setOperateGrant("secondary", true);
+    const queued = message({ refreshSideChatContext: true });
+    await state.manager.enqueue(queued);
+    state.start.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))),
+    );
+    await runDrain();
+    expect(remaining()).toEqual([queued]);
+
+    state.cleanups.splice(0).forEach((cleanup) => cleanup());
+    await runDrain();
+    expect(state.start.mock.calls.map(([call]) => call.input)).toEqual([
+      expect.objectContaining({ commandId: "command", refreshSideChatContext: true }),
+      expect.objectContaining({ commandId: "command", refreshSideChatContext: true }),
+    ]);
+    expect(remaining()).toEqual([]);
+  });
+
+  it("hands a refresh the server cannot honor back to the draft, still armed", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({ refreshSideChatContext: true }));
+    state.start.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new Error("This server does not support refreshing side-chat context.")),
+      ),
+    );
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
+    expect(updateComposerDraftSettings).toHaveBeenCalledWith(
+      "secondary:thread",
+      expect.objectContaining({ sideChatRefresh: true }),
+    );
   });
 });
