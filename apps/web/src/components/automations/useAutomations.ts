@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import type { AutomationThreadContext } from "@t3tools/client-runtime/automations";
+import {
+  automationThreadContext,
+  type AutomationThreadContext,
+} from "@t3tools/client-runtime/automations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type AtomCommandResult,
@@ -34,16 +37,7 @@ export function useThreadContext(
   const shell = useQuietThreadShell(threadRef);
   const shells = useQuietThreadShells();
   if (threadRef === null || shell === null) return null;
-  const lineage: string[] = [shell.id];
-  let parent = shell.lineage.parentThreadId ?? shell.delegatedFrom?.threadId ?? null;
-  while (parent !== null && lineage.length < 32 && !lineage.includes(parent)) {
-    lineage.push(parent);
-    const next = shells.find(
-      (entry) => entry.environmentId === threadRef.environmentId && entry.id === parent,
-    );
-    parent = next?.lineage.parentThreadId ?? next?.delegatedFrom?.threadId ?? null;
-  }
-  return { threadId: shell.id, projectId: shell.projectId, lineage };
+  return automationThreadContext(shell, shells);
 }
 
 export type AutomationActions = ReturnType<typeof useAutomationActions>;
