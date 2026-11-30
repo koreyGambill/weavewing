@@ -1036,8 +1036,7 @@ function ThreadDetailBody(
     props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
     props.activePendingUserInput === null &&
-    props.selectedThread.lineage.sideChat === true &&
-    props.serverConfig?.environment.capabilities.sideChatContextRefresh === true;
+    props.selectedThread.lineage.sideChat === true;
   const hasCompactableConversation =
     selectedThreadFeed.some(
       (entry) =>

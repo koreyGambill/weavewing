@@ -5,7 +5,11 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 const state = vi.hoisted(() => ({
   dispatching: null as string | null,
   held: {} as Record<string, true>,
-  draft: { text: "Existing draft", attachments: [] as { id: string }[] },
+  draft: {
+    text: "Existing draft",
+    attachments: [] as { id: string }[],
+    sideChatRefresh: undefined as boolean | undefined,
+  },
   confirm: vi.fn(async () => true),
   remove: vi.fn(async () => true),
   flush: vi.fn(async () => {}),
@@ -35,11 +39,14 @@ vi.mock("./use-composer-drafts", () => ({
   getComposerDraftSnapshot: () => state.draft,
   mergeComposerDraftContent: async (_key: string, message: QueuedThreadMessage) => {
     state.draft = {
+      ...state.draft,
       text: `${state.draft.text}\n\n${message.text}`,
       attachments: [...state.draft.attachments, ...message.attachments],
     };
   },
-  updateComposerDraftSettings: () => {},
+  updateComposerDraftSettings: (_key: string, settings: { sideChatRefresh?: boolean }) => {
+    state.draft = { ...state.draft, ...settings };
+  },
   flushComposerDrafts: state.flush,
   undoComposerDraftMerge: async (_key: string, snapshot: typeof state.draft) => {
     state.draft = snapshot;
@@ -69,7 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.dispatching = null;
   state.held = {};
-  state.draft = { text: "Existing draft", attachments: [] };
+  state.draft = { text: "Existing draft", attachments: [], sideChatRefresh: undefined };
   state.confirm.mockResolvedValue(true);
   state.remove.mockResolvedValue(true);
   state.flush.mockResolvedValue(undefined);
@@ -84,9 +91,10 @@ describe("editing a pending message", () => {
       expect(state.flush).toHaveBeenCalled();
       expect(state.draft.text).toBe("Existing draft\n\nQueued task");
       expect(state.draft.attachments).toEqual(message.attachments);
+      expect(state.draft.sideChatRefresh).toBe(true);
       return true;
     });
-    expect(await editPendingThreadMessage(message)).toBe(true);
+    expect(await editPendingThreadMessage({ ...message, refreshSideChatContext: true })).toBe(true);
     expect(state.held).toEqual({});
   });
   it("does not reclaim a message already being dispatched", async () => {
@@ -97,8 +105,14 @@ describe("editing a pending message", () => {
   });
   it("rolls back the draft if removing the queued message fails", async () => {
     state.remove.mockRejectedValueOnce(new Error("disk error"));
-    await expect(editPendingThreadMessage(message)).rejects.toThrow("disk error");
-    expect(state.draft).toEqual({ text: "Existing draft", attachments: [] });
+    await expect(
+      editPendingThreadMessage({ ...message, refreshSideChatContext: true }),
+    ).rejects.toThrow("disk error");
+    expect(state.draft).toEqual({
+      text: "Existing draft",
+      attachments: [],
+      sideChatRefresh: undefined,
+    });
     expect(state.held).toEqual({});
   });
   it("rolls back when a newer queue revision wins", async () => {

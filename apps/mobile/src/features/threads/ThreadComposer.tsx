@@ -503,6 +503,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const { text: draftMessage, attachments: draftAttachments } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  const sideChatRefreshKey = props.sideChatRefreshKey ?? null;
+  const { sideChatRefresh, freshContext } = useComposerDraftSettings(sideChatRefreshKey);
+  const sideChatRefreshArmed = sideChatRefresh === true;
   const hasContent =
     draftMessage.trim().length > 0 ||
     draftAttachments.length > 0 ||
@@ -540,6 +543,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.activeThreadBusy &&
       (props.redirectsApproval || parseSideChatCommand(draftMessage) === null),
     canSteer: props.canSteerActiveTurn,
+    startsOwnTurn:
+      sideChatRefreshArmed &&
+      !freshContext &&
+      !props.redirectsApproval &&
+      !draftMessage.trimStart().startsWith("/"),
     followUpBehavior: props.followUpBehavior,
     deliveryDeferred:
       props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading,
@@ -867,11 +875,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? props.compactBeforeSend
       : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
-  const sideChatRefreshKey = props.sideChatRefreshKey ?? null;
-  const sideChatRefreshArmed =
-    useComposerDraftSettings(sideChatRefreshKey).sideChatRefresh === true;
   const sideChatRefreshControl =
-    sideChatRefreshKey !== null && queuedEdit === null ? (
+    sideChatRefreshKey !== null &&
+    queuedEdit === null &&
+    (sideChatRefreshArmed ||
+      props.serverConfig?.environment.capabilities.sideChatContextRefresh === true) ? (
       <ComposerInlineControl
         size={usesLargeControls ? "large" : "regular"}
         label="Newest context"
