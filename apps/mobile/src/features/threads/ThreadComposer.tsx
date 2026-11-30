@@ -1184,20 +1184,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       working={props.activeThreadBusy}
                     />
                   ) : null}
-                  {toolsControl}
-                  {props.agents ? (
-                    <ComposerInlineControl
-                      size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
-                      label={String(props.agents.liveCount)}
-                      icon="person.2"
-                      iconOnly={props.agents.liveCount === 0}
-                      emphasized={props.agents.liveCount > 0}
-                      showChevron={false}
-                      onPress={props.onOpenAgents}
-                    />
-                  ) : null}
                 </Animated.View>
+                {/* Tools owns staged edits that must outlive the toolbar's entrance animation. */}
+                {toolsControl}
+                {props.agents ? (
+                  <ComposerInlineControl
+                    size={usesLargeControls ? "large" : "regular"}
+                    accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
+                    label={String(props.agents.liveCount)}
+                    icon="person.2"
+                    iconOnly={props.agents.liveCount === 0}
+                    emphasized={props.agents.liveCount > 0}
+                    showChevron={false}
+                    onPress={props.onOpenAgents}
+                  />
+                ) : null}
                 {showStopAction ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}

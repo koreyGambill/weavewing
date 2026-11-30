@@ -233,7 +233,7 @@ it("keeps staged switches across a reopen and resets them on another thread or p
 
   await view.toggle("ScheduleWakeup");
   await view.render(
-    thread("second", { providerInstanceId: ProviderInstanceId.make("claude-work") }),
+    thread("first", { providerInstanceId: ProviderInstanceId.make("claude-work") }),
   );
   expect(view.switchOn("ScheduleWakeup")?.checked).toBe(false);
   await view.unmount();
@@ -346,5 +346,44 @@ it("lists MCP servers and connectors for the open thread, with each inventory st
   expect(view.switchOn("claude.ai connectors")?.checked).toBe(true);
   await view.toggle("sample-docs");
   expect(view.container.textContent).toContain("1 switched on, 1 MCP server off");
+  await view.unmount();
+});
+
+it("waits for MCP inventory before clearing only the individual connector exclusions", async () => {
+  const current = thread("connector-reset", {
+    toolOverrides: {
+      enabledBuiltinTools: [],
+      claudeAiConnectors: "on",
+      omittedMcpServers: ["sample-docs", "Sample Calendar"],
+    },
+  });
+  const view = await mount(current);
+  await view.open();
+  await view.toggle("claude.ai connectors");
+  expect(view.switchOn("claude.ai connectors")?.checked).toBe(true);
+  await view.toggle("Task (Agent)");
+  expect(view.switchOn("Task (Agent)")?.checked).toBe(true);
+
+  inventory([
+    { name: "sample-docs", connector: false, status: "connected", active: true },
+    { name: "Sample Calendar", connector: true, status: "connected", active: true },
+  ]);
+  await view.render(current);
+  await view.toggle("claude.ai connectors");
+  expect(view.switchOn("claude.ai connectors")?.checked).toBe(false);
+
+  harness.send.mockResolvedValue({ _tag: "Success", value: {} } satisfies SendResult);
+  await view.press("Reload session");
+  expect(harness.send).toHaveBeenCalledWith({
+    environmentId,
+    input: {
+      threadId: current.id,
+      toolOverrides: {
+        enabledBuiltinTools: ["Task"],
+        claudeAiConnectors: "off",
+        omittedMcpServers: ["sample-docs"],
+      },
+    },
+  });
   await view.unmount();
 });
