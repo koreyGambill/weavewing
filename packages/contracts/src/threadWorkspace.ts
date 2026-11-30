@@ -85,7 +85,7 @@ export function artifactHtmlDocument(
   content: string,
   colorScheme: "light" | "dark" | "light dark",
 ): string {
-  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${colorScheme};background:Canvas}body{font:14px system-ui;color:CanvasText;margin:16px}</style>${content}`;
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${colorScheme};background:Canvas}body{font:14px system-ui;color:CanvasText;margin:16px}</style>${content}`;
 }
 export const ThreadArtifact = Schema.Struct({
   id: TrimmedNonEmptyString,

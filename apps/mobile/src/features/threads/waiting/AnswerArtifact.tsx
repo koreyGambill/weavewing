@@ -15,8 +15,6 @@ import { QuestionText } from "../PendingUserInputCard";
 import { answerArtifactView } from "./answerArtifact.logic";
 import { ArtifactHtmlView } from "./ArtifactHtmlView";
 
-const HTML_FRAME_HEIGHT = 420;
-
 /**
  * The latest version of the artifact a tracked answer points to, read only. Mounted only while
  * shown, so its read starts on open and ends on close.
@@ -80,16 +78,11 @@ function ArtifactVersion(props: {
         <Text className="font-sans text-xs text-foreground-muted">Version {version.version}</Text>
       </View>
       {version.format === "html" ? (
-        <View
-          style={{ height: HTML_FRAME_HEIGHT }}
-          className="overflow-hidden rounded-2xl border border-border-subtle"
-        >
-          <ArtifactHtmlView
-            html={version.content}
-            title={version.title}
-            colorScheme={themeAppearance}
-          />
-        </View>
+        <ArtifactHtmlView
+          html={version.content}
+          title={version.title}
+          colorScheme={themeAppearance}
+        />
       ) : (
         artifactContentParts(version.content, version.questions).map(
           ({ part, question }, index) => (
