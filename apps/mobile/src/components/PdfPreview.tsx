@@ -12,6 +12,7 @@ export function PdfPreview(props: { readonly uri: string }) {
       {error ? <FilePreviewNotice title="Could not load PDF">{error}</FilePreviewNotice> : null}
       <WebView
         source={{ uri: props.uri }}
+        javaScriptEnabled={false}
         originWhitelist={["*"]}
         automaticallyAdjustContentInsets={false}
         decelerationRate={webViewDecelerationRate}
