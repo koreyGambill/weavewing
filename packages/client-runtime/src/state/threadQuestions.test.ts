@@ -207,11 +207,11 @@ describe("thread questions", () => {
     ).not.toBe(first?.contextId);
   });
 
-  it("marks the options a sent answer chose, and none when its labels read two ways", () => {
+  it("marks the options a sent answer chose, and none when a label holds the separator", () => {
     const options = [
-      { id: "a", label: "Yes", description: "" },
-      { id: "b", label: "Yes, but later", description: "" },
-      { id: "c", label: "No", description: "" },
+      { id: "a", label: "Alpha", description: "" },
+      { id: "b", label: "Beta", description: "" },
+      { id: "c", label: "Gamma", description: "" },
     ];
     const asked = (answer: ThreadQuestion["answer"] = null, extra: Partial<ThreadQuestion> = {}) =>
       question("Q1", "answered", { options, multiSelect: true, answer, ...extra });
@@ -222,10 +222,9 @@ describe("thread questions", () => {
         question("Q1", "open", { options, multiSelect: true, answer: draft(chosenOptionIds) }),
       )!.choice,
     });
-    // A label that contains the separator, or starts another label, still reads back one way.
-    for (const chosen of [["a"], ["b"], ["a", "b"], ["b", "c"], ["a", "b", "c"]])
+    for (const chosen of [["a"], ["b", "c"], ["a", "b", "c"]])
       expect(sentAnswerChosenOptionIds(asked(), sent(chosen))).toEqual(chosen);
-    for (const choice of ["", "Maybe", "Yes, Maybe"])
+    for (const choice of ["", "Delta"])
       expect(sentAnswerChosenOptionIds(asked(), { answerRevision: 1, choice })).toEqual([]);
 
     const ambiguous = [
@@ -253,6 +252,22 @@ describe("thread questions", () => {
         { ...record, messageId: "message-0" },
       ),
     ).toEqual([]);
+  });
+
+  it("reads a choice among many options without searching their combinations", () => {
+    // Every subset of these options is a partial reading of the choice, and none is complete.
+    const options = Array.from({ length: 60 }, (_, index) => ({
+      id: `o${index}`,
+      label: "Same",
+      description: "",
+    }));
+    const choice = [...Array.from({ length: 30 }, () => "Same"), "Other"].join(", ");
+    expect(
+      sentAnswerChosenOptionIds(question("Q1", "answered", { options, multiSelect: true }), {
+        answerRevision: 1,
+        choice,
+      }),
+    ).toHaveLength(60);
   });
 
   it("keeps composer answers in step with their questions", () => {

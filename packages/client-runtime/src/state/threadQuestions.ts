@@ -190,8 +190,8 @@ export function threadQuestionAnswerRecord(
 
 /**
  * The options a sent answer chose: the stored answer when it is the one this message sent,
- * otherwise read back from the labels the record carried. None when the labels no longer spell
- * out a choice, or spell out more than one, as with options "Yes", "later" and "Yes, later".
+ * otherwise the options whose labels the record's choice lists. None when a label contains the
+ * separator itself, since the choice then cannot be split back into labels.
  */
 export function sentAnswerChosenOptionIds(
   question: Pick<ThreadQuestion, "options" | "answer" | "sentInMessageId">,
@@ -209,20 +209,10 @@ export function sentAnswerChosenOptionIds(
   )
     return stored.chosenOptionIds;
   const { options } = question;
-  const readings: string[][] = [];
-  const read = (from: number, rest: string, chosen: ReadonlyArray<string>) => {
-    for (let index = from; index < options.length && readings.length < 2; index++) {
-      const option = options[index]!;
-      if (rest === option.label) readings.push([...chosen, option.id]);
-      else if (rest.startsWith(`${option.label}${CHOICE_SEPARATOR}`))
-        read(index + 1, rest.slice(option.label.length + CHOICE_SEPARATOR.length), [
-          ...chosen,
-          option.id,
-        ]);
-    }
-  };
-  if (sent.choice !== "") read(0, sent.choice, []);
-  return readings.length === 1 ? readings[0]! : [];
+  if (sent.choice === "" || options.some((option) => option.label.includes(CHOICE_SEPARATOR)))
+    return [];
+  const labels = new Set(sent.choice.split(CHOICE_SEPARATOR));
+  return options.filter((option) => labels.has(option.label)).map((option) => option.id);
 }
 
 /**
