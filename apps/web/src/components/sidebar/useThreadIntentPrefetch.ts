@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { type PointerEvent, useEffect, useRef } from "react";
+import { type PointerEvent, useCallback, useEffect, useRef } from "react";
 
 import { mountThreadDetail } from "~/state/threads";
 
@@ -14,13 +14,13 @@ export function useThreadIntentPrefetch({ environmentId, threadId }: ScopedThrea
     clearTimeout(timer.current);
     release.current ??= mountThreadDetail({ environmentId, threadId });
   };
-  const stop = () => {
+  const stop = useCallback(() => {
     clearTimeout(timer.current);
     release.current?.();
     release.current = undefined;
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The detail subscription belongs to this row and thread.
-  useEffect(() => stop, [environmentId, threadId]);
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The row is keyed by scoped thread and releases its subscription on unmount.
+  useEffect(() => stop, [stop]);
 
   const leave = () => {
     clearTimeout(timer.current);
