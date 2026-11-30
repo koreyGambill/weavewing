@@ -1,6 +1,7 @@
 import {
   defaultInstanceIdForDriver,
   isManagedDriverAllowed,
+  type ProviderInstanceConfig,
   resolveProviderInstanceEnabled,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
@@ -343,7 +344,7 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const enabledUsageEntries = (
+  const usageEntries = (
     driver: Pick<ProviderDriver<unknown, unknown, unknown>, "driverKind" | "metadata">,
     settings: ServerSettingsValue,
   ) => {
@@ -352,28 +353,36 @@ export const make = Effect.gen(function* () {
       ([, instance]) => instance.driver === driver.driverKind,
     );
     const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+    const defaultInstance = { driver: driver.driverKind };
     if (
       driver.metadata.hasDefaultInstance !== false &&
-      !Object.hasOwn(settings.providerInstances, defaultId)
+      !Object.hasOwn(settings.providerInstances, defaultId) &&
+      resolveProviderInstanceEnabled(defaultInstance)
     ) {
-      entries.push([defaultId, { driver: driver.driverKind }]);
+      entries.push([defaultId, defaultInstance]);
     }
-    return entries.filter(([, instance]) => resolveProviderInstanceEnabled(instance));
+    return entries;
   };
 
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
   ) {
-    const entries = enabledUsageEntries(driver, settings).filter(
-      ([, instance]) => instance.usageAccess === "allowed",
-    );
+    const entries: Array<readonly [ProviderInstanceId, ProviderInstanceConfig, boolean]> =
+      usageEntries(driver, settings)
+        .filter(([, instance]) => instance.usageAccess === "allowed")
+        .map(([id, instance]) => [ProviderInstanceId.make(id), instance, true]);
+    const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+    // The default account's grant covers its original home after it moves to a custom one.
+    if (entries.some(([id]) => id === defaultId)) {
+      entries.push([defaultId, { driver: driver.driverKind }, false]);
+    }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries,
-      Effect.fnUntraced(function* ([id, instance]) {
+      Effect.fnUntraced(function* ([instanceId, instance, configured]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
-          instanceId: ProviderInstanceId.make(id),
+          instanceId,
           config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
           environment: yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -381,7 +390,7 @@ export const make = Effect.gen(function* () {
             driver.driverKind,
             "probe",
           ),
-          configured: Object.hasOwn(settings.providerInstances, id),
+          configured,
         };
         return instanceConfig;
       }),
@@ -1163,7 +1172,7 @@ export const make = Effect.gen(function* () {
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       accessRequests: BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-        enabledUsageEntries(driver, settings).flatMap(([id, instance]) =>
+        usageEntries(driver, settings).flatMap(([id, instance]) =>
           instance.usageAccess === undefined
             ? [{ instanceId: ProviderInstanceId.make(id), driver: driver.driverKind }]
             : [],

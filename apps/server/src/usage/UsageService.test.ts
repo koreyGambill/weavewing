@@ -2542,7 +2542,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("skips disabled accounts and deduplicates shared and aliased homes", () =>
+  it.effect("reads configured and disabled accounts once across shared and aliased homes", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const codexHome = NodePath.join(home, "codex-account");
@@ -2633,7 +2633,7 @@ describe("UsageService", () => {
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
-      assert.strictEqual(totalOutputTokens(summary), 52);
+      assert.strictEqual(totalOutputTokens(summary), 59);
       yield* Effect.promise(() =>
         NodeFSP.rename(
           NodePath.join(codexHome, "sessions", "rollout.jsonl"),
@@ -2649,10 +2649,10 @@ describe("UsageService", () => {
       assert.deepStrictEqual(removed.buckets, summary.buckets);
 
       const sources = summary.sources.filter((source) => source.status === "ok");
-      assert.strictEqual(sources.length, 3);
+      assert.strictEqual(sources.length, 4);
       assert.strictEqual(
         sources.reduce((sum, source) => sum + source.scannedFiles, 0),
-        3,
+        4,
       );
       assert.strictEqual(
         sources.filter((source) => source.fingerprint.provider === "codex").length,
@@ -2661,7 +2661,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("only reads the configured home of an allowed default account", () =>
+  it.effect("keeps default-home history after the default account moves to a custom home", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const defaultHome = NodePath.join(home, "default-claude");
@@ -2685,7 +2685,7 @@ describe("UsageService", () => {
           }),
         ),
       );
-      assert.strictEqual(totalOutputTokens(summary), 5);
+      assert.strictEqual(totalOutputTokens(summary), 12);
     }),
   );
 

@@ -58,7 +58,8 @@ export function unansweredUsageAccessRequests(input: {
         (provider) =>
           provider.instanceId === request.instanceId &&
           provider.driver === request.driver &&
-          provider.enabled,
+          (provider.enabled ||
+            Object.hasOwn(config.settings.providerInstances, request.instanceId)),
       ),
   );
 }
