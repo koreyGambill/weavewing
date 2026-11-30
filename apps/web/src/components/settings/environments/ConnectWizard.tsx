@@ -1,5 +1,6 @@
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { buildTrustedPairingInvite } from "@t3tools/shared/remote";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -37,6 +38,7 @@ import { AddComputerFields } from "../AddComputerFields";
 import { SettingsSearchTarget } from "../settingsLayout";
 import { searchableSetting } from "../settingsSearch";
 import { PairingClientsList, PairingExpiresIn } from "../AuthorizedClientsSettings";
+import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import {
   isProtectedPairingEndpoint,
@@ -301,8 +303,8 @@ interface TrustedInvite {
   readonly value: string;
   readonly labels: ReadonlyArray<string>;
   readonly grants: ReadonlyArray<IssuedPairingGrant>;
-  /** The earliest grant expiry the servers reported, after which the invitation is incomplete. */
-  readonly expiresAt: string;
+  /** The earliest grant expiry in the browser's clock. */
+  readonly expiresAtMs: number;
 }
 
 function TrustedInviteView({
@@ -315,14 +317,18 @@ function TrustedInviteView({
   readonly onRevokeAll: () => Promise<void>;
 }) {
   const nowMs = useNowSecond();
+  const expired = useDeadlinePassed(invite.expiresAtMs);
   const [revoking, setRevoking] = useState(false);
-  const usable = !revoking && new Date(invite.expiresAt).getTime() > nowMs;
+  const usable = !revoking && !expired;
   return (
     <div className="space-y-3">
       <p className="text-sm">{invite.labels.join(", ")}</p>
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          <PairingExpiresIn expiresAt={invite.expiresAt} nowMs={nowMs} />
+          <PairingExpiresIn
+            expiresAt={new Date(invite.expiresAtMs).toISOString()}
+            nowMs={expired ? invite.expiresAtMs : nowMs}
+          />
         </p>
         <Button
           type="button"
@@ -586,7 +592,7 @@ function PairDeviceFields({
     const issued: Array<IssuedPairingGrant> = [];
     try {
       const entries = [];
-      const expiries: Array<DateTime.Utc> = [];
+      let earliestExpiryMs = Infinity;
       for (const target of targets) {
         const result = await createPairingCredential({
           environmentId: target.id,
@@ -598,7 +604,9 @@ function PairDeviceFields({
           return;
         }
         issued.push({ environmentId: target.id, label: target.label, id: result.value.id });
-        expiries.push(result.value.expiresAt);
+        const serverClockOffsetMs = toServerClock(target.id, 0);
+        const expiryMs = DateTime.toEpochMillis(result.value.expiresAt) - serverClockOffsetMs;
+        earliestExpiryMs = Math.min(earliestExpiryMs, expiryMs);
         entries.push({
           environmentId: target.id,
           label: target.label,
@@ -610,7 +618,7 @@ function PairDeviceFields({
         value: buildTrustedPairingInvite(entries),
         labels: entries.map((entry) => entry.label),
         grants: issued,
-        expiresAt: DateTime.formatIso(expiries.reduce((left, right) => DateTime.min(left, right))),
+        expiresAtMs: earliestExpiryMs,
       });
     } catch (failure) {
       await revokeUnused(issued);
