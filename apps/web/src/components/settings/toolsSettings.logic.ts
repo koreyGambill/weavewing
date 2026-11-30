@@ -75,13 +75,7 @@ const GROUP_ORDER: ReadonlyArray<SkillGroupKind> = ["project", "personal", "plug
 
 const isFilePath = (path: string) => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 
-/**
- * The skills every enabled provider instance on one environment discovers,
- * for the checkout at `cwd` when one is given (falling back to each
- * provider's own launch directory until its snapshot for `cwd` arrives).
- * A skill reached from a project folder by any provider counts as a project
- * skill, so the group follows the most specific location.
- */
+/** A skill found at several scopes is grouped under its most specific location. */
 export function collectSkillRows(
   providers: ReadonlyArray<ServerProvider>,
   cwd: string | null,

@@ -307,6 +307,7 @@ function SkillsPanel({ persist }: { readonly persist: ReturnType<typeof usePersi
   // would rescan each time the scan's own result arrives.
   const scanKey = `${environmentId}:${cwd}:${enabledProviders.map((provider) => provider.instanceId).join(",")}`;
   const scannedKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the provider scan for the selected checkout
   useEffect(() => {
     if (cwd === null || scannedKeyRef.current === scanKey) return;
     scannedKeyRef.current = scanKey;

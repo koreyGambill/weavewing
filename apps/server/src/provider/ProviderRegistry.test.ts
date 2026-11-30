@@ -428,6 +428,7 @@ function makeMutableServerSettingsService(
       ready: Effect.void,
       getSettings: Ref.get(settingsRef),
       worktreeProvider: Effect.succeed("t3" as const),
+      updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
       updateSettings: (patch) =>
         Effect.gen(function* () {
           const current = yield* Ref.get(settingsRef);

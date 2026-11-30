@@ -3,6 +3,15 @@ import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
 const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
+export function namesEnvironmentVariables(value: string): boolean {
+  const references = [...value.matchAll(REFERENCE)];
+  return (
+    references.length > 0 &&
+    references.every((match) => !match[2]) &&
+    /^(?:(?:Bearer|Basic|Token) )?$/i.test(value.replace(REFERENCE, ""))
+  );
+}
+
 /**
  * The servers with each reference replaced by its variable's value. A server naming a variable
  * that isn't set, with no default, is left out: it would start without its credential.
