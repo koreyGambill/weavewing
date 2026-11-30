@@ -11,9 +11,11 @@ import {
   ThreadLinks,
   ThreadRelated,
 } from "../components/ThreadToolViews";
+import { GatedThreadQuestionsPanel } from "../components/questions/ThreadQuestionsPanel";
 import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
 import { useEvidenceEnvironment } from "../state/evidence";
+import { useToolSidebarStore } from "../toolSidebarStore";
 import { ViewSection, ViewSectionGroup } from "./ViewSection";
 import type { ViewSlots, ViewTarget } from "./viewRegistry";
 
@@ -70,6 +72,24 @@ function ThreadViewContent({
   switch (view) {
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
+    case "questions":
+      return (
+        <GatedThreadQuestionsPanel
+          threadRef={threadRef}
+          active={false}
+          // Escape closes the side panel that hosts the view; a tile closes from its own control.
+          onClose={() => {
+            if (host === "panel") useToolSidebarStore.getState().dispatch({ type: "close" });
+          }}
+          disabledFallback={
+            <Empty size="compact">
+              <EmptyDescription>
+                Turn on agent questions for this environment in Settings to review them here.
+              </EmptyDescription>
+            </Empty>
+          }
+        />
+      );
     case "artifacts":
       return (
         <div className="px-2.5 py-2.5">

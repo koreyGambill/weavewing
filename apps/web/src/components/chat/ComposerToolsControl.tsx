@@ -33,7 +33,6 @@ import { useComposerRowItemPlacement } from "./ComposerRow";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import {
-  claudeSettingsForInstance,
   connectorsDescription,
   connectorsOn,
   connectorsPartial,
@@ -46,13 +45,15 @@ import {
   EMPTY_TOOL_OVERRIDES,
   formatTokenEstimate,
   isRowOn,
+  threadToolsProvider,
   threadTurnRunning,
   toolRows,
+  toolsChangedSummary,
   toolsFooterState,
   toolsLabel,
   withRowSwitched,
   type ToolsFooterState,
-} from "./ComposerToolsControl.logic";
+} from "@t3tools/client-runtime/thread-tools";
 
 /** The thread fields the control reads; all of them are already on the thread shell. */
 export interface ComposerToolsThread {
@@ -79,10 +80,7 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
   const configs = useServerConfigs();
   const config = environmentId === null ? undefined : configs.get(environmentId);
   const controlRef = useRef<ComposerToolsControlHandle>(null);
-  const provider =
-    config?.environment.capabilities.threadToolOverrides === true && shell !== null
-      ? claudeSettingsForInstance(config.settings, shell.providerInstanceId)
-      : null;
+  const provider = shell === null ? null : threadToolsProvider(config, shell.providerInstanceId);
   return {
     id: "tools",
     priority: COMPOSER_ROW_PRIORITY.tools,
@@ -496,7 +494,7 @@ function ToolsFooter({
           </>
         ) : (
           <>
-            <p>{changedSummary(state)}</p>
+            <p>{toolsChangedSummary(state)}</p>
             <p className="text-muted-foreground">
               The session restarts before the next message and keeps the conversation. That message
               can raise the uncached input.
@@ -518,17 +516,4 @@ function ToolsFooter({
       </Button>
     </footer>
   );
-}
-
-function changedSummary(state: Extract<ToolsFooterState, { readonly kind: "changed" }>): string {
-  const parts = [
-    ...(state.onCount === 0 ? [] : [`${state.onCount} switched on`]),
-    ...(state.serversLeftOut === 0
-      ? []
-      : [`${state.serversLeftOut} MCP ${state.serversLeftOut === 1 ? "server" : "servers"} off`]),
-  ];
-  const summary = parts.length === 0 ? "Nothing switched on" : parts.join(", ");
-  return state.estimatedTokens === undefined || state.estimatedTokens === 0
-    ? summary
-    : `${summary}, about +${formatTokenEstimate(state.estimatedTokens)} tokens`;
 }

@@ -13,14 +13,16 @@ import {
   connectorsResetPending,
   EMPTY_TOOL_OVERRIDES,
   mcpServerSections,
+  threadToolsProvider,
   threadTurnRunning,
+  toolsChangedSummary,
   withConnectorsMaster,
   withMcpServerSwitched,
   toolRows,
   toolsFooterState,
   toolsLabel,
   withRowSwitched,
-} from "./ComposerToolsControl.logic";
+} from "./threadTools.ts";
 
 const ALL_REMOVABLE = [
   "Artifact",
@@ -260,6 +262,46 @@ describe("claudeSettingsForInstance", () => {
         work,
       )?.claudeAiConnectors,
     ).toBe("on");
+  });
+});
+
+describe("threadToolsProvider", () => {
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const config = (threadToolOverrides?: boolean) => ({
+    environment: { capabilities: threadToolOverrides === undefined ? {} : { threadToolOverrides } },
+    settings: { providerInstances: {} },
+  });
+
+  it("offers Tools only on a Claude thread in an environment with per-thread tools", () => {
+    expect(threadToolsProvider(config(true), claude)?.omittedBuiltinTools).toEqual(ALL_SEVEN);
+    expect(threadToolsProvider(config(true), ProviderInstanceId.make("codex"))).toBeNull();
+    expect(threadToolsProvider(config(false), claude)).toBeNull();
+    expect(threadToolsProvider(config(), claude)).toBeNull();
+    expect(threadToolsProvider(null, claude)).toBeNull();
+  });
+});
+
+describe("toolsChangedSummary", () => {
+  it("names what changed and the added estimate only when it is known", () => {
+    expect(
+      toolsChangedSummary({
+        kind: "changed",
+        onCount: 2,
+        estimatedTokens: 3_400,
+        serversLeftOut: 1,
+      }),
+    ).toBe("2 switched on, 1 MCP server off, about +3,400 tokens");
+    expect(
+      toolsChangedSummary({
+        kind: "changed",
+        onCount: 0,
+        estimatedTokens: undefined,
+        serversLeftOut: 2,
+      }),
+    ).toBe("2 MCP servers off");
+    expect(
+      toolsChangedSummary({ kind: "changed", onCount: 0, estimatedTokens: 0, serversLeftOut: 0 }),
+    ).toBe("Nothing switched on");
   });
 });
 

@@ -1,4 +1,9 @@
-import { type ScopedThreadRef, type TrackedAnswer, type TrackedAsk } from "@t3tools/contracts";
+import {
+  trackedAnswerArtifactId,
+  type ScopedThreadRef,
+  type TrackedAnswer,
+  type TrackedAsk,
+} from "@t3tools/contracts";
 import { trackedAnswerPointers } from "@t3tools/client-runtime/state/waiting-item-references";
 import { useRef, useState } from "react";
 import { cn } from "../../lib/utils";
@@ -26,8 +31,6 @@ export function trackedAnswerPreview(text: string): string {
   return markdownPlainText(text.split(/\r?\n/, 1)[0] ?? "");
 }
 
-const ARTIFACT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
 export function TrackedAnswerBody({
   answer,
   threadRef,
@@ -39,11 +42,7 @@ export function TrackedAnswerBody({
 }) {
   const [expanded, setExpanded] = useState(false);
   const more = answer.more?.trim();
-  const artifactId = more?.startsWith("artifact:")
-    ? more.slice("artifact:".length).trim()
-    : more && ARTIFACT_ID.test(more)
-      ? more
-      : null;
+  const artifactId = trackedAnswerArtifactId(more);
   const { ref: contentRef, tallEnough } = useTallEnoughToFold(true, 20);
   const clamped = tallEnough && !expanded;
   const reveal = findRevealRef(() => setExpanded(true));

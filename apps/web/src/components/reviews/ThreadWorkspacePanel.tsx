@@ -1,4 +1,6 @@
 import {
+  artifactContentParts,
+  artifactHtmlDocument,
   AuthOrchestrationReadScope,
   type ArtifactAnswerContextRecord,
   type ArtifactQuestion,
@@ -351,9 +353,7 @@ function ArtifactDocument({
       </section>
     );
   };
-  const parts = version.content
-    .split(/^```t3-question[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*\r?$/gm)
-    .map((part, index) => ({ part, entry: version.questions[index] }));
+  const parts = artifactContentParts(version.content, version.questions);
   return (
     <div className="mx-auto w-full max-w-[72ch] space-y-6">
       <div
@@ -379,11 +379,11 @@ function ArtifactDocument({
           <iframe
             title={version.title}
             sandbox=""
-            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><style>body{font:14px system-ui;color-scheme:light dark;margin:16px}</style>${version.content}`}
+            srcDoc={artifactHtmlDocument(version.content, "light dark")}
             className="h-96 w-full rounded border border-border"
           />
         ) : (
-          parts.map(({ part, entry }) => (
+          parts.map(({ part, question: entry }) => (
             <div key={entry ? `question:${entry.id}` : "tail"} className="space-y-3">
               {part.trim() ? (
                 <ChatMarkdown text={part} cwd={undefined} threadRef={threadRef} />
