@@ -87,7 +87,11 @@ import {
 } from "./ui/menu";
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-import { WorkspaceTitlebarControlsHost, WorkspaceTitlebarHost } from "./WorkspaceTitlebar";
+import {
+  WorkspaceStripControlsHost,
+  WorkspaceTitlebarControlsHost,
+  WorkspaceTitlebarHost,
+} from "./WorkspaceTitlebar";
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 
 /** A thread view starts its requests once the selection has rested this long. */
@@ -146,6 +150,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const isWide = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const [titlebarHost, setTitlebarHost] = useState<HTMLElement | null>(null);
   const [titlebarControlsHost, setTitlebarControlsHost] = useState<HTMLElement | null>(null);
+  const [stripControlsHost, setStripControlsHost] = useState<HTMLElement | null>(null);
   const shortcut = shortcutLabelForCommand(keybindings, "toolSidebar.toggle");
   const coversContent = maximized && isWide && open && !dragging;
   const stripWidth = isWide && stripVisible ? 44 : 0;
@@ -289,7 +294,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
       >
         <WorkspaceTitlebarHost value={titlebarHost}>
           <WorkspaceTitlebarControlsHost value={titlebarControlsHost}>
-            {children}
+            <WorkspaceStripControlsHost value={stripControlsHost}>
+              {children}
+            </WorkspaceStripControlsHost>
           </WorkspaceTitlebarControlsHost>
         </WorkspaceTitlebarHost>
       </div>
@@ -330,7 +337,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </TooltipPopup>
         </Tooltip>
       </div>
-      {isWide && stripVisible ? <SideAreaStrip /> : null}
+      {isWide && stripVisible ? (
+        <SideAreaStrip controls={<div ref={setStripControlsHost} className="flex" />} />
+      ) : null}
       {open ? (
         <SideArea
           maximized={isWide && maximized}
@@ -781,7 +790,7 @@ function SideAreaBody({
   );
 }
 
-function SideAreaStrip() {
+function SideAreaStrip(props: { controls: ReactNode }) {
   const hidden = useToolSidebarStore((state) => state.hidden);
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
   const dispatch = useToolSidebarStore((state) => state.dispatch);
@@ -857,7 +866,8 @@ function SideAreaStrip() {
             </Fragment>
           ))}
       </div>
-      <div className="mt-auto pt-1">
+      <div className="mt-auto flex flex-col items-center gap-1 pt-1">
+        {props.controls}
         <ViewPicker
           strip
           active={active}

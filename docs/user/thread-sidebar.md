@@ -153,10 +153,13 @@ a tab. A thread view in a tile keeps showing that thread. When you move a view
 from a panel locked to another thread, its tab names that thread, as in
 "Links · Release notes". To send a view back, choose **Move to side panel** from
 the tile's actions menu. A narrow tile shows a view's compact layout with
-**Open full size**, which maximizes the tile. Use the command palette to save,
+**Open full size**, which maximizes the tile. The **Workspace settings** button
+at the foot of the side panel's view strip, and the command palette, save,
 apply, replace or manage tile layouts and choose where links and previews open.
-Saved tile layouts keep views of
-the thread itself and global views; a view locked to another thread is left out.
+Links open in Tile 2 by default; when the thread has no second tile, one opens
+to the right of the chat. **Settings > Browser > Open in tile** changes that.
+Saved tile layouts keep views of the thread itself and global views; a view
+locked to another thread is left out.
 
 Calendar, Status and Pull requests also open as full pages beside the thread list.
 **Maximize side panel** expands any view below the title bar. Calendar and

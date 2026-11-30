@@ -1170,6 +1170,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["links default browser in-app browser external open"],
   },
   {
+    id: "link-tile-destination",
+    title: "Open in tile",
+    to: "/settings/browser",
+    searchTerms: ["links previews files tile 1 tile 2 focused pane split workspace right"],
+  },
+  {
     id: "browser-search-engine",
     title: "Search engine",
     to: "/settings/browser",

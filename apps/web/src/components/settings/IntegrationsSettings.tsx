@@ -23,6 +23,7 @@ import {
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_UNIFIED_SETTINGS,
   FILL_PREVIEW_VIEWPORT,
   PREVIEW_VIEWPORT_MAX_AREA,
   PREVIEW_VIEWPORT_MAX_DIMENSION,
@@ -32,6 +33,7 @@ import {
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
   type BrowserImportSource,
+  type LinkTileDestination,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
   managedCapabilityDenial,
@@ -47,6 +49,7 @@ import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { cn, randomUUID } from "~/lib/utils";
+import { LINK_TILE_DESTINATION_LABELS } from "~/components/chat/WorkspaceMenu";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -692,6 +695,49 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
             {(Object.keys(LINK_TARGET_LABELS) as ReadonlyArray<BrowserLinkTarget>).map((target) => (
               <SelectItem hideIndicator key={target} value={target}>
                 {LINK_TARGET_LABELS[target]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+function LinkTileDestinationSetting() {
+  const destination = useClientSettings((settings) => settings.linkTileDestination);
+  const updateSettings = useUpdateScopedSettings();
+  const fallback = DEFAULT_UNIFIED_SETTINGS.linkTileDestination;
+
+  return (
+    <SettingsRow
+      {...searchableSetting("link-tile-destination")}
+      devicePreference
+      description={`Which tile shows links, files and previews opened in ${APP_BASE_NAME}. When that tile does not exist yet, a new one opens to the right of the chat.`}
+      resetAction={
+        destination !== fallback ? (
+          <SettingResetButton
+            label="link tile"
+            onClick={() => updateSettings({ linkTileDestination: fallback })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={destination}
+          onValueChange={(value) => {
+            if (value && Object.hasOwn(LINK_TILE_DESTINATION_LABELS, value)) {
+              updateSettings({ linkTileDestination: value as LinkTileDestination });
+            }
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label="Open in tile">
+            <SelectValue>{LINK_TILE_DESTINATION_LABELS[destination]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {(Object.keys(LINK_TILE_DESTINATION_LABELS) as LinkTileDestination[]).map((value) => (
+              <SelectItem hideIndicator key={value} value={value}>
+                {LINK_TILE_DESTINATION_LABELS[value]}
               </SelectItem>
             ))}
           </SelectPopup>
@@ -1608,6 +1654,7 @@ export function BrowserSettingsPanel() {
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
+        <LinkTileDestinationSetting />
         <BrowserSearchEngineSetting />
         <AdvancedSettings
           targetIds={[
