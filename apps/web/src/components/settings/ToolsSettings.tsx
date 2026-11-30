@@ -414,9 +414,8 @@ function SkillsPanel({ persist }: { readonly persist: ReturnType<typeof usePersi
         ))
       )}
       <p className="px-3 text-xs text-muted-foreground sm:px-4">
-        Turning a skill off hides it from Claude, Codex and OpenCode 1, and from the composer's
-        skill menu. Cursor, Grok, Antigravity, Pi, Muse and OpenCode 2 may still load it on their
-        own. Changes apply to new sessions.
+        Turning a skill off hides it from Claude, Codex, OpenCode, and their composer skill menus.
+        Other providers may load it from their own configuration. Changes apply to new sessions.
       </p>
     </>
   );
