@@ -129,6 +129,16 @@ export const ThreadQuestion = Schema.Struct({
   settledFromMessageId: Schema.optional(MessageId),
 });
 export type ThreadQuestion = typeof ThreadQuestion.Type;
+/** A note the user sent about a question with a message, from its Discuss reference or comment. */
+export const ThreadQuestionSentNote = Schema.Struct({
+  questionId: TrimmedNonEmptyString,
+  messageId: MessageId,
+  note: Schema.String,
+  sentAt: IsoDateTime,
+  /** `received` once a provider accepted the message's turn; `unsent` once its run ended first. */
+  delivery: Schema.Literals(["sent", "received", "unsent"]),
+});
+export type ThreadQuestionSentNote = typeof ThreadQuestionSentNote.Type;
 export const ThreadWorkspace = Schema.Struct({
   threadId: ThreadId,
   revision: Revision,
@@ -143,6 +153,8 @@ export const ThreadWorkspace = Schema.Struct({
   asks: Schema.optional(Schema.Array(TrackedAsk)),
   lastAskRef: Schema.optional(Revision),
   asksRevision: Schema.optional(Revision),
+  /** Read from the thread's messages when the workspace is fetched; never stored. */
+  sentNotes: Schema.optional(Schema.Array(ThreadQuestionSentNote)),
 });
 export type ThreadWorkspace = typeof ThreadWorkspace.Type;
 export const ThreadWorkspaceGetInput = Schema.Struct({ threadId: ThreadId });

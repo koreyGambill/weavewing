@@ -1585,7 +1585,7 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("clears a note a Discuss reference delivered, even when its save landed late", () =>
+it.effect("keeps a draft note and lists what each Discuss message sent about it", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Proxy?" }] });
@@ -1603,34 +1603,25 @@ it.effect("clears a note a Discuss reference delivered, even when its save lande
           note,
         },
       ]);
-    const draft = (notes: string) =>
-      h.service.questionDraft({ threadId, answers: { Q1: { chosenOptionIds: [], notes } } });
-    const send = (id: string, note: string) =>
-      Effect.gen(function* () {
-        h.messages.push(discuss(id, note));
-        h.threadRuns.push(threadRun(`r-${id}`, id, "queued"));
-        yield* h.service.markDiscussed({
-          threadId,
-          messageId: MessageId.make(id),
-          questionIds: ["Q1"],
-          taskIds: [],
-        });
-      });
-    const notes = () =>
-      h.service.get({ threadId }).pipe(Effect.map((w) => w.questions[0]?.answer?.notes));
-    // Sent while the card's last keystrokes were still saving; the save lands after the send.
-    yield* draft("why do we need");
-    yield* send("m1", "why do we need the proxy?");
-    yield* draft("why do we need the proxy?");
-    expect(yield* notes()).toBe("why do we need the proxy?");
+    // The card took its note off when it sent; the user typed the same words again since.
+    h.messages.push(discuss("m1", "why do we need the proxy?"));
+    h.threadRuns.push(threadRun("r-m1", "m1", "queued"));
     h.acceptTurn("r-m1");
-    expect(yield* notes()).toBe("");
-    // Edited after sending: the draft no longer holds what was sent, so it stays.
-    yield* draft("first thought");
-    yield* send("m2", "first thought");
-    yield* draft("first thought, revised");
-    h.acceptTurn("r-m2");
-    expect(yield* notes()).toBe("first thought, revised");
+    yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "why do we need the proxy?" } },
+    });
+    const fetched = yield* h.service.get({ threadId });
+    expect(fetched.questions[0]?.answer?.notes).toBe("why do we need the proxy?");
+    expect(fetched.sentNotes).toEqual([
+      {
+        questionId: "Q1",
+        messageId: "m1",
+        note: "why do we need the proxy?",
+        sentAt: expect.any(String),
+        delivery: "received",
+      },
+    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

@@ -82,6 +82,7 @@ import { migrateAnnotations } from "./ThreadMarks.ts";
 import {
   questionDeliveries,
   questionDiscussions,
+  questionSentNotes,
   runsWithProviderTurn,
   type QuestionDiscussion,
 } from "./questionDelivery.ts";
@@ -464,8 +465,6 @@ const make = Effect.gen(function* () {
           threadQuestionAnswerable(question) &&
           (question.sentInMessageId !== undefined ||
             question.discussedInMessageId !== undefined ||
-            // A Discuss reference may have delivered the note; no marker records that.
-            (question.answer?.notes.trim() ?? "") !== "" ||
             (scan === "drafts" &&
               question.answer !== null &&
               (question.answer.chosenOptionIds.length > 0 || question.answer.notes.trim()))),
@@ -894,8 +893,25 @@ const make = Effect.gen(function* () {
     }
     return stored;
   });
+  // Read only for the client's fetch, so no other read scans the thread's messages for them.
+  const withSentNotes = Effect.fn("ThreadWorkspace.withSentNotes")(function* (
+    workspace: Workspace,
+  ) {
+    if (workspace.questions.length === 0) return workspace;
+    const records = yield* orchestrator
+      .getThreadRecords(workspace.threadId, ["messages", "runs", "attempts", "providerTurns"], {
+        messageRoles: ["user"],
+      })
+      .pipe(Effect.mapError(storage));
+    const sentNotes = questionSentNotes(
+      records.messages,
+      records.runs,
+      runsWithProviderTurn(records.attempts, records.providerTurns),
+    );
+    return { ...workspace, sentNotes };
+  });
   const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
-    return yield* enrich(yield* read(input.threadId, "drafts"));
+    return yield* enrich(yield* withSentNotes(yield* read(input.threadId, "drafts")));
   }, lock.withPermit);
   const saveAsks = Effect.fn("ThreadWorkspace.saveAsks")(function* (
     current: Workspace,

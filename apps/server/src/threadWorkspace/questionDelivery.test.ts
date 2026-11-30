@@ -11,11 +11,13 @@ import {
   type ThreadQuestion,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   questionDeliveries,
   questionDiscussions,
+  questionSentNotes,
   runsWithProviderTurn,
 } from "./questionDelivery.ts";
 
@@ -62,6 +64,7 @@ const message = (
   role: "user" as const,
   createdBy,
   text: extra.text ?? records.map((entry) => formatComposerContextReference(entry)).join(" "),
+  createdAt: DateTime.makeUnsafe("2026-11-05T12:05:00.000Z"),
   runId: extra.runId === undefined ? null : RunId.make(extra.runId),
   context: { version: 1 as const, records: [...records] },
 });
@@ -275,7 +278,7 @@ describe("questionDiscussions", () => {
     ).toEqual({});
   });
 
-  it("clears a note a Discuss reference delivered, read from the messages alone", () => {
+  it("leaves a draft alone when a received Discuss reference carried the same note", () => {
     const reference: WaitingItemContextRecord = {
       version: 1,
       kind: "waiting-item",
@@ -287,53 +290,15 @@ describe("questionDiscussions", () => {
       title: "Q1",
       note: "yes",
     };
-    const m1 = message("m1", [reference]);
-    // No marker: a draft save that landed after the send, or a queued edit, dropped it.
-    const unmarked = question("Q1");
-    expect(discussed([unmarked], [m1], [run("r1", "m1", "queued")])).toEqual({});
-    expect(discussed([unmarked], [m1], [run("r1", "m1", "running", { accepted: true })])).toEqual({
-      Q1: "m1:clear",
-    });
-    // The user edited the note after sending: what they wrote since stays.
-    const edited = question("Q1", {
-      answer: { chosenOptionIds: [], notes: "yes, and more", submittedAt: null, draftRevision: 4 },
-    });
-    expect(discussed([edited], [m1], [run("r1", "m1", "running", { accepted: true })])).toEqual({});
-    // A record the text does not cite never reached the provider text.
+    // The card took the note off when it sent; the user typed the same words again since.
+    const retyped = question("Q1", { discussedInMessageId: MessageId.make("m1") });
     expect(
       discussed(
-        [unmarked],
-        [message("m1", [reference], "user", { text: "About Q1" })],
-        [run("r1", "m1", "running", { accepted: true })],
+        [retyped],
+        [message("m1", [reference])],
+        [run("r1", "m1", "completed", { accepted: true })],
       ),
-    ).toEqual({});
-  });
-
-  it("clears a steered note only once the turn it steered completed with it", () => {
-    const reference: WaitingItemContextRecord = {
-      version: 1,
-      kind: "waiting-item",
-      contextId: ComposerContextId.make("waiting-item_Q1"),
-      label: "Q1 · discuss · Q1",
-      itemKind: "question",
-      key: "Q1",
-      ref: "Q1",
-      title: "Q1",
-      note: "yes",
-    };
-    const steer = message("m2", [reference], "user", { runId: "r1" });
-    const steered = (status: OrchestrationV2Run["status"]) =>
-      run("r1", "m1", status, { inputMessageIds: [MessageId.make("m2")], accepted: true });
-    // The run took the steer before the adapter did; it can still be declined.
-    expect(discussed([question("Q1")], [steer], [steered("running")])).toEqual({});
-    expect(discussed([question("Q1")], [steer], [steered("completed")])).toEqual({
-      Q1: "m2:clear",
-    });
-    // Declined, it runs on its own, and that run decides.
-    const resent = message("m2", [reference], "user", { runId: "r2" });
-    expect(
-      discussed([question("Q1")], [resent], [steered("completed"), run("r2", "m2", "queued")]),
-    ).toEqual({});
+    ).toEqual({ Q1: "m1" });
   });
 
   it("ends when the comment's turn ends before a provider accepted it", () => {
@@ -410,5 +375,64 @@ describe("questionDiscussions", () => {
     expect(discussed([question("Q1")], [message("m1", [comment("Q1")], "agent")], runs)).toEqual(
       {},
     );
+  });
+});
+
+describe("questionSentNotes", () => {
+  const reference = (key: string, note?: string): WaitingItemContextRecord => ({
+    version: 1,
+    kind: "waiting-item",
+    contextId: ComposerContextId.make(`waiting-item_${key}`),
+    label: `${key} · discuss · ${key}`,
+    itemKind: "question",
+    key,
+    ref: key,
+    title: key,
+    ...(note === undefined ? {} : { note }),
+  });
+  const comment = (questionId: string, note: string) => ({
+    ...record(questionId, 3, THREAD_QUESTION_COMMENTS_ARTIFACT_ID),
+    contextId: ComposerContextId.make(`comment_${questionId}`),
+    note,
+  });
+  const sent = (
+    messages: ReadonlyArray<ReturnType<typeof message>>,
+    runs: ReadonlyArray<ReturnType<typeof run>>,
+  ) =>
+    questionSentNotes(
+      messages,
+      runs,
+      new Set(runs.filter((entry) => entry.accepted).map((entry) => entry.id)),
+    ).map((entry) => [entry.questionId, entry.messageId, entry.note, entry.delivery]);
+
+  it("lists each note a message sent about a question, with how far the message got", () => {
+    expect(
+      sent(
+        [
+          // Sent before the card took notes off on send, and still listed.
+          message("m1", [reference("Q1", "why the proxy?"), reference("Q2")]),
+          message("m2", [comment("Q3", "an older comment")]),
+          message("m3", [reference("Q1", "and the cache?")]),
+        ],
+        [
+          run("r1", "m1", "completed", { accepted: true }),
+          run("r2", "m2", "cancelled"),
+          run("r3", "m3", "queued"),
+        ],
+      ),
+    ).toEqual([
+      ["Q1", "m1", "why the proxy?", "received"],
+      ["Q3", "m2", "an older comment", "unsent"],
+      ["Q1", "m3", "and the cache?", "sent"],
+    ]);
+  });
+
+  it("skips blank notes, uncited records and the agent's messages", () => {
+    const runs = [run("r1", "m1", "queued")];
+    expect(sent([message("m1", [reference("Q1", "  ")])], runs)).toEqual([]);
+    expect(
+      sent([message("m1", [reference("Q1", "yes")], "user", { text: "About Q1" })], runs),
+    ).toEqual([]);
+    expect(sent([message("m1", [reference("Q1", "yes")], "agent")], runs)).toEqual([]);
   });
 });

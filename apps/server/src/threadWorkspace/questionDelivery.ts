@@ -10,8 +10,10 @@ import {
   type OrchestrationV2RunAttempt,
   type RunId,
   type ThreadQuestion,
+  type ThreadQuestionSentNote,
   type WaitingItemContextRecord,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
 type Message = Pick<
@@ -72,27 +74,6 @@ function discussReference(
     (occurrence) => occurrence.contextId === record.contextId,
   );
   return cited ? record : undefined;
-}
-
-/**
- * Whether a provider received this message itself. A message that started its own run did once a
- * provider accepted that turn. One steered into a running turn did only once that turn completed:
- * until the adapter takes the steer it can still be declined, and the message then runs on its
- * own, which decides instead.
- */
-function providerReceived(
-  message: Message,
-  runs: ReadonlyArray<Run>,
-  accepted: ReadonlySet<RunId>,
-): boolean {
-  const own = runs.find(
-    (run) => run.userMessageId === message.id && run.mergedIntoRunId === undefined,
-  );
-  if (own !== undefined) return accepted.has(own.id);
-  const joined = runs.find(
-    (run) => run.id === message.runId && run.inputMessageIds?.includes(message.id) === true,
-  );
-  return joined !== undefined && joined.status === "completed" && accepted.has(joined.id);
 }
 
 function runReach(
@@ -177,10 +158,10 @@ export interface QuestionDiscussion {
 }
 
 /**
- * Where each waiting question's discussion is: a received message that delivered the draft's
- * current note, which then clears; else a message carrying a comment on that note, the message
- * recorded as discussing it, or the answer the agent reopened to discuss. A message whose run
- * ended unstarted discusses nothing.
+ * Where each waiting question's discussion is: the user message carrying a comment on its current
+ * note, the message recorded as discussing it, or the answer the agent reopened to discuss. A
+ * comment's note clears once a provider accepted its turn, while the draft still holds it; a
+ * message whose run ended unstarted discusses nothing.
  */
 export function questionDiscussions(
   questions: ReadonlyArray<ThreadQuestion>,
@@ -220,22 +201,6 @@ export function questionDiscussions(
       message.id === question.discussedInMessageId &&
       (((answer === null || answer.notes === "") && commentOf(message) !== undefined) ||
         recordOf(message, THREAD_QUESTIONS_ARTIFACT_ID) !== undefined);
-    // The draft's note was delivered once a message the provider received cites the question's
-    // Discuss reference carrying that same note. Read from the messages each time, so a late draft
-    // save or an edited queued message decides it, and the note clears only then.
-    const draftNote = answer === null || answer.notes.trim() === "" ? null : answer.notes;
-    const delivered =
-      draftNote === null
-        ? undefined
-        : messages.find(
-            (message) =>
-              discussReference(message, question.id)?.note === draftNote &&
-              providerReceived(message, runs, accepted),
-          );
-    if (delivered !== undefined) {
-      discussions.set(question.id, { messageId: delivered.id, clearNote: true });
-      continue;
-    }
     // A Discuss reference keeps the question discussing while its message can still reach the agent.
     const referenced = messages.find(
       (message) =>
@@ -257,4 +222,42 @@ export function questionDiscussions(
     if (found !== undefined) discussions.set(question.id, found);
   }
   return discussions;
+}
+
+/**
+ * Every note the user sent about a question, oldest first: each message whose text cites a
+ * question's Discuss reference or comment carrying a note, with how far that message got.
+ */
+export function questionSentNotes(
+  messages: ReadonlyArray<Message & Pick<OrchestrationV2ConversationMessage, "createdAt">>,
+  runs: ReadonlyArray<Run>,
+  accepted: ReadonlySet<RunId>,
+): ThreadQuestionSentNote[] {
+  const sent: ThreadQuestionSentNote[] = [];
+  for (const message of messages) {
+    if (message.role !== "user" || message.createdBy !== "user" || !message.context) continue;
+    const cited = new Set(
+      collectComposerContextReferences(message.text).map((occurrence) => occurrence.contextId),
+    );
+    const reach = messageReach(message, runs, accepted);
+    for (const record of message.context.records) {
+      if (!cited.has(record.contextId)) continue;
+      const about =
+        record.kind === "waiting-item" && "itemKind" in record && record.itemKind === "question"
+          ? { questionId: record.key, note: record.note ?? "" }
+          : record.kind === "artifact-answer" &&
+              "artifactId" in record &&
+              record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID
+            ? { questionId: record.questionId, note: record.note }
+            : null;
+      if (about === null || about.note.trim() === "") continue;
+      sent.push({
+        ...about,
+        messageId: message.id,
+        sentAt: DateTime.formatIso(message.createdAt),
+        delivery: reach === "none" ? "unsent" : reach,
+      });
+    }
+  }
+  return sent;
 }
