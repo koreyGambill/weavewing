@@ -20,6 +20,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -49,7 +50,6 @@ const shared = {
 };
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
 const McpValueWrite = Schema.Union([
-  Schema.String,
   Schema.Struct({ secretRef: SecretRef, prefix: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ stored: Schema.Literal(true) }),
 ]);
@@ -93,9 +93,14 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
   .annotate(Tool.Destructive, false);
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
-  dependencies: [...shared.dependencies, SecretRequests.SecretRequests, Project.ProjectService],
+  dependencies: [
+    ...shared.dependencies,
+    SecretRequests.SecretRequests,
+    Project.ProjectService,
+    ThreadWorkspace,
+  ],
   description:
-    "Full-access/default caller. Set preferences or mcp={name,projectId?,server}. Server: {command,args?,env?}, {url,headers?}, project {enabled}, or null to remove. Credentials: ${VAR}, {secretRef,prefix?} from request_secret, or {stored:true}.",
+    "Set preferences or mcp={name,projectId?,server} in your project. Server: {command,args?,env?}, {url,headers?}, {enabled}, or null. Use {secretRef,prefix?} from request_secret or {stored:true}. Commands require approval.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
@@ -104,7 +109,12 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
     mcp: Schema.optionalKey(Schema.Unknown),
   }),
-  success: Schema.Struct({ ...PreferenceFields, mcpServers: Schema.optionalKey(McpServers) }),
+  success: Schema.Struct({
+    ...PreferenceFields,
+    mcpServers: Schema.optionalKey(McpServers),
+    approvalQuestionId: Schema.optionalKey(Schema.String),
+    message: Schema.optionalKey(Schema.String),
+  }),
 }).annotate(Tool.Destructive, true);
 
 const StatusSourcesTool = Tool.make("t3_status_sources", {

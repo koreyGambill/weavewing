@@ -42,14 +42,14 @@ configuration after the T3 session ends. Configure MCP in that external server d
 ## For one thread
 
 Open **Tools** in the composer on web or desktop, or the thread's settings on mobile. Switch a
-server or skill and reload the session. The thread follows environment and project defaults for
+server or skill and choose **Restart agent session**. The thread follows environment and project defaults for
 entries you leave alone. T3's own MCP server stays available. A delegated child in the same
 environment inherits its parent's switches. A scheduled task that starts a new thread uses its
 project's current defaults.
 
 ## Ask an agent to add a server
 
-Ask an agent in a full-access thread to add an MCP server for the environment or for one project.
-For credentials, use the private card from `request_secret`, or reference a variable on the server
-host such as `Bearer ${TRACKER_TOKEN}` in a header. Secrets saved through the card live in the
-environment's secret store. Agents can list the server and see whether its credential is saved.
+An agent in a full-access thread can add an MCP server to that thread's project. Command servers
+need your approval on the question card before the agent can save them. Approve the command and
+the agent can retry the same change. For credentials, use the private card from `request_secret`.
+Credentials saved through the card live in the environment's secret store.

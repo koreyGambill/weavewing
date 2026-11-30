@@ -5,13 +5,14 @@ import {
   type McpServerProjectOverride,
   type McpServerVariable,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
-import { namesEnvironmentVariables } from "../../mcpEnvironmentReferences.ts";
+import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -121,14 +122,6 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   );
   // Checked before any secretRef is used: each one is good for a single save.
   for (const [name, value] of entries) {
-    if (typeof value === "string") {
-      if (!namesEnvironmentVariables(value)) {
-        return yield* invalid(
-          "Use an environment variable reference or request_secret for MCP credentials.",
-        );
-      }
-      continue;
-    }
     if ("stored" in value && !stored.has(name)) {
       return yield* invalid(`No secret is stored for ${name}.`);
     }
@@ -140,18 +133,16 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const variables = yield* Effect.forEach(
     entries,
     ([name, value]): Effect.Effect<McpServerVariable, OrchestratorMcpFailure> =>
-      typeof value === "string"
-        ? Effect.succeed({ name, value, sensitive: false })
-        : "stored" in value
-          ? Effect.succeed({ name, value: "", sensitive: true, valueRedacted: true })
-          : secretRequests.consume({ ref: value.secretRef, projectId: projectId! }).pipe(
-              Effect.mapError((error) => invalid(error.message)),
-              Effect.map((secret) => ({
-                name,
-                value: (value.prefix ?? "") + secret,
-                sensitive: true,
-              })),
-            ),
+      "stored" in value
+        ? Effect.succeed({ name, value: "", sensitive: true, valueRedacted: true })
+        : secretRequests.consume({ ref: value.secretRef, projectId: projectId! }).pipe(
+            Effect.mapError((error) => invalid(error.message)),
+            Effect.map((secret) => ({
+              name,
+              value: (value.prefix ?? "") + secret,
+              sensitive: true,
+            })),
+          ),
   );
   return {
     enabled: server.enabled ?? true,
@@ -207,101 +198,201 @@ const access = Effect.gen(function* () {
     });
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
-export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_status_sources: McpToolAccess.reads(() =>
-    Effect.gen(function* () {
-      const caller = yield* readCaller();
-      const linked = callerLinkOrigin(caller) !== undefined;
-      const sources = yield* StatusSources.StatusSources;
-      return yield* sources.list().pipe(
-        Effect.map((entries) =>
-          entries
-            // A link sees only this machine's own shared sources, so mirrors never echo back.
-            .filter((entry) => !linked || (entry.config.shared && entry.origin === undefined))
-            .map(({ config, latest, lastTransition, origin }) => ({
-              config,
-              latest,
-              lastTransition,
-              ...(origin ? { origin } : {}),
-            })),
-        ),
-        Effect.mapError(unavailable),
-      );
-    }),
-  ),
-  t3_environment_read: McpToolAccess.reads(({ projectId }) =>
-    Effect.gen(function* () {
-      const { descriptor, settings } = yield* access;
-      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      if (projectId !== undefined) yield* requireProject(projectId);
-      const servers =
-        projectId === undefined
-          ? current.mcpServers
-          : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
-      return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        serverVersion: descriptor.serverVersion,
-        platform: descriptor.platform,
-        preferences: preferences(current),
-        ...(Object.keys(servers).length === 0 ? {} : { mcpServers: mcpServersView(servers) }),
-      };
-    }),
-  ),
-  t3_environment_preferences_update: McpToolAccess.writesEnvironment(
-    ({ mcp, environmentId: _target, ...patch }, check) =>
-      Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-        const update = Effect.gen(function* () {
-          // Caller modes may change while the write waits for the lock.
-          const { caller } = yield* check;
-          const { settings } = yield* access;
-          if (mcp === undefined) {
-            return preferences(
-              yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
-            );
-          }
-          if (Object.values(patch).some((value) => value !== undefined)) {
-            return yield* invalid("Update MCP and other preferences in separate calls.");
-          }
-          const { projectId, name, server } = yield* decodeMcpServerUpdate(mcp, {
-            onExcessProperty: "error",
-          }).pipe(Effect.mapError(() => invalid("Use mcp={name, projectId?, server}.")));
+const makeApprovals = () => {
+  const pending = new Map<ThreadId, { configuration: string; questionId: string }>();
+  return Effect.fn("EnvironmentToolkit.approveMcpCommand")(function* (
+    threadId: ThreadId,
+    projectId: ProjectId,
+    name: string,
+    server: McpServerInput | null,
+    command: string,
+    args: ReadonlyArray<string>,
+  ) {
+    const workspace = yield* ThreadWorkspace;
+    const configuration = JSON.stringify({ projectId, name, server, command, args });
+    const request = pending.get(threadId);
+    if (request?.configuration === configuration) {
+      const current = yield* workspace.get({ threadId }).pipe(Effect.mapError(unavailable));
+      const question = current.questions.find((entry) => entry.id === request.questionId);
+      if (
+        question?.answeredBy === "user" &&
+        question.state === "answered" &&
+        question.answer?.submittedAt
+      ) {
+        if (
+          question.answer.chosenOptionIds.length !== 1 ||
+          question.answer.chosenOptionIds[0] !== "approve"
+        ) {
+          pending.delete(threadId);
+          return yield* invalid("The user declined this MCP command.");
+        }
+        pending.delete(threadId);
+        return undefined;
+      }
+      return request.questionId;
+    }
+
+    const current = yield* workspace
+      .questionAsk({
+        threadId,
+        questions: [
+          {
+            prompt: `Allow the ${name} MCP server to run a command in this project?`,
+            details: JSON.stringify([command, ...args]),
+            options: [
+              { id: "approve", label: "Allow this command" },
+              { id: "decline", label: "Decline" },
+            ],
+          },
+        ],
+      })
+      .pipe(Effect.mapError(unavailable));
+    const questionId = current.questions.at(-1)?.id;
+    if (questionId === undefined) return yield* invalid("Could not request MCP command approval.");
+    if (!pending.has(threadId) && pending.size >= 128) {
+      const oldest = pending.keys().next().value;
+      if (oldest !== undefined) pending.delete(oldest);
+    }
+    pending.set(threadId, { configuration, questionId });
+    return questionId;
+  });
+};
+
+export const layer = McpToolAccess.toLayer(
+  EnvironmentToolkit,
+  Effect.sync(() => {
+    const approveMcpCommand = makeApprovals();
+    return {
+      t3_status_sources: McpToolAccess.reads(() =>
+        Effect.gen(function* () {
+          const caller = yield* readCaller();
+          const linked = callerLinkOrigin(caller) !== undefined;
+          const sources = yield* StatusSources.StatusSources;
+          return yield* sources.list().pipe(
+            Effect.map((entries) =>
+              entries
+                // A link sees only this machine's own shared sources, so mirrors never echo back.
+                .filter((entry) => !linked || (entry.config.shared && entry.origin === undefined))
+                .map(({ config, latest, lastTransition, origin }) => ({
+                  config,
+                  latest,
+                  lastTransition,
+                  ...(origin ? { origin } : {}),
+                })),
+            ),
+            Effect.mapError(unavailable),
+          );
+        }),
+      ),
+      t3_environment_read: McpToolAccess.reads(({ projectId }) =>
+        Effect.gen(function* () {
+          const { descriptor, settings } = yield* access;
           const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-          if (projectId !== undefined) {
-            yield* requireProject(projectId);
-            const entry =
-              server === null
-                ? null
-                : yield* projectServerEntry(
-                    server,
-                    current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                    current.mcpServers[name],
-                    caller?.projectId,
-                  );
-            const saved = yield* settings
-              .updateProjectMcpServer(projectId, name, entry)
-              .pipe(Effect.mapError(unavailable));
-            return {
-              ...preferences(saved),
-              mcpServers: mcpServersView(
-                saved.projectSettingsOverrides[projectId]?.mcpServers ?? {},
-              ),
-            };
-          }
-          const config =
-            server === null
-              ? null
-              : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
-          const saved = yield* settings
-            .updateSettings({ mcpServers: { [name]: config } })
-            .pipe(Effect.mapError(unavailable));
-          return { ...preferences(saved), mcpServers: mcpServersView(saved.mcpServers) };
-        });
-        return yield* scope.thread === undefined
-          ? update
-          : executor.withLock(scope.thread.threadId, update);
-      }),
-  ),
-});
+          if (projectId !== undefined) yield* requireProject(projectId);
+          const servers =
+            projectId === undefined
+              ? current.mcpServers
+              : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+          return {
+            environmentId: descriptor.environmentId,
+            label: descriptor.label,
+            serverVersion: descriptor.serverVersion,
+            platform: descriptor.platform,
+            preferences: preferences(current),
+            ...(Object.keys(servers).length === 0 ? {} : { mcpServers: mcpServersView(servers) }),
+          };
+        }),
+      ),
+      t3_environment_preferences_update: McpToolAccess.writesEnvironment(
+        ({ mcp, environmentId: _target, ...patch }, check) =>
+          Effect.gen(function* () {
+            const scope = yield* McpInvocationContext.McpInvocationContext;
+            const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+            const update = Effect.gen(function* () {
+              // Caller modes may change while the write waits for the lock.
+              const { caller } = yield* check;
+              const { settings } = yield* access;
+              if (mcp === undefined) {
+                return preferences(
+                  yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+                );
+              }
+              if (Object.values(patch).some((value) => value !== undefined)) {
+                return yield* invalid("Update MCP and other preferences in separate calls.");
+              }
+              const {
+                projectId: requestedProject,
+                name,
+                server,
+              } = yield* decodeMcpServerUpdate(mcp, {
+                onExcessProperty: "error",
+              }).pipe(
+                Effect.mapError(() =>
+                  invalid("Use mcp={name, projectId?, server} and request_secret for credentials."),
+                ),
+              );
+              if (
+                !caller ||
+                (requestedProject !== undefined && requestedProject !== caller.projectId)
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "Agents can manage MCP servers only in their own project.",
+                });
+              }
+              const { projectId } = caller;
+              yield* requireProject(projectId);
+              const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+              const inherited = Object.hasOwn(current.mcpServers, name)
+                ? current.mcpServers[name]
+                : undefined;
+              const existing = current.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+              const command =
+                server?.command !== undefined
+                  ? { command: server.command, args: server.args ?? [] }
+                  : server !== null &&
+                      server.url === undefined &&
+                      server.enabled !== false &&
+                      inherited?.transport?.type === "stdio"
+                    ? inherited.transport
+                    : null;
+              if (command !== null) {
+                const approvalQuestionId = yield* approveMcpCommand(
+                  caller.id,
+                  projectId,
+                  name,
+                  server,
+                  command.command,
+                  command.args,
+                );
+                if (approvalQuestionId !== undefined) {
+                  return {
+                    ...preferences(current),
+                    approvalQuestionId,
+                    message:
+                      "Ask the user to approve the command on the question card. Retry the same change after approval.",
+                  };
+                }
+              }
+              const entry =
+                server === null
+                  ? null
+                  : yield* projectServerEntry(server, existing, inherited, projectId);
+              const saved = yield* settings
+                .updateProjectMcpServer(projectId, name, entry)
+                .pipe(Effect.mapError(unavailable));
+              return {
+                ...preferences(saved),
+                mcpServers: mcpServersView(
+                  saved.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+                ),
+              };
+            });
+            return yield* scope.thread === undefined
+              ? update
+              : executor.withLock(scope.thread.threadId, update);
+          }),
+      ),
+    };
+  }),
+);

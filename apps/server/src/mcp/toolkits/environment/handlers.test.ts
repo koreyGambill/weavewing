@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -12,6 +13,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
@@ -21,6 +23,7 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import { emptyWorkspace, ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -30,6 +33,8 @@ import { EnvironmentToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment:preferences");
 const threadId = ThreadId.make("thread:preferences");
+const projectId = liveThreadShell(threadId).projectId;
+const fakeDate = "2026-01-01T00:00:00.000Z";
 
 it.effect("rechecks MCP write access after waiting and rejects inline credentials", () =>
   Effect.gen(function* () {
@@ -64,7 +69,10 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
           capabilities: { repositoryIdentity: false },
         }),
       }),
-      Layer.mock(Project.ProjectService)({}),
+      Layer.mock(Project.ProjectService)({
+        getById: () => Effect.succeed(Option.some({} as never)),
+      }),
+      Layer.mock(ThreadWorkspace)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(Settings.ServerSettingsService)({
         getSettings: Ref.get(current),
@@ -110,20 +118,142 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
       expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       expect((yield* Ref.get(current)).mcpServers).toEqual({});
 
-      yield* writeServer("Bearer ${TRACKER_TOKEN}");
-      const read = yield* toolkit
-        .handle("t3_environment_read", {})
-        .pipe(Stream.unwrap, Stream.runCollect);
-      expect(read.at(-1)?.result).toMatchObject({
-        mcpServers: {
-          tracker: { enabled: true, headers: { Authorization: "Bearer ${TRACKER_TOKEN}" } },
-        },
-      });
+      const reference = yield* writeServer("Bearer ${TRACKER_TOKEN}");
+      expect(reference.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
     }).pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
           Layer.provideMerge(layerDependencies),
         ),
+      ),
+    );
+  }),
+);
+
+const httpServer = { url: "https://example.test/mcp" };
+const commandServer = { command: "/usr/bin/tracker", args: ["--stdio"] };
+it.effect.each([
+  { name: "defaults an agent add to its own project", operation: "http" },
+  { name: "checks approval before saving a command server", operation: "command" },
+  { name: "refuses an agent write to another project", operation: "other" },
+] as const)("$name", ({ operation }) =>
+  Effect.gen(function* () {
+    const current = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+    const approvals = yield* Ref.make(emptyWorkspace(threadId));
+    const deps = Layer.mergeAll(
+      ThreadCommandExecutor.layer,
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId,
+        requestNamespace: "provider:preferences",
+        thread: {
+          threadId,
+          providerSessionId: "provider:preferences",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration" as const]),
+        issuedAt: 0,
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+      }),
+      Layer.mock(Environment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId,
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.mock(Project.ProjectService)({
+        getById: () => Effect.succeed(Option.some({} as never)),
+      }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.mock(Settings.ServerSettingsService)({
+        getSettings: Ref.get(current),
+        updateSettings: (patch) =>
+          Ref.updateAndGet(current, (old) => applyServerSettingsPatch(old, patch)),
+        updateProjectMcpServer: (id, name, entry) =>
+          Ref.updateAndGet(current, (old) =>
+            applyServerSettingsPatch(old, {
+              projectSettingsOverrides: {
+                [id]: { mcpServers: entry === null ? {} : { [name]: entry } },
+              },
+            }),
+          ),
+      }),
+      Layer.mock(ThreadWorkspace)({
+        get: () => Ref.get(approvals),
+        questionAsk: ({ questions }) =>
+          Ref.updateAndGet(approvals, (old) => ({
+            ...old,
+            questions: [
+              ...old.questions,
+              ...questions.map((q, index) => ({
+                id: `Q${old.questions.length + index + 1}`,
+                prompt: q.prompt,
+                ...(q.details === undefined ? {} : { details: q.details }),
+                options: (q.options ?? []).map((o) => ({ ...o, description: o.description ?? "" })),
+                recommendedOptionIds: [],
+                multiSelect: false,
+                state: "open" as const,
+                answer: null,
+                answeredBy: null,
+                createdAt: fakeDate,
+                closedAt: null,
+                replacedBy: null,
+              })),
+            ],
+          })),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const write = (server: typeof httpServer | typeof commandServer, id?: ProjectId) =>
+        toolkit
+          .handle("t3_environment_preferences_update", {
+            mcp: { name: "tracker", server, ...(id === undefined ? {} : { projectId: id }) },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+      if (operation === "other") {
+        const result = yield* write(httpServer, ProjectId.make("other"));
+        expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+        expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
+        return;
+      }
+      if (operation === "command") {
+        yield* write(commandServer);
+        expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
+        expect((yield* Ref.get(approvals)).questions).toHaveLength(1);
+
+        for (const answeredBy of ["agent", "user"] as const) {
+          yield* Ref.update(approvals, (old) => ({
+            ...old,
+            questions: old.questions.map((q) => ({
+              ...q,
+              answeredBy,
+              state: "answered",
+              closedAt: fakeDate,
+              answer: { chosenOptionIds: ["approve"], notes: "", submittedAt: fakeDate },
+            })),
+          }));
+          yield* write(commandServer);
+          if (answeredBy === "agent")
+            expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
+        }
+      } else {
+        yield* write(httpServer);
+      }
+      const saved = yield* Ref.get(current);
+      expect(saved.mcpServers).toEqual({});
+      expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.tracker?.transport?.type).toBe(
+        operation === "command" ? "stdio" : "http",
+      );
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(Layer.provideMerge(deps)),
       ),
     );
   }),
