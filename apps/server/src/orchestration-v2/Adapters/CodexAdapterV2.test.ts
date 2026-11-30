@@ -516,6 +516,7 @@ describe("CodexAdapterV2 native protocol logging", () => {
             fingerprint: "logger-tools",
           },
         },
+        nativeSubagents: false,
       });
       const redactedConfig = {
         ...params.config,

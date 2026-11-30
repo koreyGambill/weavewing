@@ -637,7 +637,8 @@ describe("thread tool overrides", () => {
     });
     expect(decodeToolOverrides(encoded)).toEqual(overrides);
     expect(
-      decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides: encoded }).toolOverrides,
+      decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides: encoded })
+        .toolOverrides,
     ).toEqual(overrides);
   });
 
