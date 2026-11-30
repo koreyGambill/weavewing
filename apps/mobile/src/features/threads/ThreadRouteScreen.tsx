@@ -118,7 +118,6 @@ import {
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
-import { compactThreadContext } from "./manual-compaction";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -422,10 +421,6 @@ function ThreadRouteContent(
   });
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
     label: "continue thread",
-    reportFailure: false,
-  });
-  const startCompaction = useAtomCommand(threadEnvironment.startTurn, {
-    label: "compact thread context",
     reportFailure: false,
   });
   const setThreadRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, {
@@ -810,23 +805,6 @@ function ThreadRouteContent(
         error instanceof Error ? error.message : "Try again.",
       );
     }
-  };
-
-  const handleCompactContext = () => {
-    if (
-      !selectedThread ||
-      composer.modelSelection === null ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
-    ) {
-      return;
-    }
-    void compactThreadContext({
-      thread: selectedThread,
-      modelSelection: composer.modelSelection,
-      messageId: MessageId.make(uuidv4()),
-      createdAt: new Date().toISOString(),
-      startTurn: startCompaction,
-    });
   };
 
   const handleOpenTerminal = (nextTerminalId?: string | null) => {
@@ -1272,7 +1250,6 @@ function ThreadRouteContent(
           serverConfig={serverConfig}
           onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
           onResumeQueue={composer.canResume ? handleResumeQueue : null}
-          onCompactContext={handleCompactContext}
           onSendMessage={composer.onSendMessage}
           offersSideChat={composer.sideChatUnavailableReason === null}
           onReconnectEnvironment={handleReconnectEnvironment}

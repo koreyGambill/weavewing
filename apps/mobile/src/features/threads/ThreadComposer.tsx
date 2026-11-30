@@ -709,6 +709,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
+  const handleCompactContext = () => {
+    const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+    if (!inFlightThreadIdsRef.current.has(threadKey)) props.compactContext?.onCompact();
+  };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (
       isSubmissionLocked ||
@@ -1167,7 +1171,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? []
                       }
                       working={props.activeThreadBusy}
-                      compact={props.compactContext ?? null}
+                      compact={
+                        props.compactContext
+                          ? { ...props.compactContext, onCompact: handleCompactContext }
+                          : null
+                      }
                     />
                   ) : null}
                   {props.agents ? (

@@ -16,7 +16,12 @@ import {
 } from "@t3tools/contracts";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { setThreadComposerError } from "../../state/thread-composer-error";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  clearThreadComposerError,
+  setThreadComposerError,
+  threadComposerErrorsAtom,
+} from "../../state/thread-composer-error";
 
 /** Whether the Compact action can run now; the selected provider must itself offer `/compact`. */
 export function canCompactThreadContext(input: {
@@ -28,6 +33,10 @@ export function canCompactThreadContext(input: {
   readonly working: boolean;
   readonly awaitingUser: boolean;
   readonly queuedMessageCount: number;
+  readonly serverQueue: {
+    readonly isHeld: boolean;
+    readonly queuedRuns: ReadonlyArray<unknown>;
+  } | null;
   readonly editingQueuedMessage: boolean;
   readonly pendingHandoff: boolean;
   readonly startingThread: boolean;
@@ -46,13 +55,17 @@ export function canCompactThreadContext(input: {
     !input.working &&
     !input.awaitingUser &&
     input.queuedMessageCount === 0 &&
+    input.serverQueue !== null &&
+    !input.serverQueue.isHeld &&
+    input.serverQueue.queuedRuns.length === 0 &&
     !input.editingQueuedMessage &&
     !input.pendingHandoff &&
     !input.startingThread
   );
 }
 
-const compactingThreadKeys = new Set<string>();
+// Null means awaiting the command receipt. A receipt can arrive before its run appears locally.
+const pendingCompactions = new Map<string, number | null>();
 
 /**
  * Sends `/compact` as its own turn, outside the outbox, so the composer draft is never sent,
@@ -67,14 +80,22 @@ export async function compactThreadContext<E>(input: {
   readonly modelSelection: ModelSelection;
   readonly messageId: MessageId;
   readonly createdAt: string;
+  readonly canStart: () => boolean;
+  readonly readAppliedSequence: () => number;
   readonly startTurn: (request: {
     readonly environmentId: EnvironmentId;
     readonly input: StartThreadTurnInput;
-  }) => Promise<AtomCommandResult<unknown, E>>;
+  }) => Promise<AtomCommandResult<{ readonly sequence?: number }, E>>;
 }): Promise<void> {
   const threadKey = scopedThreadKey(input.thread.environmentId, input.thread.id);
-  if (compactingThreadKeys.has(threadKey)) return;
-  compactingThreadKeys.add(threadKey);
+  const pending = pendingCompactions.get(threadKey);
+  if (pending === null || (pending !== undefined && input.readAppliedSequence() < pending)) return;
+  pendingCompactions.delete(threadKey);
+  if (!input.canStart()) return;
+  pendingCompactions.set(threadKey, null);
+  if (appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.source === "compaction") {
+    clearThreadComposerError(threadKey);
+  }
   try {
     const result = await input.startTurn({
       environmentId: input.thread.environmentId,
@@ -91,6 +112,8 @@ export async function compactThreadContext<E>(input: {
         modelSelection: input.modelSelection,
         runtimeMode: input.thread.runtimeMode,
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        dispatchMode: "start",
+        resendAfterSocketLoss: false,
         createdAt: input.createdAt,
       },
     });
@@ -99,9 +122,18 @@ export async function compactThreadContext<E>(input: {
       setThreadComposerError(
         threadKey,
         error instanceof Error ? error.message : "Failed to compact context.",
+        input.messageId,
+        "compaction",
       );
     }
+    if (
+      result._tag === "Success" &&
+      result.value.sequence !== undefined &&
+      input.readAppliedSequence() < result.value.sequence
+    ) {
+      pendingCompactions.set(threadKey, result.value.sequence);
+    }
   } finally {
-    compactingThreadKeys.delete(threadKey);
+    if (pendingCompactions.get(threadKey) === null) pendingCompactions.delete(threadKey);
   }
 }
