@@ -87,7 +87,9 @@ export function ProviderAuthenticationSection({
         : interaction?.type === "terminal"
           ? "Complete sign-in in the terminal below."
           : interaction?.type === "credentials"
-            ? "Enter your credentials below."
+            ? auth?.authorizationUrl
+              ? "Open the sign-in link, then paste the code it shows below."
+              : "Enter your credentials below."
             : "Finish signing in in your browser."
     : signedIn
       ? "Signed in."
@@ -432,7 +434,7 @@ export function ProviderAuthenticationSection({
                 className="w-fit"
                 disabled={disabled}
               >
-                Connect
+                {auth?.authorizationUrl ? "Continue" : "Connect"}
               </Button>
             </form>
           ) : null}

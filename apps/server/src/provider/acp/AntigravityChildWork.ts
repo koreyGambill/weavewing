@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { antigravityManagedPath, antigravitySessionRoot } from "./AntigravityProfilePaths.ts";
 import { boundAntigravityToolText, isCutAntigravityToolText } from "./AntigravityProtocol.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
@@ -369,14 +369,7 @@ async function readChildTranscript(
   const expected = (
     await antigravityManagedPath(
       profileRoot,
-      [
-        "antigravity-acp",
-        "brain",
-        child.conversationId,
-        ".system_generated",
-        "logs",
-        "transcript.jsonl",
-      ],
+      ["brain", child.conversationId, ".system_generated", "logs", "transcript.jsonl"],
       "file",
     )
   )?.path;
@@ -419,7 +412,7 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
 
 /** Children a subagent tool call launched, proven by the parent's own session record. */
 export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(function* (input: {
-  readonly profileDirectory: string;
+  readonly appDataDirectories: ReadonlyArray<string>;
   readonly rootSessionId: string;
   readonly nativeTaskId: string;
   readonly launch: BatchLaunch;
@@ -429,14 +422,17 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   return yield* Effect.tryPromise({
     try: async (): Promise<ReadonlyArray<OrchestrationV2NativeChildWork>> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravitySessionRoot(
+        input.appDataDirectories,
+        input.rootSessionId,
+      );
       const databasePath =
         profileRoot === undefined
           ? undefined
           : (
               await antigravityManagedPath(
                 profileRoot,
-                ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
+                ["conversations", `${input.rootSessionId}.db`],
                 "file",
               )
             )?.path;

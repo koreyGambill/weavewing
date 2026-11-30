@@ -464,7 +464,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             ),
         );
         const profile = yield* prepareAntigravityProfile({
-          profileDirectory,
+          location: {
+            geminiHome: profileDirectory,
+            appDataDirectory: path.join(profileDirectory, "antigravity-acp"),
+            isPrivate: true,
+          },
           platform,
           baseEnv: environment,
           // A shallow scoped profile cleans up unpacked files within Windows' path limit.

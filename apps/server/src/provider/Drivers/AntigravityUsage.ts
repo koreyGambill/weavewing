@@ -14,7 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
+import { resolveAntigravityProfiles } from "../antigravityAuthSupport.ts";
+import { resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 import {
   antigravityRateModel,
   makeAntigravityUsageCache,
@@ -68,11 +69,20 @@ const make = Effect.gen(function* () {
   }) {
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-    for (const { instanceId } of instances.filter((instance) => instance.configured)) {
-      const directories = yield* resolveAntigravityInstanceDirectories(
-        host.paths.stateDir,
+    const platform = yield* HostProcess.Platform;
+    const home = yield* HostProcess.HomeDirectory;
+    for (const { instanceId, config, environment } of instances.filter(
+      (instance) => instance.configured,
+    )) {
+      const profiles = yield* resolveAntigravityProfiles({
+        stateDir: host.paths.stateDir,
         instanceId,
-      ).pipe(
+        settings: {
+          homePath: config?.homePath ?? "",
+          authMethod: config?.authMethod ?? "oauth-personal",
+        },
+        userHome: resolveAntigravityUserHome(platform, environment, home),
+      }).pipe(
         Effect.provideService(Digest.Digest, digest),
         Effect.provideService(Path.Path, path),
         Effect.mapError(
@@ -84,7 +94,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      roots.push(path.join(directories.profile, "antigravity-acp"));
+      roots.push(...profiles.sessionDirectories);
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {

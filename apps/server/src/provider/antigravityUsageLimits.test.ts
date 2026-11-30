@@ -130,7 +130,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     ),
   );
   const usage = yield* makeAntigravityUsageProbe({
-    profileDirectory,
+    appDataDirectory: Effect.succeedSome(path.join(profileDirectory, "antigravity-acp")),
     authMethod: options.authMethod ?? "oauth-personal",
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
   return { ...usage, requests, writeToken, tokenPath };

@@ -282,8 +282,8 @@ list: expand it under **Settings → Environments**. On a headless host, use
 `weavewing auth session list` and `weavewing auth session revoke <id>`. A desktop that can
 still sign in over SSH pairs again on its next connect.
 
-For Antigravity's Google callback on a remote host, see
-[remote sign-in](./providers-antigravity.md#sign-in-from-a-remote-device).
+Antigravity's Google sign-in finishes with a pasted code, so it works from any device; see
+[Antigravity sign-in](./providers-antigravity.md#sign-in).
 
 ## Browser on a remote environment
 
