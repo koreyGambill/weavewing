@@ -26,7 +26,7 @@ import {
 } from "./AntigravityChildWork.testkit.ts";
 
 const read = (
-  profileDirectory: string,
+  profile: string,
   nativeTaskId: string,
   launch: { readonly title: string | null; readonly prompt: string } = {
     title: null,
@@ -38,12 +38,15 @@ const read = (
     readonly prompt: string;
   }> = [],
 ) =>
-  readAntigravityChildWork({
-    profileDirectory,
-    rootSessionId: ROOT,
-    nativeTaskId,
-    launch,
-    siblings,
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    return yield* readAntigravityChildWork({
+      appDataDirectories: [path.join(profile, "antigravity-acp")],
+      rootSessionId: ROOT,
+      nativeTaskId,
+      launch,
+      siblings,
+    });
   });
 
 it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {

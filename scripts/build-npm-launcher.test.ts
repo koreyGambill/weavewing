@@ -14,6 +14,7 @@ import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 
 import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { RELEASE_REPOSITORY, RELEASE_TAG_PREFIX } from "@t3tools/shared/releaseIdentity";
 
 import { buildNpmLauncher } from "./build-npm-launcher.ts";
 
@@ -55,6 +56,7 @@ if [ "$1" = "--version" ]; then echo "${VERSION}"; exit 0; fi
 echo "stub $* launcher=$T3CODE_NPM_LAUNCHER_PATH"
 exit 7
 `,
+  tagPrefix = "v",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -80,9 +82,9 @@ exit 7
     const failure = failures.shift();
     if (failure !== undefined) {
       response.writeHead(failure).end("upstream timed out");
-    } else if (request.url === `/v${VERSION}/SHA256SUMS`) {
+    } else if (request.url === `/${tagPrefix}${VERSION}/SHA256SUMS`) {
       response.end(`${checksum}  ${archiveName}\n`);
-    } else if (request.url === `/v${VERSION}/${archiveName}`) {
+    } else if (request.url === `/${tagPrefix}${VERSION}/${archiveName}`) {
       response.writeHead(200, { "Content-Length": archive.length }).end(archive);
     } else {
       response.writeHead(404).end();
@@ -410,6 +412,72 @@ syncBuiltinESMExports();
             assert.include(failed.stderr, "musl");
           }
         }
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "builds a weavewing package that runs this repository's release from its own store",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-test-" });
+        const output = yield* buildNpmLauncher({
+          version: VERSION,
+          outputDir: path.join(root, "out"),
+          packageName: "weavewing",
+        });
+        assert.equal(output.tarball, path.join(root, "out", "weavewing.tgz"));
+        const manifest = yield* decodeManifest(
+          yield* fs.readFileString(path.join(output.packageDir, "package.json")),
+        );
+        assert.equal(manifest.name, "weavewing");
+        // Only the weavewing command: installing it never claims or shadows a `t3`.
+        assert.deepStrictEqual(manifest.bin, { weavewing: "./bin/weavewing.mjs" });
+        assert.isAbove(npmReleaseDatabaseMigration(manifest) ?? 0, 0);
+
+        const installed = path.join(root, "installed");
+        yield* fs.makeDirectory(installed);
+        const hostPath = (yield* HostProcess.Environment).PATH;
+        const unpack = yield* run("tar", ["-xzf", output.tarball, "-C", installed], {
+          cwd: root,
+          env: { PATH: hostPath },
+        });
+        assert.equal(unpack.exitCode, 0, unpack.stderr);
+        assert.deepStrictEqual(yield* fs.readDirectory(path.join(installed, "package/bin")), [
+          "weavewing.mjs",
+        ]);
+
+        const release = yield* serveFakeRelease(root, undefined, RELEASE_TAG_PREFIX);
+        const launcher = path.join(installed, "package/bin/weavewing.mjs");
+        const runIn = (home: string, entry = launcher) =>
+          run(process.execPath, [entry, "serve"], {
+            cwd: root,
+            env: { PATH: hostPath, T3CODE_HOME: home, T3CODE_RELEASE_BASE_URL: release.baseUrl },
+          });
+
+        // Upstream's npm launcher left the same version in a shared home, where its t3 runs it.
+        // The fork's package runs its own build from its own store and leaves that one alone.
+        const home = path.join(root, "home");
+        const sharedDir = path.join(home, "runtime/versions", VERSION);
+        const upstream = "#!/bin/sh\necho t3 v1.2.3\n";
+        yield* fs.makeDirectory(sharedDir, { recursive: true });
+        yield* fs.writeFileString(path.join(sharedDir, ".install-complete"), `${VERSION}\n`);
+        yield* fs.writeFileString(path.join(sharedDir, "t3"), upstream, { mode: 0o755 });
+        const result = yield* runIn(home);
+        assert.equal(result.stdout.trim(), `stub serve launcher=${launcher}`, result.stderr);
+        assert.equal(yield* fs.readFileString(path.join(sharedDir, "t3")), upstream);
+        assert.isFalse(yield* fs.exists(path.join(sharedDir, ".install-source")));
+        const legacy = yield* runIn(home, path.join(installed, "package/dist/bin.mjs"));
+        assert.equal(legacy.exitCode, result.exitCode, legacy.stderr);
+        assert.equal(legacy.stdout, result.stdout);
+        assert.include(release.requests, `/${RELEASE_TAG_PREFIX}${VERSION}/SHA256SUMS`);
+        assert.equal(
+          (yield* fs.readFileString(
+            path.join(home, "runtime/weavewing-versions", VERSION, ".install-source"),
+          )).trim(),
+          `${RELEASE_REPOSITORY} ${RELEASE_TAG_PREFIX}${VERSION}`,
+        );
       }),
   );
 

@@ -63,6 +63,13 @@ const SETTINGS_SEARCH_TERMS = {
     "sidebar",
     "new threads",
     "last project",
+    "thread rows",
+    "details line",
+    "wrap titles",
+    "pull requests",
+    "agents",
+    "changes",
+    "branch",
   ],
   SettingsThreads: [
     "new threads",

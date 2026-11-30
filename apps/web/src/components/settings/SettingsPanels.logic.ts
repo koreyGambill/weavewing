@@ -161,7 +161,7 @@ export function getChangedBrowserSettingLabels(settings: BrowserDefaultSettings)
       ? ["Open links in"]
       : []),
     ...(settings.linkTileDestination !== DEFAULT_UNIFIED_SETTINGS.linkTileDestination
-      ? ["Default preview tile"]
+      ? ["Open in tile"]
       : []),
     ...(settings.browserSearchEngine !== DEFAULT_UNIFIED_SETTINGS.browserSearchEngine ||
     settings.browserCustomSearchUrl !== DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl

@@ -1,7 +1,12 @@
 import type { ThreadQuestion } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { closedQuestionOutcome, closedQuestionShownAnswer } from "./threadQuestionCard.ts";
+import {
+  closedQuestionOutcome,
+  closedQuestionShownAnswer,
+  replacedQuestionNote,
+  withCarriedNote,
+} from "./threadQuestionCard.ts";
 
 const question = (state: ThreadQuestion["state"], extra: Partial<ThreadQuestion> = {}) => ({
   state,
@@ -32,7 +37,12 @@ describe("closedQuestionOutcome", () => {
     ["a note alone", question("answered", { answer: answer([], "later") }), "“later”"],
     ["an answer with nothing recorded", question("answered"), "Answered"],
     // The badge says Dismissed, so the line does not repeat it.
-    ["a dismissal", question("withdrawn", { answer: answer(["a"]) }), ""],
+    [
+      "a dismissal",
+      question("withdrawn", { answer: answer(["a"]), userChangedAt: "2026-09-04T12:06:00.000Z" }),
+      "",
+    ],
+    ["a question the agent withdrew keeps its card", question("withdrawn"), null],
     // Its link to the replacement, in the badge's place, says Replaced by Q7.
     ["a replacement", question("replaced", { replacedBy: "Q7" }), ""],
     ["a replacement whose successor is unknown", question("replaced"), ""],
@@ -46,21 +56,77 @@ describe("closedQuestionShownAnswer", () => {
     [
       "an answer's choice and trimmed note",
       question("answered", { answer: answer(["b"], " check X ") }),
-      { chosenOptionIds: ["b"], notes: "check X" },
-    ],
-    ["an answer with nothing recorded", question("answered"), { chosenOptionIds: [], notes: "" }],
-    // A draft left on a dismissed question was never sent, so it is not shown as the answer.
-    [
-      "no draft on a dismissal",
-      question("withdrawn", { answer: answer(["a"], "maybe") }),
-      { chosenOptionIds: [], notes: "" },
+      null,
+      { chosenOptionIds: ["b"], notes: "check X", unsentNote: "" },
     ],
     [
-      "no draft on a replacement",
+      "an answer with nothing recorded",
+      question("answered"),
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "" },
+    ],
+    // A draft left on a dismissed or replaced question was never sent: its note shows as unsent,
+    // and its choice not at all, so neither reads as the answer.
+    [
+      "a dismissal's draft note as unsent",
+      question("withdrawn", { answer: answer(["a"], " maybe ") }),
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "maybe" },
+    ],
+    [
+      "a replacement's draft note as unsent",
+      question("replaced", { replacedBy: "Q7", answer: answer([], "why do we need it?") }),
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "why do we need it?" },
+    ],
+    [
+      "no draft choice on a replacement",
       question("replaced", { replacedBy: "Q7", answer: answer(["a"]) }),
-      { chosenOptionIds: [], notes: "" },
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "" },
     ],
-  ] as const)("shows %s", (_name, entry, shown) => {
-    expect(closedQuestionShownAnswer(entry)).toEqual(shown);
+    // Typed here while the question closed elsewhere, so the save was refused.
+    [
+      "a refused note on a replacement, over its saved draft",
+      question("replaced", { replacedBy: "Q7", answer: answer([], "older") }),
+      " typed after it closed ",
+      { chosenOptionIds: [], notes: "", unsentNote: "typed after it closed" },
+    ],
+    [
+      "a refused note apart from the answer",
+      question("answered", { answer: answer(["b"], "check X") }),
+      "also check Y",
+      { chosenOptionIds: ["b"], notes: "check X", unsentNote: "also check Y" },
+    ],
+  ] as const)("shows %s", (_name, entry, localNote, shown) => {
+    expect(closedQuestionShownAnswer(entry, localNote)).toEqual(shown);
+  });
+});
+
+describe("replacedQuestionNote", () => {
+  const old = (notes: string) => ({ id: "Q19", answer: answer([], notes) });
+
+  it("offers the replaced question's note without its image markers", () => {
+    expect(replacedQuestionNote(question("open"), "", old("why the proxy? [Q19 image 1]"))).toBe(
+      "why the proxy?",
+    );
+    expect(replacedQuestionNote(question("deferred"), "", old("later"))).toBe("later");
+  });
+
+  it("offers nothing once the note is carried, without a note, or when the card is closed", () => {
+    expect(
+      replacedQuestionNote(question("open"), "mine\n\nwhy the proxy?", old("why the proxy?")),
+    ).toBeNull();
+    expect(replacedQuestionNote(question("open"), "", old("  "))).toBeNull();
+    expect(replacedQuestionNote(question("open"), "", { id: "Q19", answer: null })).toBeNull();
+    expect(replacedQuestionNote(question("open"), "", null)).toBeNull();
+    expect(replacedQuestionNote(question("answered"), "", old("why"))).toBeNull();
+    // Together they would pass the card's note limit, which the note box enforces.
+    expect(replacedQuestionNote(question("open"), "x".repeat(15_999), old("why"))).toBeNull();
+  });
+
+  it("puts the carried note after the card's own, or alone", () => {
+    expect(withCarriedNote("", "why")).toBe("why");
+    expect(withCarriedNote("mine \n", "why")).toBe("mine\n\nwhy");
   });
 });

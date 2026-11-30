@@ -88,14 +88,15 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
   }
 >()("t3/orchestration-v2/ProviderRuntimeRecoveryService") {}
 
-function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
+function unsettledRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
   return projection.runs.filter((run) => {
     const status: string = run.status;
     return (
       status === "preparing" ||
       run.status === "starting" ||
       run.status === "running" ||
-      run.status === "waiting"
+      run.status === "waiting" ||
+      run.checkpointPending === true
     );
   });
 }
@@ -279,8 +280,9 @@ export const make = Effect.gen(function* () {
       const now = yield* DateTime.now;
       const projection = yield* rewindUnacceptedRuns(stored);
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
-      for (const run of nonterminalRuns(projection)) {
-        if (run.status === "waiting") {
+      const runsWithAbandonedCaptures: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
+      for (const run of unsettledRuns(projection)) {
+        if (run.status === "waiting" || run.checkpointPending === true) {
           const checkpointEffects = yield* outbox
             .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
             .pipe(
@@ -300,6 +302,10 @@ export const make = Effect.gen(function* () {
               (effect.status === "pending" || effect.status === "running"),
           );
           if (hasReplayableCheckpoint) continue;
+          if (run.checkpointPending === true) {
+            runsWithAbandonedCaptures.push(run);
+            continue;
+          }
         }
         runs.push(run);
       }
@@ -358,6 +364,18 @@ export const make = Effect.gen(function* () {
           ),
         );
       const events: Array<OrchestrationV2DomainEvent> = [];
+      for (const { checkpointPending: _pending, ...run } of runsWithAbandonedCaptures) {
+        events.push({
+          id: yield* allocateEventId(),
+          type: "run.updated",
+          threadId: projection.thread.id,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: run,
+        });
+      }
+
       const cancelledBackgroundWork = new Map<
         ProviderThreadId,
         Array<OrchestrationV2RestartCancelledBackgroundWork>

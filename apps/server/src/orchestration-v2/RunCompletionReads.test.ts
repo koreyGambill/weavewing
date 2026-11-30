@@ -146,6 +146,8 @@ it.effect.each(["sqlite"] as const)(
         yield* putRun({ ...blocker, status });
         assert.isFalse(yield* store.canStartQueuedRun(threadId));
       }
+      yield* putRun({ ...blocker, status: "completed", checkpointPending: true });
+      assert.isFalse(yield* store.canStartQueuedRun(threadId));
       yield* putRun({ ...blocker, status: "completed" });
       assert.isTrue(yield* store.canStartQueuedRun(threadId));
       for (const barrier of ["archivedAt", "deletedAt"] as const) {
@@ -155,6 +157,10 @@ it.effect.each(["sqlite"] as const)(
       yield* putThread(thread);
       yield* putRun({ ...run, status: "completed" });
       assert.isFalse(yield* store.canStartQueuedRun(threadId));
+      yield* putRun({ ...run, status: "completed", checkpointPending: true });
+      assert.include(yield* store.getRecoveryThreadIds("runtime"), threadId);
+      const recovery = yield* store.getRuntimeRecoveryProjection(threadId);
+      assert.isTrue(recovery?.runs.find((candidate) => candidate.id === runId)?.checkpointPending);
       const otherId = ThreadId.make("thread:other");
       yield* putThread({ ...thread, id: otherId });
       assert.deepEqual(yield* store.getRunInputMessages(otherId, runId), []);

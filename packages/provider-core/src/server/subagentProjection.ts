@@ -319,8 +319,9 @@ export function delegatedTaskProgress(projection: {
     Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
   >;
 }) {
-  const terminal = (status: string) =>
-    ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
+  const terminal = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+    run.checkpointPending !== true &&
+    ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status);
   const monitorRuns = new Set(
     projection.messages
       .filter((message) => message.notification?.source.kind === "monitor")
@@ -330,7 +331,7 @@ export function delegatedTaskProgress(projection: {
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const active = workRuns.some(
-    (run) => !terminal(run.status) && !(run.status === "queued" && run.queueHeld === true),
+    (run) => !terminal(run) && !(run.status === "queued" && run.queueHeld === true),
   );
   const children =
     projection.subagents.some(subagentHoldsCompletion) ||
@@ -338,7 +339,7 @@ export function delegatedTaskProgress(projection: {
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [], { awaitUnmarked: true }),
     );
   const resultRun = workRuns
-    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
+    .filter((run) => terminal(run) && (run.startedAt !== null || run.ordinal === 1))
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
     state:

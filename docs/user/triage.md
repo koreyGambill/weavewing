@@ -22,11 +22,11 @@ Weavewing server, so it gives you any restart steps and does not do them itself.
 ## In a terminal
 
 If the app does not start, or triage does not work in the app, run this with the
-`t3` command from [Weavewing Releases](./install.md#command-line) or the one the
-desktop app installs ([The `t3` command](./install.md#the-t3-command)):
+`weavewing` command from [Weavewing Releases](./install.md#command-line) or the one the
+desktop app installs ([The `weavewing` command](./install.md#the-weavewing-command)):
 
 ```sh
-t3 triage
+weavewing triage
 ```
 
 It starts Claude Code or Codex in your terminal with the same instructions.

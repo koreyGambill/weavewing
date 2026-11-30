@@ -64,6 +64,7 @@ const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
+const UNANSWERED_REQUEST_AFTER = "1500 millis";
 // Off the LAN one lost packet can stall a live socket for a second, so a remote
 // socket must stay silent this long, except after a long resume. It must end
 // before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
@@ -91,6 +92,8 @@ type SupervisorSignal =
   | { readonly _tag: "NetworkChanged"; readonly network: NetworkStatus }
   | { readonly _tag: "Wakeup"; readonly reason: ConnectionWakeups.ConnectionWakeup }
   | { readonly _tag: "BetterRouteAvailable"; readonly routeId: string };
+
+type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
@@ -638,7 +641,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lease.prepared.target._tag === "RelayConnectionTarget";
 
   const connectedLeaseEnd = Effect.fnUntraced(function* (
-    next: SupervisorSignal,
+    next: ConnectedLeaseSignal,
     lease: ConnectionDriver.EnvironmentConnectionLease,
   ) {
     if (next._tag === "DisconnectRequested") {
@@ -667,14 +670,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }),
     );
 
-  const isLongResume = (signal: SupervisorSignal) =>
+  const isLongResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "application-active-long";
 
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";
 
   const probeTimeoutFor = (
-    next: SupervisorSignal,
+    next: ConnectedLeaseSignal,
     routeKind: ConnectionRouteKind | undefined,
   ): Duration.Input | undefined => {
     switch (next._tag) {
@@ -701,6 +704,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         return answersQuickly(routeKind)
           ? QUICK_CONNECTION_PROBE_TIMEOUT
           : CONNECTION_PROBE_TIMEOUT;
+      case "RequestUnanswered":
+        return CONNECTION_PROBE_TIMEOUT;
       case "ConnectRequested":
       case "DisconnectRequested":
       case "BetterRouteAvailable":
@@ -708,7 +713,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
   };
 
-  const isForegroundProbe = (next: SupervisorSignal) =>
+  const isForegroundProbe = (next: ConnectedLeaseSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
 
   // Ends "silent" when the host answers a fresh request while the socket
@@ -775,8 +780,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
+    const unansweredRequest = Effect.gen(function* () {
+      for (;;) {
+        const frames = yield* lease.session.awaitPendingRequest;
+        yield* Effect.sleep(UNANSWERED_REQUEST_AFTER);
+        if ((yield* lease.session.inboundFrames) === frames) {
+          return { _tag: "RequestUnanswered" } as const;
+        }
+      }
+    });
     for (;;) {
-      const next = yield* takeSignal;
+      const next = yield* Effect.raceFirst(takeSignal, unansweredRequest);
       const end = yield* connectedLeaseEnd(next, lease);
       if (end !== undefined) {
         return end === "reset";
@@ -806,10 +820,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease, routeKind, longResume));
         recheck = false;
       });
-      // The web and desktop foreground probe allows a busy host 15 seconds,
-      // and a busy host can answer a fresh request before a queued probe.
-      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: SupervisorSignal) {
-        if (isForegroundProbe(signal)) return;
+      // A busy host can answer HTTP ahead of a queued probe, and a separate
+      // connection can answer while a large WebSocket reply is still arriving.
+      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
+        if (isForegroundProbe(signal) || signal._tag === "RequestUnanswered") return;
         if (silentSocket !== undefined) {
           recheck = true;
           return;

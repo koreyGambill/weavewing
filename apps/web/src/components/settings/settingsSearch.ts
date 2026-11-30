@@ -522,10 +522,26 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["hide fold running monitoring threads inbox sidebar shelf"],
   },
   {
-    id: "boring-sidebar-multiline",
-    title: "Two-line folder rows",
-    to: "/settings/labs",
-    searchTerms: ["beta boring sidebar folder rows multiline branch pull request group project"],
+    id: "sidebar-details-line",
+    title: "Details line",
+    to: "/settings/general",
+    searchTerms: [
+      "sidebar thread rows two line multiline second line branch pull request agents changes",
+    ],
+  },
+  {
+    id: "sidebar-title-wrap",
+    title: "Wrap thread titles",
+    to: "/settings/general",
+    searchTerms: ["sidebar long titles truncate ellipsis cut off full title multiline"],
+  },
+  {
+    id: "sidebar-row-items",
+    title: "Thread row items",
+    to: "/settings/general",
+    searchTerms: [
+      "sidebar customize show hide order pull requests agents subagents changes diff branch worktree terminal provider machine automation waiting",
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -951,9 +967,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "cli-command",
-    title: "t3 command",
+    title: "weavewing command",
     to: "/settings/about",
-    searchTerms: ["cli terminal shell path install command line"],
+    searchTerms: ["cli terminal shell path install command line t3"],
     desktopOnly: true,
   },
   {
@@ -1168,6 +1184,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Open links in",
     to: "/settings/browser",
     searchTerms: ["links default browser in-app browser external open"],
+  },
+  {
+    id: "link-tile-destination",
+    title: "Open in tile",
+    to: "/settings/browser",
+    searchTerms: ["links previews files tile 1 tile 2 focused pane split workspace right"],
   },
   {
     id: "browser-search-engine",

@@ -5,9 +5,16 @@ import { observeResize } from "../lib/observeResize";
 
 export const WorkspaceTitlebarHost = createContext<HTMLElement | null>(null);
 export const WorkspaceTitlebarControlsHost = createContext<HTMLElement | null>(null);
+/** The foot of the side panel's view strip, where the routed thread's workspace menu sits. */
+export const WorkspaceStripControlsHost = createContext<HTMLElement | null>(null);
 
 export function WorkspaceTitlebarControls({ children }: { children: ReactNode }) {
   const host = useContext(WorkspaceTitlebarControlsHost);
+  return host ? createPortal(children, host) : null;
+}
+
+export function WorkspaceStripControls({ children }: { children: ReactNode }) {
+  const host = useContext(WorkspaceStripControlsHost);
   return host ? createPortal(children, host) : null;
 }
 

@@ -143,7 +143,13 @@ it.effect.each([
     }).pipe(Effect.provide(f.layer));
     if (wakeWhen.type === "thread_finished") {
       yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES ('child-run', 'thread:child', 1, 'codex', 'completed', '2026-01-01T00:00:00Z', '{}')`;
+      VALUES ('child-run', 'thread:child', 1, 'codex', 'completed', '2026-01-01T00:00:00Z', '{"checkpointPending":true}')`;
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("1 minute");
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(0);
+      }).pipe(Effect.provide(f.layer));
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{}' WHERE run_id = 'child-run'`;
     } else if (wakeWhen.type === "task_finished") {
       yield* sql`INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json)
       VALUES ('task-3', 'thread:main', 'root', 'codex', 'app_owned', 'completed', '2026-01-01T00:00:00Z', '{"title":"step 3"}')`;

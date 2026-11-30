@@ -19,6 +19,7 @@ import {
   type OrchestrationV2ServerCommand,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  type WaitingItemContextRecord,
   type WaitingItemSummary,
   waitingMirror,
   type ThreadWorkspaceError,
@@ -39,6 +40,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Workspaces from "./ThreadWorkspace.ts";
 import fixture from "./testdata/legacy-workspace.json" with { type: "json" };
 
@@ -1208,7 +1210,7 @@ const answerRecord = (
 });
 const userMessage = (
   id: string,
-  records: ReadonlyArray<ReturnType<typeof answerRecord>>,
+  records: ReadonlyArray<ReturnType<typeof answerRecord> | WaitingItemContextRecord>,
 ): OrchestrationV2ConversationMessage => ({
   id: MessageId.make(id),
   threadId,
@@ -1218,7 +1220,8 @@ const userMessage = (
   createdBy: "user",
   creationSource: "web",
   origin: { kind: "user" },
-  text: "Answers",
+  // Cites every record, as a composer writes it; the provider text skips uncited records.
+  text: records.map((record) => formatComposerContextReference(record)).join(" "),
   context: { version: 1, records: [...records] },
   attachments: [],
   streaming: false,
@@ -1535,6 +1538,124 @@ it.effect("keeps a question waiting and counted when a message only discusses it
     );
     expect(yield* h.mirrored()).toEqual([
       { kind: "question", ref: "Q1", key: "Q1", title: "Database?", state: "open" },
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "takes a draft and an answer on a question the agent withdrew, not one the user dismissed",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [{ prompt: "Proxy?" }, { prompt: "Cache?" }],
+      });
+      yield* h.service.questionUpdate({ threadId, id: "Q1", state: "withdrawn" }, "agent");
+      yield* h.service.questionUpdate({ threadId, id: "Q2", state: "withdrawn" }, "user");
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: [], notes: "We still need it." } },
+      });
+      expect(drafted.questions[0]).toMatchObject({
+        state: "withdrawn",
+        answer: { notes: "We still need it." },
+      });
+      // A draft does not bring it back to what waits on the user.
+      expect((yield* h.mirrored()).some((row) => row.key === "Q1" && row.state === "open")).toBe(
+        false,
+      );
+      const dismissed = yield* failureOf(
+        h.service.questionDraft({ threadId, answers: { Q2: { chosenOptionIds: [], notes: "x" } } }),
+      );
+      expect(dismissed.code).toBe("invalid");
+      const revision = drafted.questions[0]!.answer!.draftRevision!;
+      h.messages.push(userMessage("m1", [answerRecord("Q1", revision, "", "We still need it.")]));
+      h.threadRuns.push(threadRun("r1", "m1", "queued"));
+      expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+        state: "withdrawn",
+        sentInMessageId: "m1",
+      });
+      h.acceptTurn("r1");
+      expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+        state: "answered",
+        answeredBy: "user",
+        answer: { notes: "We still need it." },
+      });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("takes a sent Discuss note off only while the draft holds it, and puts it back", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [{ prompt: "Database?", options: [choice("pg", "Postgres")] }],
+    });
+    const draft = (notes: string) =>
+      h.service.questionDraft({ threadId, answers: { Q1: { chosenOptionIds: ["pg"], notes } } });
+    const accept = (id: string, note: string) =>
+      h.service.markDiscussed({
+        threadId,
+        messageId: MessageId.make(id),
+        questionIds: ["Q1"],
+        taskIds: [],
+        notes: [{ questionId: "Q1", note }],
+      });
+    const answer = () =>
+      h.service.get({ threadId }).pipe(Effect.map((w) => w.questions[0]?.answer));
+    yield* draft("Would it survive two writers?");
+    yield* accept("m1", "Would it survive two writers?");
+    expect(yield* answer()).toMatchObject({ chosenOptionIds: ["pg"], notes: "" });
+    // Typed on the card between the send and its acceptance: never overwritten.
+    yield* draft("Would it survive two writers? And a restore?");
+    yield* accept("m2", "Would it survive two writers?");
+    expect((yield* answer())?.notes).toBe("Would it survive two writers? And a restore?");
+    // A queued edit dropped the reference: the note returns to an empty draft only.
+    yield* h.service.restoreDiscussNotes(threadId, [{ questionId: "Q1", note: "Typed earlier." }]);
+    expect((yield* answer())?.notes).toBe("Would it survive two writers? And a restore?");
+    yield* draft("");
+    yield* h.service.restoreDiscussNotes(threadId, [{ questionId: "Q1", note: "Typed earlier." }]);
+    expect(yield* answer()).toMatchObject({ chosenOptionIds: ["pg"], notes: "Typed earlier." });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps a draft note and lists what each Discuss message sent about it", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Proxy?" }] });
+    const discuss = (id: string, note: string): OrchestrationV2ConversationMessage =>
+      userMessage(id, [
+        {
+          version: 1,
+          kind: "waiting-item",
+          contextId: ComposerContextId.make("waiting-item_question-Q1"),
+          label: "Q1 · discuss · Proxy?",
+          itemKind: "question",
+          key: "Q1",
+          ref: "Q1",
+          title: "Proxy?",
+          note,
+        },
+      ]);
+    // The card took its note off when it sent; the user typed the same words again since.
+    h.messages.push(discuss("m1", "why do we need the proxy?"));
+    h.threadRuns.push(threadRun("r-m1", "m1", "queued"));
+    h.acceptTurn("r-m1");
+    yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "why do we need the proxy?" } },
+    });
+    const fetched = yield* h.service.get({ threadId });
+    expect(fetched.questions[0]?.answer?.notes).toBe("why do we need the proxy?");
+    expect(fetched.sentNotes).toEqual([
+      {
+        questionId: "Q1",
+        messageId: "m1",
+        note: "why do we need the proxy?",
+        sentAt: expect.any(String),
+        delivery: "received",
+      },
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

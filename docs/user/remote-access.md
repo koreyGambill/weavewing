@@ -16,20 +16,20 @@ On a desktop host, open **Settings → Privacy**, enable **Allow remote devices*
 then create a pairing link using an address the other device can reach. Changing
 **Allow remote devices** restarts the desktop app. You can turn it off in the same place.
 
-For a command-line host, choose the local network in `t3 up`, or run:
+For a command-line host, choose the local network in `weavewing up`, or run:
 
 ```bash
-t3 up --lan
+weavewing up --lan
 ```
 
-For a server in a terminal, run `t3 serve --lan`. Either way, Weavewing then
+For a server in a terminal, run `weavewing serve --lan`. Either way, Weavewing then
 accepts connections from your local network and tailnet, so a pairing code is
 all that keeps other devices on them out.
 
 If a server is already running, generate a fresh link without restarting it:
 
 ```bash
-t3 pair
+weavewing pair
 ```
 
 Scan the QR code on your phone or paste the pairing URL into the receiving app:
@@ -93,7 +93,7 @@ pairing once through T3 Connect is enough to use the LAN at home. When the
 machine's LAN address changes, for example after it joins another Wi-Fi network,
 the learned route follows it. The machine must allow network access for its LAN
 address to be learned: **Allow remote devices** in Settings → Privacy in the desktop app, or the
-[local network](./background-service.md#local-network-access) choice in `t3 up`.
+[local network](./background-service.md#local-network-access) choice in `weavewing up`.
 You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
 reporting that address.
@@ -161,13 +161,13 @@ add the HTTPS route.
 To start a command-line server with Tailscale HTTPS:
 
 ```bash
-t3 serve --tailscale-serve
+weavewing serve --tailscale-serve
 ```
 
 For an already-running server:
 
 ```bash
-t3 pair --tailscale
+weavewing pair --tailscale
 ```
 
 The pairing link uses an address such as `https://machine.tailnet.ts.net/`.
@@ -179,7 +179,7 @@ tailscale serve --https=443 --set-path=/ off
 ```
 
 If that port is already in use, choose another with
-`--tailscale-serve-port`. See `t3 pair --help` for other pairing options.
+`--tailscale-serve-port`. See `weavewing pair --help` for other pairing options.
 
 ### Pair from your tailnet without copying codes
 
@@ -279,11 +279,11 @@ running is left alone.
 Each desktop app keeps one session on the host for its SSH connection and reuses
 it when it reconnects. Remove sessions you no longer use from the host's access
 list: expand it under **Settings → Environments**. On a headless host, use
-`t3 auth session list` and `t3 auth session revoke <id>`. A desktop that can
+`weavewing auth session list` and `weavewing auth session revoke <id>`. A desktop that can
 still sign in over SSH pairs again on its next connect.
 
-For Antigravity's Google callback on a remote host, see
-[remote sign-in](./providers-antigravity.md#sign-in-from-a-remote-device).
+Antigravity's Google sign-in finishes with a pasted code, so it works from any device; see
+[Antigravity sign-in](./providers-antigravity.md#sign-in).
 
 ## Browser on a remote environment
 
@@ -334,12 +334,12 @@ the server says so at startup, and browser tabs and HTML previews show the
 command to run on the host:
 
 ```sh
-sudo t3 browser setup
+sudo weavewing browser setup
 ```
 
 The server shows the exact line for how you started it, and keeps your `PATH`
-when you started it with `npx` and Node is installed only for your user. Where `t3` is not on your `PATH`, such as with only the
-desktop app installed, it names the full path of the app's own `t3` instead. It allows Chrome's sandbox with an AppArmor profile and installs
+when you started it with `npx` and Node is installed only for your user. Where `weavewing` is not on your `PATH`, such as with only the
+desktop app installed, it names the full path of the app's own launcher instead. It allows Chrome's sandbox with an AppArmor profile and installs
 any missing libraries and system fonts with apt; pages that load without text
 can mean the host has no fonts. It is safe to run again, and each run reloads
 the AppArmor profile: run it again if the browser reports a blocked sandbox on a
@@ -348,7 +348,7 @@ without being loaded. Without `sudo`, it only reports what it would change.
 
 The browser runs in Chrome's sandbox by default. Chrome cannot start that sandbox
 as root. If your T3 server runs as root, run it as a nonroot user to keep
-sandboxing enabled. `t3 browser setup` does not fix this root restriction.
+sandboxing enabled. `weavewing browser setup` does not fix this root restriction.
 
 If you need to run as root, or cannot enable the sandbox on your host, set
 `T3CODE_SERVER_BROWSER_SANDBOX=0` in the **T3 server's environment** and restart
@@ -394,7 +394,7 @@ new machine both ways in one step.
 
 Without full access to the receiving machine, create a link there under
 **Settings → Environments → Connect a device or computer** and use its code from
-a terminal: `t3 environment link <address> --pairing-code <code> --access <mode>`.
+a terminal: `weavewing environment link <address> --pairing-code <code> --access <mode>`.
 
 Machines with Full access to each other in both directions are listed under
 **Trusted together**. Lowering any one of those links takes that machine off the
@@ -440,7 +440,7 @@ server, remove a device or link there, or revoke an unused pairing link to
 prevent new pairings. **Devices** lists your phones, browsers and outside agents
 with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
-`t3 auth --help`.
+`weavewing auth --help`.
 
 A desktop app with **Local environment** off manages a background service on the
 same machine the same way. Its T3 Connect link is under **Settings → Privacy**.
@@ -451,11 +451,11 @@ expires.
 To choose a token's permissions, pass `--scope` once for each scope you want:
 
 ```sh
-t3 pair --scope orchestration:read --scope relay:read
+weavewing pair --scope orchestration:read --scope relay:read
 ```
 
 The selected scopes replace the default permissions. The same option works with
-`t3 auth pairing create` and `t3 auth session issue`; each command's
+`weavewing auth pairing create` and `weavewing auth session issue`; each command's
 `--help` lists the available scopes. Without `--scope`, pairing tokens and issued
 bearer sessions get every permission, including managing access and T3 Connect.
 A terminal or a full-access agent on the host can reach those as well, so a
@@ -501,9 +501,9 @@ revokes its cloud access and frees its host space even when the environment is
 offline or has been wiped. When T3 Connect rejects a host's link, the host
 shows that it was removed from T3 Connect. To link it again, turn on
 **T3 Connect** in **Settings → Privacy** on a desktop host, or run
-`t3 connect link` on a command-line host and then restart Weavewing there. A
+`weavewing connect link` on a command-line host and then restart Weavewing there. A
 command-line host that released its tunnel when it last stopped may link itself
-again on its next start; run `t3 connect unlink` on that host to keep it off.
+again on its next start; run `weavewing connect unlink` on that host to keep it off.
 Removing an environment from a device's connection settings only forgets it on
 that device and doesn't change your T3 Connect account. A device keeps a saved
 environment after it's deregistered until you remove it from that device.
@@ -519,8 +519,8 @@ Weavewing once it has been offline for seven days. That environment shows a mess
 asking you to update. Start Weavewing on that computer and update it to the latest
 version; it reconnects at the same address without pairing again.
 
-On a command-line host, `t3 connect unlink` disables exposure while retaining
-your login; `t3 connect logout` also clears that login. Background-service
+On a command-line host, `weavewing connect unlink` disables exposure while retaining
+your login; `weavewing connect logout` also clears that login. Background-service
 [removal](./background-service.md#manage-the-service) is separate.
 
 Treat pairing URLs and authorization codes as passwords. Do not include them in
@@ -529,7 +529,7 @@ screenshots, logs, or bug reports.
 ## T3 Connect
 
 T3 Connect is upstream T3 Code's hosted service. It works only in a build configured
-for it; Weavewing releases are not, and `t3 up --connect` reports that T3 Connect is
+for it; Weavewing releases are not, and `weavewing up --connect` reports that T3 Connect is
 unavailable in this build. The rest of this section describes upstream's service.
 
 T3 Connect makes an environment available to your other devices without setting

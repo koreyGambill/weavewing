@@ -33,6 +33,7 @@ import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
+import { CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
@@ -272,7 +273,8 @@ export function ServerUpdateAction({
   appearance = "button",
 }: ServerUpdateTarget & UpdateButtonProps) {
   const isDesktopAppUpdate = selfUpdate === "desktop-managed";
-  const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
+  const hostEnvironment = useServerConfigs().get(environmentId)?.environment;
+  const serverVersion = hostEnvironment?.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId));
@@ -286,8 +288,8 @@ export function ServerUpdateAction({
         type: "success",
         title: updatesInstall ? "Update command copied" : "Relaunch command copied",
         description: updatesInstall
-          ? `Run \`${command}\` on ${serverLabel}, then restart t3 with your usual options.`
-          : `Stop t3 on ${serverLabel}, then relaunch with \`${command}\` using the same subcommand and options. This does not update an installed t3 command.`,
+          ? `Run \`${command}\` on ${serverLabel}, then restart the server with your usual options.`
+          : `Stop the server on ${serverLabel}, then relaunch with \`${command}\` using the same subcommand and options. This does not update an installed command.`,
       });
     },
     onError: (error) => {
@@ -351,7 +353,21 @@ export function ServerUpdateAction({
   }
 
   const manualCommand =
-    selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
+    selfUpdate === null
+      ? manualServerUpdateCommand(targetVersion, installation, hostEnvironment?.platform.os)
+      : null;
+  if (selfUpdate === null && manualCommand === null) {
+    return (
+      <a
+        className="text-muted-foreground text-xs underline-offset-4 hover:underline"
+        href={CLI_INSTALL_GUIDE_URL}
+        target="_blank"
+        rel="noreferrer"
+      >
+        Update {serverLabel} the way it was installed
+      </a>
+    );
+  }
   const actionLabel =
     manualCommand !== null
       ? updatesInstall

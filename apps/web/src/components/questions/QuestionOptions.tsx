@@ -9,7 +9,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 /**
  * A question's options as radios or checkboxes; recommendations are marked, never preselected.
  * Descriptions wrap in full beneath their label, or with `collapsed` are cut to one row and shown
- * in full on hover. Choosing the chosen option again clears it.
+ * in full on hover. Choosing the chosen option again clears it. Shown only, it is `disabled` and
+ * takes no `onChoose`.
  */
 export function QuestionOptions({
   question,
@@ -25,7 +26,7 @@ export function QuestionOptions({
   readonly chosenOptionIds: ReadonlyArray<string>;
   readonly disabled: boolean;
   readonly collapsed?: boolean;
-  readonly onChoose: (chosenOptionIds: ReadonlyArray<string>) => void;
+  readonly onChoose?: (chosenOptionIds: ReadonlyArray<string>) => void;
 }) {
   const recommended = (optionId: string) =>
     question.recommendedOptionIds.includes(optionId) ? (
@@ -45,7 +46,7 @@ export function QuestionOptions({
           !(event.target instanceof HTMLInputElement) &&
           chosenOptionIds[0] === option.id
         )
-          onChoose([]);
+          onChoose?.([]);
       }}
       // The chosen row is outlined from the text colour as well as tinted, so it reads on any theme.
       className={cn(
@@ -61,7 +62,7 @@ export function QuestionOptions({
             checked={chosenOptionIds.includes(option.id)}
             disabled={disabled}
             onCheckedChange={(checked) =>
-              onChoose(
+              onChoose?.(
                 checked
                   ? [...chosenOptionIds, option.id]
                   : chosenOptionIds.filter((id) => id !== option.id),
@@ -112,7 +113,7 @@ export function QuestionOptions({
       aria-label={question.prompt}
       density="compact"
       value={chosenOptionIds[0] ?? ""}
-      onValueChange={(value) => onChoose([value])}
+      onValueChange={(value) => onChoose?.([value])}
     >
       {options}
     </RadioGroup>

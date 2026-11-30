@@ -30,8 +30,10 @@ import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const layerProjectionStoreTest = Layer.mergeAll(
+  ThreadCommandExecutor.layer,
   ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
   SqlitePersistence.layerMemory,
 );
@@ -52,10 +54,11 @@ const modelSelection = {
 } as const;
 
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
-  it.effect.each([false, true])(
-    "captures without decoding history or losing newer delegated completion, ref lookup fails=%s",
-    (refLookupFails) =>
+  it.effect.each(["capture", "lookup timeout", "release"] as const)(
+    "settles a pending checkpoint without losing newer delegated completion (%s)",
+    (mode) =>
       Effect.gen(function* () {
+        const refLookupFails = mode === "lookup timeout";
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
         const later = DateTime.add(now, { seconds: 1 });
@@ -84,10 +87,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           userMessageId: MessageId.make("message:checkpoint-capture-user"),
           rootNodeId,
           activeAttemptId: null,
-          status: "waiting",
+          status: "completed",
+          checkpointPending: true,
           requestedAt: now,
           startedAt: now,
-          completedAt: null,
+          completedAt: now,
           checkpointId: null,
           contextHandoffId: null,
           delegatedCompletion: staleDelegatedCompletion,
@@ -99,7 +103,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           parentNodeId: null,
           rootNodeId,
           kind: "root_turn" as const,
-          status: "waiting" as const,
+          status: "completed" as const,
           countsForRun: true,
           providerThreadId,
           providerTurnId: null,
@@ -107,7 +111,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           runtimeRequestId: null,
           checkpointScopeId: scopeId,
           startedAt: now,
-          completedAt: null,
+          completedAt: now,
         };
         const scope = {
           id: scopeId,
@@ -278,7 +282,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                         Layer.mock(CheckpointStore.CheckpointStore)({
                           listAuthoredPaths: () => Effect.succeed(null),
                           isGitRepository: () => Effect.succeed(true),
-                          captureCheckpoint: () => Effect.void,
+                          captureCheckpoint: () => Effect.succeed(null),
                           hasCheckpointRef: () =>
                             Effect.fail(
                               new VcsProcessTimeoutError({
@@ -321,6 +325,24 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             .execute({ threadId, runId, scopeId: CheckpointScopeId.make("missing-scope") })
             .pipe(Effect.flip);
           assert.instanceOf(incomplete, CheckpointCaptureService.CheckpointCaptureExecutionError);
+          if (mode === "release") {
+            yield* service.releasePending({
+              threadId,
+              runId,
+              scopeId: CheckpointScopeId.make("missing-scope"),
+            });
+            const [event, ...rest] = yield* Ref.get(committed);
+            assert.isEmpty(rest);
+            assert.equal(event?.type, "run.updated");
+            if (event?.type === "run.updated") {
+              assert.equal(event.payload.status, "completed");
+              assert.deepEqual(event.payload.completedAt, now);
+              assert.isNull(event.payload.checkpointId);
+              assert.isUndefined(event.payload.checkpointPending);
+              assert.isUndefined(event.payload.delegatedCompletion);
+            }
+            return;
+          }
           yield* service.execute({ threadId, runId, scopeId });
 
           const events = yield* Ref.get(committed);
@@ -330,6 +352,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             return;
           }
           assert.equal(runUpdated.payload.status, "completed");
+          assert.deepEqual(runUpdated.payload.completedAt, now);
+          assert.isUndefined(runUpdated.payload.checkpointPending);
+          assert.isFalse(events.some((event) => event.type === "node.updated"));
           const capturedEvent = events.find((event) => event.type === "checkpoint.captured");
           assert.equal(
             runUpdated.payload.checkpointId,
@@ -642,7 +667,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                     Layer.mock(CheckpointStore.CheckpointStore)({
                       isGitRepository: () => Effect.succeed(true),
                       hasCheckpointRef: () => Effect.succeed(true),
-                      captureCheckpoint: () => Effect.void,
+                      captureCheckpoint: () => Effect.succeed(null),
                       diffCheckpoints: () => Effect.succeed(""),
                       listAuthoredPaths: () => Effect.succeed(null),
                     }),

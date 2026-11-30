@@ -209,7 +209,8 @@ function modelWindows(models: typeof Models.Type) {
 }
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
-  readonly profileDirectory: string;
+  /** The profile the installed runtime uses; none when no runtime resolves. */
+  readonly appDataDirectory: Effect.Effect<Option.Option<string>>;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly usageAccess: Effect.Effect<boolean>;
 }) {
@@ -219,7 +220,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const crypto = yield* Digest.Digest;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "acp_token.json");
   let cached:
     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
     | undefined;
@@ -242,7 +242,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       cached = undefined;
       return yield* needsUsageAccessLimits;
     }
-    if (!(yield* fs.exists(tokenPath))) {
+    const tokenPath = Option.map(yield* input.appDataDirectory, (directory) =>
+      path.join(directory, "acp_token.json"),
+    );
+    if (Option.isNone(tokenPath) || !(yield* fs.exists(tokenPath.value))) {
       cached = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -250,7 +253,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: "Sign in with Google to see Antigravity limits.",
       });
     }
-    const token = yield* fs.readFileString(tokenPath).pipe(Effect.flatMap(decodeTokenFile));
+    const token = yield* fs.readFileString(tokenPath.value).pipe(Effect.flatMap(decodeTokenFile));
     const fingerprint = yield* sha256(
       `${token.client_id}\0${token.refresh_token}\0${token.project_id ?? ""}`,
     );

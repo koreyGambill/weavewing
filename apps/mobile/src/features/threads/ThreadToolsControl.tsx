@@ -1,0 +1,376 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  connectorsDescription,
+  connectorsOn,
+  connectorsPartial,
+  connectorsResetPending,
+  type ConnectorsGroup,
+  EMPTY_TOOL_OVERRIDES,
+  formatTokenEstimate,
+  isRowOn,
+  mcpServerSections,
+  type McpServerRow,
+  sameToolOverrides,
+  threadTurnRunning,
+  toolRows,
+  toolsChangedSummary,
+  toolsFooterState,
+  toolsLabel,
+  withConnectorsMaster,
+  withMcpServerSwitched,
+  withRowSwitched,
+} from "@t3tools/client-runtime/thread-tools";
+import {
+  CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS,
+  type ClaudeSettings,
+  type EnvironmentId,
+  type ProviderInstanceId,
+  type ThreadId,
+  type ThreadToolOverrides,
+  threadToolOverridesNotice,
+} from "@t3tools/contracts";
+import { useRef, useState } from "react";
+import { View } from "react-native";
+
+import { ComposerInlineControl } from "../../components/ComposerToolbar";
+import { AppText } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { FitSheet } from "../../components/ui/FitSheet";
+import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import { Notice } from "../../components/ui/Notice";
+import { Sheet } from "../../components/ui/Sheet";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+/** The thread fields the control reads, all on the thread shell. */
+export interface ThreadToolsThread {
+  readonly id: ThreadId;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly toolOverrides?: ThreadToolOverrides | undefined;
+  readonly runtime: { readonly status: string } | null;
+  readonly pendingBackgroundTasks: ReadonlyArray<unknown>;
+}
+
+type ToolsProvider = Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
+
+type ApplyState =
+  | { readonly token: object; readonly status: "sending" }
+  | { readonly token: object; readonly status: "failed"; readonly message: string }
+  | { readonly token: object; readonly status: "applied"; readonly notice: string };
+
+/**
+ * A composer control for the thread's tools. Switches stage here, keyed to the environment,
+ * thread and provider instance, and reach the server only through Reload session.
+ */
+export function ThreadToolsControl(props: {
+  readonly size: "regular" | "large";
+  readonly environmentId: EnvironmentId;
+  readonly thread: ThreadToolsThread;
+  readonly provider: ToolsProvider;
+  /** False when this connection cannot control the thread. */
+  readonly canOperate: boolean;
+}) {
+  const { environmentId, thread, provider } = props;
+  const scope = `${scopedThreadKey(environmentId, thread.id)}\u0000${thread.providerInstanceId}`;
+  const [open, setOpen] = useState(false);
+  // Staged switches outlive a closed sheet, so stopping a turn does not lose them.
+  const [stage, setStage] = useState<{
+    readonly scope: string;
+    readonly value: ThreadToolOverrides;
+  } | null>(null);
+  const [apply, setApply] = useState<ApplyState | null>(null);
+  const [seenScope, setSeenScope] = useState(scope);
+  if (seenScope !== scope) {
+    setSeenScope(scope);
+    setStage(null);
+    setApply(null);
+  }
+  // State lags a fast second tap, so the request in flight is also held here.
+  const inFlight = useRef<{ readonly scope: string; readonly token: object } | null>(null);
+  const setToolOverrides = useAtomCommand(orchestrationEnvironment.setThreadToolOverrides, {
+    reportFailure: false,
+  });
+
+  const saved = thread.toolOverrides ?? EMPTY_TOOL_OVERRIDES;
+  const staged = stage?.scope === scope ? stage.value : saved;
+  const pending = !sameToolOverrides(saved, staged);
+  const label = toolsLabel(provider, thread.toolOverrides);
+  const sending = apply?.status === "sending";
+
+  const onStage = (value: ThreadToolOverrides) => {
+    if (sending) return;
+    setStage({ scope, value });
+    setApply(null);
+  };
+
+  const reload = async () => {
+    if (inFlight.current?.scope === scope) return;
+    const token = {};
+    const requestScope = scope;
+    const value = staged;
+    inFlight.current = { scope, token };
+    setApply({ token, status: "sending" });
+    const result = await setToolOverrides({
+      environmentId,
+      input: { threadId: thread.id, toolOverrides: value },
+    });
+    if (inFlight.current?.token === token) inFlight.current = null;
+    // A reset for another thread or provider drops this answer.
+    const own = (current: ApplyState | null) => current?.token === token;
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) {
+        setApply((current) => (own(current) ? null : current));
+        return;
+      }
+      const error = squashAtomCommandFailure(result);
+      const message = error instanceof Error ? error.message : "Could not reload the session.";
+      setApply((current) => (own(current) ? { token, status: "failed", message } : current));
+      return;
+    }
+    setStage((current) =>
+      current?.scope === requestScope && current.value === value ? null : current,
+    );
+    setApply((current) =>
+      own(current)
+        ? { token, status: "applied", notice: threadToolOverridesNotice(value) }
+        : current,
+    );
+  };
+
+  return (
+    <>
+      <ComposerInlineControl
+        size={props.size}
+        icon="wrench.and.screwdriver"
+        iconOnly
+        showChevron={false}
+        emphasized={pending}
+        label={label.text}
+        accessibilityLabel={`${label.text}${pending ? ", changes not applied" : ""}`}
+        accessibilityHint="Change tools for this thread"
+        onPress={() => setOpen(true)}
+      />
+      {open ? (
+        <Sheet title="Tools for this thread" onClose={() => setOpen(false)}>
+          <ThreadToolsSheetContent
+            key={scope}
+            environmentId={environmentId}
+            thread={thread}
+            provider={provider}
+            saved={saved}
+            staged={staged}
+            apply={apply}
+            canOperate={props.canOperate}
+            onStage={onStage}
+            onReload={() => void reload()}
+          />
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+function ThreadToolsSheetContent(props: {
+  readonly environmentId: EnvironmentId;
+  readonly thread: ThreadToolsThread;
+  readonly provider: ToolsProvider;
+  readonly saved: ThreadToolOverrides;
+  readonly staged: ThreadToolOverrides;
+  readonly apply: ApplyState | null;
+  readonly canOperate: boolean;
+  readonly onStage: (value: ThreadToolOverrides) => void;
+  readonly onReload: () => void;
+}) {
+  const { environmentId, thread, provider, saved, staged, apply } = props;
+  // Read only while open, so a closed control costs no permission lookups or inventory reads.
+  const permitted = useAtomValue(
+    orchestrationEnvironment.setThreadToolOverrides.permissionAtom(environmentId),
+  );
+  const canList = useAtomValue(
+    orchestrationEnvironment.threadMcpServers.permissionAtom(environmentId),
+  );
+  const inventory = useEnvironmentQuery(
+    canList
+      ? orchestrationEnvironment.threadMcpServers({ environmentId, input: { threadId: thread.id } })
+      : null,
+  );
+  // Switching the group off drops connectors chosen one by one; say so before reloading.
+  const [droppedUnsaved, setDroppedUnsaved] = useState(false);
+  const sending = apply?.status === "sending";
+  const servers = inventory.data?.servers ?? [];
+  const rows = toolRows(provider);
+  const group: ConnectorsGroup = {
+    provider,
+    saved,
+    names: servers.filter((server) => server.connector).map((server) => server.name),
+  };
+  const sections = mcpServerSections({ inventory: servers, provider, staged });
+  const footer = toolsFooterState({
+    provider,
+    rows,
+    saved,
+    staged,
+    ordinaryServerNames: servers.filter((server) => !server.connector).map((server) => server.name),
+    turnRunning: threadTurnRunning(thread.runtime?.status),
+    backgroundWork: thread.pendingBackgroundTasks.length > 0,
+  });
+  const blocked = footer.kind === "running" || footer.kind === "background";
+  const reset = droppedUnsaved || connectorsResetPending(group, saved, staged);
+  const groupOn = connectorsOn(provider, staged);
+  const connectorResetBlocked =
+    groupOn &&
+    staged.omittedMcpServers.length > 0 &&
+    (!canList || inventory.data === null || inventory.isPending || inventory.error !== null);
+  const switchServer = (row: McpServerRow) => (on: boolean) =>
+    props.onStage(withMcpServerSwitched(staged, row.name, on, group));
+
+  return (
+    <FitSheet
+      header={null}
+      contentContainerClassName="gap-5 px-5 pt-2"
+      footer={
+        <View className="gap-3">
+          <View className="gap-1" accessibilityLiveRegion="polite">
+            {footer.kind === "running" ? (
+              <AppText className="text-sm text-foreground">
+                A turn is running. Stop it or wait for it to finish, then reload. Your switches are
+                kept.
+              </AppText>
+            ) : footer.kind === "background" ? (
+              <AppText className="text-sm text-foreground">
+                This session is running background agents or commands that a reload would end. Wait
+                for them, or press Stop.
+              </AppText>
+            ) : footer.kind === "unchanged" ? (
+              apply?.status === "applied" ? null : (
+                <>
+                  <AppText className="text-sm text-foreground">Nothing changed</AppText>
+                  <AppText className="text-xs text-foreground-muted">
+                    Reload anyway to pick up changed settings, skills or MCP servers.
+                  </AppText>
+                </>
+              )
+            ) : (
+              <>
+                <AppText className="text-sm text-foreground">{toolsChangedSummary(footer)}</AppText>
+                <AppText className="text-xs text-foreground-muted">
+                  The session restarts before the next message and keeps the conversation. That
+                  message can raise the uncached input.
+                </AppText>
+              </>
+            )}
+            {permitted ? null : (
+              <AppText className="text-xs text-foreground-muted">
+                Your access can't change this thread's tools.
+              </AppText>
+            )}
+          </View>
+          {apply?.status === "failed" ? (
+            <Notice tone="danger" icon="exclamationmark.triangle" message={apply.message} />
+          ) : apply?.status === "applied" ? (
+            <Notice icon="checkmark.circle" message={apply.notice} />
+          ) : null}
+          <Button
+            label={apply?.status === "failed" ? "Try reload again" : "Reload session"}
+            tone={footer.kind === "changed" ? "primary" : "secondary"}
+            fullWidth
+            loading={sending}
+            disabled={blocked || sending || !permitted || !props.canOperate}
+            onPress={props.onReload}
+          />
+        </View>
+      }
+    >
+      <AppText className="text-sm text-foreground-muted">
+        Switch a left-out tool on, or a server off, for this thread only. Token figures are
+        estimates of the context each adds.
+      </AppText>
+      <ListSection title="Built-in tools">
+        {rows.length === 0 ? (
+          <AppText className="px-4 py-3 text-sm text-foreground-muted">
+            No built-in tools are left out for this provider.
+          </AppText>
+        ) : (
+          rows.map((row) => (
+            <ListToggleRow
+              key={row.key}
+              label={row.label}
+              description={`${row.description} · ~${formatTokenEstimate(row.estimatedTokens)} tokens`}
+              value={isRowOn(row, staged)}
+              disabled={sending}
+              onValueChange={(on) => props.onStage(withRowSwitched(staged, row.key, on))}
+            />
+          ))
+        )}
+      </ListSection>
+      <ListSection
+        title="MCP servers"
+        footer="Off keeps a server's tools out of the model's context; the server may still connect."
+      >
+        {!canList ? (
+          <AppText className="px-4 py-3 text-sm text-foreground-muted">
+            Your access can't list this thread's MCP servers.
+          </AppText>
+        ) : inventory.error !== null ? (
+          <View className="flex-row items-center gap-3 px-4 py-3">
+            <AppText className="min-w-0 flex-1 text-sm text-danger-foreground">
+              Could not list this thread's MCP servers.
+            </AppText>
+            <Button label="Retry" size="compact" onPress={inventory.refresh} />
+          </View>
+        ) : inventory.data === null ? (
+          <AppText className="px-4 py-3 text-sm text-foreground-muted">
+            Loading MCP servers…
+          </AppText>
+        ) : sections.servers.length === 0 ? (
+          <AppText className="px-4 py-3 text-sm text-foreground-muted">
+            No MCP servers to switch for this thread.
+          </AppText>
+        ) : null}
+        {sections.servers.map((row) => (
+          <ListToggleRow
+            key={row.name}
+            label={row.name}
+            description={row.active ? undefined : "Not loaded in this session"}
+            value={row.on}
+            disabled={sending}
+            onValueChange={switchServer(row)}
+          />
+        ))}
+      </ListSection>
+      <ListSection title="claude.ai connectors">
+        <ListToggleRow
+          label="claude.ai connectors"
+          description={
+            connectorResetBlocked
+              ? "Switching off requires the MCP server list to reset individual connector choices."
+              : `${connectorsDescription(group, staged, reset)} · ~${formatTokenEstimate(CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS)} tokens`
+          }
+          value={groupOn}
+          disabled={sending || connectorResetBlocked}
+          onValueChange={(on) => {
+            setDroppedUnsaved(!on && connectorsPartial(group, staged));
+            props.onStage(withConnectorsMaster(staged, on, group));
+          }}
+        />
+        {sections.connectors.map((row) => (
+          <ListToggleRow
+            key={row.name}
+            label={row.name}
+            description={row.active ? undefined : "Not loaded in this session"}
+            value={row.on}
+            disabled={sending}
+            onValueChange={switchServer(row)}
+          />
+        ))}
+      </ListSection>
+    </FitSheet>
+  );
+}

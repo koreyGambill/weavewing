@@ -424,7 +424,7 @@ function withFetchedMachineCatalogs(
 }
 
 // Configs are JSON-shaped. Missing and undefined object fields persist identically.
-function sameCacheValue(previous: unknown, next: unknown): boolean {
+function sameCacheValue(previous: unknown, next: unknown, ignoreCheckedAt = false): boolean {
   if (previous === next) return true;
   if (
     previous === null ||
@@ -452,9 +452,23 @@ function sameCacheValue(previous: unknown, next: unknown): boolean {
   const before = previous as Record<string, unknown>;
   const after = next as Record<string, unknown>;
   return (
-    Object.keys(before).every((key) =>
-      sameCacheValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined),
+    Object.keys(before).every(
+      (key) =>
+        (ignoreCheckedAt && key === "checkedAt") ||
+        sameCacheValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined),
     ) && Object.keys(after).every((key) => Object.hasOwn(before, key) || after[key] === undefined)
+  );
+}
+
+const PROVIDER_CHECK_SAVE_INTERVAL_NS = Duration.toNanosUnsafe("5 minutes");
+
+function onlyProviderCheckStampsChanged(previous: ServerConfig, next: ServerConfig) {
+  return (
+    previous.providers.length === next.providers.length &&
+    previous.providers.every((provider, index) =>
+      sameCacheValue(provider, next.providers[index], true),
+    ) &&
+    sameCacheValue({ ...previous, providers: next.providers }, next)
   );
 }
 
@@ -488,6 +502,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const persistence = yield* Queue.sliding<ServerConfig>(1);
     const pendingPersistence = yield* Ref.make<Option.Option<ServerConfig>>(Option.none());
     let lastPersisted: ServerConfig | undefined;
+    let lastPersistedAt = 0n;
 
     const persist = Effect.fn("EnvironmentServerConfigState.persist")(function* (
       config: ServerConfig,
@@ -501,7 +516,13 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         serverTime: _serverTime,
         ...cacheable
       } = config;
-      if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
+      const now = yield* Clock.monotonicTimeNanos;
+      if (
+        lastPersisted !== undefined &&
+        (sameCacheValue(lastPersisted, cacheable) ||
+          (now - lastPersistedAt < PROVIDER_CHECK_SAVE_INTERVAL_NS &&
+            onlyProviderCheckStampsChanged(lastPersisted, cacheable)))
+      ) {
         return true;
       }
       const saved = yield* cache.saveServerConfig(environmentId, cacheable).pipe(
@@ -516,7 +537,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           ),
         ),
       );
-      if (saved) lastPersisted = cacheable;
+      if (saved) {
+        lastPersisted = cacheable;
+        lastPersistedAt = now;
+      }
       return saved;
     });
 

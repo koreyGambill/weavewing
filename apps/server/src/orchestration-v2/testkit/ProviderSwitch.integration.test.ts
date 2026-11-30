@@ -570,7 +570,9 @@ const waitForIdle = Effect.fn("ProviderSwitchTest.waitForIdle")(function* (
   const eventSink = yield* EventSink.EventSinkV2;
   const isIdle = (projection: OrchestrationV2ThreadProjection) =>
     projection.runs.every(
-      (run) => !["queued", "starting", "running", "waiting"].includes(run.status),
+      (run) =>
+        run.checkpointPending !== true &&
+        !["queued", "starting", "running", "waiting"].includes(run.status),
     );
   const afterSequence = yield* eventSink.latestSequence();
   const current = yield* orchestrator.getThreadProjection(targetThreadId);
@@ -2371,7 +2373,7 @@ describe("orchestration v2 provider switching", () => {
 
         // The handoff itself is not a failure: the run completes once the session closes.
         const runSettled = yield* awaitEvent(
-          (event) => event.type === "run.updated" && event.payload.status === "waiting",
+          (event) => event.type === "run.updated" && event.payload.status === "completed",
         );
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",

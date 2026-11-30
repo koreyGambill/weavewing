@@ -5,6 +5,7 @@ import {
   isThreadQuestionRecord,
   nextThreadQuestionImageNumber,
   sectionThreadQuestions,
+  sentAnswerChosenOptionIds,
   syncComposerQuestionAnswers,
   threadQuestionChipText,
   threadQuestionAnswerRecord,
@@ -84,6 +85,8 @@ describe("thread questions", () => {
         }),
         question("Q6", "open", { answer: draft(["a"]), sentInMessageId: sentIn }),
         question("Q7", "deferred", { answer: draft(["b"]), sentInMessageId: sentIn }),
+        // Answerable on its card, but the agent withdrew it, so it neither waits nor counts.
+        question("Q8", "withdrawn", { answer: draft(["a"]) }),
       ]),
     ).toEqual({ waiting: 3, deferred: 1, drafted: 2 });
   });
@@ -142,7 +145,18 @@ describe("thread questions", () => {
         "received",
       ],
       [question("Q1", "answered", { answeredBy: "agent" }), undefined, "recorded"],
-      [question("Q1", "withdrawn"), undefined, "dismissed"],
+      [
+        question("Q1", "withdrawn", { userChangedAt: "2026-09-04T12:06:00.000Z" }),
+        undefined,
+        "dismissed",
+      ],
+      [question("Q1", "withdrawn"), undefined, "withdrawn"],
+      [question("Q1", "withdrawn", { answer: draft(["a"]) }), "answer", "in-composer"],
+      [
+        question("Q1", "withdrawn", { answer: draft(["a"]), sentInMessageId: sentIn }),
+        undefined,
+        "sent",
+      ],
       [question("Q1", "replaced", { discussedInMessageId: discussedIn }), undefined, "replaced"],
     ];
     for (const [entry, inComposer, status] of cases)
@@ -166,11 +180,9 @@ describe("thread questions", () => {
       question("Q2", "replaced", { replacedBy: "Q3" }),
       question("Q3", "open"),
     ];
-    expect(["Q1", "Q2", "Q3"].map((id) => threadQuestionReplaced(questions, id))).toEqual([
-      null,
-      "Q1",
-      "Q2",
-    ]);
+    expect(
+      ["Q1", "Q2", "Q3"].map((id) => threadQuestionReplaced(questions, id)?.id ?? null),
+    ).toEqual([null, "Q1", "Q2"]);
   });
 
   it("builds a composer answer only from a draft, with one context id per question", () => {
@@ -206,6 +218,69 @@ describe("thread questions", () => {
     ).not.toBe(first?.contextId);
   });
 
+  it("marks the options a sent answer chose, and none when a label holds the separator", () => {
+    const options = [
+      { id: "a", label: "Alpha", description: "" },
+      { id: "b", label: "Beta", description: "" },
+      { id: "c", label: "Gamma", description: "" },
+    ];
+    const asked = (answer: ThreadQuestion["answer"] = null, extra: Partial<ThreadQuestion> = {}) =>
+      question("Q1", "answered", { options, multiSelect: true, answer, ...extra });
+    const sent = (chosenOptionIds: string[]) => ({
+      answerRevision: 1,
+      choice: threadQuestionAnswerRecord(
+        "t1",
+        question("Q1", "open", { options, multiSelect: true, answer: draft(chosenOptionIds) }),
+      )!.choice,
+    });
+    for (const chosen of [["a"], ["b", "c"], ["a", "b", "c"]])
+      expect(sentAnswerChosenOptionIds(asked(), sent(chosen))).toEqual(chosen);
+    for (const choice of ["", "Delta"])
+      expect(sentAnswerChosenOptionIds(asked(), { answerRevision: 1, choice })).toEqual([]);
+
+    const ambiguous = [
+      { id: "yes", label: "Yes", description: "" },
+      { id: "later", label: "later", description: "" },
+      { id: "both", label: "Yes, later", description: "" },
+    ];
+    const record = { answerRevision: 4, choice: "Yes, later" };
+    expect(sentAnswerChosenOptionIds(asked(null, { options: ambiguous }), record)).toEqual([]);
+    // The stored answer settles it when this message sent it, by message or by draft revision.
+    const stored = draft(["both"], "", 4);
+    expect(sentAnswerChosenOptionIds(asked(stored, { options: ambiguous }), record)).toEqual([
+      "both",
+    ]);
+    expect(
+      sentAnswerChosenOptionIds(
+        asked({ ...stored, draftRevision: 9 }, { options: ambiguous, sentInMessageId: sentIn }),
+        { ...record, messageId: "message-1" },
+      ),
+    ).toEqual(["both"]);
+    // A later answer, sent by another message, is not this message's choice.
+    expect(
+      sentAnswerChosenOptionIds(
+        asked(draft(["yes"], "", 9), { options: ambiguous, sentInMessageId: sentIn }),
+        { ...record, messageId: "message-0" },
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads a choice among many options without searching their combinations", () => {
+    // Every subset of these options is a partial reading of the choice, and none is complete.
+    const options = Array.from({ length: 60 }, (_, index) => ({
+      id: `o${index}`,
+      label: "Same",
+      description: "",
+    }));
+    const choice = [...Array.from({ length: 30 }, () => "Same"), "Other"].join(", ");
+    expect(
+      sentAnswerChosenOptionIds(question("Q1", "answered", { options, multiSelect: true }), {
+        answerRevision: 1,
+        choice,
+      }),
+    ).toHaveLength(60);
+  });
+
   it("keeps composer answers in step with their questions", () => {
     const drafted = question("Q1", "open", { answer: draft(["a"]) });
     const record = threadQuestionAnswerRecord("t1", drafted)!;
@@ -222,7 +297,10 @@ describe("thread questions", () => {
     ]);
     // Closed or sent in any snapshot: the chip leaves; an artifact answer stays.
     for (const gone of [
-      question("Q1", "withdrawn", { answer: draft(["a"]) }),
+      question("Q1", "withdrawn", {
+        answer: draft(["a"]),
+        userChangedAt: "2026-09-04T12:06:00.000Z",
+      }),
       question("Q1", "replaced", { answer: draft(["a"]) }),
       question("Q1", "answered", { answer: draft(["a"]), answeredBy: "agent" }),
       question("Q1", "open", { answer: draft(["a"]), sentInMessageId: sentIn }),
@@ -230,6 +308,14 @@ describe("thread questions", () => {
       expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(1, gone))).toEqual([
         other,
       ]);
+    // The agent withdrew it: still answerable, so the chip stays.
+    expect(
+      syncComposerQuestionAnswers(
+        "t1",
+        [record, other],
+        snapshot(1, question("Q1", "withdrawn", { answer: draft(["a"]) })),
+      ),
+    ).toBeNull();
     // A draft cleared in a snapshot at least as new as the chip removes it.
     const cleared = question("Q1", "open", { answer: draft([], "", 2) });
     expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(2, cleared))).toEqual([

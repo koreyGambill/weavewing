@@ -90,6 +90,8 @@ export function runLauncher(
     // A packaged desktop app writes its CLI launcher; "running" also makes the
     // runtime record's server the app's own process rather than a launched one.
     readonly desktopApp?: "installed" | "running";
+    // Where the app wrote that launcher: command/weavewing, or bin/t3 as older apps did.
+    readonly desktopLauncher?: "command" | "legacy";
   },
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -215,7 +217,7 @@ await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(
 set -eu
 if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 if [ "$1" = auth ]; then
-  case "$0" in */.t3/bin/t3) printf '{"credential":"desktop"}' ;; *) printf '{"credential":"runner"}' ;; esac
+  case "$0" in */.t3/bin/t3 | */.t3/command/weavewing) printf '{"credential":"desktop"}' ;; *) printf '{"credential":"runner"}' ;; esac
   exit
 fi
 [ "$1" = __ssh-helper ]
@@ -226,16 +228,19 @@ case "$2" in
   *) exit 1 ;;
 esac
 `;
-      const installT3 = (directory: string) => {
+      const installT3 = (directory: string, name = "t3") => {
         NodeFS.mkdirSync(directory, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(directory, "t3"), fakeT3, { mode: 0o755 });
+        NodeFS.writeFileSync(NodePath.join(directory, name), fakeT3, { mode: 0o755 });
       };
       if (!options.archiveMissing) {
-        const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
+        const version = NodePath.join(home, ".t3/runtime/weavewing-versions/1.2.3");
         installT3(version);
         NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
       }
-      if (options.desktopApp) installT3(NodePath.join(home, ".t3/bin"));
+      if (options.desktopApp) {
+        if (options.desktopLauncher === "legacy") installT3(NodePath.join(home, ".t3/bin"));
+        else installT3(NodePath.join(home, ".t3/command"), "weavewing");
+      }
     }
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))

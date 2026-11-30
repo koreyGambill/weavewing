@@ -130,6 +130,8 @@ import {
   toSavedTileNode,
 } from "../../savedTileLayouts";
 import { SaveTileLayoutDialog } from "./TileLayoutDialog";
+import { WorkspaceMenu } from "./WorkspaceMenu";
+import { WorkspaceStripControls } from "../WorkspaceTitlebar";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
 import { useViewDragStore } from "../../views/viewDragStore";
 import { isViewArea, viewIdFromArea, viewSurface } from "../../views/viewTiles.logic";
@@ -1212,6 +1214,16 @@ export function ThreadTileWorkspace(props: {
       : undefined;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-thread-tiling>
+      {props.terminalsOnly ? null : (
+        <WorkspaceStripControls>
+          <WorkspaceMenu
+            api={tileLayouts}
+            onSaveAs={() => saveLayoutAs()}
+            onReplace={saveLayoutAs}
+            onApply={applySavedLayout}
+          />
+        </WorkspaceStripControls>
+      )}
       <div className="relative shrink-0">{props.header}</div>
       <div className="min-h-0 min-w-0 flex-1 overflow-x-auto">
         <div

@@ -8,23 +8,31 @@ const decodeSessionMetadata = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ cwd: Schema.String })),
 );
 
-/** Call after the process closes. The unique temporary cwd proves which session we own. */
+/**
+ * Call after the process closes. Only a session whose recorded cwd is Weavewing's unique
+ * temporary workspace is removed, so the user's own CLI sessions in a shared profile stay.
+ */
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
-    readonly profileDirectory: string;
+    readonly appDataDirectories: ReadonlyArray<string>;
     readonly sessionId: string | undefined;
     readonly cwd: string;
   }) {
-    if (input.sessionId === undefined || !isNativeSessionId(input.sessionId)) {
+    const sessionId = input.sessionId;
+    if (sessionId === undefined || !isNativeSessionId(sessionId)) {
       return;
     }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
-    const base = path.join(acpDirectory, "conversations", input.sessionId);
-    if (!(yield* fs.exists(`${base}.meta`))) {
-      return;
+    let acpDirectory: string | undefined;
+    for (const candidate of input.appDataDirectories) {
+      if (yield* fs.exists(path.join(candidate, "conversations", `${sessionId}.meta`))) {
+        acpDirectory = candidate;
+        break;
+      }
     }
+    if (acpDirectory === undefined) return;
+    const base = path.join(acpDirectory, "conversations", sessionId);
     const metadata = yield* fs
       .readFileString(`${base}.meta`)
       .pipe(Effect.flatMap(decodeSessionMetadata));
@@ -34,7 +42,7 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
       yield* fs.remove(`${base}${suffix}`, { force: true });
     }
-    yield* fs.remove(path.join(acpDirectory, "brain", input.sessionId), {
+    yield* fs.remove(path.join(acpDirectory, "brain", sessionId), {
       recursive: true,
       force: true,
     });

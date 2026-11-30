@@ -48,12 +48,15 @@ Package managers such as Homebrew, winget, Scoop, the AUR, and Nix install upstr
 
 ### Command line
 
-Download the `t3-<version>-<platform>` archive for your platform from
-[Weavewing Releases](https://github.com/koreyGambill/weavewing/releases).
-Verify it against `SHA256SUMS`, unpack it, and keep the folder together.
-Add that folder to `PATH`, then run `t3 --version` to check it.
-On macOS, if the downloaded `t3` is blocked, run `xattr -dr com.apple.quarantine <folder>` once.
-Run `t3` to start the server and open the web app.
+Install the `weavewing` command with the install script:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.sh | sh
+```
+
+On Windows, run `irm https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.ps1 | iex` in PowerShell.
+Then run `weavewing` to start the server and open the web app.
+Release archives keep upstream's `t3-<version>-<platform>` names and `t3` executable. [Command line](./docs/user/install.md#command-line) explains why and how an existing `t3` keeps working.
 
 ### Phone
 

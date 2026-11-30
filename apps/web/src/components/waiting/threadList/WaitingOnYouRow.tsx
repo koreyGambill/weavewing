@@ -1,6 +1,6 @@
 import { useToolSidebarStore } from "../../../toolSidebarStore";
 import { ViewCount, type ViewCountProps } from "../../../views/ViewCount";
-import type { NotificationSeverity, ScopedThreadRef } from "@t3tools/contracts";
+import type { NotificationSeverity } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { BellIcon, UserRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -10,6 +10,7 @@ import { useNowMinute } from "../../../hooks/useNowMinute";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { cn } from "../../../lib/utils";
 import { registerCommands } from "../../../shortcuts/dispatcher";
+import { openThreadQuestions } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../../ToolSidebar.logic";
 import { openInboxView } from "../../inbox/openInbox";
@@ -261,10 +262,13 @@ function WaitingList({
   const alerts = selectWaitingAlerts(inboxes, now);
   const note = waitingListNote(threads, alerts.length, unread);
 
-  const openThread = (ref: ScopedThreadRef) => {
+  const openThread = (thread: WaitingThread) => {
     onDone?.();
     if (sidebar.isMobile) sidebar.setOpenMobile(false);
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread.ref) });
+    // Arriving on a thread whose question waits, land on its Questions view so the user can answer.
+    if (thread.counts.some((entry) => entry.kind === "question" && entry.count > 0))
+      openThreadQuestions(thread.ref, true);
   };
   // Focus goes back to the row first, so closing the side panel later returns it there.
   const openInbox = (alert: WaitingAlert | null) => {
@@ -389,7 +393,7 @@ function ThreadEntry({
   /** Shown beside the title while more than one machine is connected. */
   machine: string | null;
   quiet?: boolean;
-  onOpen: (ref: ScopedThreadRef) => void;
+  onOpen: (thread: WaitingThread) => void;
 }) {
   const spoken = [
     ...thread.counts.map(
@@ -407,7 +411,7 @@ function ThreadEntry({
         data-waiting-list-item=""
         aria-label={`${thread.title}${machine ? ` on ${machine}` : ""}: ${spoken}`}
         className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        onClick={() => onOpen(thread.ref)}
+        onClick={() => onOpen(thread)}
       >
         <span
           className={

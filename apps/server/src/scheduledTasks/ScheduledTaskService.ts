@@ -644,6 +644,7 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           if (event.type !== "run.updated" && event.type !== "run.created") return;
           const run = event.payload;
+          if (run.checkpointPending === true) return;
           const terminal = [
             "completed",
             "failed",
@@ -1228,13 +1229,14 @@ export const layer = Layer.effect(
       if (historyId !== null) {
         yield* recordHistory(RunHistory.bindOrchestrationRun(historyId, dispatched.id));
       }
-      const { run } = yield* threadManagement.waitForThread({
+      const { run, timedOut } = yield* threadManagement.waitForThread({
         ...thread,
         runId: dispatched.id,
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
       // Still running after the wait: the row stays open until the next restart re-follows it.
-      if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      if (timedOut || run === null || !ThreadManagementService.isTerminalRunStatus(run.status))
+        return;
       const endedAt = iso(run.completedAt ?? (yield* localNow));
       const cost = yield* runCost(threadId, run.id).pipe(
         Effect.catchCause((cause) =>

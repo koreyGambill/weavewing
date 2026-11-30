@@ -9,7 +9,9 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2ThreadProjection,
+  type ThreadQuestion,
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -32,13 +34,22 @@ const state = vi.hoisted(() => ({
     attachments: [] as DraftComposerImageAttachment[],
     modelSelection: undefined as ModelSelection | undefined,
     runtimeMode: undefined as RuntimeMode | undefined,
+    context: undefined as OrchestrationMessageContext | undefined,
   },
+  /** The thread's questions as the cards read them, and edits still waiting to save. */
+  questions: [] as Array<Pick<ThreadQuestion, "id" | "answer">>,
+  pendingNotes: {} as Record<string, string>,
+  saveDraft: async () => ({ saved: null }) as unknown,
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   freshPending: false,
   setFreshPending: vi.fn(),
+  refreshArmed: false,
+  setRefreshArmed: vi.fn((_key: string, armed: boolean) => {
+    state.refreshArmed = armed;
+  }),
   clearDraft: vi.fn(),
   approve: vi.fn(),
   answer: vi.fn(),
@@ -54,7 +65,11 @@ const state = vi.hoisted(() => ({
   thread: {
     id: "thread",
     environmentId: "secondary",
-    lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
+    lineage: {
+      rootThreadId: "thread",
+      parentThreadId: null,
+      relationshipToParent: null,
+    } as { [key: string]: unknown },
     projectId: "project",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
@@ -134,6 +149,18 @@ vi.mock("./use-thread-outbox", async () => {
   return { dispatchingQueuedMessageIdAtom: Atom.make(null), useThreadOutboxMessages: () => ({}) };
 });
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
+vi.mock("./thread-questions", () => ({
+  useThreadQuestionsWorkspace: () => ({ workspace: { questions: state.questions } }),
+}));
+vi.mock("../features/threads/questions/questionDrafts", () => ({
+  questionDraft: (_threadRef: unknown, questionId: string) => ({
+    pending: () => {
+      const notes = state.pendingNotes[questionId];
+      return notes === undefined ? null : { chosenOptionIds: [], notes };
+    },
+    flush: () => state.saveDraft(),
+  }),
+}));
 vi.mock("./composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -150,6 +177,8 @@ vi.mock("./use-composer-drafts", async () => {
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
+    isSideChatRefreshArmed: () => state.refreshArmed,
+    setSideChatRefreshArmed: state.setRefreshArmed,
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
     setComposerDraftText: (_key: string, text: string) => {
@@ -182,6 +211,8 @@ vi.mock("../lib/commandMetadata", () => ({
 vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
@@ -196,8 +227,18 @@ beforeEach(() => {
     attachments: [],
     modelSelection: undefined,
     runtimeMode: undefined,
+    context: undefined,
   };
+  state.questions = [];
+  state.pendingNotes = {};
+  state.saveDraft = async () => ({ saved: null });
   state.freshPending = false;
+  state.refreshArmed = false;
+  state.thread.lineage = {
+    rootThreadId: "thread",
+    parentThreadId: null,
+    relationshipToParent: null,
+  };
   state.thread.latestRun = null;
   state.projection = null;
   state.serverConfig = {
@@ -219,6 +260,82 @@ beforeEach(() => {
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
+});
+
+describe("mobile Discuss notes", () => {
+  it("queues a question's Discuss reference with the note its card holds when sent", async () => {
+    state.grantedEnvironments.add("secondary");
+    const reference = waitingItemDiscussRecord({
+      itemKind: "question",
+      key: "Q19",
+      ref: "Q19",
+      title: "Set up the proxy",
+    });
+    state.draft = {
+      ...state.draft,
+      text: `${formatComposerContextReference(reference)} Thoughts?`,
+      context: { version: 1, records: [reference] },
+    };
+    state.questions = [
+      {
+        id: "Q19",
+        answer: { chosenOptionIds: [], notes: "why do we need the proxy?", submittedAt: null },
+      },
+    ];
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        context: { version: 1, records: [{ ...reference, note: "why do we need the proxy?" }] },
+      }),
+    );
+    // An edit still saving is what the card shows, so it is what goes.
+    state.pendingNotes = { Q19: "why the proxy, really?" };
+    await composer.onSendMessage();
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        context: { version: 1, records: [{ ...reference, note: "why the proxy, really?" }] },
+      }),
+    );
+  });
+
+  it("waits for a discussed card's note to save before queueing the message", async () => {
+    state.grantedEnvironments.add("secondary");
+    const reference = waitingItemDiscussRecord({
+      itemKind: "question",
+      key: "Q19",
+      ref: "Q19",
+      title: "Set up the proxy",
+    });
+    state.draft = {
+      ...state.draft,
+      text: `${formatComposerContextReference(reference)} Thoughts?`,
+      context: { version: 1, records: [reference] },
+    };
+    state.questions = [
+      { id: "Q19", answer: { chosenOptionIds: [], notes: "an older note", submittedAt: null } },
+    ];
+    state.pendingNotes = { Q19: "typed just before Send" };
+    let finishSave = () => {};
+    state.saveDraft = () =>
+      new Promise((resolve) => {
+        finishSave = () => {
+          state.pendingNotes = {};
+          resolve({ saved: null });
+        };
+      });
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    const sending = composer.onSendMessage();
+    await Promise.resolve();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    finishSave();
+    expect(await sending).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        context: { version: 1, records: [{ ...reference, note: "typed just before Send" }] },
+      }),
+    );
+  });
 });
 
 describe("mobile task permissions", () => {
@@ -280,6 +397,97 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
     expect(state.setFreshPending).toHaveBeenCalledWith("secondary:thread", false);
+  });
+
+  describe("side-chat newest context", () => {
+    const armSideChat = () => {
+      state.grantedEnvironments.add("secondary");
+      state.serverConfig = {
+        ...state.serverConfig,
+        environment: { capabilities: { sideChatContextRefresh: true } },
+      } as ServerConfig;
+      state.thread.lineage = { ...state.thread.lineage, parentThreadId: "parent", sideChat: true };
+      state.refreshArmed = true;
+    };
+
+    it("carries the refresh on the next message only, then disarms", async () => {
+      armSideChat();
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await composer.onSendMessage()).toBe("message");
+      expect(state.enqueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "Keep my draft", refreshSideChatContext: true }),
+      );
+      expect(state.setRefreshArmed).toHaveBeenCalledWith("secondary:thread", false);
+      expect(await composer.onSendMessage()).toBe("message");
+      expect(state.enqueue).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ refreshSideChatContext: true }),
+      );
+    });
+
+    it.each([
+      [
+        "slash text",
+        () => {
+          state.draft.text = "/review";
+        },
+        undefined,
+      ],
+      [
+        "a fresh-session send",
+        () => {
+          state.freshPending = true;
+        },
+        undefined,
+      ],
+      ["an approval redirect", () => {}, async () => true as const],
+    ])("stays armed through %s", async (_case, arrange, beforeDispatch) => {
+      armSideChat();
+      arrange();
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await composer.onSendMessage(undefined, beforeDispatch)).toBe("message");
+      expect(state.enqueue).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ refreshSideChatContext: true }),
+      );
+      expect(state.setRefreshArmed).not.toHaveBeenCalled();
+    });
+
+    it("keeps the draft when the server no longer supports the armed refresh", async () => {
+      armSideChat();
+      state.serverConfig = {
+        ...state.serverConfig,
+        environment: { capabilities: {} },
+      } as ServerConfig;
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await composer.onSendMessage()).toBeNull();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      expect(state.setRefreshArmed).not.toHaveBeenCalled();
+    });
+
+    it("does not capture an arm outside its side chat", async () => {
+      armSideChat();
+      state.thread.lineage = { ...state.thread.lineage, sideChat: undefined };
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      await composer.onSendMessage();
+      for (const [queued] of state.enqueue.mock.calls as unknown as [object][]) {
+        expect(queued).not.toHaveProperty("refreshSideChatContext");
+      }
+      expect(state.setRefreshArmed).not.toHaveBeenCalled();
+    });
+
+    it("re-arms when the queued message cannot be saved", async () => {
+      armSideChat();
+      const failedSave = Promise.reject(new Error("disk full"));
+      state.enqueue.mockReturnValueOnce(failedSave);
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      await composer.onSendMessage();
+      // The composer's rejection handler was attached first, so it has run by now.
+      await failedSave.catch(() => {});
+      expect(state.refreshArmed).toBe(true);
+      expect(state.setRefreshArmed.mock.calls).toEqual([
+        ["secondary:thread", false],
+        ["secondary:thread", true],
+      ]);
+    });
   });
 
   it("sends into a stale thread without inserting a compaction", async () => {

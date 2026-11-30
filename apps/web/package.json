@@ -67,7 +67,7 @@
     "gt-react": "11.4.18",
     "hast-util-to-html": "^9.0.5",
     "hast-util-to-jsx-runtime": "^2.3.6",
-    "heic-to": "^1.5.2",
+    "heic-to": "file:deps/heic-to-1.5.2-pinned-9f37f554.tgz",
     "html-url-attributes": "^3.0.1",
     "jsonc-parser": "3.3.1",
     "jszip": "3.10.1",

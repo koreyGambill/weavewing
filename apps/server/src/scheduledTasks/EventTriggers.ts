@@ -55,7 +55,11 @@ const isoAfter = (value: string, ms: number) =>
 
 export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFact | null {
   const occurredAt = iso(event.occurredAt);
-  if (event.type === "run.updated" && ENDED_RUN.has(event.payload.status)) {
+  if (
+    event.type === "run.updated" &&
+    event.payload.checkpointPending !== true &&
+    ENDED_RUN.has(event.payload.status)
+  ) {
     const run = event.payload;
     return {
       kind: "run_ended",
@@ -293,7 +297,11 @@ export const dueWakesForEvent = Effect.fnUntraced(function* (
   const sql = yield* SqlClient.SqlClient;
   const nowIso = iso(now);
   const due = sql`CASE WHEN next_run_at IS ${nowIso} THEN ${isoAfter(nowIso, 1)} ELSE ${nowIso} END`;
-  if (event.type === "run.updated" && TERMINAL_RUN.has(event.payload.status)) {
+  if (
+    event.type === "run.updated" &&
+    event.payload.checkpointPending !== true &&
+    TERMINAL_RUN.has(event.payload.status)
+  ) {
     return yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due}
         WHERE enabled = 1
           AND json_extract(schedule_json, '$.wakeWhen.type') = 'thread_finished'

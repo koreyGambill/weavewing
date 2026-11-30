@@ -21,6 +21,7 @@ import {
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
+import { ThreadNoteSheet } from "./ThreadNoteSheet";
 import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 
 export function ThreadHeader(props: {
@@ -32,6 +33,7 @@ export function ThreadHeader(props: {
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
+  readonly hasSavedThread?: boolean;
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
@@ -42,9 +44,9 @@ export function ThreadHeader(props: {
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
-  const [openSheet, setOpenSheet] = useState<MessageMarkKind | "details" | "automations" | null>(
-    null,
-  );
+  const [openSheet, setOpenSheet] = useState<
+    MessageMarkKind | "details" | "note" | "automations" | null
+  >(null);
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
     .capabilities;
   const supportsBookmarks = capabilities?.messageBookmarks === true;
@@ -110,6 +112,14 @@ export function ThreadHeader(props: {
         onPress: () => setOpenSheet("bookmark"),
       });
     }
+    if (props.hasSavedThread) {
+      items.push({
+        id: "note",
+        title: "Personal note",
+        icon: "doc.text",
+        onPress: () => setOpenSheet("note"),
+      });
+    }
     items.push({
       id: "follow-ups",
       title: "Follow-ups",
@@ -161,6 +171,14 @@ export function ThreadHeader(props: {
           parentChat={props.parentChat}
           onClose={() => setOpenSheet(null)}
         />
+      ) : openSheet === "note" ? (
+        props.hasSavedThread ? (
+          <ThreadNoteSheet
+            environmentId={props.thread.environmentId}
+            threadId={props.thread.id}
+            onClose={() => setOpenSheet(null)}
+          />
+        ) : null
       ) : openSheet === "automations" ? (
         <ThreadAutomationsSheet thread={props.thread} onClose={() => setOpenSheet(null)} />
       ) : openSheet ? (

@@ -8,6 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppText } from "../../components/ui/AppText";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -20,7 +21,8 @@ import {
   useThreadReportedModelSelection,
 } from "../../state/entities";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useAppActive } from "../../lib/appState";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -30,11 +32,15 @@ import {
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
+  threadHasCaughtUpTo,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
@@ -46,15 +52,16 @@ import {
   deriveContentSideInsets,
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
-import type {
-  EnvironmentId,
+import {
+  AuthOrchestrationOperateScope,
   MessageId,
-  OrchestrationV2Run,
-  RuntimeRequestId,
-  ScopedThreadRef,
-  ServerConfig as T3ServerConfig,
-  UsageLimitsReport,
-  RunId,
+  type EnvironmentId,
+  type OrchestrationV2Run,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
+  type ServerConfig as T3ServerConfig,
+  type UsageLimitsReport,
+  type RunId,
 } from "@t3tools/contracts";
 import {
   appendCodexArtifactTemplateUsePrompt,
@@ -81,7 +88,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts";
-import type { QueuedRunEdit } from "../../state/queued-run-edit";
+import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
@@ -223,6 +230,14 @@ import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
+import { isModelSelectionUnavailable, serverConfigForCwd } from "../../lib/modelOptions";
+import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
+import { threadOutboxManager } from "../../state/thread-outbox";
+import { environmentConnectedAtom } from "../../state/use-remote-environment-registry";
+import { readEnvironmentScope } from "../../state/session";
+import { serverEnvironment } from "../../state/server";
+import { uuidv4 } from "../../lib/uuid";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 
 export interface ThreadDetailScreenProps {
@@ -346,6 +361,13 @@ export interface ThreadDetailScreenProps {
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
+function ThreadStreamHaptics({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
+  const focused = useIsFocused();
+  const active = useAppActive();
+  useAtomMount(threadStreamHaptics(focused && active ? threadRef : null));
+  return null;
+}
+
 /** Hands the feed the screen width measured for a native column; elsewhere keeps the inherited one. */
 function ColumnWidth(props: { readonly width: number | null; readonly children: React.ReactNode }) {
   return props.width === null ? (
@@ -397,6 +419,8 @@ const COMPOSER_HEIGHT_SETTLE_MS = 220;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
+const NO_COMPACTION_QUEUE_ATOM = Atom.make(null);
+const NO_COMPACTION_THREAD_STATUS_ATOM = Atom.make("empty" as const);
 
 // Connection failures survive retries and app suspension.
 const RECONNECT_ERROR_DELAY_MS = 5_000;
@@ -1006,6 +1030,13 @@ function ThreadDetailBody(
     props.activePendingUserInput === null &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;
+  const sideChatRefreshAvailable =
+    !props.draftMode &&
+    props.canOperateThread &&
+    props.queuedRunEdit === null &&
+    props.activePendingApproval === null &&
+    props.activePendingUserInput === null &&
+    props.selectedThread.lineage.sideChat === true;
   const hasCompactableConversation =
     selectedThreadFeed.some(
       (entry) =>
@@ -1016,6 +1047,139 @@ function ThreadDetailBody(
     ) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
+  const compactProjectCwd = props.threadCwd ?? props.projectWorkspaceRoot;
+  const compactThreadRef = props.selectedThreadDetailRef;
+  const compactionQueue = useAtomValue(
+    compactThreadRef === null
+      ? NO_COMPACTION_QUEUE_ATOM
+      : environmentThreadDetails.queueWorkflowAtom(compactThreadRef),
+  );
+  const compactionThreadStatus = useAtomValue(
+    compactThreadRef === null
+      ? NO_COMPACTION_THREAD_STATUS_ATOM
+      : environmentThreadDetails.statusAtom(compactThreadRef),
+  );
+  const startCompaction = useAtomCommand(threadEnvironment.startTurn, {
+    label: "compact thread context",
+    reportFailure: false,
+  });
+  const compactProviderEligibility = (
+    config: T3ServerConfig | null,
+    selection: EnvironmentThreadShell["modelSelection"],
+    projectCwd: string | null,
+  ) => ({
+    provider: serverConfigForCwd(config, projectCwd)?.providers.find(
+      (provider) => provider.instanceId === selection.instanceId,
+    ),
+    projectCwd,
+    modelUnavailable: isModelSelectionUnavailable(
+      config,
+      selection,
+      props.selectedThread.projectId,
+    ),
+  });
+  const compactionEligibility = {
+    connected: props.connectionStateLabel === "connected",
+    threadStatus: compactionThreadStatus,
+    hasCompactableConversation,
+    ...compactProviderEligibility(
+      props.serverConfig,
+      props.selectedThread.modelSelection,
+      compactProjectCwd,
+    ),
+    working:
+      props.activeThreadBusy ||
+      props.isCompacting ||
+      props.activeWorkStartedAt !== null ||
+      props.runlessWorkActive === true,
+    awaitingUser: props.activePendingApprovals.length > 0 || props.activePendingUserInput !== null,
+    queuedMessageCount: props.selectedThreadQueueCount,
+    serverQueue: compactionQueue,
+    editingQueuedMessage: props.queuedRunEdit !== null,
+    pendingHandoff: props.pendingHandoff != null,
+    startingThread: props.creationState !== null,
+  };
+  const compactContext =
+    compactThreadRef !== null && !props.draftMode && props.canOperateThread
+      ? {
+          disabled: !canCompactThreadContext(compactionEligibility),
+          onCompact: () => {
+            const { environmentId, threadId } = compactThreadRef;
+            const scope = threadScope.current.signal;
+            const thread = appAtomRegistry.get(
+              environmentThreadShells.threadShellAtom(compactThreadRef),
+            );
+            if (!thread) return;
+            const modelSelection =
+              getComposerDraftSnapshot(selectedThreadKey).modelSelection ?? thread.modelSelection;
+            if (modelSelection.instanceId !== props.selectedThread.modelSelection.instanceId)
+              return;
+            void compactThreadContext({
+              thread,
+              modelSelection,
+              messageId: MessageId.make(uuidv4()),
+              createdAt: new Date().toISOString(),
+              startTurn: startCompaction,
+              readAppliedSequence: () =>
+                appAtomRegistry.get(environmentThreadDetails.sequenceAtom(compactThreadRef)),
+              onFailureWithComposerError: (message) => {
+                if (!scope.aborted) Dialog.alert("Could not compact context", message);
+              },
+              canStart: () => {
+                if (
+                  scope.aborted ||
+                  !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+                )
+                  return false;
+                const queue = appAtomRegistry.get(
+                  environmentThreadDetails.queueWorkflowAtom(compactThreadRef),
+                );
+                const pending = appAtomRegistry.get(
+                  environmentThreadDetails.pendingRequestsAtom(compactThreadRef),
+                );
+                const detail = appAtomRegistry.get(
+                  environmentThreadDetails.stateAtom(compactThreadRef),
+                );
+                const unreflectedSend = appAtomRegistry.get(acknowledgedThreadMessagesAtom).some(
+                  (message) =>
+                    message.environmentId === environmentId &&
+                    message.threadId === threadId &&
+                    !threadHasCaughtUpTo(message, {
+                      sequence: detail.sequence,
+                      messages: Option.getOrUndefined(detail.data)?.messages,
+                    }),
+                );
+                return canCompactThreadContext({
+                  ...compactionEligibility,
+                  ...compactProviderEligibility(
+                    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+                    modelSelection,
+                    thread.worktreePath ?? compactProjectCwd,
+                  ),
+                  connected: appAtomRegistry.get(environmentConnectedAtom(environmentId)),
+                  threadStatus: detail.status,
+                  working:
+                    compactionEligibility.working ||
+                    queue?.activeRun != null ||
+                    threadRuntimeIsActive(thread.runtime ?? null) ||
+                    unreflectedSend,
+                  awaitingUser:
+                    compactionEligibility.awaitingUser ||
+                    thread.source.pendingRuntimeRequest != null ||
+                    (pending?.approvals.length ?? 0) > 0 ||
+                    (pending?.userInputs.length ?? 0) > 0,
+                  queuedMessageCount:
+                    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+                      selectedThreadKey
+                    ]?.length ?? 0,
+                  serverQueue: queue,
+                  editingQueuedMessage: getQueuedRunEdit(selectedThreadKey) !== null,
+                });
+              },
+            });
+          },
+        }
+      : null;
   const composerOverlapHeight =
     composerHeight ??
     COMPOSER_COLLAPSED_CHROME +
@@ -1313,7 +1477,6 @@ function ThreadDetailBody(
       ? null
       : { width: Math.max(0, columnWidth - controlInsets.left - controlInsets.right) };
   const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
-  useAtomMount(threadStreamHaptics(props.selectedThreadDetailRef));
   const selectedProviderSkills = (() => {
     const provider = props.serverConfig?.providers.find(
       (candidate) => candidate.instanceId === selectedInstanceId,
@@ -1502,6 +1665,7 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
+      <ThreadStreamHaptics threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
@@ -1969,6 +2133,7 @@ function ThreadDetailBody(
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
                         compactBeforeSend={props.compactBeforeSend ?? null}
+                        compactContext={compactContext}
                         hasCompactableConversation={
                           hasCompactableConversation && !props.isCompacting
                         }
@@ -1977,6 +2142,7 @@ function ThreadDetailBody(
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
                             }
                           : {})}
+                        sideChatRefreshKey={sideChatRefreshAvailable ? selectedThreadKey : null}
                         offersSideChat={
                           props.offersSideChat &&
                           !props.draftMode &&

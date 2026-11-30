@@ -131,12 +131,15 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
       ),
     ),
   );
+  const profileReads = yield* Ref.make(0);
   const usage = yield* makeAntigravityUsageProbe({
-    profileDirectory,
+    appDataDirectory: Ref.update(profileReads, (count) => count + 1).pipe(
+      Effect.andThen(Effect.succeedSome(path.join(profileDirectory, "antigravity-acp"))),
+    ),
     usageAccess: options.usageAccess ?? Effect.succeed(true),
     authMethod: options.authMethod ?? "oauth-personal",
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
-  return { ...usage, requests, writeToken, tokenPath };
+  return { ...usage, profileReads, requests, writeToken, tokenPath };
 });
 
 describe("Antigravity subscription limits", () => {
@@ -425,8 +428,9 @@ describe("Antigravity subscription limits", () => {
   it.effect("reports separate Gemini and shared Claude/GPT five-hour and weekly limits", () =>
     Effect.gen(function* () {
       const access = yield* Ref.make(false);
-      const { probe, requests } = yield* fixture({ usageAccess: Ref.get(access) });
+      const { probe, profileReads, requests } = yield* fixture({ usageAccess: Ref.get(access) });
       expect(yield* probe).toMatchObject({ windows: [], needsUsageAccess: true });
+      expect(yield* Ref.get(profileReads)).toBe(0);
       expect(requests).toHaveLength(0);
       yield* Ref.set(access, true);
 

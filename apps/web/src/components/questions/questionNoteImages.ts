@@ -14,6 +14,7 @@ import {
   type ScopedThreadRef,
   type ThreadQuestion,
   type ThreadWorkspace,
+  threadQuestionAnswerable,
 } from "@t3tools/contracts";
 
 import {
@@ -226,10 +227,9 @@ export function reconcileQuestionNoteImages(input: {
         void writer.edit(question.id, saved, { notes: note }, input.saveDraft);
       }
     }
-    const closedForGood =
-      question.state === "answered" ||
-      question.state === "replaced" ||
-      (question.state === "withdrawn" && question.userChangedAt === undefined);
+    // A question the user dismissed keeps them for Undo, and one the agent withdrew can still
+    // be answered.
+    const closedForGood = !threadQuestionAnswerable(question) && question.state !== "withdrawn";
     if (closedForGood && held.length > 0) {
       for (const image of held) {
         if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);

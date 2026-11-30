@@ -22,7 +22,7 @@ To install only the CLI, follow [Command line](#command-line).
 Package manager commands elsewhere on this page install upstream T3 Code.
 
 Weavewing and upstream T3 Code share the default `~/.t3` home. To keep their data separate,
-choose another home with `t3 --base-dir <directory>` for the CLI or
+choose another home with `weavewing --base-dir <directory>` for the CLI or
 `T3CODE_HOME=<directory>` in the desktop launcher environment.
 These builds omit T3 Connect configuration. Direct remote connections and your
 provider subscriptions remain available.
@@ -40,34 +40,93 @@ launch Weavewing and configure providers afterwards.
 
 ## Command line
 
-Download the `t3-<version>-<platform>` archive for your platform from
-[Weavewing Releases](https://github.com/koreyGambill/weavewing/releases).
-Verify it against `SHA256SUMS`, unpack it, and keep the extracted folder together.
-Add that folder to `PATH`, then run `t3 --version` to check it.
-On macOS, if the downloaded `t3` is blocked, run `xattr -dr com.apple.quarantine <folder>` once.
+Install the `weavewing` command with the install script:
 
-| Task                                  | Command                                                                 |
-| ------------------------------------- | ----------------------------------------------------------------------- |
-| Start the server and open the web app | `t3`                                                                    |
-| Start the server without a browser    | `t3 serve`                                                              |
-| Use it from your other devices        | `t3 up` ([details](./remote-access.md))                                 |
-| Keep it running in the background     | `t3 service install` ([details](./background-service.md))               |
-| Move to the newest release            | `t3 update`                                                             |
-| Reclaim database space                | `t3 doctor` ([details](./background-service.md#reclaim-database-space)) |
-| Remove it again                       | `t3 uninstall`                                                          |
+```bash
+curl -fsSL https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.sh | sh
+```
 
-Run `t3 help` or `t3 --help` for the full reference. To start in a new working
-directory, use an explicit path such as `t3 ./my-project`. A bare directory name
-is accepted only if it already exists.
+On Windows, run this in PowerShell:
 
-If `t3` or `t3 start` reports an already running server, run the `t3 pair`
-command it names and open the pairing URL to connect to that server. Stop it
-before starting a replacement, or use a different `--base-dir` for an
+```powershell
+irm https://raw.githubusercontent.com/koreyGambill/weavewing/main/scripts/install.ps1 | iex
+```
+
+The script downloads the release archive for your platform, checks it against
+`SHA256SUMS`, unpacks it under `~/.t3/runtime/weavewing-versions/<version>`, and writes a
+small `weavewing` launcher (`weavewing.cmd` on Windows) to `~/.local/bin`. Set
+`T3CODE_INSTALL_BIN_DIR` to put it elsewhere. Run `weavewing --version` to check it.
+
+| Task                                  | Command                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------ |
+| Start the server and open the web app | `weavewing`                                                                    |
+| Start the server without a browser    | `weavewing serve`                                                              |
+| Use it from your other devices        | `weavewing up` ([details](./remote-access.md))                                 |
+| Keep it running in the background     | `weavewing service install` ([details](./background-service.md))               |
+| Move to the newest release            | `weavewing update`                                                             |
+| Reclaim database space                | `weavewing doctor` ([details](./background-service.md#reclaim-database-space)) |
+| Remove it again                       | `weavewing uninstall`                                                          |
+
+Run `weavewing help` or `weavewing --help` for the full reference. To start in a new
+working directory, use an explicit path such as `weavewing ./my-project`. A bare
+directory name is accepted only if it already exists.
+
+If `weavewing` or `weavewing start` reports an already running server, run the
+`weavewing pair` command it names and open the pairing URL to connect to that server.
+Stop it before starting a replacement, or use a different `--base-dir` for an
 independent server.
+
+### Command name and release archives
+
+The command is `weavewing` so it never shadows upstream T3 Code's `t3`. The
+release archives keep upstream's layout: they are still named
+`t3-<version>-<platform>-<arch>.tar.gz` (`.zip` on Windows) and hold a `t3`
+executable (`t3.exe` on Windows). Installs from before the rename update by
+downloading exactly those names, and the background service, WSL, and SSH
+launches run that executable by path.
+
+Weavewing keeps its downloaded versions in `~/.t3/runtime/weavewing-versions`.
+Upstream T3 Code and Weavewing installs from before the rename use
+`~/.t3/runtime/versions`, where the same version number can refer to either
+product. An older background service stages its in-app updates there because its
+launcher only starts versions from that folder. Run `weavewing service install`
+to move the service to Weavewing's own folder.
+
+Downgrades below the running version also use the legacy folder because the
+target version may only know that location. If the target folder already exists,
+Weavewing checks its release record or compares its `t3` with the downloaded
+release byte for byte. If neither check confirms the build, the command stops
+and tells you how to use a separate home.
+
+If an earlier install left a `t3` command, it keeps working:
+
+- `t3 update` still updates the `t3` launcher in its own `runtime/versions`, and
+  `weavewing update` updates the `weavewing` launcher. When both run the same version,
+  either command moves both, because the update cannot tell which one started it.
+- Rerunning the install script adds `weavewing` and leaves every `t3` as it is,
+  including one that runs this install.
+- `weavewing uninstall` removes Weavewing's launchers, its own folder, and the
+  versions in `runtime/versions` that record this repository's release. It leaves
+  any other version there, and any `t3` that runs one, because it may be upstream's.
+- Cleanup keeps every version that either launcher runs, and removes from
+  `runtime/versions` only versions that record this repository's release.
+
+On Windows, a `weavewing.cmd` that runs a version from before the rename is not
+moved by that version's `update`, which looks only for `t3.cmd`. If you installed
+such a version with the new install script, run the install script again once a
+newer release is out.
+
+To run a release without the script, download the archive for your platform from
+[Weavewing Releases](https://github.com/koreyGambill/weavewing/releases), check it
+against `SHA256SUMS`, unpack it, and keep the extracted folder together. Run its
+`t3` executable by path, for example `./t3-<version>-linux-x64/t3 --version`.
+A copy run this way is not a launcher: `weavewing update` and `weavewing install`
+leave it alone. On macOS, if the downloaded `t3` is blocked, run
+`xattr -dr com.apple.quarantine <folder>` once.
 
 ### Intel Macs
 
-Weavewing releases have no `t3` executable or desktop app for Intel Macs. To
+Weavewing releases have no CLI or desktop app for Intel Macs. To
 run a server there, build it from source with `vp`, which provides the Node version it needs
 ([Install vp](../operations/development.md#first-checkout)):
 
@@ -77,7 +136,7 @@ cd weavewing && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
-`t3 update` and the background service do not apply to a server run this way;
+`weavewing update` and the background service do not apply to a server run this way;
 update it with `git pull` and a rebuild.
 
 ## Desktop app
@@ -141,16 +200,21 @@ Home Manager, update your configuration's nixpkgs input or channel and rebuild.
 Nix manages both the desktop app and the bundled
 `t3` command; use Nix to update them instead of the in-app updater or `t3 update`.
 
-### The `t3` command
+### The `weavewing` command
 
-The desktop app includes the `t3` command-line tool. A new install sets it up
-on first launch; after an update, or any time, choose **Install** next to
-**t3 command** in **Settings → About**. On macOS and Linux it adds a `t3` link
-in `~/.local/bin` (or `~/bin`); on Windows it adds the app's command folder to
-your `PATH`. Open a new terminal afterwards. If the folder is not on your
-`PATH`, **Add to PATH** on the Welcome page or in **Settings → About** adds one
-line to your shell's startup file. **Remove** takes it off, and the app does not
-add it again. If you already have another `t3`, it stays as it is.
+The Weavewing desktop app includes the `weavewing` command-line tool. A new install
+sets it up on first launch; after an update, or any time, choose **Install** next to
+**weavewing command** in **Settings → About**. On macOS and Linux it adds a
+`weavewing` link in `~/.local/bin` (or `~/bin`); on Windows it adds the app's
+`command` folder, which holds only `weavewing.cmd`, to your `PATH`. Open a new
+terminal afterwards. If the folder is not on your `PATH`, **Add to PATH** on the
+Welcome page or in **Settings → About** adds one line to your shell's startup file.
+**Remove** takes it off, and the app does not add it again.
+
+The app never creates a `t3` command. A `t3` link or `PATH` entry that an earlier
+Weavewing app made keeps working, and **Remove** takes it off too when its launcher
+still runs this app. Any other `t3`, such as upstream T3 Code's in the same `~/.t3`,
+stays as it is.
 
 ### Windows Subsystem for Linux
 
@@ -164,18 +228,18 @@ take longer.
 With the desktop app already running on the same machine:
 
 ```bash
-t3 app
+weavewing app
 ```
 
 This opens a new thread for the current directory, adding the project if needed.
-Pass a path, such as `t3 app ../my-project`, to open another directory. It requires
+Pass a path, such as `weavewing app ../my-project`, to open another directory. It requires
 the desktop app, so a standalone server or an SSH session is not enough. If the
 command cannot reach the app, start or update the desktop app and try again.
 
 ### Drop a folder on the sidebar
 
 Drag one or more folders from Finder, Explorer, or your file manager onto the
-sidebar. Each one opens as a project on this computer, the same as `t3 app`.
+sidebar. Each one opens as a project on this computer, the same as `weavewing app`.
 Files dropped on a thread still attach to that thread. Browsers do not share
 folder paths, so in the web app use **Add project** instead.
 
@@ -216,7 +280,7 @@ computer.
 | Grok Build  | Install [Grok Build CLI](https://x.ai/cli), then run `grok login`.                                                                                        |
 | Kiro        | Install [Kiro CLI](https://kiro.dev/docs/cli/), then run `kiro-cli login`.                                                                                |
 | OpenCode    | Install [OpenCode](https://opencode.ai), then run `opencode auth login`.                                                                                  |
-| Antigravity | Install and sign in with Google from Weavewing's provider settings.                                                                                       |
+| Antigravity | Install and sign in from Weavewing's provider settings, or sign in with the [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`).   |
 | Pi          | Install [Pi](./providers-pi.md#set-up-pi) with Node.js 22.19 or newer, then run `pi` and `/login`.                                                        |
 | Muse Code   | Install [Muse Code](https://dev.meta.ai/docs/muse-code) on the server, run `muse login`, then enable it in Settings → Providers.                          |
 | fx          | Install [fx](https://fx.sh) with `curl -fsSL https://fx.sh/setup.sh \| bash`, then run `fx login`.                                                        |

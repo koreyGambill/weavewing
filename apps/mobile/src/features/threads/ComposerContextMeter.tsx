@@ -24,6 +24,7 @@ import Svg, { Circle } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Button } from "../../components/ui/Button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
@@ -42,11 +43,14 @@ export function ComposerContextMeter({
   providerInstanceId,
   providers,
   working,
+  compact,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly working: boolean;
+  /** Omitted where the thread cannot be compacted from here at all. */
+  readonly compact?: { readonly disabled: boolean; readonly onCompact: () => void } | null;
 }) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const entries = useAtomValue(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
@@ -146,6 +150,19 @@ export function ComposerContextMeter({
               providerTurns={projection?.providerTurns}
               working={working}
             />
+            {compact ? (
+              <View className="border-t border-border pt-3">
+                <Button
+                  label="Compact"
+                  size="compact"
+                  disabled={compact.disabled}
+                  onPress={() => {
+                    setOpen(false);
+                    compact.onCompact();
+                  }}
+                />
+              </View>
+            ) : null}
           </FitSheet>
         </Sheet>
       ) : null}

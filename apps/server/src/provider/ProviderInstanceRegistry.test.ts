@@ -104,6 +104,7 @@ const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
   launchArgs: "",
   customModels: [],
   contextRewind: false,
+  nativeSubagents: false,
   ...overrides,
 });
 

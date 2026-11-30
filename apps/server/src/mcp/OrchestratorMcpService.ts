@@ -594,9 +594,13 @@ function invalidOptionSelections(
 }
 
 function taskStatusForRun(
-  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
+  run:
+    | Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork" | "checkpointPending">
+    | undefined,
 ): OrchestratorMcpDelegateTaskResult["status"] {
-  switch (run === undefined ? undefined : runOutcome(run)) {
+  switch (
+    run === undefined ? undefined : run.checkpointPending === true ? "waiting" : runOutcome(run)
+  ) {
     case "queued":
       return "queued";
     case "starting":
@@ -645,7 +649,8 @@ function hasPendingChildRuns(
 ): boolean {
   return childProjection.runs.some(
     (run) =>
-      !ThreadManagementService.isTerminalRunStatus(run.status) &&
+      (run.checkpointPending === true ||
+        !ThreadManagementService.isTerminalRunStatus(run.status)) &&
       !(run.status === "queued" && run.queueHeld === true) &&
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
   );
@@ -857,6 +862,7 @@ function latestTerminalResultRun(
   return projection.runs
     .filter(
       (run) =>
+        run.checkpointPending !== true &&
         ThreadManagementService.isTerminalRunStatus(run.status) &&
         !monitorRunIds.has(run.id) &&
         !supersededRunIds.has(run.id) &&
@@ -1487,7 +1493,7 @@ const make = Effect.gen(function* () {
       threadId = mark.threadId;
       point = { type: "run", runId: mark.runId };
     }
-    const source = yield* threadManagement
+    const loadSource = threadManagement
       .getProjectThreadRecords({ projectId: parent.thread.projectId, threadId }, [
         "runs",
         "checkpoints",
@@ -1500,6 +1506,32 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+    let source = yield* loadSource;
+    const pending =
+      point.type === "latest_stable"
+        ? source.runs.find((run) => run.checkpointPending === true)
+        : runForSourcePoint(source, point);
+    if (pending?.checkpointPending === true) {
+      const waited = yield* threadManagement
+        .waitForThread({
+          projectId: parent.thread.projectId,
+          threadId,
+          runId: pending.id,
+          timeoutMs: DEFAULT_WAIT_TIMEOUT_MS,
+        })
+        .pipe(
+          Effect.mapError(() =>
+            failure("orchestration_error", "Could not wait for the source checkpoint."),
+          ),
+        );
+      if (waited.timedOut) {
+        return yield* failure(
+          "orchestration_error",
+          "The source checkpoint is still being captured.",
+        );
+      }
+      source = yield* loadSource;
+    }
     const run = runForSourcePoint(source, point);
     if (run === null || !isForkableSourceRunStatus(run.status)) {
       return yield* failure(
@@ -3724,8 +3756,9 @@ const make = Effect.gen(function* () {
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(
           (run) =>
-            run.status === "queued" &&
-            (run.delegatedTaskId === input.taskId || run.id === current.childRunId),
+            run.checkpointPending === true ||
+            (run.status === "queued" &&
+              (run.delegatedTaskId === input.taskId || run.id === current.childRunId)),
         )
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };
@@ -4343,7 +4376,12 @@ const make = Effect.gen(function* () {
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      const status = result.run === null ? "idle" : runOutcome(result.run);
+      const status =
+        result.run === null
+          ? "idle"
+          : result.run.checkpointPending === true
+            ? "waiting"
+            : runOutcome(result.run);
       const taskId = result.run?.delegatedTaskId;
       const ownedTask =
         result.timedOut &&

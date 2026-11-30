@@ -75,6 +75,18 @@ export const ThreadArtifactVersion = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type ThreadArtifactVersion = typeof ThreadArtifactVersion.Type;
+
+/**
+ * An HTML artifact as a self-contained document. Its policy blocks scripts, frames and every
+ * network or file fetch, allowing only inline styles and data: images and fonts, so the
+ * artifact shows exactly what it holds. Viewers still disable scripts and navigation themselves.
+ */
+export function artifactHtmlDocument(
+  content: string,
+  colorScheme: "light" | "dark" | "light dark",
+): string {
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${colorScheme};background:Canvas}body{font:14px system-ui;color:CanvasText;margin:16px}</style>${content}`;
+}
 export const ThreadArtifact = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
@@ -129,6 +141,16 @@ export const ThreadQuestion = Schema.Struct({
   settledFromMessageId: Schema.optional(MessageId),
 });
 export type ThreadQuestion = typeof ThreadQuestion.Type;
+/** A note the user sent about a question with a message, from its Discuss reference or comment. */
+export const ThreadQuestionSentNote = Schema.Struct({
+  questionId: TrimmedNonEmptyString,
+  messageId: MessageId,
+  note: Schema.String,
+  sentAt: IsoDateTime,
+  /** `received` once a provider accepted the message's turn; `unsent` once its run ended first. */
+  delivery: Schema.Literals(["sent", "received", "unsent"]),
+});
+export type ThreadQuestionSentNote = typeof ThreadQuestionSentNote.Type;
 export const ThreadWorkspace = Schema.Struct({
   threadId: ThreadId,
   revision: Revision,
@@ -143,6 +165,8 @@ export const ThreadWorkspace = Schema.Struct({
   asks: Schema.optional(Schema.Array(TrackedAsk)),
   lastAskRef: Schema.optional(Revision),
   asksRevision: Schema.optional(Revision),
+  /** Read from the thread's messages when the workspace is fetched; never stored. */
+  sentNotes: Schema.optional(Schema.Array(ThreadQuestionSentNote)),
 });
 export type ThreadWorkspace = typeof ThreadWorkspace.Type;
 export const ThreadWorkspaceGetInput = Schema.Struct({ threadId: ThreadId });
@@ -284,6 +308,20 @@ export const ThreadQuestionDraftInput = Schema.Struct({
 });
 export type ThreadQuestionDraftInput = typeof ThreadQuestionDraftInput.Type;
 /** A question's short title: its prompt's first eight words, at most 80 characters. */
+/** Withdrawn by the agent rather than dismissed by the user, which records `userChangedAt`. */
+export const threadQuestionAgentWithdrew = (
+  question: Pick<ThreadQuestion, "state" | "userChangedAt">,
+): boolean => question.state === "withdrawn" && question.userChangedAt === undefined;
+/**
+ * The user can still draft and send an answer: the question waits on them, or the agent withdrew
+ * it. A replaced question is answered on its replacement instead.
+ */
+export const threadQuestionAnswerable = (
+  question: Pick<ThreadQuestion, "state" | "userChangedAt">,
+): boolean =>
+  question.state === "open" ||
+  question.state === "deferred" ||
+  threadQuestionAgentWithdrew(question);
 /** A question's card label: its id, and "Task" for work only the user can do. */
 export const threadQuestionRefLabel = (question: Pick<ThreadQuestion, "id" | "kind">): string =>
   question.kind === "task" ? `${question.id} · Task` : question.id;

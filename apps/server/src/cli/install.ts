@@ -1,5 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { RELEASE_REPOSITORY } from "@t3tools/shared/releaseIdentity";
+import { CLI_COMMAND_NAME, CLI_INSTALL_GUIDE_URL } from "@t3tools/shared/releaseIdentity";
 import { pathSetupCommand } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -16,6 +16,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
+  PINNED_RUNTIME_STORES,
+  pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
   recordPinnedRuntimeLauncher,
   writePosixLauncher,
@@ -31,20 +33,26 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   }
 }
 
-/** `<T3 home>/runtime/versions/<version>/t3`: the layout the install scripts and npm launcher share. */
+/** `<T3 home>/runtime/<store>/<version>/t3`, where the install scripts and npm launcher unpack, in either store. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
   const executable = yield* HostProcess.ExecutablePath;
   const versionsDir = path.dirname(path.dirname(executable));
   const runtimeDir = path.dirname(versionsDir);
-  if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") {
+  if (
+    !["weavewing-versions", "versions"].includes(path.basename(versionsDir)) ||
+    path.basename(runtimeDir) !== "runtime"
+  ) {
     return Option.none();
   }
   return Option.some({ executable, versionsDir, runtimeDir });
 });
 
-/** Installs this runtime as the `t3` command the way the install scripts do, replacing only our own launcher. */
+/**
+ * Installs this runtime as the `weavewing` command the way the install scripts do, replacing only
+ * our own launcher. A `t3` beside it, ours or upstream's, is left alone.
+ */
 export const installCli = Effect.fn("cli.install.install")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -55,29 +63,32 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
     return yield* new CliInstallError({
-      reason: `Only the standalone t3 can install itself. Download the t3 archive for your platform from https://github.com/${RELEASE_REPOSITORY}/releases, unpack it, keep the folder together, and add it to PATH. Or use Settings in the Weavewing desktop app.`,
+      reason: `Only a ${CLI_COMMAND_NAME} the install script set up can install itself. Run the install script (${CLI_INSTALL_GUIDE_URL}), or use Settings in the Weavewing desktop app. A release archive unpacked anywhere else runs in place as its \`t3\` executable.`,
     });
   }
-  const { executable, versionsDir, runtimeDir } = runtime.value;
+  const { executable, runtimeDir } = runtime.value;
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
-      reason: `A t3.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Run that t3 by its full path instead.`,
+      reason: `A ${CLI_COMMAND_NAME}.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Run it by its full path instead.`,
     });
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
   const binDir = path.resolve(
     environment.T3CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
   );
-  const name = windows ? "t3.cmd" : "t3";
+  const name = windows ? `${CLI_COMMAND_NAME}.cmd` : CLI_COMMAND_NAME;
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
   // Resolve fully so a link through a symlinked T3 home still counts as ours; a dangling one
   // (a pruned version) falls back to its own text.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
+  // Either store: only this command's own launchers are named weavewing, in a store or not.
+  const storeDirs: Array<string> = [];
+  for (const store of PINNED_RUNTIME_STORES) {
+    const spelled = pinnedRuntimeVersionsDir(path, path.dirname(runtimeDir), store);
+    storeDirs.push(spelled, yield* fs.realPath(spelled).pipe(Effect.orElseSucceed(() => spelled)));
+  }
   const current = windows
     ? yield* fs.readFileString(link).pipe(Effect.map(generatedWindowsShimTarget), Effect.option)
     : yield* fs.readLink(link).pipe(
@@ -99,14 +110,13 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     !(
       Option.isSome(current) &&
       current.value !== undefined &&
-      (isVersionExecutable(path, versionsDir, current.value) ||
-        isVersionExecutable(path, realVersionsDir, current.value) ||
-        // This home's desktop launcher, which install.sh also replaces.
-        current.value === path.join(path.dirname(runtimeDir), "bin", name))
+      (storeDirs.some((storeDir) => isVersionExecutable(path, storeDir, current.value!)) ||
+        // This home's desktop command, which install.sh also replaces.
+        current.value === path.join(path.dirname(runtimeDir), "command", name))
     )
   ) {
     return yield* new CliInstallError({
-      reason: `Another t3 is already at ${link}. Remove it, then run this again.`,
+      reason: `Another ${CLI_COMMAND_NAME} is already at ${link}. Remove it, then run this again.`,
     });
   }
 
@@ -146,13 +156,15 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const same = (entry: string) => entry !== "" && normalize(entry) === normalize(binDir);
   const entries = (environment.PATH ?? environment.Path ?? "").split(windows ? ";" : ":");
   const onPath = entries.some(same);
-  // A t3 earlier on PATH runs instead, and an added folder goes last. Runner caches (npx's own
+  // A weavewing earlier on PATH runs instead, and an added folder goes last. Runner caches (npx's own
   // .bin) are not installs.
   const firstOther = Effect.gen(function* () {
     for (const entry of entries) {
       if (same(entry)) return undefined;
       if (!path.isAbsolute(entry) || detectCliRunner(`${entry}/`) !== null) continue;
-      for (const name of windows ? ["t3.cmd", "t3.exe"] : ["t3"]) {
+      for (const name of windows
+        ? [`${CLI_COMMAND_NAME}.cmd`, `${CLI_COMMAND_NAME}.exe`]
+        : [CLI_COMMAND_NAME]) {
         const candidate = path.join(entry, name);
         if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) return candidate;
       }
@@ -188,30 +200,32 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
 const reportInstalled = Effect.fn("cli.install.report")(function* (
   installed: Effect.Success<ReturnType<typeof installCli>>,
 ) {
-  yield* Console.log(`Installed t3 ${packageJson.version} at ${installed.link}.`);
+  yield* Console.log(`Installed ${CLI_COMMAND_NAME} ${packageJson.version} at ${installed.link}.`);
   if (installed.shadowedBy !== undefined) {
     return yield* Console.log(
-      `Another t3 at ${installed.shadowedBy} runs first, so run ${installed.link} to use this one.`,
+      `Another ${CLI_COMMAND_NAME} at ${installed.shadowedBy} runs first, so run ${installed.link} to use this one.`,
     );
   }
-  if (installed.onPath) return yield* Console.log("Run `t3` to get started.");
+  if (installed.onPath) return yield* Console.log("Run `weavewing` to get started.");
   if (installed.pathCommand === undefined) {
-    return yield* Console.log(`Add ${installed.binDir} to your PATH, then run \`t3\`.`);
+    return yield* Console.log(`Add ${installed.binDir} to your PATH, then run \`weavewing\`.`);
   }
   if ((yield* HostProcess.Platform) === "win32") {
     yield* Console.log(
       `${installed.binDir} is not on your PATH yet. In this PowerShell window, run:`,
     );
     yield* Console.log(`  ${installed.pathCommand}`);
-    return yield* Console.log("Then run `t3`. For new windows, add the folder to your PATH.");
+    return yield* Console.log(
+      "Then run `weavewing`. For new windows, add the folder to your PATH.",
+    );
   }
   yield* Console.log(`${installed.binDir} is not on your PATH yet. Add it with:`);
   yield* Console.log(`  ${installed.pathCommand}`);
-  yield* Console.log("Then open a new terminal and run `t3`.");
+  yield* Console.log("Then open a new terminal and run `weavewing`.");
 });
 
 export const installCommand = Command.make("install").pipe(
-  Command.withDescription("Install this version as the `t3` command."),
+  Command.withDescription("Install this version as the `weavewing` command."),
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
@@ -284,7 +298,7 @@ export const inTerminalForeground = Effect.gen(function* () {
 });
 
 /**
- * Before a command run through npx, pnpm dlx, or bunx at a terminal, asks to install the `t3`
+ * Before a command run through npx, pnpm dlx, or bunx at a terminal, asks to install the `weavewing`
  * command. Yes is the default. No, no answer, or a failed install is saved in the T3 home until
  * the next minor release. Returns false when the user quits the prompt, so the command does not run.
  */
@@ -312,15 +326,21 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (Option.isNone(runtime)) return true;
   const { runtimeDir } = runtime.value;
 
-  // Any t3 already installed means no prompt: ours (even when off PATH) or another on PATH.
-  // Runners put their own cache's node_modules/.bin on PATH, so skip those.
+  // A launcher of this home's already installed (even off PATH, and a `t3` from before the rename
+  // counts) or another weavewing on PATH means no prompt. An upstream `t3` on PATH does not,
+  // because the weavewing command never shadows it. Runners put their own cache's
+  // node_modules/.bin on PATH, so skip those.
   const windows = platform === "win32";
-  const names = windows ? ["t3.cmd", "t3.exe"] : ["t3"];
+  const names = windows
+    ? [`${CLI_COMMAND_NAME}.cmd`, `${CLI_COMMAND_NAME}.exe`]
+    : [CLI_COMMAND_NAME];
   const launchers = yield* fs
     .readFileString(path.join(runtimeDir, "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
   const candidates = [
     ...launchers.split(/\r?\n/).filter(Boolean),
+    // The desktop app's launchers: the one it puts on PATH, and the internal one older apps linked.
+    path.join(path.dirname(runtimeDir), "command", names[0]!),
     path.join(path.dirname(runtimeDir), "bin", windows ? "t3.cmd" : "t3"),
     ...(environment.PATH ?? environment.Path ?? "")
       .split(windows ? ";" : ":")
@@ -344,7 +364,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   const answer = yield* input.confirm.pipe(Effect.timeoutOption(PROMPT_TIMEOUT));
   if (Option.isNone(answer)) {
     yield* saveDecline;
-    yield* Console.log(`\nNo answer, so t3 was not installed. ${installHint}\n`);
+    yield* Console.log(`\nNo answer, so ${CLI_COMMAND_NAME} was not installed. ${installHint}\n`);
     return true;
   }
   if (answer.value === undefined) return false;
@@ -356,7 +376,10 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   yield* installCli().pipe(
     Effect.flatMap(reportInstalled),
     Effect.catch((error) =>
-      Effect.andThen(saveDecline, Console.error(`Could not install t3: ${error.message}`)),
+      Effect.andThen(
+        saveDecline,
+        Console.error(`Could not install ${CLI_COMMAND_NAME}: ${error.message}`),
+      ),
     ),
   );
   yield* Console.log("");
@@ -365,7 +388,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
 
 export const confirmCliInstall = Prompt.run(
   Prompt.Confirm({
-    message: "Install the t3 command? Then you can run `t3` directly.",
+    message: `Install the ${CLI_COMMAND_NAME} command? Then you can run \`${CLI_COMMAND_NAME}\` directly.`,
     initial: true,
   }),
 ).pipe(Effect.catchTags({ QuitError: () => Effect.void }));

@@ -1,9 +1,13 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadWorkspace } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../../state/atom-registry";
-import { threadQuestionDraft, type QuestionThreadRef } from "../../../state/thread-questions";
+import {
+  refreshThreadQuestions,
+  threadQuestionDraft,
+  type QuestionThreadRef,
+} from "../../../state/thread-questions";
 import { createQuestionDraftSavers } from "./questionCard.logic";
 
 interface QuestionTarget {
@@ -11,9 +15,12 @@ interface QuestionTarget {
   readonly questionId: string;
 }
 
+const questionKey = (threadRef: QuestionThreadRef, questionId: string) =>
+  `${threadRef.environmentId}\u0000${threadRef.threadId}\u0000${questionId}`;
+const refusals = new Map<string, string>();
+
 const savers = createQuestionDraftSavers<QuestionTarget, ThreadWorkspace>(
-  ({ threadRef, questionId }) =>
-    `${threadRef.environmentId}\u0000${threadRef.threadId}\u0000${questionId}`,
+  ({ threadRef, questionId }) => questionKey(threadRef, questionId),
   ({ threadRef, questionId }) =>
     async (draft) => {
       const result = await runAtomCommand(
@@ -30,9 +37,25 @@ const savers = createQuestionDraftSavers<QuestionTarget, ThreadWorkspace>(
         },
         { label: threadQuestionDraft.label, reportFailure: false },
       );
-      return AsyncResult.isSuccess(result) ? result.value : null;
+      if (AsyncResult.isSuccess(result)) {
+        refusals.delete(questionKey(threadRef, questionId));
+        return result.value;
+      }
+      // The card may show a state the server has left, such as a question the agent closed.
+      refreshThreadQuestions(appAtomRegistry, threadRef);
+      const error = squashAtomCommandFailure(result);
+      refusals.set(
+        questionKey(threadRef, questionId),
+        error instanceof Error ? error.message : "The server refused it.",
+      );
+      return null;
     },
 );
+
+/** Why the question's last draft save was refused, or null when it saved. */
+export function questionDraftRefusal(threadRef: QuestionThreadRef, questionId: string) {
+  return refusals.get(questionKey(threadRef, questionId)) ?? null;
+}
 
 /** The question's draft writes, shared by every card of it on any screen and across mounts. */
 export function questionDraft(threadRef: QuestionThreadRef, questionId: string) {

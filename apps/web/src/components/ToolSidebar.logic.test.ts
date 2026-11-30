@@ -62,6 +62,13 @@ describe("side area", () => {
     },
   );
 
+  it("stores Questions behind a recognized view id so a downgrade keeps panel settings", () => {
+    const stored = { ...basePanel, ...storedSideAreaView("questions", null) };
+    // Older builds read the base `view`, so it must be an id they recognize or they reset the panel.
+    expect(migrateViewId(stored.view)).toBe("checklist");
+    expect(restoreSideArea(stored)).toMatchObject({ ...basePanel, view: "questions" });
+  });
+
   it("opens a base panel with its pinned, locked, resized and hidden settings intact", () => {
     expect(restoreSideArea(decodeBasePanel(basePanel))).toMatchObject({
       ...basePanel,
@@ -94,9 +101,10 @@ describe("side area", () => {
     expect(hidden).toMatchObject({ open: true, view: "links", hidden: ["links"] });
     expect(run(hidden, { type: "setHidden", view: "links", hidden: false }).hidden).toEqual([]);
   });
-  it("lists five thread views, then the views that span threads", () => {
+  it("lists the thread views, then the views that span threads", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
+      "questions",
       "artifacts",
       "links",
       "activity",

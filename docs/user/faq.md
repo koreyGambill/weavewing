@@ -9,7 +9,7 @@ Bring your own: Claude Code, Codex, Cursor, Grok Build, OpenCode, Google Antigra
 ## Why use Weavewing instead of Claude Code or the Codex app?
 
 - It drives the subscriptions you already have: Claude, Codex, and the other agents installed on your machine.
-- Run `t3 up` on any machine and drive it from another computer or your phone.
+- Run `weavewing up` on any machine and drive it from another computer or your phone.
 - Every agent works in the same interface, so you can change models in the middle of a thread.
 - It is open source under the MIT license.
 
@@ -29,7 +29,7 @@ Weavewing drives Claude through Anthropic's Agent SDK. Anthropic's 5h meter used
 
 ## How do I use Weavewing remotely?
 
-Your agents run wherever Weavewing runs: your desktop, a server, a VPS. You connect to it from other devices. Run `t3 up` on that machine, then pair over your local network or Tailscale. Weavewing builds omit T3 Connect configuration, so use a direct connection. [Remote access](./remote-access.md)
+Your agents run wherever Weavewing runs: your desktop, a server, a VPS. You connect to it from other devices. Run `weavewing up` on that machine, then pair over your local network or Tailscale. Weavewing builds omit T3 Connect configuration, so use a direct connection. [Remote access](./remote-access.md)
 
 ## What about T3 Connect machine limits and disconnects?
 

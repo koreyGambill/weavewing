@@ -27,6 +27,23 @@ describe("versionSkew", () => {
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
     ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    expect(manualServerUpdateCommand("0.0.45", { kind: "bunx" })).toBe("bunx t3@0.0.45");
+    // A host that reported no installation gets no invented command; the install guide covers it.
+    expect(manualServerUpdateCommand("0.0.45", undefined)).toBeNull();
+    // A Windows launcher runs from PowerShell, which needs the call operator and its own quoting.
+    expect(
+      manualServerUpdateCommand(
+        "0.0.45",
+        {
+          kind: "t3-launcher",
+          launcher: "C:\\Users\\Maria O'Neil\\.local\\bin\\weavewing.cmd",
+          baseDir: "C:\\Users\\Maria O'Neil\\.t3",
+        },
+        "windows",
+      ),
+    ).toBe(
+      "& 'C:\\Users\\Maria O''Neil\\.local\\bin\\weavewing.cmd' update --base-dir 'C:\\Users\\Maria O''Neil\\.t3' 0.0.45",
+    );
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

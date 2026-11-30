@@ -16,7 +16,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { createContext, use, useState } from "react";
 
 import {
   applyProviderInstanceSettings,
@@ -29,12 +29,14 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
+import type { SidebarThreadSummary } from "../types";
 import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
@@ -92,34 +94,35 @@ function useConnectedThreadSearch(
   });
 }
 
-/**
- * Every visible thread as a palette item, plus, for a non-empty
- * `threadSearchQuery`, the threads whose messages match, best first.
- */
-export function useCommandPaletteThreadItems(input: {
-  readonly activeThread: { readonly environmentId: EnvironmentId; readonly id: ThreadId } | null;
-  readonly threadSearchQuery: string;
-  readonly environmentIds?: ReadonlyArray<EnvironmentId>;
-  readonly messageLimit?: number;
-  readonly includeTitleMatches?: boolean;
-}) {
-  const { activeThread, threadSearchQuery } = input;
-  const navigate = useNavigate();
+export const CommandPaletteThreadQueryContext = createContext("");
+
+function PalettePullRequestNumber({ thread }: { thread: SidebarThreadSummary }) {
+  return (
+    <ThreadSearchPullRequestNumber
+      thread={thread}
+      query={use(CommandPaletteThreadQueryContext)}
+      settled={thread.settledOverride === "settled"}
+    />
+  );
+}
+
+type ActiveThread = { readonly environmentId: EnvironmentId; readonly id: ThreadId };
+
+function useThreadItems(
+  activeEnvironmentId: EnvironmentId | undefined,
+  activeThreadId: ThreadId | undefined,
+  runThread: (thread: SidebarThreadSummary) => Promise<void>,
+) {
   const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
-  const messageSearch = useConnectedThreadSearch(
-    threadSearchQuery,
-    input.environmentIds,
-    input.messageLimit,
-  );
   const { projectByKey } = useProjectLookups();
-  const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
-  // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
-  const [now] = useState(() => Date.now());
-
   const { environments } = useEnvironments();
+  const activeThread =
+    activeEnvironmentId && activeThreadId
+      ? { environmentId: activeEnvironmentId, id: activeThreadId }
+      : null;
   const threadItems = buildThreadActionItems({
     threads,
     delegatedUnderParent,
@@ -135,11 +138,7 @@ export function useCommandPaletteThreadItems(input: {
     renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
     renderTrailingContent: (thread) => (
       <>
-        <ThreadSearchPullRequestNumber
-          thread={thread}
-          query={threadSearchQuery}
-          settled={thread.settledOverride === "settled"}
-        />
+        <PalettePullRequestNumber thread={thread} />
         <ThreadRowTrailingStatus thread={thread} />
       </>
     ),
@@ -170,39 +169,65 @@ export function useCommandPaletteThreadItems(input: {
         />
       );
     },
-    runThread: async (thread) => {
-      // A pick sends its open with the query, always, so the server records
-      // it; the thread view then skips its own open. The open thread is no pick.
-      const isOpen =
-        activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
-      if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
-        // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
-        claimThreadOpen(thread.environmentId, thread.id, Date.now());
-      }
-      if (
-        threadSearchQuery.trim().length > 0 &&
-        !threadSearchQuery.startsWith(">") &&
-        thread.lastVisitedAt !== undefined &&
-        !isOpen
-      ) {
-        void visitThread({
-          environmentId: thread.environmentId,
-          input: {
-            threadId: thread.id,
-            visitedAt: thread.updatedAt,
-            opened: true,
-            searchQuery: pickedQuery(threadSearchQuery),
-          },
-        });
-      }
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-      });
-    },
+    runThread,
   });
-
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
+  return { threadItems, itemByValue };
+}
+
+/** Matches thread titles locally and retrieves matching messages from connected environments. */
+export function useCommandPaletteThreadItems(input: {
+  readonly activeThread: ActiveThread | null;
+  readonly threadSearchQuery: string;
+  readonly environmentIds?: ReadonlyArray<EnvironmentId>;
+  readonly messageLimit?: number;
+  readonly includeTitleMatches?: boolean;
+}) {
+  const { activeThread, threadSearchQuery } = input;
+  const navigate = useNavigate();
+  const messageSearch = useConnectedThreadSearch(
+    threadSearchQuery,
+    input.environmentIds,
+    input.messageLimit,
+  );
+  const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
+  const [now] = useState(() => Date.now());
+  // Reads the query at selection time so typing does not invalidate the thread items.
+  const runThread = useStableCallback(async (thread: SidebarThreadSummary) => {
+    // A pick sends its open with the query, always, so the server records
+    // it; the thread view then skips its own open. The open thread is no pick.
+    const isOpen =
+      activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
+    if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
+      claimThreadOpen(thread.environmentId, thread.id, Date.now());
+    }
+    if (
+      threadSearchQuery.trim().length > 0 &&
+      !threadSearchQuery.startsWith(">") &&
+      thread.lastVisitedAt !== undefined &&
+      !isOpen
+    ) {
+      void visitThread({
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          visitedAt: thread.updatedAt,
+          opened: true,
+          searchQuery: pickedQuery(threadSearchQuery),
+        },
+      });
+    }
+    await navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  });
+  const { threadItems, itemByValue } = useThreadItems(
+    activeThread?.environmentId,
+    activeThread?.id,
+    runThread,
+  );
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
     itemByValue.get(`thread:${match.environmentId}:${match.threadId}`);
   const rankedMessageItems = rankMessageMatches(

@@ -107,6 +107,26 @@ build workspace. Windows native checks copy the NSIS staging payload to a
 new Windows temporary directory and run its native probes and CLI smoke there.
 They do not execute NSIS registration because it could replace an existing app.
 
+## CLI names
+
+The install scripts and desktop app put `weavewing` on PATH. Releases publish
+`t3-<version>-<platform>-<arch>` archives, `SHA256SUMS`, and a `t3` executable
+(`t3.exe` on Windows) at the archive root. Released `t3 update` commands request
+those archive names. The background service, WSL and downloaded SSH runtimes
+run the archive executable by path. SSH also recognizes both generations of the
+desktop launcher.
+
+New downloads go to `<home>/runtime/weavewing-versions` because upstream's
+`runtime/versions` can hold its build of the same version. Older service launchers
+and downgrades below the running version use the
+[legacy runtime location](../user/install.md#command-name-and-release-archives).
+
+The Sparkwing release builds the npm package `t3` only to copy its migration
+number into `release-metadata.json`, and never publishes it, because `t3` on npm is
+upstream's. `node scripts/build-npm-launcher.ts --version <version> --package weavewing`
+builds a `weavewing` package that downloads this repository's releases, for local
+testing. Nothing publishes it, and the `weavewing` name is not registered on npm.
+
 ## Credentials and signing
 
 GitHub operations use the existing `gh` login. The optional Sparkwing secret

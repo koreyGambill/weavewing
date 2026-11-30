@@ -2,7 +2,14 @@ import { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
-const THREAD_VIEW_IDS = ["checklist", "artifacts", "links", "activity", "details"] as const;
+const THREAD_VIEW_IDS = [
+  "checklist",
+  "questions",
+  "artifacts",
+  "links",
+  "activity",
+  "details",
+] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
@@ -26,6 +33,7 @@ export const VIEW_IDS: ReadonlyArray<ViewId> = [...THREAD_VIEW_IDS, ...GLOBAL_VI
 /** Each view's name, for hosts that label a view without rendering it. */
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
+  questions: "Questions",
   evidence: "Evidence",
   artifacts: "Artifacts",
   links: "Links",
@@ -281,9 +289,11 @@ export function storedViewId(view: ViewId, section: ViewSectionId | null = null)
 
 /** Older builds open Inbox for views introduced after their panel IDs. */
 export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) {
-  return view === "waiting" || view === "alerts"
-    ? { view: "inbox", selectedView: view }
-    : { view: storedViewId(view, section) };
+  if (view === "waiting" || view === "alerts") return { view: "inbox", selectedView: view };
+  // Questions came after older builds, which would reset the whole panel on an unknown id, so it
+  // is stored behind a thread view they recognize; this build reads the real id from selectedView.
+  if (view === "questions") return { view: storedViewId("checklist"), selectedView: view };
+  return { view: storedViewId(view, section) };
 }
 
 /** The current view for a view id stored by any earlier version, or null; see `migrateViewTarget`. */

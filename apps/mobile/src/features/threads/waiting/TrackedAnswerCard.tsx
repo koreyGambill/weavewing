@@ -3,8 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef, TrackedAsk } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import { trackedAnswerArtifactId, type ScopedThreadRef, type TrackedAsk } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
@@ -27,7 +26,6 @@ const WAITING_NOTE: Partial<Record<TrackedAsk["state"], string>> = {
   queued: "Asked in a queued message. The agent owes an answer once it sends.",
   owed: "The agent owes an answer.",
 };
-const isArtifactId = Schema.is(Schema.String.check(Schema.isGUID()));
 
 /**
  * One tracked ask: the question, the latest answer and its pointer to more, with Got it while
@@ -41,6 +39,8 @@ export function TrackedAnswerCard(props: {
   readonly workspaceRoot: string | null;
   /** The ask the server returned after Got it or Reopen. */
   readonly onChanged: (ask: TrackedAsk) => void;
+  /** Shows the artifact the answer's More points to. */
+  readonly onOpenArtifact: (artifactId: string) => void;
 }) {
   const { ask, threadRef } = props;
   const canUpdate = useAtomValue(threadUpdateAsk.permissionAtom(threadRef.environmentId));
@@ -49,6 +49,7 @@ export function TrackedAnswerCard(props: {
   const [error, setError] = useState<string | null>(null);
   const answer = ask.answers.at(-1);
   const more = answer?.more?.trim();
+  const artifactId = trackedAnswerArtifactId(more);
   const action = ask.state === "answered" ? "close" : ask.state === "closed" ? "reopen" : null;
 
   const write = async (next: "close" | "reopen") => {
@@ -92,15 +93,19 @@ export function TrackedAnswerCard(props: {
       )}
       {more ? (
         <Detail label="More">
-          {more.startsWith("artifact:") || isArtifactId(more) ? (
-            <>
-              <Text className="font-sans text-sm text-foreground">
-                Open this artifact on web or desktop.
-              </Text>
+          {artifactId !== null ? (
+            <View className="items-start gap-1">
+              <Button
+                label="Open artifact"
+                icon="doc.text"
+                size="compact"
+                accessibilityLabel={`Open artifact ${artifactId}`}
+                onPress={() => props.onOpenArtifact(artifactId)}
+              />
               <Text selectable className="font-mono text-xs text-foreground-muted">
-                {more}
+                {artifactId}
               </Text>
-            </>
+            </View>
           ) : (
             text(more)
           )}

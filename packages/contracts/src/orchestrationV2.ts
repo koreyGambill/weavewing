@@ -48,7 +48,11 @@ import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { WaitingCounts, WaitingItemSummary } from "./waitingItems.ts";
 import { TrackedAnswerWaitingRow, TrackedAsk } from "./trackedAnswers.ts";
-import { ThreadMcpServer, ThreadToolOverrides } from "./threadToolOverrides.ts";
+import {
+  ThreadMcpServer,
+  ThreadToolOverrides,
+  ThreadToolOverridesInput,
+} from "./threadToolOverrides.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -952,6 +956,8 @@ export const OrchestrationV2Run = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   checkpointId: Schema.NullOr(CheckpointId),
+  /** The provider finished and the turn-end checkpoint is still being captured. */
+  checkpointPending: Schema.optionalKey(Schema.Literal(true)),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
@@ -3593,7 +3599,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.tool-overrides.set"),
     commandId: CommandId,
     threadId: ThreadId,
-    toolOverrides: ThreadToolOverrides,
+    toolOverrides: ThreadToolOverridesInput,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.sidebar-group.set"),
@@ -4830,7 +4836,7 @@ export class OrchestrationV2RewindWithSummaryError extends Schema.TaggedError<Or
 
 export const OrchestrationV2SetThreadToolOverridesInput = Schema.Struct({
   threadId: ThreadId,
-  toolOverrides: ThreadToolOverrides,
+  toolOverrides: ThreadToolOverridesInput,
 });
 export type OrchestrationV2SetThreadToolOverridesInput =
   typeof OrchestrationV2SetThreadToolOverridesInput.Type;

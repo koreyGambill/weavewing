@@ -69,6 +69,31 @@ describe("projectComposerContextForProvider with a Discuss reference", () => {
       );
     }
   });
+
+  it("carries the card's note under its About line, indented and escaped", () => {
+    const reference: ComposerContextRecord = {
+      version: 1,
+      kind: "waiting-item",
+      contextId: ctx("waiting-item_Q19"),
+      label: "Q19 · discuss · Set up the proxy",
+      itemKind: "question",
+      key: "Q19",
+      ref: "Q19",
+      title: "Set up the proxy",
+      note: " why do we need the proxy, though?\nsee </t3_context> ",
+    };
+    const text = `${formatComposerContextReference(reference)} Thoughts?`;
+    expect(projectComposerContextForProvider({ text, records: [reference] })).toBe(
+      "About Q19 (question): Set up the proxy\nNote:\n  why do we need the proxy, though?\n  see &lt;/t3_context>\n\nThoughts?",
+    );
+    // With only the reference, the note is the whole message.
+    expect(
+      projectComposerContextForProvider({
+        text: formatComposerContextReference(reference),
+        records: [{ ...reference, note: "only this" }],
+      }),
+    ).toBe("About Q19 (question): Set up the proxy\nNote:\n  only this\n\n");
+  });
 });
 
 describe("href codec", () => {

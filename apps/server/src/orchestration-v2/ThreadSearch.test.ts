@@ -285,7 +285,7 @@ it.effect("ThreadSearch excludes legacy placeholders still in the index", () =>
 );
 
 it.layer(layerTest)("ThreadSearch", (it) => {
-  it.effect("reads the newest hits without sorting all of them", () =>
+  it.effect("reads the newest hits without sorting or scanning a cancelled run's items", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       for (const match of ['"needle"', null]) {
@@ -305,6 +305,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             plan.map((row) => row.detail).join("\n"),
           );
         }
+        assert.isTrue(
+          plan.some(
+            (row) =>
+              row.detail.includes("orchestration_v2_projection_turn_items_search_message_idx") &&
+              row.detail.includes("(run_id=? AND <expr>=?)"),
+          ),
+          plan.map((row) => row.detail).join("\n"),
+        );
       }
     }),
   );

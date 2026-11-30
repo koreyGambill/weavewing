@@ -202,6 +202,17 @@ export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
 }
 
+const NO_WORKING_CHILD_AGENTS_ATOM = Atom.make(0);
+
+/** How many of the thread's subagents and delegated tasks are working; 0 for a null ref. */
+export function useWorkingChildAgentCount(ref: ScopedThreadRef | null): number {
+  return useAtomValue(
+    ref === null
+      ? NO_WORKING_CHILD_AGENTS_ATOM
+      : environmentThreadShells.workingChildAgentCountAtom(ref),
+  );
+}
+
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELLS_ATOM : environmentThreadShells.childThreadInputsAtom(ref),

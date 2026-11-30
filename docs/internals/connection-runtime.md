@@ -10,29 +10,27 @@ several views need the same environment.
 
 The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) owns
 transport retry policy; resolving an endpoint and opening an RPC session are single
-attempts. Transient failures retry with jittered exponential backoff, capped at
-five minutes, that resets only after a connection stays up. Without jitter, every
-client of a restarted server reconnects in the same second; with a short cap, a
-client that can never connect retries all day. Offline states and authentication
-failures wait for a wakeup instead of spending attempts on unchanged conditions.
+attempts. Ordinary transient failures use jittered backoff capped at 5 seconds.
+Device approval polls every 4 seconds for 10 minutes, then backs off up to
+5 minutes. Offline states and authentication failures wait for a wakeup.
 
-Foregrounding, a network change, an explicit retry, and an offline report probe
-the established session, and only a failed probe reconnects. Offline reports are
-often wrong, for example for a loopback server. The OS can kill a suspended
-socket without a close event, so a probe still unanswered after 500 ms asks the
-host for its public descriptor over a fresh request, again each second until it
-answers. If the host answers while the socket delivers no frame, the socket is
-dead and is replaced, even while the network reports offline: at once on
-loopback and LAN, and 2.5 seconds after the check starts elsewhere, where one
-lost packet can stall a live socket. Without that evidence the probe deadline
-decides: 3 seconds on loopback and LAN routes and after a long mobile
-suspension, when the data on screen is stale; 15 seconds elsewhere, because a
-tailnet over DERP or a VPN can be slower than that on a live socket. A long
-suspension's probe that times out also replaces the socket regardless of the
-network report. The web and desktop foreground probe skips the fresh request,
-because a busy host can answer it before a queued probe. Foregrounding also
-wakes a pending retry immediately. A long suspension restarts an in-flight
-attempt; a short one leaves it alone.
+Foregrounding, a network change, an explicit retry, and an offline report can
+probe the established session. A unary request followed by 1.5 seconds without
+an inbound message triggers a probe with a 15-second deadline. Its reply can
+queue behind a large response on the same socket.
+
+The OS can kill a suspended socket without a close event. Wakeup, retry, and
+offline probes can ask the host for its public descriptor after 500 ms. A
+failed host check repeats after one second because the pooled connection can
+also be stale. If the host answers while the socket stays silent, the
+supervisor replaces the socket even while the network reports offline. Remote
+routes allow 2.5 seconds from the start of the check because a live socket can
+stall after a lost packet.
+
+Probe deadlines cover cases where the host check also goes unanswered. The
+web and desktop foreground probe skips the fresh request because a busy host
+can answer it before a queued probe. A long mobile suspension shortens the
+probe deadline and restarts an in-flight connection attempt.
 
 The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes
 connections by environment. An involuntary disconnect retains the registration

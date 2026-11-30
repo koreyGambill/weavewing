@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
@@ -24,17 +25,20 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
-  findPosixLauncher,
+  findPosixLaunchers,
+  findWindowsShims,
+  generatedWindowsShimTarget,
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   isUnpublishedRelease,
   PinnedRuntimeInstallError,
   pinnedRuntimePaths,
+  PINNED_RUNTIME_STORES,
+  pinnedRuntimeStoreOf,
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
   resolveLauncherPath,
-  windowsShimTarget,
   writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
@@ -143,11 +147,11 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
 });
 
 /**
- * Only a launcher that already points into this home's `runtime/versions` tree is touched; a
- * plain copy of the executable, or a launcher for some other install, is left alone. It is
- * recorded before it moves, so prune never meets a repointed launcher it does not know about.
+ * Moves only launchers into this home's `runtime/versions`, never a copy or another install's. A
+ * `weavewing` and a `t3` that run this executable cannot be told apart from inside it, so both
+ * move. Each is recorded first, so prune never meets a repointed launcher it does not know about.
  */
-export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function* (input: {
+export const repointLaunchers = Effect.fn("cli.update.repoint_launchers")(function* (input: {
   readonly launchedAs: string | undefined;
   readonly baseDir: string;
   readonly targetEntryPath: string;
@@ -155,73 +159,70 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return Option.none<string>();
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const ownsTarget = (candidate: string) => launcherOwnsVersionsDir(path, versionsDir, candidate);
+  if (input.launchedAs === undefined) return [];
+  // Launchers run the executable that was started, in whichever store holds it.
+  const executable = yield* fs
+    .realPath(input.launchedAs)
+    .pipe(Effect.orElseSucceed(() => input.launchedAs!));
+  const versionsDir = pinnedRuntimeVersionsDir(
+    path,
+    input.baseDir,
+    yield* pinnedRuntimeStoreOf(input.baseDir, executable),
+  );
+  const ownsTarget = (candidate: string) =>
+    PINNED_RUNTIME_STORES.some((store) =>
+      launcherOwnsVersionsDir(
+        path,
+        pinnedRuntimeVersionsDir(path, input.baseDir, store),
+        candidate,
+      ),
+    );
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.` }),
+        () => new CliUpdateError({ reason: `Could not record the launcher at ${launcher}.` }),
       ),
     );
 
+  const repointed: Array<string> = [];
   if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* remember(shimPath);
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
-        Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-        ),
-      );
-    return Option.some(shimPath);
-  }
-
-  const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
-  if (launcher === undefined) return Option.none<string>();
-  yield* remember(launcher);
-  yield* writePosixLauncher({
-    launcher,
-    executable: input.targetEntryPath,
-    exclusive: false,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${launcher}.`, cause }),
-    ),
-  );
-  return Option.some(launcher);
-});
-
-/** Windows executables see their own path, so find the installer shim by matching t3.cmd targets on PATH. */
-export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(function* (
-  executablePath: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const environment = yield* HostProcess.Environment;
-  const candidates = [
-    ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
-    ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
-  ].filter((entry) => entry.trim().length > 0);
-  for (const directory of candidates) {
-    const shimPath = path.join(directory, "t3.cmd");
-    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isNone(contents)) continue;
-    const target = windowsShimTarget(contents.value);
-    if (
-      target !== undefined &&
-      path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
-    ) {
-      return shimPath;
+    for (const shimPath of yield* findWindowsShims(input.launchedAs)) {
+      const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
+      if (
+        quoted === undefined ||
+        !ownsTarget(quoted) ||
+        path.resolve(quoted).toLowerCase() !== path.resolve(input.launchedAs).toLowerCase()
+      )
+        continue;
+      yield* remember(shimPath);
+      yield* fs
+        .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
+        .pipe(
+          Effect.mapError(
+            () => new CliUpdateError({ reason: `Could not rewrite the launcher at ${shimPath}.` }),
+          ),
+        );
+      repointed.push(shimPath);
     }
+    return repointed;
   }
-  return undefined;
+
+  for (const launcher of yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir })) {
+    yield* remember(launcher);
+    yield* writePosixLauncher({
+      launcher,
+      executable: input.targetEntryPath,
+      exclusive: false,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CliUpdateError({ reason: `Could not repoint the launcher at ${launcher}.`, cause }),
+      ),
+    );
+    repointed.push(launcher);
+  }
+  return repointed;
 });
 
 const updateFlags = {
@@ -380,7 +381,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `t3@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t3 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`${CLI_COMMAND_NAME} update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -434,8 +435,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
+  // A version older than this one may predate the private store, so its service launcher and its
+  // own `update` know only runtime/versions; it goes there, guarded, like `service install` does.
+  const store =
+    compareExactServiceVersions(targetVersion, currentVersion) < 0
+      ? ("legacy" as const)
+      : ("private" as const);
   const alreadyOnDisk = yield* fs
-    .readFileString(pinnedRuntimePaths(path, input.baseDir, targetVersion, platform).sentinelPath)
+    .readFileString(
+      pinnedRuntimePaths(path, input.baseDir, targetVersion, platform, store).sentinelPath,
+    )
     .pipe(
       Effect.map((sentinel) => sentinel.trim() === targetVersion),
       Effect.orElseSucceed(() => false),
@@ -469,12 +478,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
       yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
+        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `weavewing service restart` later.",
       );
     }
   }
 
   const runtime = yield* ensurePinnedRuntimeInstalled({
+    store,
     onProgress: progress.report,
     baseDir: input.baseDir,
     version: targetVersion,
@@ -524,7 +534,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   );
 
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
-  const repointed = yield* repointLauncher({
+  const repointed = yield* repointLaunchers({
     launchedAs,
     baseDir: input.baseDir,
     targetEntryPath: runtime.entryPath,
@@ -571,8 +581,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
 
   progress.success(`Installed T3 Code ${targetVersion}`);
-  if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+  const command = repointed
+    .map((launcher) => path.basename(launcher).replace(/\.cmd$/i, ""))
+    .toSorted(
+      (left, right) => Number(right === CLI_COMMAND_NAME) - Number(left === CLI_COMMAND_NAME),
+    )[0];
+  if (command !== undefined) {
+    yield* Console.log(`  Run ${command} to get started.\n`);
   } else {
     yield* Console.log(`  Run ${runtime.entryPath}\n`);
   }
@@ -593,7 +608,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           ? `the version before ${serviceVersion}`
           : serviceVersion;
     yield* Console.log(
-      `  Background service still running ${running}. Run \`t3 service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${running}. Run \`weavewing service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(
