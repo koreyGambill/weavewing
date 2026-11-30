@@ -237,6 +237,12 @@
   ],
   "packageOverrides": [
     {
+      "name": "heic-to",
+      "version": "1.5.2",
+      "sourceUrl": "https://github.com/koreyGambill/weavewing/tree/main/apps/web/deps/heic-to",
+      "noticeFile": "apps/web/deps/heic-to/NOTICE.txt"
+    },
+    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",
