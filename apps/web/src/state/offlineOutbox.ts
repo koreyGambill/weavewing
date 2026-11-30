@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createOfflineOutbox, type OfflineSubmission } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -10,6 +11,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
 import { threadEnvironment } from "./threads";
+import { takeSentDiscussNotes } from "../components/questions/takeSentDiscussNotes";
 import {
   clearSentTrackedAnswer,
   useComposerDraftStore,
@@ -53,6 +55,10 @@ const send = async (submission: OfflineSubmission) => {
     input: { ...submission.input, expectedEnvironmentId: submission.serverId },
   });
   if (result._tag === "Success") {
+    takeSentDiscussNotes(
+      scopeThreadRef(submission.environmentId, submission.input.threadId),
+      submission.input.message.context?.records ?? [],
+    );
     const draft = drafts.get(submission.input.commandId);
     const store = useComposerDraftStore.getState();
     if (draft && store.getComposerDraft(draft.target) === draft.snapshot)

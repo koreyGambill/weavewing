@@ -19,6 +19,7 @@ import {
   threadQuestionRefLabel,
   threadQuestionTitle,
   type ThreadQuestion,
+  type ThreadQuestionSentNote,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
@@ -52,6 +53,7 @@ import {
   useQuestionsInComposer,
 } from "./questionComposer";
 import { holdQuestionDraft, questionDraft, questionDraftRefusal } from "./questionDrafts";
+import { QuestionSentNotes } from "./QuestionSentNotes";
 import {
   addWaitingItemDiscuss,
   removeWaitingItemDiscuss,
@@ -76,7 +78,7 @@ export interface ThreadQuestionCardProps {
  * to the full prompt. Renders nothing while the question is not loaded or agent questions are off.
  */
 export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
-  const { workspace } = useThreadQuestionsWorkspace(props.threadRef);
+  const { workspace, sentNotes } = useThreadQuestionsWorkspace(props.threadRef);
   const question = workspace?.questions.find((entry) => entry.id === props.questionId);
   if (workspace == null || question === undefined) return null;
   return (
@@ -87,6 +89,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       onAddedToComposer={props.onAddedToComposer}
       question={question}
       replaces={threadQuestionReplaced(workspace.questions, question.id)}
+      sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
       revision={workspace.revision}
     />
   );
@@ -200,6 +203,7 @@ function QuestionCard(props: {
   readonly question: ThreadQuestion;
   /** The question this one replaced, whose unsent note it can take over. */
   readonly replaces: ThreadQuestion | null;
+  readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
   readonly composerActionsDisabled: boolean;
   readonly revision: number;
   readonly onAddedToComposer: (() => void) | undefined;
@@ -386,6 +390,7 @@ function QuestionCard(props: {
             />
           ) : null}
         </View>
+        {expanded ? <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} /> : null}
         {errorNotice}
       </View>
     );
@@ -541,6 +546,7 @@ function QuestionCard(props: {
           This connection cannot answer questions.
         </Text>
       ) : null}
+      <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} />
       {errorNotice}
     </View>
   );

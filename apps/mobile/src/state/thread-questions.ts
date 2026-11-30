@@ -8,10 +8,11 @@ import {
   WS_METHODS,
   type EnvironmentId,
   type ThreadId,
+  type ThreadQuestionSentNote,
   type ThreadWorkspace,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
@@ -110,5 +111,33 @@ export function useThreadQuestionsWorkspace(threadRef: QuestionThreadRef | null)
   );
   const workspace =
     returned !== null && returned.revision > (query.data?.revision ?? -1) ? returned : query.data;
-  return { workspace: active ? workspace : null, refresh: query.refresh, error: query.error };
+  return {
+    workspace: active ? workspace : null,
+    // Only the fetch reads them from the thread's messages; a command's reply carries none.
+    sentNotes: (active ? query.data?.sentNotes : undefined) ?? NO_SENT_NOTES,
+    refresh: query.refresh,
+    error: query.error,
+  };
+}
+
+const NO_SENT_NOTES: ReadonlyArray<ThreadQuestionSentNote> = [];
+
+/** The thread's questions as the cards last read them, outside React; null before any read. */
+export function readThreadQuestionsWorkspace(
+  registry: AtomRegistry.AtomRegistry,
+  threadRef: QuestionThreadRef,
+): ThreadWorkspace | null {
+  const returned = registry.get(
+    returnedWorkspaceAtom(threadKey(threadRef.environmentId, threadRef.threadId)),
+  );
+  const fetched = AsyncResult.getOrElse(
+    registry.get(
+      threadWorkspaceGet({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId },
+      }),
+    ),
+    () => null,
+  );
+  return returned !== null && returned.revision > (fetched?.revision ?? -1) ? returned : fetched;
 }

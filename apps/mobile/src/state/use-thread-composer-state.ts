@@ -520,7 +520,8 @@ export function useThreadComposerState(input: {
     }
     const payload = resolveQueuedEditPayload({
       edit,
-      draftContext: contextForSend(draft.context),
+      // A queued message keeps the notes it was sent with; its cards no longer hold them.
+      draftContext: draft.context,
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });

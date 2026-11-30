@@ -19,6 +19,7 @@ import {
   threadQuestionTitle,
   type ScopedThreadRef,
   type ThreadQuestion,
+  type ThreadQuestionSentNote,
 } from "@t3tools/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -39,6 +40,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionNoteBox } from "./QuestionNoteBox";
 import { QuestionOptions } from "./QuestionOptions";
+import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
 import {
   HelpButton,
@@ -102,6 +104,7 @@ export function ThreadQuestionCard({
   actions,
   inTimeline = false,
   replaces = null,
+  sentNotes = [],
   onReveal,
 }: {
   readonly question: ThreadQuestion;
@@ -111,6 +114,8 @@ export function ThreadQuestionCard({
   readonly inTimeline?: boolean;
   /** The question this one replaced, linked from its header. */
   readonly replaces?: ThreadQuestion | null;
+  /** The notes sent about this question with messages, from the thread's workspace read. */
+  readonly sentNotes?: ReadonlyArray<ThreadQuestionSentNote>;
   /** Shows another question's card; the chat's by default. */
   readonly onReveal?: (questionId: string) => void;
 }) {
@@ -568,6 +573,7 @@ export function ThreadQuestionCard({
           ))}
         </ul>
       ) : null}
+      <QuestionSentNotes threadRef={threadRef} questionId={question.id} notes={sentNotes} />
     </ThreadCard>
   );
 }

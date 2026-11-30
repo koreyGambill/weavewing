@@ -130,6 +130,7 @@ import { enqueueOfflineSubmission, offlineOutbox } from "../../state/offlineOutb
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
+import { takeSentDiscussNotes } from "../questions/takeSentDiscussNotes";
 import { withDiscussNotes } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -749,7 +750,10 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: sendContextPreviewAnnotations,
         direct: directAnnotation,
       });
-    const composerWaitingItems = discussRecordsForSend(draftWaitingItems);
+    // A queued message keeps the notes it was sent with; its cards no longer hold them.
+    const composerWaitingItems = queuedRunEdit.isEditing
+      ? draftWaitingItems
+      : discussRecordsForSend(draftWaitingItems);
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
     const draftPrompt = directAnnotation
@@ -1559,6 +1563,10 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         turnStartSucceeded = true;
         if (answerDraft) clearSentTrackedAnswer(composerDraftTarget, answerDraft);
+        takeSentDiscussNotes(
+          scopeThreadRef(activeThread.environmentId, threadIdForSend),
+          composerWaitingItemsSnapshot,
+        );
         if (pendingTurn !== null) {
           // Wait for the receipt so Stop cannot overtake the send on the server.
           if (pendingTurn.stopRequested) {

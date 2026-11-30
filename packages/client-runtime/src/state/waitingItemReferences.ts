@@ -242,3 +242,34 @@ export function withDiscussNotes<R extends ComposerContextRecord>(
     return note.trim() === "" ? reference : { ...reference, note };
   });
 }
+
+/**
+ * The card drafts to empty once the server accepted a message: each question whose Discuss
+ * reference carried a note its card still holds, with the saved draft to save over. A card
+ * whose note changed since the send keeps it.
+ */
+export function discussNotesToTakeOff(
+  records: ReadonlyArray<ComposerContextRecord>,
+  card: {
+    readonly questions: ReadonlyArray<Pick<ThreadQuestion, "id" | "answer">>;
+    /** The note of a card edit still waiting to save, newer than the saved draft. */
+    readonly pendingNote: (questionId: string) => string | undefined;
+  },
+): ReadonlyArray<{
+  readonly questionId: string;
+  readonly saved: { readonly chosenOptionIds: ReadonlyArray<string>; readonly notes: string };
+}> {
+  return records.flatMap((record) => {
+    if (!isQuestionDiscuss(record) || record.note === undefined || record.note.trim() === "")
+      return [];
+    const question = card.questions.find((entry) => entry.id === record.key);
+    if (question === undefined) return [];
+    const saved = {
+      chosenOptionIds: question.answer?.chosenOptionIds ?? [],
+      notes: question.answer?.notes ?? "",
+    };
+    return (card.pendingNote(record.key) ?? saved.notes) === record.note
+      ? [{ questionId: record.key, saved }]
+      : [];
+  });
+}

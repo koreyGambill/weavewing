@@ -47,6 +47,8 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+// The question cards' draft savers reach the live connection, which these tests do not start.
+vi.mock("../features/threads/questions/questionDrafts", () => ({ takeSentDiscussNotes: vi.fn() }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
   runAtomCommand: (_registry: unknown, command: (input: unknown) => unknown, input: unknown) =>

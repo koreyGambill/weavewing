@@ -90,6 +90,7 @@ import {
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
 } from "./use-thread-outbox";
+import { takeSentDiscussNotes } from "../features/threads/questions/questionDrafts";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { workspaceConnections } from "./workspace";
 
@@ -971,6 +972,10 @@ export function createThreadOutboxDelivery(): {
     if (failure?.action === "restore") {
       return restoreQueuedMessage(persistedMessage, failure.message);
     }
+    takeSentDiscussNotes(
+      { environmentId: queuedMessage.environmentId, threadId: queuedMessage.threadId },
+      queuedMessage.context?.records ?? [],
+    );
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const delivered =
       (await completeQueuedMessageDelivery(

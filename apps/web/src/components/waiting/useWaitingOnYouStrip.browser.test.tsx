@@ -19,6 +19,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => ({
   ...(await original()),
   useThreadQuestionsWorkspace: (_threadRef: unknown, enabled: boolean) => ({
     workspace: enabled ? (reads.workspace as ThreadWorkspace) : null,
+    sentNotes: [],
     refresh: () => {
       reads.refreshes += 1;
     },
