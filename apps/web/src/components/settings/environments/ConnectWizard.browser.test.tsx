@@ -349,7 +349,10 @@ describe("PairDeviceForm", () => {
     const primary = connectedServer(serviceId, "Laptop", undefined, []);
     const servedHere = {
       ...primary,
-      environment: { ...primary.environment, entry: { target: { _tag: "PrimaryConnectionTarget" } } },
+      environment: {
+        ...primary.environment,
+        entry: { target: { _tag: "PrimaryConnectionTarget" } },
+      },
     } as unknown as ReachServer;
     const desktop = connectedServer(desktopId, "Desktop");
     const servers = [servedHere, desktop];
@@ -357,9 +360,7 @@ describe("PairDeviceForm", () => {
       <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
     );
 
-    await expect
-      .element(screen.getByText(window.location.origin, { exact: true }))
-      .toBeVisible();
+    await expect.element(screen.getByText(window.location.origin, { exact: true })).toBeVisible();
     // The test page is plain HTTP, so the fallback route is unprotected.
     await expect
       .element(screen.getByText("Only a plain local-network address", { exact: false }))
