@@ -177,6 +177,34 @@ describe("remote", () => {
     ).toThrow();
   });
 
+  it("shows trusted invite labels without control or direction characters", () => {
+    const entry = (id: string, label: string) => ({
+      environmentId: EnvironmentId.make(id),
+      label,
+      origin: `https://${id}.example.test`,
+      credential: `${id}-code`,
+    });
+    const invite = buildTrustedPairingInvite([
+      entry("laptop", "Lap‮top\u0000\nprod⁦"),
+      entry("desktop", "Renée’s 💻 デスクトップ"),
+      entry("server", "‮\u0007"),
+      entry("long", "x".repeat(200)),
+    ]);
+    const labels = readTrustedPairingInvite(invite)?.map((item) => item.label);
+    expect(labels).toEqual([
+      "Laptop prod",
+      "Renée’s 💻 デスクトップ",
+      "server.example.test",
+      "x".repeat(64),
+    ]);
+    expect(readTrustedPairingInvite(invite)?.map((item) => item.environmentId)).toEqual([
+      "laptop",
+      "desktop",
+      "server",
+      "long",
+    ]);
+  });
+
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);

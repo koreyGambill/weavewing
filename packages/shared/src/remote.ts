@@ -214,6 +214,22 @@ export type TrustedPairingInviteEntry = typeof TrustedPairingInviteEntry.Type;
 const TrustedPairingInvite = Schema.Array(TrustedPairingInviteEntry);
 const decodeTrustedPairingInvite = Schema.decodeUnknownOption(TrustedPairingInvite);
 const MAX_TRUSTED_PAIRING_INVITE_LENGTH = 2200;
+const MAX_TRUSTED_PAIRING_LABEL_LENGTH = 64;
+// Bidirectional overrides, embeddings, isolates and marks can make a label read as another name.
+const LABEL_DIRECTION_CHARACTERS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const LABEL_CONTROL_CHARACTERS = /\p{Cc}+/gu;
+
+const displayInviteLabel = (label: string, host: string): string => {
+  const clean = label
+    .replace(LABEL_DIRECTION_CHARACTERS, "")
+    .replace(LABEL_CONTROL_CHARACTERS, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return Array.from(clean || host)
+    .slice(0, MAX_TRUSTED_PAIRING_LABEL_LENGTH)
+    .join("")
+    .trim();
+};
 
 export function buildTrustedPairingInvite(
   entries: ReadonlyArray<TrustedPairingInviteEntry>,
@@ -253,6 +269,7 @@ export function readTrustedPairingInvite(
   if (entries === null || entries.length < 2) return null;
   const ids = new Set<EnvironmentId>();
   const origins = new Set<string>();
+  const accepted: Array<TrustedPairingInviteEntry> = [];
   for (const entry of entries) {
     const address = parseUrl(entry.origin);
     if (
@@ -266,8 +283,9 @@ export function readTrustedPairingInvite(
     }
     ids.add(entry.environmentId);
     origins.add(entry.origin);
+    accepted.push({ ...entry, label: displayInviteLabel(entry.label, address.host) });
   }
-  return entries;
+  return accepted;
 }
 
 export const resolveRemotePairingTarget = (input: {
