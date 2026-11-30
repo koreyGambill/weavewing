@@ -435,8 +435,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
+  // A version older than this one may predate the private store, so its service launcher and its
+  // own `update` know only runtime/versions; it goes there, guarded, like `service install` does.
+  const store =
+    compareExactServiceVersions(targetVersion, currentVersion) < 0
+      ? ("legacy" as const)
+      : ("private" as const);
   const alreadyOnDisk = yield* fs
-    .readFileString(pinnedRuntimePaths(path, input.baseDir, targetVersion, platform).sentinelPath)
+    .readFileString(
+      pinnedRuntimePaths(path, input.baseDir, targetVersion, platform, store).sentinelPath,
+    )
     .pipe(
       Effect.map((sentinel) => sentinel.trim() === targetVersion),
       Effect.orElseSucceed(() => false),
@@ -476,6 +484,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
 
   const runtime = yield* ensurePinnedRuntimeInstalled({
+    store,
     onProgress: progress.report,
     baseDir: input.baseDir,
     version: targetVersion,

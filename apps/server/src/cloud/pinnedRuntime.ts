@@ -104,6 +104,35 @@ export const pinnedRuntimeStoreOf = Effect.fn("cloud.pinned_runtime.store_of")(f
     : ("private" as const);
 });
 
+/**
+ * Records this repository's release on the runtime that is running right now, which is this very
+ * build, so later ownership checks need no guessing. Only when `executable` is that folder's own
+ * entry; never over a record already there, whoever wrote it.
+ */
+export const recordRunningRuntime = Effect.fn("cloud.pinned_runtime.record_running")(
+  function* (input: {
+    readonly baseDir: string;
+    readonly executable: string;
+    readonly version: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const store = yield* pinnedRuntimeStoreOf(input.baseDir, input.executable);
+    const paths = pinnedRuntimePaths(path, input.baseDir, input.version, platform, store);
+    const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
+    const entry = yield* real(paths.entryPath);
+    if (entry === undefined || entry !== (yield* real(input.executable))) return;
+    yield* fs
+      .writeFileString(
+        path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE),
+        `${pinnedRuntimeSourceRecord(input.version)}\n`,
+        { flag: "wx" },
+      )
+      .pipe(Effect.ignore);
+  },
+);
+
 export function pinnedRuntimePaths(
   path: Path.Path,
   baseDir: string,
@@ -362,6 +391,41 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
 
+/** Whether the runtime at `paths` runs exactly the executable this repository's release ships. */
+const matchesReleasePayload = Effect.fn("cloud.pinned_runtime.matches_release_payload")(function* (
+  input: PinnedRuntimeInstallInput,
+  paths: PinnedRuntimePaths,
+) {
+  const { fs, path } = input;
+  const comparing = yield* fs
+    .makeTempDirectory({ directory: path.dirname(paths.versionDir), prefix: ".staging-" })
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new PinnedRuntimeInstallError({ step: "preparing the pinned runtime directory", cause }),
+      ),
+    );
+  return yield* Effect.gen(function* () {
+    yield* installFromArchive(input, comparing);
+    const read = (file: string) =>
+      fs
+        .readFile(file)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new PinnedRuntimeInstallError({ step: "comparing the release payload", cause }),
+          ),
+        );
+    const released = yield* read(path.join(comparing, path.basename(paths.entryPath)));
+    const present = yield* read(paths.entryPath);
+    return (
+      released.length === present.length && released.every((byte, index) => byte === present[index])
+    );
+  }).pipe(
+    Effect.ensuring(fs.remove(comparing, { recursive: true, force: true }).pipe(Effect.ignore)),
+  );
+});
+
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
@@ -388,27 +452,22 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const alreadyPinned =
     entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
   if (alreadyPinned) {
-    // A pre-rename build left no record but names itself; anything else may be upstream's.
+    // An older `t3 update` left no record. Such a runtime is ours only if its executable is this
+    // repository's release payload, byte for byte; then it gets the record it lacks. Anything
+    // else, or another release's record, may be upstream's under the same version.
     if (store === "legacy" && !(yield* recordsOwn)) {
-      if (
-        yield* fs
-          .exists(input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE))
-          .pipe(Effect.orElseSucceed(() => true))
-      ) {
+      const sourcePath = input.path.join(paths.versionDir, PINNED_RUNTIME_SOURCE_FILE);
+      if (yield* fs.exists(sourcePath).pipe(Effect.orElseSucceed(() => true))) {
         return yield* foreign;
       }
-      const version = yield* input.runner
-        .run({
-          command: pinnedRuntimeCommand(paths).command,
-          args: ["--version"],
-          timeout: Duration.seconds(30),
+      if (!(yield* matchesReleasePayload(input, paths))) return yield* foreign;
+      const recorded = yield* fs
+        .writeFileString(sourcePath, `${pinnedRuntimeSourceRecord(input.version)}\n`, {
+          flag: "wx",
         })
-        .pipe(Effect.option);
-      const names =
-        Option.isSome(version) &&
-        version.value.code === 0 &&
-        version.value.stdout.trim().split("\n").at(-1) === `${CLI_COMMAND_NAME} v${input.version}`;
-      if (!names) return yield* foreign;
+        .pipe(Effect.isSuccess);
+      // Something else recorded it first; only this repository's record is acceptable.
+      if (!recorded && !(yield* recordsOwn)) return yield* foreign;
     }
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
@@ -635,7 +694,7 @@ export function isVersionExecutable(
 }
 
 /** The executable a `t3.cmd` shim written by the install script or `t3 update` runs. */
-export const windowsShimTarget = (contents: string) => /^"([^"]+)"/m.exec(contents)?.[1];
+const windowsShimTarget = (contents: string) => /^"([^"]+)"/m.exec(contents)?.[1];
 
 /** Like {@link windowsShimTarget}, but only for a shim exactly as written; never a user's wrapper. */
 export const generatedWindowsShimTarget = (contents: string) =>

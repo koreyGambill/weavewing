@@ -403,6 +403,59 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       }),
   );
 
+  it.effect("adopts an unmarked legacy runtime only when it is the release's own payload", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { selfUpdate, order, baseDir } = yield* makeHarness();
+      const legacy = path.join(baseDir, "runtime", "versions");
+      const stage = selfUpdate
+        .update({ targetVersion: "1.1.0", stageOnly: true })
+        .pipe(Effect.provideService(HostProcess.ExecutablePath, path.join(legacy, "1.0.0", "t3")));
+      // An older `t3 update` left 1.1.0 without a record.
+      const target = path.join(legacy, "1.1.0");
+      yield* fs.makeDirectory(target, { recursive: true });
+      yield* fs.writeFileString(path.join(target, ".install-complete"), "1.1.0\n");
+
+      // Another build under the same version is refused and left as it is.
+      yield* fs.writeFileString(path.join(target, "t3"), "upstream build");
+      expect((yield* Effect.flip(stage)).message).toContain("--base-dir <directory>");
+      expect(yield* fs.readFileString(path.join(target, "t3"))).toBe("upstream build");
+      expect(yield* fs.exists(path.join(target, ".install-source"))).toBe(false);
+
+      // The release's own payload is adopted and recorded, then reused.
+      yield* fs.writeFileString(path.join(target, "t3"), "#!/bin/sh\n");
+      yield* stage;
+      expect(yield* fs.readFileString(path.join(target, ".install-source"))).toBe(
+        "koreyGambill/weavewing weavewing-v1.1.0\n",
+      );
+      expect(order.filter((step) => step === "preflight")).toEqual(["preflight"]);
+    }),
+  );
+
+  it.effect("records the runtime it runs from before staging, never over another record", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { selfUpdate, baseDir } = yield* makeHarness();
+      const running = path.join(baseDir, "runtime", "versions", packageJson.version);
+      yield* fs.makeDirectory(running, { recursive: true });
+      yield* fs.writeFileString(path.join(running, "t3"), "");
+      const stage = selfUpdate
+        .update({ targetVersion: "1.1.0", stageOnly: true })
+        .pipe(Effect.provideService(HostProcess.ExecutablePath, path.join(running, "t3")));
+      yield* stage;
+      expect(yield* fs.readFileString(path.join(running, ".install-source"))).toBe(
+        `koreyGambill/weavewing weavewing-v${packageJson.version}\n`,
+      );
+      yield* fs.writeFileString(path.join(running, ".install-source"), "pingdotgg/t3code v0\n");
+      yield* stage;
+      expect(yield* fs.readFileString(path.join(running, ".install-source"))).toBe(
+        "pingdotgg/t3code v0\n",
+      );
+    }),
+  );
+
   it.effect("stages in the private store for a child that runs from it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

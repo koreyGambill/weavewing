@@ -163,6 +163,11 @@ const writeFakeRuntime = (
       path.join(versionDir, ".install-complete"),
       `${path.basename(versionDir)}\n`,
     );
+    // Downloads record their release, which a legacy-store runtime needs to be selected.
+    yield* fs.writeFileString(
+      path.join(versionDir, ".install-source"),
+      `koreyGambill/weavewing weavewing-v${path.basename(versionDir)}\n`,
+    );
     return entryPath;
   });
 
@@ -1149,6 +1154,86 @@ process.exit(0);
       assert.isFalse(yield* Effect.promise(() => stateDirOwned(root)));
       yield* fs.writeFileString(recordPath, JSON.stringify({ ...record, pid: 2 ** 22 + 1 }));
       assert.isFalse(yield* Effect.promise(() => stateDirOwned(root)));
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "only upstream's legacy copy",
+      private: "none",
+      legacy: "upstream",
+      spawned: undefined,
+    },
+    {
+      name: "only an unmarked legacy copy",
+      private: "none",
+      legacy: "unmarked",
+      spawned: undefined,
+    },
+    {
+      name: "a private marker without its executable",
+      private: "no-executable",
+      legacy: "own",
+      spawned: "legacy",
+    },
+    { name: "both stores complete", private: "complete", legacy: "own", spawned: "private" },
+    {
+      name: "a private copy beside upstream's",
+      private: "complete",
+      legacy: "upstream",
+      spawned: "private",
+    },
+  ] as const)("selects the runtime to start with $name", (fixture) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-select-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const spawnedPath = path.join(root, "spawned");
+      const child = (label: string) =>
+        `require("node:fs").writeFileSync(${JSON.stringify(spawnedPath)}, ${JSON.stringify(label)}); process.exit(0);`;
+      if (fixture.private !== "none") {
+        const entry = yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "weavewing-versions", "1.0.0"),
+          child("private"),
+        );
+        if (fixture.private === "no-executable") yield* fs.remove(entry);
+      }
+      const legacyDir = path.join(root, "runtime", "versions", "1.0.0");
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        legacyDir,
+        child(fixture.legacy === "own" ? "legacy" : "upstream"),
+      );
+      if (fixture.legacy === "upstream") {
+        yield* fs.writeFileString(
+          path.join(legacyDir, ".install-source"),
+          "pingdotgg/t3code v1.0.0\n",
+        );
+      }
+      if (fixture.legacy === "unmarked") yield* fs.remove(path.join(legacyDir, ".install-source"));
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
+      const failure = yield* Effect.promise(() =>
+        launcher.run().then(
+          () => "completed",
+          (cause: unknown) => String(cause),
+        ),
+      );
+      if (fixture.spawned === undefined) {
+        assert.include(failure, "runtime is missing or incomplete");
+        assert.isFalse(yield* fs.exists(spawnedPath));
+      } else {
+        assert.equal(yield* fs.readFileString(spawnedPath), fixture.spawned);
+      }
     }),
   );
 

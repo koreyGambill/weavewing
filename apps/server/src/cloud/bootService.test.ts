@@ -598,6 +598,48 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
+  it.effect(
+    "stages a service older than this CLI in runtime/versions and names it there, never over upstream's",
+    () =>
+      Effect.gen(function* () {
+        const { service, makeService, fs, baseDir, invocations } = yield* makeHarness();
+        const path = yield* Path.Path;
+        yield* service.install();
+        const status = yield* service.status;
+        const unitBefore = yield* fs.readFileString(status.unitPath);
+        // An older target may predate the private store, whose supervisor starts only from here.
+        const legacyDir = path.join(baseDir, "runtime", "versions", "0.0.1");
+        yield* fs.makeDirectory(legacyDir, { recursive: true });
+        yield* fs.writeFileString(path.join(legacyDir, "t3"), "#!/bin/sh\n");
+        yield* fs.writeFileString(path.join(legacyDir, ".install-complete"), "0.0.1\n");
+        yield* fs.writeFileString(
+          path.join(legacyDir, ".install-source"),
+          "pingdotgg/t3code v0.0.1\n",
+        );
+
+        for (const insideService of [false, true]) {
+          const older = yield* makeService(undefined, "0.0.1", undefined, insideService);
+          expect(yield* older.install({ allowDowngrade: true }).pipe(Effect.flip)).toMatchObject({
+            _tag: "PinnedRuntimeForeignError",
+          });
+          expect(yield* fs.readFileString(status.unitPath)).toBe(unitBefore);
+          expect(invocations.some(({ command }) => command === "systemd-run")).toBe(false);
+        }
+
+        yield* fs.writeFileString(
+          path.join(legacyDir, ".install-source"),
+          "koreyGambill/weavewing weavewing-v0.0.1\n",
+        );
+        const inside = yield* makeService(undefined, "0.0.1", undefined, true);
+        yield* inside.install({ allowDowngrade: true });
+        const handoff = invocations.find(({ command }) => command === "systemd-run");
+        expect(handoff?.args).toContain(path.join(legacyDir, "t3"));
+        const outside = yield* makeService(undefined, "0.0.1");
+        yield* outside.install({ allowDowngrade: true });
+        expect(yield* fs.readFileString(status.unitPath)).toContain(path.join(legacyDir, "t3"));
+      }),
+  );
+
   // regression: #29881
   it.effect("points systemd user commands at the user's runtime directory when none is set", () =>
     Effect.gen(function* () {

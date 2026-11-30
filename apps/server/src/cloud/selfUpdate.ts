@@ -43,6 +43,7 @@ import {
   pinnedRuntimePaths,
   pinnedRuntimeStoreOf,
   PinnedRuntimePreflightBlockedError,
+  recordRunningRuntime,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
@@ -230,12 +231,21 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       yield* reportProgress("downloading");
       // A supervisor from before the private store starts runtimes only from the legacy one, and
       // only such a supervisor starts a child from there; a service install moves to private.
-      const store = yield* pinnedRuntimeStoreOf(
-        serverConfig.baseDir,
-        yield* HostProcess.ExecutablePath,
-      ).pipe(
+      const executable = yield* HostProcess.ExecutablePath;
+      const store = yield* pinnedRuntimeStoreOf(serverConfig.baseDir, executable).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
+      );
+      // After the commit, launchers into this runtime move only if it is provably ours; this
+      // process is that runtime, so it says so before anything changes.
+      yield* recordRunningRuntime({
+        baseDir: serverConfig.baseDir,
+        executable,
+        version: packageJson.version,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(HostProcess.Platform, platform),
       );
       const paths = yield* ensurePinnedRuntimeInstalled({
         store,

@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
+import packageJson from "../../package.json" with { type: "json" };
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import {
@@ -28,6 +29,7 @@ import {
   ensurePinnedRuntimeInstalled,
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
+  PinnedRuntimeForeignError,
   pinnedRuntimePaths,
   PINNED_RUNTIME_STORES,
   pinnedRuntimeVersionsDir,
@@ -749,7 +751,8 @@ export type BootServiceError =
   | BootServiceInstallError
   | BootServicePrerequisiteError
   | BootServiceUpdatePendingError
-  | BootServiceDowngradeRefusedError;
+  | BootServiceDowngradeRefusedError
+  | PinnedRuntimeForeignError;
 
 export interface BootServiceStatus {
   readonly supported: boolean;
@@ -841,7 +844,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             processRunner.run({ ...request, env: { ...userManagerEnv, ...request.env } }),
         };
   const host = input.host ?? { execPath: hostExecPath };
-  const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
+  // A service older than this CLI may predate the private store, and its launcher then starts
+  // runtimes only from runtime/versions: stage it there, guarded, and name it there in the unit and
+  // handoff. A version this CLI's age or newer knows the private store.
+  const store =
+    compareExactServiceVersions(input.cliVersion, packageJson.version) < 0
+      ? ("legacy" as const)
+      : ("private" as const);
+  const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform, store);
   const versionsDirs = PINNED_RUNTIME_STORES.map((store) =>
     pinnedRuntimeVersionsDir(path, input.baseDir, store),
   );
@@ -1250,6 +1260,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     }
 
     yield* ensurePinnedRuntimeInstalled({
+      store,
       baseDir: input.baseDir,
       version: input.cliVersion,
       fs,
@@ -1298,7 +1309,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               stderrLength: error.stderrLength,
               cause: error,
             })
-          : new BootServiceInstallError({ cause: error }),
+          : error._tag === "PinnedRuntimeForeignError"
+            ? error
+            : new BootServiceInstallError({ cause: error }),
       ),
     );
     const installed = yield* fs
