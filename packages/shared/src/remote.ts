@@ -221,7 +221,7 @@ const LABEL_CONTROL_CHARACTERS = /\p{Cc}+/gu;
 // The braille blank renders as empty space but is neither whitespace nor default-ignorable.
 const LABEL_BLANK_CHARACTERS = /[\s\u2800]+/gu;
 // Ordinary scripts stack at most a few marks on one base; longer runs paint over nearby text.
-const MAX_LABEL_MARKS_PER_BASE = 4;
+const MAX_LABEL_MARKS_PER_BASE = 6;
 const LABEL_MARK_RUN = new RegExp(
   `(?:\\p{M}\\p{Default_Ignorable_Code_Point}*){${MAX_LABEL_MARKS_PER_BASE + 1},}`,
   "gu",

@@ -221,12 +221,24 @@ describe("remote", () => {
       entry("braille-prefix", "\u2800".repeat(64) + "Computer"),
     ]);
     expect(readTrustedPairingInvite(blankLooking)?.map((item) => item.label)).toEqual([
-      "Lap\u0301\u0301\u0301\u0301top",
-      "Desk\u0301\u0301\u0301\u0301top",
+      "Lap" + "\u0301".repeat(6) + "top",
+      "Desk" + "\u0301".repeat(6) + "top",
       "ngày le\u0302\u0303 \u0e2a\u0e49\u0e21 \u0939\u093f\u0928\u094d\u0926\u0940",
       "marks-only.example.test",
       "braille-blank.example.test",
       "Computer",
+    ]);
+    const fiveMarks = "\u101c\u103b\u103e\u1031\u102c\u1037";
+    const sixMarks = "\u1019\u103c\u103d\u103e\u1031\u102c\u1037";
+    const stackedMarks = buildTrustedPairingInvite([
+      entry("five", fiveMarks),
+      entry("six", sixMarks),
+      entry("seven", "a" + "\u0301".repeat(7) + "b"),
+    ]);
+    expect(readTrustedPairingInvite(stackedMarks)?.map((item) => item.label)).toEqual([
+      fiveMarks,
+      sixMarks,
+      "a" + "\u0301".repeat(6) + "b",
     ]);
   });
 
