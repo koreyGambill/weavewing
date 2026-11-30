@@ -380,7 +380,7 @@ it("waits for MCP inventory before clearing only the individual connector exclus
       threadId: current.id,
       toolOverrides: {
         enabledBuiltinTools: ["Task"],
-        claudeAiConnectors: "off",
+        claudeAiConnectors: "default",
         omittedMcpServers: ["sample-docs"],
       },
     },
