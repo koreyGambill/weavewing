@@ -22,6 +22,7 @@ describe("ThroughputSummary", () => {
       gates: notMeasured("missing"),
       landings: notMeasured("no-project"),
       controllerCpu: notMeasured("unsupported"),
+      dispatch: notMeasured("not-covered"),
       controllerLatency15m: notMeasured("idle"),
       controllerLatency24h: notMeasured("too-costly"),
     };

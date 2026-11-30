@@ -26,6 +26,8 @@ import {
   parseControllerLogLine,
   parseProcCpuTicks,
   parseSchedulerQueue,
+  parseJournal,
+  summarizeDispatch,
   summarizeGates,
   summarizeLatency,
 } from "./throughputReaders.ts";
@@ -66,6 +68,7 @@ const BRANCH_CACHE_MS = 10 * 60_000;
 
 const DAY_MS = 86_400_000;
 const LATENCY_WINDOW_MS = 15 * 60_000;
+const DISPATCH_WINDOW_MS = 15 * 60_000;
 // Linux reports /proc CPU times in USER_HZ, which is 100 on every supported architecture.
 const CLOCK_TICKS_PER_SECOND = 100;
 
@@ -204,7 +207,7 @@ const make = Effect.gen(function* () {
     return { cores, busyCores, controllerCores, elapsedMs };
   });
 
-  const readGates = Effect.fn("Throughput.readGates")(function* () {
+  const readJournal = Effect.fn("Throughput.readJournal")(function* () {
     const output = yield* sparkwing(
       [
         "daemon",
@@ -222,17 +225,32 @@ const make = Effect.gen(function* () {
       READER_TIMEOUT_MS,
     );
     const now = yield* Clock.currentTimeMillis;
-    if (output.code !== 0) {
-      return notMeasured(SOURCE.gates, now, "failed", "Sparkwing could not read its journal.");
+    const journal = output.code === 0 ? parseJournal(output.stdout, output.stdoutTruncated) : null;
+    if (journal === null) {
+      const failed =
+        output.code !== 0
+          ? notMeasured(SOURCE.gates, now, "failed", "Sparkwing could not read its journal.")
+          : notMeasured(
+              SOURCE.gates,
+              now,
+              "unreadable",
+              "The journal's format was not recognized.",
+            );
+      return { gates: failed, dispatch: failed };
     }
-    const gates = summarizeGates(output.stdout, {
-      now,
-      windowMs: DAY_MS,
-      truncated: output.stdoutTruncated,
-    });
-    return gates === null
-      ? notMeasured(SOURCE.gates, now, "unreadable", "The journal's format was not recognized.")
-      : measured(SOURCE.gates, now, gates);
+    const dispatch = summarizeDispatch(journal, { now, windowMs: DISPATCH_WINDOW_MS });
+    return {
+      gates: measured(SOURCE.gates, now, summarizeGates(journal, { now, windowMs: DAY_MS })),
+      dispatch:
+        dispatch === null
+          ? notMeasured(
+              SOURCE.gates,
+              now,
+              "not-covered",
+              "The journal read stopped at its record limit before the last 15 minutes.",
+            )
+          : measured(SOURCE.gates, now, dispatch),
+    };
   });
 
   /** The queue snapshot; `busyCores` is the machine's own busy CPU at about the same moment. */
@@ -388,9 +406,12 @@ const make = Effect.gen(function* () {
       ),
     timeToLive: `${STATUS_CACHE_MS} millis`,
   });
-  const gatesCache = yield* Cache.make({
+  const journalCache = yield* Cache.make({
     capacity: 1,
-    lookup: (_key: "gates") => bounded(SOURCE.gates, SPARKWING_MISSING, readGates()),
+    lookup: (_key: "journal") =>
+      bounded(SOURCE.gates, SPARKWING_MISSING, readJournal()).pipe(
+        Effect.map((read) => ("status" in read ? { gates: read, dispatch: read } : read)),
+      ),
     timeToLive: `${GATES_CACHE_MS} millis`,
   });
   const latencyCache = yield* Cache.make({
@@ -415,7 +436,7 @@ const make = Effect.gen(function* () {
         "Sparkwing's controller is not running or not installed, so nothing is being admitted.",
       ),
     );
-    const [cpu, scheduler, gates, landings, latency] = yield* Effect.all(
+    const [cpu, scheduler, journal, landings, latency] = yield* Effect.all(
       [
         sample,
         status.running
@@ -425,7 +446,7 @@ const make = Effect.gen(function* () {
               readScheduler(Effect.map(sample, (value) => value.busyCores)),
             )
           : stopped,
-        Cache.get(gatesCache, "gates"),
+        Cache.get(journalCache, "journal"),
         bounded(
           SOURCE.landings,
           "Git is not installed on this machine.",
@@ -483,7 +504,8 @@ const make = Effect.gen(function* () {
       generatedAt: now,
       machine,
       scheduler,
-      gates,
+      gates: journal.gates,
+      dispatch: journal.dispatch,
       landings,
       controllerCpu,
       controllerLatency15m: latency,

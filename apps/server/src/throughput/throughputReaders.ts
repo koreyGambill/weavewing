@@ -1,5 +1,6 @@
 import type {
   ThroughputBucket,
+  ThroughputDispatch,
   ThroughputGates,
   ThroughputLatency,
   ThroughputScheduler,
@@ -80,7 +81,7 @@ export function parseSchedulerQueue(
   };
 }
 
-const JournalRecord = Schema.Struct({
+const JournalLine = Schema.Struct({
   ts: Schema.String,
   kind: Schema.String,
   data: Schema.optional(
@@ -90,55 +91,92 @@ const JournalRecord = Schema.Struct({
     }),
   ),
 });
-const decodeJournalRecord = Schema.decodeUnknownOption(Schema.fromJsonString(JournalRecord));
+const decodeJournalRecord = Schema.decodeUnknownOption(Schema.fromJsonString(JournalLine));
+
+interface JournalRecord {
+  readonly at: number;
+  readonly kind: string;
+  readonly lease: string | undefined;
+  readonly waitMs: number;
+}
+
+/** A read of the admission journal: its records, oldest first, and whether it stopped at a cap. */
+export interface Journal {
+  readonly records: ReadonlyArray<JournalRecord>;
+  readonly truncated: boolean;
+}
 
 /**
- * Admission statistics from `sparkwing daemon events --kind grant,release -o json`: each grant is
- * one admitted job with its queue wait, and the release of its lease ends its run. Null when no
- * line is a journal record, so a changed format reads as unreadable rather than as an idle day.
+ * Parses `sparkwing daemon events --kind grant,release -o json`. Null when no line is a journal
+ * record and no page record closes the output, so a changed format reads as unreadable rather
+ * than as an idle day.
  */
-export function summarizeGates(
-  stdout: string,
-  input: { readonly now: number; readonly windowMs: number; readonly truncated: boolean },
-): ThroughputGates | null {
-  const grants = new Map<string, { readonly at: number; readonly waitMs: number }>();
-  const unleased: Array<number> = [];
-  const runs: Array<number> = [];
-  let records = 0;
+export function parseJournal(stdout: string, outputTruncated: boolean): Journal | null {
+  const records: Array<JournalRecord> = [];
+  let page = false;
   let pageTruncated = false;
-  let oldest = input.now;
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
     if (line.includes('"kind":"page"')) {
+      page = true;
       pageTruncated = line.includes('"truncated":true');
       continue;
     }
     const record = Option.getOrNull(decodeJournalRecord(line));
-    if (record === null) continue;
-    records++;
-    const at = Date.parse(record.ts);
-    if (!Number.isFinite(at) || at < input.now - input.windowMs) continue;
-    oldest = Math.min(oldest, at);
-    const lease = record.data?.lease_id;
+    const at = record === null ? Number.NaN : Date.parse(record.ts);
+    if (record === null || !Number.isFinite(at)) continue;
+    records.push({
+      at,
+      kind: record.kind,
+      lease: record.data?.lease_id,
+      waitMs: Math.max(0, Math.round(record.data?.wait_ms ?? 0)),
+    });
+  }
+  if (records.length === 0 && !page && stdout.trim() !== "") return null;
+  return {
+    records: records.toSorted((a, b) => a.at - b.at),
+    truncated: outputTruncated || pageTruncated,
+  };
+}
+
+/**
+ * The span a journal read covers back from `now`: the whole window, or for a read that stopped
+ * at its cap, only back to its oldest record, because the cap keeps the newest records.
+ */
+function coveredMs(journal: Journal, now: number, windowMs: number): number {
+  if (!journal.truncated) return windowMs;
+  const oldest = journal.records[0]?.at ?? now;
+  return Math.min(windowMs, Math.max(0, now - oldest));
+}
+
+/**
+ * Admission statistics: each grant is one admitted job with its queue wait, and the release of
+ * its lease ends its run.
+ */
+export function summarizeGates(
+  journal: Journal,
+  input: { readonly now: number; readonly windowMs: number },
+): ThroughputGates {
+  const grants = new Map<string, { readonly at: number; readonly waitMs: number }>();
+  const unleased: Array<number> = [];
+  const runs: Array<number> = [];
+  for (const record of journal.records) {
+    if (record.at < input.now - input.windowMs) continue;
     if (record.kind === "grant") {
-      const waitMs = Math.max(0, Math.round(record.data?.wait_ms ?? 0));
-      if (lease === undefined) unleased.push(waitMs);
-      else grants.set(lease, { at, waitMs });
-    } else if (record.kind === "release" && lease !== undefined) {
-      const grant = grants.get(lease);
-      if (grant !== undefined && at >= grant.at) runs.push(at - grant.at);
+      if (record.lease === undefined) unleased.push(record.waitMs);
+      else grants.set(record.lease, { at: record.at, waitMs: record.waitMs });
+    } else if (record.kind === "release" && record.lease !== undefined) {
+      const grant = grants.get(record.lease);
+      if (grant !== undefined && record.at >= grant.at) runs.push(record.at - grant.at);
     }
   }
-  if (records === 0 && stdout.trim() !== "" && !stdout.includes('"kind":"page"')) return null;
   const waits = [...[...grants.values()].map((grant) => grant.waitMs), ...unleased].toSorted(
     (a, b) => a - b,
   );
   const sortedRuns = runs.toSorted((a, b) => a - b);
-  const truncated = input.truncated || pageTruncated;
   return {
-    // A capped read keeps the newest records, so the day's count would be too low; report the
-    // span the records do cover instead.
-    windowMs: truncated ? Math.max(0, input.now - oldest) : input.windowMs,
+    // A capped read would undercount the day; report the span the records do cover instead.
+    windowMs: coveredMs(journal, input.now, input.windowMs),
     admitted: waits.length,
     waitP50Ms: percentile(waits, 0.5),
     waitP90Ms: percentile(waits, 0.9),
@@ -146,8 +184,24 @@ export function summarizeGates(
     finished: sortedRuns.length,
     runP50Ms: percentile(sortedRuns, 0.5),
     runP90Ms: percentile(sortedRuns, 0.9),
-    truncated,
+    truncated: journal.truncated,
   };
+}
+
+/**
+ * Grants per minute over the window ending at `now`; null when the read does not reach back to
+ * the window's start, since a partial window would understate the rate.
+ */
+export function summarizeDispatch(
+  journal: Journal,
+  input: { readonly now: number; readonly windowMs: number },
+): ThroughputDispatch | null {
+  if (coveredMs(journal, input.now, input.windowMs) < input.windowMs) return null;
+  const grants = journal.records.filter(
+    (record) =>
+      record.kind === "grant" && record.at >= input.now - input.windowMs && record.at <= input.now,
+  ).length;
+  return { windowMs: input.windowMs, grants, perMinute: grants / (input.windowMs / 60_000) };
 }
 
 /** The start of the server-local day `offsetDays` days from the day holding `at`. */

@@ -216,6 +216,10 @@ describe("Throughput", () => {
         expect(summary.gates).toMatchObject({
           data: { admitted: 1, waitP50Ms: 1_000, finished: 1, runP50Ms: 300_000 },
         });
+        expect(summary.dispatch).toMatchObject({
+          source: "Sparkwing admission journal",
+          data: { windowMs: 900_000, grants: 1 },
+        });
         expect(summary.landings).toMatchObject({
           data: { projectTitle: "Weavewing", branch: "main", byPush: 1, byFetch: 0 },
         });
@@ -235,6 +239,7 @@ describe("Throughput", () => {
           const summary = yield* summarize(service);
           expect(summary.scheduler).toMatchObject({ status: "not-measured", reason: "stopped" });
           expect(summary.gates).toMatchObject({ status: "not-measured", reason: "missing" });
+          expect(summary.dispatch).toMatchObject({ status: "not-measured", reason: "missing" });
           expect(summary.landings).toMatchObject({ status: "not-measured", reason: "failed" });
           expect(summary.controllerCpu).toMatchObject({
             status: "not-measured",

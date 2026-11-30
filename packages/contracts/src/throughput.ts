@@ -75,6 +75,14 @@ const ThroughputGates = Schema.Struct({
 });
 export type ThroughputGates = typeof ThroughputGates.Type;
 
+const ThroughputDispatch = Schema.Struct({
+  windowMs: NonNegativeInt,
+  /** Jobs the scheduler admitted in the window. */
+  grants: NonNegativeInt,
+  perMinute: Cores,
+});
+export type ThroughputDispatch = typeof ThroughputDispatch.Type;
+
 /** A count for one period; null when the source does not reach back to it. */
 const ThroughputBucket = Schema.Struct({
   startAt: EpochMillis,
@@ -128,6 +136,7 @@ const ThroughputGatesSection = throughputSection(ThroughputGates);
 const ThroughputLandingsSection = throughputSection(ThroughputLandings);
 const ThroughputControllerCpuSection = throughputSection(ThroughputControllerCpu);
 const ThroughputLatencySection = throughputSection(ThroughputLatency);
+const ThroughputDispatchSection = throughputSection(ThroughputDispatch);
 
 /** How busy this environment's machine is and how its work flows, for one request. */
 export const ThroughputSummary = Schema.Struct({
@@ -137,6 +146,8 @@ export const ThroughputSummary = Schema.Struct({
   gates: ThroughputGatesSection,
   landings: ThroughputLandingsSection,
   controllerCpu: ThroughputControllerCpuSection,
+  /** How fast the scheduler admits jobs over the last 15 minutes, from the admission journal. */
+  dispatch: ThroughputDispatchSection,
   controllerLatency15m: ThroughputLatencySection,
   controllerLatency24h: ThroughputLatencySection,
 });

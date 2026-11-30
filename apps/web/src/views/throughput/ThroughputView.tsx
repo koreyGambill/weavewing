@@ -22,6 +22,7 @@ import {
   createVisibleRefresher,
   formatCores,
   formatDurationMs,
+  formatRate,
   gatesWindowLabel,
   landingsNote,
   throughputHeadline,
@@ -130,7 +131,7 @@ function ThroughputSections({
   readonly full: boolean;
   readonly width: number;
 }) {
-  const { machine, scheduler, gates, landings, controllerCpu } = summary;
+  const { machine, scheduler, gates, landings, controllerCpu, dispatch } = summary;
   const tileGrid = cn("grid gap-2", full ? "grid-cols-3" : "grid-cols-2");
   return (
     <>
@@ -251,15 +252,30 @@ function ThroughputSections({
         ) : null}
       </Block>
 
-      <Block title="Scheduler's controller" section={controllerCpu}>
+      <Block title="Scheduler's controller" section={controllerCpu} keepChildren>
         <div className={tileGrid}>
           {controllerCpu.status === "measured" ? (
             <Tile
               label="CPU"
               value={`${formatCores(controllerCpu.data.cores)} cores`}
-              note={`${Math.round(controllerCpu.data.share * 100)}% of the machine`}
+              note={`${Math.round(controllerCpu.data.share * 100)}% of the machine, over one second`}
             />
-          ) : null}
+          ) : (
+            <NotMeasuredTile label="CPU" detail={controllerCpu.detail} />
+          )}
+          {dispatch.status === "measured" ? (
+            <Tile
+              label="Dispatch, 15 min"
+              value={`${formatRate(dispatch.data.perMinute)} a minute`}
+              note={`${dispatch.data.grants} jobs admitted${
+                scheduler.status === "measured"
+                  ? `; ${scheduler.data.waiting} jobs waiting for admission now`
+                  : ""
+              }`}
+            />
+          ) : (
+            <NotMeasuredTile label="Dispatch, 15 min" detail={dispatch.detail} />
+          )}
           <LatencyTile label="API latency, 15 min" section={summary.controllerLatency15m} />
           <LatencyTile label="API latency, 24 h" section={summary.controllerLatency24h} />
         </div>
@@ -272,10 +288,13 @@ function ThroughputSections({
 function Block({
   title,
   section,
+  keepChildren,
   children,
 }: {
   readonly title: string;
   readonly section: Section;
+  /** The children show their own "not measured" parts, so the block keeps them. */
+  readonly keepChildren?: true;
   readonly children?: ReactNode;
 }) {
   return (
@@ -284,7 +303,11 @@ function Block({
         <h3 className="font-medium text-sm">{title}</h3>
         <SectionAge section={section} />
       </div>
-      {section.status === "not-measured" ? <NotMeasured section={section} /> : children}
+      {section.status === "not-measured" && !keepChildren ? (
+        <NotMeasured section={section} />
+      ) : (
+        children
+      )}
     </div>
   );
 }
@@ -334,6 +357,16 @@ function Tile({
   );
 }
 
+function NotMeasuredTile({ label, detail }: { readonly label: string; readonly detail: string }) {
+  return (
+    <div className="flex min-w-0 flex-col rounded-md border border-dashed px-2.5 py-2">
+      <span className="truncate text-muted-foreground text-xs">{label}</span>
+      <span className="font-medium text-sm">Not measured</span>
+      <span className="text-muted-foreground text-xs">{detail}</span>
+    </div>
+  );
+}
+
 function LatencyTile({
   label,
   section,
@@ -342,13 +375,7 @@ function LatencyTile({
   readonly section: ThroughputSummary["controllerLatency15m"];
 }) {
   if (section.status === "not-measured") {
-    return (
-      <div className="flex min-w-0 flex-col rounded-md border border-dashed px-2.5 py-2">
-        <span className="truncate text-muted-foreground text-xs">{label}</span>
-        <span className="font-medium text-sm">Not measured</span>
-        <span className="text-muted-foreground text-xs">{section.detail}</span>
-      </div>
-    );
+    return <NotMeasuredTile label={label} detail={section.detail} />;
   }
   const { meanMs, p90Ms, requests, windowMs } = section.data;
   return (
