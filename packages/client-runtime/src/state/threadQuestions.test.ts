@@ -243,7 +243,7 @@ describe("thread questions", () => {
     expect(
       sentAnswerChosenOptionIds(
         asked({ ...stored, draftRevision: 9 }, { options: ambiguous, sentInMessageId: sentIn }),
-        { ...record, messageId: sentIn },
+        { ...record, messageId: "message-1" },
       ),
     ).toEqual(["both"]);
     // A later answer, sent by another message, is not this message's choice.
