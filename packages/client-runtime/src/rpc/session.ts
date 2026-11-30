@@ -1,6 +1,7 @@
 import {
   type ServerConfig,
   type ServerConfigStreamEvent,
+  WsRpcGroup,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -28,6 +30,7 @@ import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Socket from "effect/socket/Socket";
 
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
@@ -61,6 +64,8 @@ export interface RpcSession {
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
+  /** Waits for a unary request sent since the last inbound frame, and returns that frame count. */
+  readonly awaitPendingRequest: Effect.Effect<number>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -71,6 +76,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly pingInterval?: Duration.Input;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -228,10 +234,17 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
+    const pendingRequest = Latch.makeUnsafe();
+    const awaitPendingRequest: Effect.Effect<number> = Effect.suspend(() =>
+      pendingRequest.isOpen()
+        ? Effect.succeed(inboundFrames)
+        : pendingRequest.await.pipe(Effect.andThen(awaitPendingRequest)),
+    );
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
+        pendingRequest.closeUnsafe();
       });
       return socket;
     };
@@ -251,6 +264,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const layerProtocol = Layer.effect(
       RpcClient.Protocol,
       RpcClient.makeProtocolSocket({
+        pingInterval: options.pingInterval,
         pingTimeout: PING_TIMEOUT,
         retryTransientErrors: false,
         retryPolicy: Schedule.recurs(0),
@@ -261,10 +275,17 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // Requests still go through, so they fail with the protocol error.
         Effect.map((protocol) => ({
           ...protocol,
-          send: (clientId, request, transferables) =>
-            request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)
-              ? Effect.void
-              : protocol.send(clientId, request, transferables),
+          send: (clientId, request, transferables) => {
+            if (request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)) {
+              return Effect.void;
+            }
+            const send = protocol.send(clientId, request, transferables);
+            if (request._tag !== "Request") return send;
+            const rpc = WsRpcGroup.requests.get(request.tag);
+            // Some subscriptions intentionally wait for an event before sending a first frame.
+            if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) return send;
+            return pendingRequest.open.pipe(Effect.andThen(send));
+          },
         })),
       ),
     ).pipe(
@@ -465,6 +486,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
+      awaitPendingRequest,
       closed: Effect.raceFirst(
         Deferred.await(disconnected),
         Deferred.await(configSubscriptionClosed),

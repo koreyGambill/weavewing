@@ -10,9 +10,9 @@ export type MobileApplicationActiveWakeup = Extract<
 export function mobileApplicationActiveWakeup(
   backgroundedAtMs: number | null,
   activeAtMs: number,
-): MobileApplicationActiveWakeup {
-  return backgroundedAtMs !== null &&
-    activeAtMs - backgroundedAtMs >= MOBILE_LONG_BACKGROUND_AFTER_MS
+): MobileApplicationActiveWakeup | null {
+  if (backgroundedAtMs === null) return null;
+  return activeAtMs - backgroundedAtMs >= MOBILE_LONG_BACKGROUND_AFTER_MS
     ? "application-active-long"
     : "application-active-probe";
 }
