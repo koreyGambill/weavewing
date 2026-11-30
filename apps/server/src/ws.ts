@@ -35,7 +35,7 @@ import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
-  PeerLinkError,
+  ThreadHandoffError,
   AcpRegistryOperationError,
   CommandId,
   authScopeResponse,
@@ -2858,20 +2858,12 @@ export const layerWsRpc = (
         [WS_METHODS.peerLinksHandoffThread]: (input) =>
           Option.match(threadHandoff, {
             onNone: () =>
-              Effect.fail(
-                new PeerLinkError({
-                  reason: "disabled",
-                  message: "Thread handoff is unavailable.",
-                }),
-              ),
+              Effect.fail(new ThreadHandoffError({ message: "Thread handoff is unavailable." })),
             onSome: (handoff) =>
               handoff
                 .move(input)
                 .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new PeerLinkError({ reason: "handoff", message: cause.message, cause }),
-                  ),
+                  Effect.mapError((cause) => new ThreadHandoffError({ message: cause.message })),
                 ),
           }),
         [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),

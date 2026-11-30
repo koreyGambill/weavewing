@@ -135,6 +135,7 @@ import {
   PeerLinkRemoveInput,
   PeerLinkRemoveResult,
   PeerLinkRequestAnswerInput,
+  ThreadHandoffError,
   ThreadHandoffInput,
   ThreadHandoffResult,
   PeerLinkRequestError,
@@ -1127,7 +1128,7 @@ const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabas
 const WsPeerLinksHandoffThreadRpc = Rpc.make(WS_METHODS.peerLinksHandoffThread, {
   payload: ThreadHandoffInput,
   success: ThreadHandoffResult,
-  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {

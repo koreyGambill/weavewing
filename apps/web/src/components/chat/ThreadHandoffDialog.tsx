@@ -10,6 +10,7 @@ import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLi
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
   DialogDescription,
@@ -47,12 +48,16 @@ export function ThreadHandoffLink({
       {text}
     </Link>
   ) : (
-    <span
-      className="shrink-0 truncate text-xs text-muted-foreground"
-      title="Pair this client with the other machine to open the thread."
-    >
-      {text}
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span tabIndex={0} className="max-w-40 shrink-0 truncate text-xs text-muted-foreground" />
+        }
+      >
+        {text}
+      </TooltipTrigger>
+      <TooltipPopup>Pair this client with the other machine to open the thread.</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -73,19 +78,16 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const submit = async (destination: EnvironmentId) => {
     setPending(destination);
     setError(null);
-    try {
-      const outcome = await move({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.threadId, destination },
-      });
-      if (outcome._tag === "Success") setResult(outcome.value);
-      else {
-        const cause = squashAtomCommandFailure(outcome);
-        setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
-      }
-    } finally {
-      setPending(null);
+    const outcome = await move({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.threadId, destination },
+    });
+    if (outcome._tag === "Success") setResult(outcome.value);
+    else {
+      const cause = squashAtomCommandFailure(outcome);
+      setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
     }
+    setPending(null);
   };
 
   return (

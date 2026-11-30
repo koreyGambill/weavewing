@@ -63,6 +63,11 @@ export const ThreadHandoffResult = Schema.Struct({
 });
 export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
 
+export class ThreadHandoffError extends Schema.TaggedError<ThreadHandoffError>()(
+  "ThreadHandoffError",
+  { message: Schema.String },
+) {}
+
 export const ThreadHandoffImportInput = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
@@ -114,7 +119,6 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
     "unknown_link",
     "storage",
     "disabled",
-    "handoff",
   ]),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),

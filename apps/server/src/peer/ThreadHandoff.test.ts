@@ -8,10 +8,10 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  ThreadHandoffImportResult,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,7 +21,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as EventStore from "../persistence/OrchestrationEventStore.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -190,9 +190,8 @@ it.effect("archives only after the linked server accepts the conversation", () =
             code: "orchestration_error",
             message: "Destination unavailable.",
           });
-        return yield* Schema.decodeUnknownEffect(request.success)({ threadId: remoteThread }).pipe(
-          Effect.orDie,
-        );
+        expect(request.success).toBe(ThreadHandoffImportResult);
+        return { threadId: remoteThread } as typeof request.success.Type;
       }),
   });
   return Effect.gen(function* () {

@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type ProjectId,
   type ProviderInteractionMode,
+  resolveProjectProviderInstanceEnabled,
   ThreadHandoffImportResult,
   type ThreadHandoffImportInput,
   type ThreadHandoffInput,
@@ -17,10 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import {
-  resolveProjectProviderInstanceEnabled,
-  resolveProjectSettings,
-} from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";

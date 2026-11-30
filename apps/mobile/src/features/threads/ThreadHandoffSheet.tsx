@@ -75,19 +75,16 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const submit = async (destination: EnvironmentId) => {
     setPending(destination);
     setError(null);
-    try {
-      const outcome = await move({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.threadId, destination },
-      });
-      if (outcome._tag === "Success") setResult(outcome.value);
-      else {
-        const cause = squashAtomCommandFailure(outcome);
-        setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
-      }
-    } finally {
-      setPending(null);
+    const outcome = await move({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.threadId, destination },
+    });
+    if (outcome._tag === "Success") setResult(outcome.value);
+    else {
+      const cause = squashAtomCommandFailure(outcome);
+      setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
     }
+    setPending(null);
   };
 
   return (

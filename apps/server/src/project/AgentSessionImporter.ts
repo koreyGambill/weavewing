@@ -9,7 +9,6 @@ import {
   AgentSessionScanError,
   AgentSessionSource,
   EventId,
-  MessageId,
   ProjectId,
   ProviderDriverKind,
   ThreadId,
@@ -438,7 +437,12 @@ const make = Effect.gen(function* () {
           yield* eventSink.write({
             events: [
               ...messages.flatMap((message, index) =>
-                messageEvents({ threadId: input.threadId, index, message }),
+                importedMessageEvents({
+                  prefix: IMPORT_EVENT_PREFIX,
+                  threadId: input.threadId,
+                  index,
+                  message,
+                }),
               ),
               {
                 id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${input.threadId}:native-history`),
