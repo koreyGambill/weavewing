@@ -3,6 +3,10 @@ import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
   OrchestratorMcpEnvironmentTarget,
+  ThreadHandoffImportInput,
+  ThreadHandoffImportResult,
+  ThreadHandoffInput,
+  ThreadHandoffResult,
   MonitoringFindingId,
   MonitoringFinding,
   NotificationBody,
@@ -197,21 +201,32 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
 }).annotate(Tool.Destructive, true);
 
+const ThreadImportTool = Tool.make("t3_thread_import", {
+  ...commandTool,
+  description:
+    "Receive conversation history from a linked environment. Called by the sending server.",
+  parameters: ThreadHandoffImportInput,
+  success: ThreadHandoffImportResult,
+}).annotate(Tool.Destructive, true);
+
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers.",
+    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment; pass destination, and optionally projectId there. The source is archived after receipt.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["fork", "merge_back", "status"]),
+    action: Schema.Literals(["fork", "merge_back", "status", "handoff"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     sourcePoint: Schema.optional(OrchestrationV2ThreadForkSourcePoint),
     targetThreadId: Schema.optional(ThreadId),
     scope: Schema.optional(OrchestrationV2MergeBackScope),
+    destination: Schema.optional(ThreadHandoffInput.fields.destination),
+    projectId: ThreadHandoffInput.fields.projectId,
     title: Schema.optional(TrimmedNonEmptyString),
   }),
   success: Schema.Union([
     Schema.Struct({ sequence: NonNegativeInt, targetThreadId: ThreadId }),
+    ThreadHandoffResult,
     Schema.Struct({
       transfers: Schema.Array(
         Schema.Struct({
@@ -329,6 +344,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
+  ThreadImportTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

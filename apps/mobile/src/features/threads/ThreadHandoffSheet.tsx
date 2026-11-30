@@ -1,0 +1,149 @@
+import { useAtomValue } from "@effect/atom-react";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ScopedThreadRef, ThreadHandoffResult } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { FitSheet } from "../../components/ui/FitSheet";
+import { Sheet } from "../../components/ui/Sheet";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { peerLinkEnvironment } from "../../state/peerLinks";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { createInboxDismissal } from "../inbox/inboxDismissal";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
+
+const handoffThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(Atom.keepAlive);
+const noPermissionAtom = Atom.make(false);
+
+export function useCanHandoffThread(environmentId: EnvironmentId | null) {
+  const config = useEnvironmentServerConfig(environmentId);
+  const permitted = useAtomValue(
+    environmentId === null
+      ? noPermissionAtom
+      : peerLinkEnvironment.handoffThread.permissionAtom(environmentId),
+  );
+  return (
+    permitted &&
+    offersLinkedEnvironments(config ?? undefined) &&
+    config?.environment.capabilities.threadHandoff === true
+  );
+}
+
+export function openThreadHandoff(thread: ScopedThreadRef) {
+  appAtomRegistry.set(handoffThreadAtom, thread);
+}
+
+export function ThreadHandoffSheetHost({ thread }: { readonly thread: ScopedThreadRef }) {
+  const selected = useAtomValue(handoffThreadAtom);
+  return selected?.environmentId === thread.environmentId &&
+    selected.threadId === thread.threadId ? (
+    <ThreadHandoffSheet thread={thread} />
+  ) : null;
+}
+
+function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
+  const links = useEnvironmentQuery(
+    peerLinkEnvironment.list({ environmentId: thread.environmentId, input: {} }),
+  );
+  const move = useAtomCommand(peerLinkEnvironment.handoffThread, { reportFailure: false });
+  const openThread = useOpenLinkedThread();
+  const [result, setResult] = useState<ThreadHandoffResult | null>(null);
+  const [pending, setPending] = useState<EnvironmentId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [dismissal] = useState(createInboxDismissal);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the native dismissal fallback when the sheet unmounts
+  useEffect(() => dismissal.dispose, [dismissal]);
+  const { presentation } = useEnvironmentPresentation(result?.environmentId ?? null);
+  const connected = presentation?.connection.phase === "connected";
+  const targets =
+    links.data?.links.filter(
+      (link) => link.access !== "read-only" && link.status === "reachable",
+    ) ?? [];
+  const completeDismissal = () => {
+    appAtomRegistry.set(handoffThreadAtom, null);
+    if (opening && result !== null) openThread(result);
+  };
+
+  const submit = async (destination: EnvironmentId) => {
+    setPending(destination);
+    setError(null);
+    try {
+      const outcome = await move({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.threadId, destination },
+      });
+      if (outcome._tag === "Success") setResult(outcome.value);
+      else {
+        const cause = squashAtomCommandFailure(outcome);
+        setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
+      }
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return (
+    <Sheet
+      title={result ? "Conversation handed off" : "Continue on another machine"}
+      open={!opening}
+      onClose={() => dismissal.complete(completeDismissal)}
+    >
+      <FitSheet header={null} contentContainerClassName="px-5 pb-5 pt-2">
+        <View className="gap-3">
+          <Text>
+            {result
+              ? result.sourceArchived
+                ? "The source thread is archived."
+                : "The destination has the conversation. The source thread is still open."
+              : "Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here."}
+          </Text>
+          {result ? (
+            connected ? (
+              <Button
+                label="Open destination thread"
+                onPress={() => {
+                  setOpening(true);
+                  dismissal.arm(() => {
+                    appAtomRegistry.set(handoffThreadAtom, null);
+                    openThread(result);
+                  });
+                }}
+              />
+            ) : (
+              <Text>Pair this client with the other machine to open the thread.</Text>
+            )
+          ) : (
+            <>
+              {links.error && <Text>{links.error}</Text>}
+              {links.data === null && links.error === null && (
+                <Text>Checking linked machines…</Text>
+              )}
+              {links.data !== null && targets.length === 0 && (
+                <Text>Add a reachable link with write access in Settings → Environments.</Text>
+              )}
+              {targets.map((link) => (
+                <Button
+                  key={link.environmentId}
+                  label={`Continue on ${link.label}`}
+                  disabled={pending !== null}
+                  loading={pending === link.environmentId}
+                  onPress={() => void submit(link.environmentId)}
+                  fullWidth
+                />
+              ))}
+              {error && <Text accessibilityRole="alert">{error}</Text>}
+            </>
+          )}
+        </View>
+      </FitSheet>
+    </Sheet>
+  );
+}

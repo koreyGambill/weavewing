@@ -1952,6 +1952,8 @@ export function threadShellFromProjection(
         )
       : undefined;
   return {
+    ...(projection.thread.continuedFrom && { continuedFrom: projection.thread.continuedFrom }),
+    ...(projection.thread.continuedOn && { continuedOn: projection.thread.continuedOn }),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
@@ -2314,6 +2316,8 @@ function shellFromState(input: {
   readonly visibleItemCount: number;
 }): OrchestrationV2ThreadShell {
   return {
+    ...(input.state.thread.continuedFrom && { continuedFrom: input.state.thread.continuedFrom }),
+    ...(input.state.thread.continuedOn && { continuedOn: input.state.thread.continuedOn }),
     createdBy: input.state.thread.createdBy,
     creationSource: input.state.thread.creationSource,
     id: input.state.thread.id,

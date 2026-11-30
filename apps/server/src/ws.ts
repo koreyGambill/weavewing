@@ -17,6 +17,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as ThreadHandoff from "./peer/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -34,6 +35,7 @@ import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
+  PeerLinkError,
   AcpRegistryOperationError,
   CommandId,
   authScopeResponse,
@@ -1605,6 +1607,7 @@ export const layerWsRpc = (
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+      const threadHandoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -2852,6 +2855,25 @@ export const layerWsRpc = (
           peerLinks.list.pipe(
             Effect.map((links) => forClient[WS_METHODS.peerLinksList]({ links }, client)),
           ),
+        [WS_METHODS.peerLinksHandoffThread]: (input) =>
+          Option.match(threadHandoff, {
+            onNone: () =>
+              Effect.fail(
+                new PeerLinkError({
+                  reason: "disabled",
+                  message: "Thread handoff is unavailable.",
+                }),
+              ),
+            onSome: (handoff) =>
+              handoff
+                .move(input)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new PeerLinkError({ reason: "handoff", message: cause.message, cause }),
+                  ),
+                ),
+          }),
         [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
         [WS_METHODS.peerLinksUnlink]: ({ environmentId }) =>
           peerLinks.unlink(environmentId).pipe(Effect.map((removed) => ({ removed }))),
@@ -3862,6 +3884,7 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
+    const threadHandoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -3965,6 +3988,12 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(
+                Option.match(threadHandoff, {
+                  onNone: () => Layer.empty,
+                  onSome: (handoff) => Layer.succeed(ThreadHandoff.ThreadHandoff, handoff),
+                }),
+              ),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(

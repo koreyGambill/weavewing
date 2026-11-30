@@ -24,6 +24,7 @@ import {
   readCaller,
   readThread,
   threadNotFound,
+  assertFullAccess,
   unavailable,
 } from "../../threadAccess.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -31,6 +32,8 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
+import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
+import { callerLinkOrigin } from "../../linkOrigin.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -267,6 +270,28 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
+  t3_thread_import: McpToolAccess.startsThreads(
+    () => ({ runtimeMode: "approval-required" }),
+    (input, { interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        const { client } = yield* McpInvocationContext.McpInvocationContext;
+        if (
+          client?.linked !== true ||
+          client.senderThread === undefined ||
+          linkOrigin === undefined
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment can send a thread handoff.",
+          });
+        }
+        const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+        return Option.isNone(handoff)
+          ? yield* unavailable()
+          : yield* handoff.value.receive(input, client.senderThread, linkOrigin, interactionMode);
+      }),
+    "stamped",
+  ),
   t3_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
     McpToolAccess.reads((input) =>
@@ -291,6 +316,26 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           yield* limitedOutside((limits, callerThreadId) =>
             limits.refuseOutside(callerThreadId, "fork or merge threads"),
           );
+          if (input.action === "handoff") {
+            const caller = yield* readCaller();
+            yield* assertFullAccess(caller, "Handing off a conversation requires full access.");
+            if (callerLinkOrigin(caller) !== undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "A linked caller cannot send conversations to other environments.",
+              });
+            }
+            const destination = yield* required(input.destination, "destination");
+            const { projection } = yield* readThread(input.threadId);
+            const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+            return Option.isNone(handoff)
+              ? yield* unavailable()
+              : yield* handoff.value.move({
+                  threadId: projection.thread.id,
+                  destination,
+                  ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                });
+          }
           const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
           const { threads, projection } = yield* readThread(input.threadId);
           const commandId = yield* newCommandId();

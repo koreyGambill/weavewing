@@ -1,3 +1,9 @@
+import {
+  canHandoffThreadAtom,
+  cannotHandoffThreadAtom,
+  openThreadHandoff,
+} from "../state/peerLinks";
+import { ArrowRightIcon } from "lucide-react";
 import { DraftProjectPicker } from "./chat/DraftProjectPicker";
 import { openDraftProjectPicker } from "~/draftProjectPicker";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -626,6 +632,11 @@ function OpenCommandPaletteDialog(props: {
   const canToggleTracking = useEnvironmentScope(
     trackDraftEnvironmentId,
     AuthOrchestrationOperateScope,
+  );
+  const canHandoffActiveThread = useAtomValue(
+    activeThread === null
+      ? cannotHandoffThreadAtom
+      : canHandoffThreadAtom(activeThread.environmentId),
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
@@ -1599,6 +1610,20 @@ function OpenCommandPaletteDialog(props: {
       disabled: !canChangeActiveThreadFolder,
       run: async () => {
         openChangeThreadFolder(threadRef);
+      },
+    });
+  }
+
+  if (activeThread && activeThread.archivedAt === null && canHandoffActiveThread) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:handoff-thread",
+      title: "Continue on another machine…",
+      icon: <ArrowRightIcon className={ITEM_ICON_CLASS} />,
+      searchTerms: ["handoff", "move", "machine", "transfer"],
+      run: async () => {
+        openThreadHandoff(threadRef);
       },
     });
   }

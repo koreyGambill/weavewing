@@ -5,13 +5,14 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessReadScope, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect, useEffectEvent } from "react";
 
 import { desktopSameHostEnvironmentIds } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
@@ -27,6 +28,28 @@ export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: Environm
     offersLinkedEnvironments(get(environmentPresentations.serverConfigsAtom).get(environmentId)),
   ).pipe(Atom.withLabel(`peer-links:offered:${environmentId}`)),
 );
+
+export const cannotHandoffThreadAtom = Atom.make(false);
+
+export const canHandoffThreadAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(offersLinkedEnvironmentsAtom(environmentId)) &&
+      get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment.capabilities
+        .threadHandoff === true &&
+      get(peerLinkEnvironment.handoffThread.permissionAtom(environmentId)),
+  ),
+);
+
+export function readCanHandoffThread(environmentId: EnvironmentId) {
+  return appAtomRegistry.get(canHandoffThreadAtom(environmentId));
+}
+
+export const handoffThreadDialogAtom = Atom.make<ScopedThreadRef | null>(null).pipe(Atom.keepAlive);
+
+export function openThreadHandoff(thread: ScopedThreadRef) {
+  appAtomRegistry.set(handoffThreadDialogAtom, thread);
+}
 
 const offersNoLinksAtom = Atom.make(false).pipe(Atom.withLabel("peer-links:offered:none"));
 

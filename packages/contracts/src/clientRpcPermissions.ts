@@ -141,6 +141,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
+  [WS_METHODS.peerLinksHandoffThread]: AuthAccessWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -153,6 +154,9 @@ export function clientRpcRequiredScopes(
 ): readonly AuthEnvironmentScope[] {
   if (method === ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff) {
     return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.peerLinksHandoffThread) {
+    return [AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
   }
   if (method === WS_METHODS.threadsHandoffToWorktree) {
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];

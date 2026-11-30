@@ -197,6 +197,11 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
+const OrchestrationV2ThreadContinuation = Schema.Struct({
+  ...OrchestrationV2LinkedSender.fields,
+  environmentLabel: Schema.String,
+});
+
 export const OrchestrationV2NativeRefStrength = Schema.Literals(["strong", "weak", "none"]);
 export type OrchestrationV2NativeRefStrength = typeof OrchestrationV2NativeRefStrength.Type;
 
@@ -647,6 +652,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
+  continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   /** Set on a delegated child when its parent named a role. */
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
@@ -2522,6 +2529,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
+  continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
   /** The automation whose run started this thread, named by its first message. Absent from older servers. */
@@ -4023,6 +4032,15 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.archive"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    handoff: Schema.Struct({
+      snapshotSequence: NonNegativeInt,
+      target: OrchestrationV2ThreadContinuation,
+    }),
+  }),
   /** Replaces the thread's waiting items with everything its three stores report now. */
   Schema.Struct({
     type: Schema.Literal("thread.waiting.sync"),

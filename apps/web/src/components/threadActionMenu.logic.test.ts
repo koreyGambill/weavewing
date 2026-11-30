@@ -85,13 +85,15 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive and changing folder while the thread is running", () => {
+  it("disables archive, handoff and changing folder while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
       canChangeFolder: true,
+      canHandoffThread: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "handoff-thread")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "change-folder")?.disabled).toBe(true);
   });
 });

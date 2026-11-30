@@ -432,6 +432,20 @@ ends, as for any delegated task. It keeps following the task across restarts.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 
+### Continue a thread on another machine
+
+When the thread is idle, open its menu and choose **Continue on another machine**.
+Pick a linked machine with write access and one registered project for the same
+repository. The destination opens the user and assistant messages in a fresh
+session with that project's default provider. Your files, attachments, and
+provider session stay on the source machine.
+
+The source moves to Archived after the destination saves the conversation.
+Open the archived thread to see where it went, or restore it to continue the
+original thread. To bring newer messages back, use **Continue on another
+machine** on the destination thread and pick the original machine. That needs a
+link in the other direction.
+
 ## Manage or revoke access
 
 **Settings → Environments** lists who comes in to each server, the pairing

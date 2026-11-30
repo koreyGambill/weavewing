@@ -1,0 +1,154 @@
+import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ScopedThreadRef, ThreadHandoffResult } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
+import { useState } from "react";
+
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+
+export function ThreadHandoffDialogHost() {
+  const thread = useAtomValue(handoffThreadDialogAtom);
+  return thread && <ThreadHandoffDialog key={JSON.stringify(thread)} thread={thread} />;
+}
+
+export function ThreadHandoffLink({
+  thread,
+  direction,
+  onOpen,
+}: {
+  readonly thread: ScopedThreadRef & { readonly environmentLabel: string };
+  readonly direction: "from" | "on";
+  readonly onOpen?: () => void;
+}) {
+  const { presentation } = useEnvironmentPresentation(thread.environmentId);
+  const label = presentation?.entry.target.label ?? thread.environmentLabel;
+  const connected = presentation?.connection.phase === "connected";
+  const text = direction === "from" ? `Continued from ${label}` : `Continued on ${label}`;
+  return connected ? (
+    <Link
+      to="/$environmentId/$threadId"
+      params={{ environmentId: thread.environmentId, threadId: thread.threadId }}
+      onClick={onOpen}
+      className="max-w-40 shrink-0 truncate text-xs text-muted-foreground underline-offset-4 hover:underline"
+    >
+      {text}
+    </Link>
+  ) : (
+    <span
+      className="shrink-0 truncate text-xs text-muted-foreground"
+      title="Pair this client with the other machine to open the thread."
+    >
+      {text}
+    </span>
+  );
+}
+
+function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
+  const links = useEnvironmentQuery(
+    peerLinkEnvironment.list({ environmentId: thread.environmentId, input: {} }),
+  );
+  const move = useAtomCommand(peerLinkEnvironment.handoffThread, { reportFailure: false });
+  const [pending, setPending] = useState<EnvironmentId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ThreadHandoffResult | null>(null);
+  const close = () => appAtomRegistry.set(handoffThreadDialogAtom, null);
+  const targets =
+    links.data?.links.filter(
+      (link) => link.access !== "read-only" && link.status === "reachable",
+    ) ?? [];
+
+  const submit = async (destination: EnvironmentId) => {
+    setPending(destination);
+    setError(null);
+    try {
+      const outcome = await move({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.threadId, destination },
+      });
+      if (outcome._tag === "Success") setResult(outcome.value);
+      else {
+        const cause = squashAtomCommandFailure(outcome);
+        setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
+      }
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && pending === null) close();
+      }}
+    >
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {result ? "Conversation handed off" : "Continue on another machine"}
+          </DialogTitle>
+          <DialogDescription>
+            {result
+              ? result.sourceArchived
+                ? "The source thread is archived. Continue on the destination machine."
+                : "The destination has the conversation. The source thread is still open."
+              : "Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          {result ? (
+            <ThreadHandoffLink thread={result} direction="on" onOpen={close} />
+          ) : (
+            <div className="grid gap-2">
+              {links.error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {links.error}
+                </p>
+              )}
+              {links.data === null && links.error === null && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Checking linked machines…
+                </p>
+              )}
+              {links.data !== null && targets.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Add a reachable link with write access in Settings → Environments.
+                </p>
+              )}
+              {targets.map((link) => (
+                <Button
+                  key={link.environmentId}
+                  variant="outline"
+                  disabled={pending !== null}
+                  onClick={() => void submit(link.environmentId)}
+                >
+                  {pending === link.environmentId
+                    ? `Moving to ${link.label}…`
+                    : `Continue on ${link.label}`}
+                </Button>
+              ))}
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+            </div>
+          )}
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
