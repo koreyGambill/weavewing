@@ -22,7 +22,7 @@ import {
   toolsFooterState,
   toolsLabel,
   withRowSwitched,
-} from "./threadTools";
+} from "./threadTools.ts";
 
 const ALL_SEVEN = [
   "Artifact",
@@ -264,7 +264,12 @@ describe("threadToolsProvider", () => {
 describe("toolsChangedSummary", () => {
   it("names what changed and the added estimate only when it is known", () => {
     expect(
-      toolsChangedSummary({ kind: "changed", onCount: 2, estimatedTokens: 3_400, serversLeftOut: 1 }),
+      toolsChangedSummary({
+        kind: "changed",
+        onCount: 2,
+        estimatedTokens: 3_400,
+        serversLeftOut: 1,
+      }),
     ).toBe("2 switched on, 1 MCP server off, about +3,400 tokens");
     expect(
       toolsChangedSummary({
