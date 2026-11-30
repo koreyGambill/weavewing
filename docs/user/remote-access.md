@@ -67,8 +67,11 @@ the phone's access independently. A computer already saved on the phone keeps
 its existing grant.
 
 The invitation screen shows when the first of its grants expires, and hides the
-invitation after that. **Revoke all** cancels every grant the invitation issued.
-If a computer cannot revoke its grant, the screen names it and offers a retry.
+invitation after that. **Revoke all** cancels every unused grant the
+invitation issued. If a computer has no unused grant left, because a device
+already used it or it was revoked earlier, the screen names that computer.
+Remove any device that should not have access in **Settings → Environments**. If a computer
+cannot revoke its grant, the screen names it and offers a retry.
 
 ### Reach one machine several ways
 

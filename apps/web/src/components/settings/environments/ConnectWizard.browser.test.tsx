@@ -387,6 +387,93 @@ describe("PairDeviceForm", () => {
     });
   });
 
+  it("names computers that report nothing to revoke and does not retry them", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      issuedGrant(environmentId),
+    );
+    const servers = [
+      connectedServer(serviceId, "Laptop"),
+      connectedServer(desktopId, "Desktop"),
+      connectedServer(serverId, "Server"),
+    ];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr />,
+    );
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Server", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Create QR code" }));
+    const qrCode = screen.getByRole("img", { name: "Pair with these computers" });
+    await expect.element(qrCode).toBeVisible();
+    state.revokePairingLink.mockImplementation(async ({ environmentId }) =>
+      environmentId === serviceId
+        ? AsyncResult.success({ revoked: true })
+        : environmentId === desktopId
+          ? AsyncResult.success({ revoked: false })
+          : AsyncResult.failure(Cause.fail(new Error("Server went offline"))),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Revoke all" }));
+
+    await expect.element(qrCode).not.toBeInTheDocument();
+    const notRevoked = screen.getByText("No unused grant was left to revoke on Desktop.", {
+      exact: false,
+    });
+    await expect.element(notRevoked).toBeVisible();
+    const removeAdvice = screen.getByText(
+      "Remove any device that should not have access in Settings → Environments.",
+      { exact: false },
+    );
+    await expect.element(removeAdvice).toBeVisible();
+    await expect
+      .element(
+        screen.getByText("Could not revoke unused pairing grants on Server.", { exact: false }),
+      )
+      .toBeVisible();
+
+    state.revokePairingLink.mockClear();
+    state.revokePairingLink.mockResolvedValue(AsyncResult.success({ revoked: false }));
+    const retryCleanup = screen.getByRole("button", { name: "Retry revoking unused grants" });
+    await userEvent.click(retryCleanup);
+    await expect.element(retryCleanup).not.toBeInTheDocument();
+    expect(state.revokePairingLink).toHaveBeenCalledExactlyOnceWith({
+      environmentId: serverId,
+      input: { id: "server-grant" },
+    });
+    await expect
+      .element(
+        screen.getByText("No unused grant was left to revoke on Desktop, Server.", {
+          exact: false,
+        }),
+      )
+      .toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await expect.element(removeAdvice).not.toBeInTheDocument();
+  });
+
+  it("names the computer when revoking a single link finds nothing to revoke", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockResolvedValue(issuedGrant("laptop"));
+    await using screen = await render(
+      <PairDeviceForm servers={[connectedServer(serviceId, "Laptop")]} qr={false} />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    state.revokePairingLink.mockResolvedValue(AsyncResult.success({ revoked: false }));
+    await userEvent.click(screen.getByRole("button", { name: "Revoke", exact: true }));
+
+    await expect
+      .element(screen.getByText("No unused grant was left to revoke on Laptop.", { exact: false }))
+      .toBeVisible();
+    expect(state.revokePairingLink).toHaveBeenCalledExactlyOnceWith({
+      environmentId: serviceId,
+      input: { id: "laptop-grant" },
+    });
+  });
+
   it("keeps one trust group and checks each peer's pairing policy and permissions", async () => {
     setup([[otherId, remoteClientsOff]]);
     const laptop = connectedServer(serviceId, "Laptop");
