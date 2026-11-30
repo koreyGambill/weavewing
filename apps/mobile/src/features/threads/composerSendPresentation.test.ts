@@ -31,4 +31,19 @@ describe("resolveComposerSendPresentation", () => {
     expect(presentation.alternate).toBeNull();
     expect(presentation.offersFollowUpChoice).toBe(false);
   });
+
+  it("queues a message that needs its own turn with no steering shortcut", () => {
+    const input = {
+      ...idle,
+      running: true,
+      canSteer: true,
+      followUpBehavior: "steer",
+      startsOwnTurn: true,
+    } as const;
+    expect(resolveComposerSendPresentation(input)).toMatchObject({
+      action: "queue",
+      alternate: null,
+      offersFollowUpChoice: false,
+    });
+  });
 });

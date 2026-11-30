@@ -747,14 +747,6 @@ export function useThreadComposerState(input: {
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction === "queue"
-          ? "queue"
-          : "auto";
-
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
     // Like a fresh session, the refresh waits for the next regular prompt in this side chat.
@@ -763,8 +755,26 @@ export function useThreadComposerState(input: {
       !freshContext &&
       !text.startsWith("/") &&
       thread.lineage.sideChat === true &&
-      serverConfig?.environment.capabilities.sideChatContextRefresh === true &&
       isSideChatRefreshArmed(threadKey);
+    if (
+      refreshSideChatContext &&
+      serverConfig &&
+      serverConfig.environment.capabilities.sideChatContextRefresh !== true
+    ) {
+      Dialog.alert(
+        "Newest context unavailable",
+        "Turn off Get newest context to send this message with the current context.",
+      );
+      return null;
+    }
+    const followUpDispatchMode =
+      setupRunning || (refreshSideChatContext && activeThreadBusy)
+        ? "queue"
+        : followUpAction === "auto"
+          ? null
+          : followUpAction === "queue"
+            ? "queue"
+            : "auto";
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();

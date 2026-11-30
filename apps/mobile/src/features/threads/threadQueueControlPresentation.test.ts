@@ -6,6 +6,17 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
 
 describe("threadQueueControlPresentation", () => {
+  it("can send newest context when idle but cannot promote it into an active turn", () => {
+    const input = { busy: false, hasSideChatRefresh: true, text: "Queued message" };
+    expect(
+      resolveThreadQueueRowControls({ ...input, canSendNow: false, canPromoteToSteer: true })
+        .canSend,
+    ).toBe(false);
+    expect(
+      resolveThreadQueueRowControls({ ...input, canSendNow: true, canPromoteToSteer: false })
+        .canSend,
+    ).toBe(true);
+  });
   it.each([
     { busy: false, isEditing: false, expected: true },
     { busy: true, isEditing: false, expected: false },

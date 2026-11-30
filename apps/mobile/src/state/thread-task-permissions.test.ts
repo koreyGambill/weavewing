@@ -350,16 +350,22 @@ describe("mobile task permissions", () => {
       expect(state.setRefreshArmed).not.toHaveBeenCalled();
     });
 
-    it("does not capture an arm the thread or server cannot honor", async () => {
+    it("keeps the draft when the server no longer supports the armed refresh", async () => {
       armSideChat();
       state.serverConfig = {
         ...state.serverConfig,
         environment: { capabilities: {} },
       } as ServerConfig;
       const composer = useThreadComposerState(NO_SIDE_CHATS);
-      await composer.onSendMessage();
+      expect(await composer.onSendMessage()).toBeNull();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      expect(state.setRefreshArmed).not.toHaveBeenCalled();
+    });
+
+    it("does not capture an arm outside its side chat", async () => {
       armSideChat();
       state.thread.lineage = { ...state.thread.lineage, sideChat: undefined };
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
       await composer.onSendMessage();
       for (const [queued] of state.enqueue.mock.calls as unknown as [object][]) {
         expect(queued).not.toHaveProperty("refreshSideChatContext");
