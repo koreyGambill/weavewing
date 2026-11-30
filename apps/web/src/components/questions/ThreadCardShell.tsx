@@ -147,7 +147,7 @@ export function ThreadCardHeading({
       >
         {refLabel}
       </span>
-      <h3 className="min-w-0 flex-1 text-sm font-medium leading-snug break-words">{title}</h3>
+      <h3 className="min-w-40 flex-1 text-sm font-medium leading-snug break-words">{title}</h3>
     </>
   );
 }
@@ -187,7 +187,8 @@ export function ThreadCard({
         waiting ? "border-l-primary" : "border-l-border",
       )}
     >
-      <header className="flex min-w-0 items-start gap-2">
+      {/* Controls wrap below the title in a narrow pane rather than squeezing it to one letter. */}
+      <header className="flex min-w-0 flex-wrap items-start gap-2">
         {onCollapse ? (
           <button
             type="button"
