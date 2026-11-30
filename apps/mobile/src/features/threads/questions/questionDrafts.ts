@@ -1,11 +1,9 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { discussNotesToTakeOff } from "@t3tools/client-runtime/state/waiting-item-references";
-import type { ComposerContextRecord, ThreadWorkspace } from "@t3tools/contracts";
+import type { ThreadWorkspace } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../../state/atom-registry";
 import {
-  readThreadQuestionsWorkspace,
   refreshThreadQuestions,
   threadQuestionDraft,
   type QuestionThreadRef,
@@ -67,21 +65,4 @@ export function questionDraft(threadRef: QuestionThreadRef, questionId: string) 
 /** Counts a card showing the question; returns the release for unmount. */
 export function holdQuestionDraft(threadRef: QuestionThreadRef, questionId: string) {
   return savers.hold({ threadRef, questionId });
-}
-
-/**
- * Takes the notes a message's Discuss references carried off their cards once the server accepted
- * the message, through each question's draft saver, so they live in the card's Sent list instead.
- * A card whose note changed since the send keeps what it holds.
- */
-export function takeSentDiscussNotes(
-  threadRef: QuestionThreadRef,
-  records: ReadonlyArray<ComposerContextRecord>,
-) {
-  const takeOff = discussNotesToTakeOff(records, {
-    questions: readThreadQuestionsWorkspace(appAtomRegistry, threadRef)?.questions ?? [],
-    pendingNote: (questionId) => questionDraft(threadRef, questionId).pending()?.notes,
-  });
-  for (const { questionId, saved } of takeOff)
-    void questionDraft(threadRef, questionId).edit(saved, { notes: "" });
 }

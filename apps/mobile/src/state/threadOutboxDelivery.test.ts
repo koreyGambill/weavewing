@@ -65,8 +65,6 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-// The question cards' draft savers reach the live connection, which these tests do not start.
-vi.mock("../features/threads/questions/questionDrafts", () => ({ takeSentDiscussNotes: vi.fn() }));
 
 vi.mock("expo-file-system", () => ({
   Directory: harness.draftFile.Directory,

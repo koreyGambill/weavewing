@@ -19,7 +19,6 @@ import {
   questionPointers,
   trackedAnswerPointers,
   waitingItemDiscussRecord,
-  discussNotesToTakeOff,
   waitingItemReferenceIndex,
   withDiscussNotes,
 } from "./waitingItemReferences.ts";
@@ -271,37 +270,5 @@ describe("withDiscussNotes", () => {
       pendingNote: () => undefined,
     });
     expect(imageOnly).not.toHaveProperty("note");
-  });
-});
-
-describe("discussNotesToTakeOff", () => {
-  const card = (id: string, notes: string, chosenOptionIds: string[] = []) => ({
-    id,
-    answer: { chosenOptionIds, notes, submittedAt: null },
-  });
-
-  it("empties a card that still holds the note its sent Discuss carried, keeping its choice", () => {
-    expect(
-      discussNotesToTakeOff([{ ...discuss("question", "Q1"), note: "why the proxy?" }], {
-        questions: [card("Q1", "why the proxy?", ["a"])],
-        pendingNote: () => undefined,
-      }),
-    ).toEqual([{ questionId: "Q1", saved: { chosenOptionIds: ["a"], notes: "why the proxy?" } }]);
-  });
-
-  it("keeps a note the card changed since the send, or a reference that carried none", () => {
-    const sent = { ...discuss("question", "Q1"), note: "why the proxy?" };
-    expect(
-      discussNotesToTakeOff([sent], {
-        questions: [card("Q1", "why the proxy?")],
-        pendingNote: () => "why the proxy? and the cache?",
-      }),
-    ).toEqual([]);
-    expect(
-      discussNotesToTakeOff([discuss("question", "Q1"), discuss("task", "t1")], {
-        questions: [card("Q1", "")],
-        pendingNote: () => undefined,
-      }),
-    ).toEqual([]);
   });
 });
