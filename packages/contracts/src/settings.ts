@@ -537,7 +537,7 @@ export function migrateSidebarRowItems(
   const migrated: Record<string, string> = {};
   for (const [oldId, id] of Object.entries(legacyRowItemIds)) {
     const visible = sidebarThreadRowItems[oldId];
-    if (typeof visible === "boolean") migrated[id] = visible ? "title" : "hidden";
+    if (visible === false) migrated[id] = "hidden";
   }
   return { ...settings, [key]: { ...migrated, ...placements } };
 }
