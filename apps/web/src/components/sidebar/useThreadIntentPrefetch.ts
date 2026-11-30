@@ -13,7 +13,9 @@ export function useThreadIntentPrefetch({ environmentId, threadId }: ScopedThrea
   const release = useRef<(() => void) | undefined>(undefined);
   const start = () => {
     clearTimeout(timer.current);
-    release.current ??= mountThreadDetail({ environmentId, threadId });
+    if (release.current === undefined) {
+      release.current = mountThreadDetail({ environmentId, threadId });
+    }
   };
   const stop = useStableCallback(() => {
     clearTimeout(timer.current);
