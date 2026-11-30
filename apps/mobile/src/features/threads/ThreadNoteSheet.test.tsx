@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, ThreadNotesError, type ThreadNote } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { act, type ReactNode } from "react";
+import { act, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -10,6 +10,7 @@ import { discardNoteDraft, editNoteDraft, startNoteDraft } from "./threadNoteDra
 const harness = vi.hoisted(() => ({
   canRead: true,
   query: null as EnvironmentQueryView<ThreadNote> | null,
+  readers: new Set<() => void>(),
   onConfirm: undefined as (() => void) | undefined,
   persist: vi.fn(),
 }));
@@ -54,7 +55,9 @@ vi.mock("../../components/ui/Dialog", () => ({
   },
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
-vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => harness.query }));
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: () => useSyncExternalStore(subscribeToQuery, () => harness.query),
+}));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => harness.canRead }));
 vi.mock("../../state/thread-notes", () => ({
   threadNoteGet: vi.fn(),
@@ -63,6 +66,16 @@ vi.mock("../../state/thread-notes", () => ({
 }));
 
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
+
+function subscribeToQuery(notify: () => void) {
+  harness.readers.add(notify);
+  return () => harness.readers.delete(notify);
+}
+
+function publishQuery(query: EnvironmentQueryView<ThreadNote>) {
+  harness.query = query;
+  for (const notify of harness.readers) notify();
+}
 
 async function openNote(id: string) {
   const environmentId = EnvironmentId.make("sample-environment");
@@ -85,7 +98,7 @@ async function openNote(id: string) {
     isPending: false,
     isSuccess: true,
     refresh: () => {
-      harness.query = { ...query, successResult: null, isPending: true };
+      publishQuery({ ...query, successResult: null, isPending: true });
     },
   };
   harness.query = query;
@@ -156,8 +169,9 @@ it("waits for a fresh read after discarding a conflicted draft", async () => {
   await act(async () => harness.onConfirm!());
   expect(sheet.button("Edit")).toBeUndefined();
   const latest = { ...sheet.note, text: "Latest note", revision: "latest" };
-  harness.query = { ...sheet.query, data: latest, successResult: AsyncResult.success(latest) };
-  await sheet.render();
+  await act(async () =>
+    publishQuery({ ...sheet.query, data: latest, successResult: AsyncResult.success(latest) }),
+  );
   expect(sheet.container.textContent).toContain("Latest note");
   expect(sheet.button("Edit")).toBeDefined();
 });
