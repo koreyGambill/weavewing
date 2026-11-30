@@ -16,11 +16,13 @@ import { useEnvironmentPresentation } from "../../state/presentation";
 import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { CONNECT_COMPUTER_HASH } from "../settings/environments/connectWizardStore";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogPanel,
   DialogPopup,
@@ -35,11 +37,9 @@ export function ThreadHandoffDialogHost() {
 export function ThreadHandoffLink({
   thread,
   direction,
-  onOpen,
 }: {
   readonly thread: ScopedThreadRef & { readonly environmentLabel: string };
   readonly direction: "from" | "on";
-  readonly onOpen?: () => void;
 }) {
   const { presentation } = useEnvironmentPresentation(thread.environmentId);
   const label = presentation?.entry.target.label ?? thread.environmentLabel;
@@ -49,7 +49,6 @@ export function ThreadHandoffLink({
     <Link
       to="/$environmentId/$threadId"
       params={{ environmentId: thread.environmentId, threadId: thread.threadId }}
-      onClick={onOpen}
       className="max-w-40 shrink-0 truncate text-xs text-muted-foreground underline-offset-4 hover:underline"
     >
       {text}
@@ -79,6 +78,9 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
   const close = () => appAtomRegistry.set(handoffThreadDialogAtom, null);
+  const { presentation: destination } = useEnvironmentPresentation(result?.environmentId ?? null);
+  const destinationConnected = destination?.connection.phase === "connected";
+  const destinationLabel = destination?.entry.target.label ?? result?.environmentLabel;
   const targets =
     links.data?.links.filter(
       (link) => link.access !== "read-only" && link.status === "reachable",
@@ -121,15 +123,50 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
           <DialogDescription>
             {result
               ? result.sourceArchived
-                ? "The source thread is archived. Continue on the destination machine."
-                : "The destination has the conversation. The source thread is still open."
+                ? `The conversation is on ${destinationLabel}. The source thread is archived.`
+                : `The conversation is on ${destinationLabel}. The source thread is still open.`
               : "Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here."}
           </DialogDescription>
         </DialogHeader>
-        <DialogPanel>
-          {result ? (
-            <ThreadHandoffLink thread={result} direction="on" onOpen={close} />
-          ) : (
+        {result ? (
+          <>
+            {destinationConnected ? null : (
+              <DialogPanel>
+                <p className="text-sm text-muted-foreground">
+                  This client isn’t connected to {destinationLabel}. Open Weavewing on that machine
+                  to find the thread, or get a pairing link from it and connect here.
+                </p>
+              </DialogPanel>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={close}>
+                Done
+              </Button>
+              {destinationConnected ? (
+                <Button
+                  render={
+                    <Link
+                      to="/$environmentId/$threadId"
+                      params={{ environmentId: result.environmentId, threadId: result.threadId }}
+                      onClick={close}
+                    />
+                  }
+                >
+                  Open destination thread
+                </Button>
+              ) : (
+                <Button
+                  render={
+                    <Link to="/settings/connections" hash={CONNECT_COMPUTER_HASH} onClick={close} />
+                  }
+                >
+                  Connect to machine
+                </Button>
+              )}
+            </DialogFooter>
+          </>
+        ) : (
+          <DialogPanel>
             <div className="grid gap-2">
               {links.error && (
                 <p role="alert" className="text-sm text-destructive">
@@ -164,8 +201,8 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                 </p>
               )}
             </div>
-          )}
-        </DialogPanel>
+          </DialogPanel>
+        )}
       </DialogPopup>
     </Dialog>
   );

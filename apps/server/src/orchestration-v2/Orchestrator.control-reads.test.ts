@@ -915,6 +915,96 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+const handoffThreadId = ThreadId.make("thread:handoff-source");
+const handoffTarget = {
+  environmentId: EnvironmentId.make("handoff-destination"),
+  threadId: ThreadId.make("thread:handoff-destination"),
+  title: "Continue here",
+  environmentLabel: "Workstation",
+};
+const handoffSource = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("handoff-source-create"),
+    threadId: handoffThreadId,
+    projectId: ProjectId.make("project:handoff"),
+    title: "Continue here",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  return orchestrator;
+});
+
+it.effect("keeps the source open when a message arrives during handoff", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* handoffSource;
+    const { snapshotSequence } = yield* orchestrator.getThreadSnapshot(handoffThreadId);
+    const messageId = MessageId.make("handoff-source-new-message");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "user" },
+      commandId: CommandId.make("handoff-source-send"),
+      threadId: handoffThreadId,
+      messageId,
+      text: "A message after the exported snapshot",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const outcome = yield* orchestrator
+      .dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("handoff-stale-receipt"),
+        threadId: handoffThreadId,
+        handoff: { snapshotSequence, target: handoffTarget },
+      })
+      .pipe(Effect.result);
+
+    const current = yield* orchestrator.getThreadProjection(handoffThreadId);
+    assert.isNull(current.thread.archivedAt);
+    assert.notProperty(current.thread, "continuedOn");
+    assert.isTrue(current.messages.some((message) => message.id === messageId));
+    assert.isTrue(Result.isFailure(outcome));
+    if (Result.isFailure(outcome)) {
+      assert.instanceOf(outcome.failure, Orchestrator.OrchestratorDispatchError);
+      assert.equal(outcome.failure.cause, "The source thread changed during the handoff.");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("clears the destination marker when restoring a handed-off thread", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* handoffSource;
+    const { snapshotSequence } = yield* orchestrator.getThreadSnapshot(handoffThreadId);
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("handoff-current-receipt"),
+      threadId: handoffThreadId,
+      handoff: { snapshotSequence, target: handoffTarget },
+    });
+    const archived = (yield* orchestrator.getThreadProjection(handoffThreadId)).thread;
+    assert.isNotNull(archived.archivedAt);
+    assert.deepEqual(archived.continuedOn, handoffTarget);
+
+    yield* orchestrator.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make("handoff-source-restore"),
+      threadId: handoffThreadId,
+    });
+    const restored = (yield* orchestrator.getThreadProjection(handoffThreadId)).thread;
+    assert.isNull(restored.archivedAt);
+    assert.notProperty(restored, "continuedOn");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps the store's read failure as the cause when a command projection fails", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
