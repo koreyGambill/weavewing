@@ -25,9 +25,9 @@ The **MCP servers** tab lists servers T3 Code adds to supported agent sessions, 
 unchanged. T3 Code never edits those config files.
 
 **Add server** takes a command (such as `npx -y @playwright/mcp`) or a URL. Pasting the JSON
-snippet from a server's documentation fills in the form. Environment variables and headers are
-marked secret by default: secret values are stored on the environment and never shown again, so
-leave the field empty to keep one or type a new value to replace it. Adding or editing a server
+snippet from a server's documentation fills in the form. Literal environment and header values
+are stored in the environment's secret store. Leave a saved secret field empty to keep its value.
+Use the unlocked input for a reference such as `${API_TOKEN}`. Adding or editing a server
 needs permission to manage providers, because a server runs on the environment for every agent.
 
 With a project selected, servers you add belong to that project. Giving one the same name as an

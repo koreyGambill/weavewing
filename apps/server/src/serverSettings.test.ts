@@ -176,7 +176,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             args: ["-y", "@supabase/mcp-server-supabase"],
             env: [
               { name: "SUPABASE_ACCESS_TOKEN", value: token, sensitive: true },
-              { name: "READ_ONLY", value: "true", sensitive: false },
+              { name: "READ_ONLY", value: "only-readable", sensitive: false },
+              { name: "NO_PROXY", value: "${MCP_NO_PROXY}", sensitive: false },
             ],
           },
         });
@@ -209,14 +210,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.equal(envVars(saved, "env")[0]?.value, "env-token");
         assert.equal(envVars(saved, "project")[0]?.value, "project-token");
 
-        // Neither the file nor a client sees them; plain values stay readable.
+        // Literal values live in the secret store. References can be saved by name.
         const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
         assert.notInclude(raw, "env-token");
         assert.notInclude(raw, "project-token");
+        assert.notInclude(raw, "only-readable");
+        assert.include(raw, "${MCP_NO_PROXY}");
         const forClient = ServerSettingsModule.redactServerSettingsForClient(saved);
         assert.deepEqual(envVars(forClient, "env"), [
           { name: "SUPABASE_ACCESS_TOKEN", value: "", sensitive: true, valueRedacted: true },
-          { name: "READ_ONLY", value: "true", sensitive: false },
+          { name: "READ_ONLY", value: "", sensitive: true, valueRedacted: true },
+          { name: "NO_PROXY", value: "${MCP_NO_PROXY}", sensitive: false },
         ]);
         assert.equal(envVars(forClient, "project")[0]?.value, "");
         assert.isTrue(envVars(forClient, "project")[0]?.valueRedacted);

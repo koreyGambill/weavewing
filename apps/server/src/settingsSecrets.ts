@@ -1,3 +1,4 @@
+import { namesEnvironmentVariables } from "./mcp/mcpEnvironmentReferences.ts";
 import {
   type McpServerProjectOverride,
   AntigravitySettings,
@@ -263,6 +264,9 @@ function mapSecretFieldGroups(
         const variables = (transport.type === "stdio" ? transport.env : transport.headers).map(
           (variable) => {
             const { valueRedacted: _redacted, storedAs, ...rest } = variable;
+            const sensitive =
+              variable.sensitive ||
+              (variable.value.length > 0 && !namesEnvironmentVariables(variable.value));
             const result = map({
               secretName: name(server, variable.name),
               ...(storedAs === undefined
@@ -271,10 +275,11 @@ function mapSecretFieldGroups(
               kind: "mcp",
               value: variable.value,
               redacted: variable.valueRedacted === true && variable.value.length === 0,
-              sensitive: variable.sensitive,
+              sensitive,
             });
             return {
               ...rest,
+              sensitive,
               value: result.value,
               ...(result.redacted ? { valueRedacted: true } : {}),
             };

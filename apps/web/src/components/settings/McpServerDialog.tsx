@@ -354,7 +354,9 @@ function VariablesEditor({
                   )}
                 </TooltipTrigger>
                 <TooltipPopup side="top">
-                  {variable.sensitive ? "Secret, kept on the server" : "Plain text"}
+                  {variable.sensitive
+                    ? "Hide typed value"
+                    : "Show typed value. Literal values are stored as secrets."}
                 </TooltipPopup>
               </Tooltip>
               <Button
