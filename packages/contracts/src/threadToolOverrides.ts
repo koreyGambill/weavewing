@@ -180,12 +180,36 @@ const StoredThreadToolOverrides = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
 });
+const StrictStoredThreadToolOverrides = Schema.Struct({
+  ...StoredThreadToolOverrides.fields,
+  enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+  enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(ClaudeRemovableBuiltinTool)),
+});
 const DecodedThreadToolOverrides = Schema.Struct({
   enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
   claudeAiConnectors: ThreadClaudeAiConnectors,
   omittedMcpServers: Schema.Array(Schema.String),
 });
 
+// Builds that predate `enabledLaterBuiltinTools` refuse any other name in `enabledBuiltinTools`,
+// so later tools go in the field those builds ignore.
+function storedToolOverrides<T extends string>({
+  enabledBuiltinTools,
+  ...rest
+}: Omit<typeof DecodedThreadToolOverrides.Encoded, "enabledBuiltinTools"> & {
+  readonly enabledBuiltinTools: ReadonlyArray<T>;
+}) {
+  const later = enabledBuiltinTools.filter((tool) => !FIRST_ENABLED_BUILTIN_TOOLS.includes(tool));
+  return {
+    ...rest,
+    enabledBuiltinTools: enabledBuiltinTools.filter((tool) =>
+      FIRST_ENABLED_BUILTIN_TOOLS.includes(tool),
+    ),
+    ...(later.length === 0 ? {} : { enabledLaterBuiltinTools: later }),
+  };
+}
+
+/** Saved overrides; names this build does not know, such as a newer build's, are dropped. */
 export const ThreadToolOverrides = StoredThreadToolOverrides.pipe(
   Schema.decodeTo(
     DecodedThreadToolOverrides,
@@ -193,27 +217,32 @@ export const ThreadToolOverrides = StoredThreadToolOverrides.pipe(
       typeof DecodedThreadToolOverrides.Encoded,
       typeof StoredThreadToolOverrides.Type
     >({
-      // Names this build does not know, such as a newer build's, are dropped rather than refused.
       decode: ({ enabledBuiltinTools, enabledLaterBuiltinTools, ...rest }) => ({
         ...rest,
         enabledBuiltinTools: [
           ...new Set([...enabledBuiltinTools, ...(enabledLaterBuiltinTools ?? [])]),
         ].filter(isClaudeRemovableBuiltinTool),
       }),
-      // Builds that predate `enabledLaterBuiltinTools` refuse any other name in
-      // `enabledBuiltinTools`, so later tools go in the field those builds ignore.
-      encode: ({ enabledBuiltinTools, ...rest }) => {
-        const later = enabledBuiltinTools.filter(
-          (tool) => !FIRST_ENABLED_BUILTIN_TOOLS.includes(tool),
-        );
-        return {
-          ...rest,
-          enabledBuiltinTools: enabledBuiltinTools.filter((tool) =>
-            FIRST_ENABLED_BUILTIN_TOOLS.includes(tool),
-          ),
-          ...(later.length === 0 ? {} : { enabledLaterBuiltinTools: later }),
-        };
-      },
+      encode: storedToolOverrides,
+    }),
+  ),
+);
+
+/** Overrides a client asks to store; an unknown name fails the request instead of being dropped. */
+export const ThreadToolOverridesInput = StrictStoredThreadToolOverrides.pipe(
+  Schema.decodeTo(
+    DecodedThreadToolOverrides,
+    SchemaTransformation.transform<
+      typeof DecodedThreadToolOverrides.Encoded,
+      typeof StrictStoredThreadToolOverrides.Type
+    >({
+      decode: ({ enabledBuiltinTools, enabledLaterBuiltinTools, ...rest }) => ({
+        ...rest,
+        enabledBuiltinTools: [
+          ...new Set([...enabledBuiltinTools, ...(enabledLaterBuiltinTools ?? [])]),
+        ],
+      }),
+      encode: storedToolOverrides,
     }),
   ),
 );

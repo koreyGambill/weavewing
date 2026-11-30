@@ -7,6 +7,7 @@ import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
   OrchestrationV2Command,
+  OrchestrationV2SetThreadToolOverridesInput,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -39,6 +40,9 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 
 const encodeToolOverrides = Schema.encodeSync(ThreadToolOverrides);
 const decodeToolOverrides = Schema.decodeUnknownSync(ThreadToolOverrides);
+const decodeSetToolOverridesInput = Schema.decodeUnknownSync(
+  OrchestrationV2SetThreadToolOverridesInput,
+);
 // The schema the first builds with thread tool overrides shipped, which ignores extra keys.
 const decodeFirstBuildToolOverrides = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -582,20 +586,32 @@ describe("thread tool overrides", () => {
     expect(() => connectors({ claudeAiConnectors: "inherit" })).toThrow();
   });
 
-  it("never switches on ToolSearch, Skill or an unknown tool", () => {
-    for (const tool of ["ToolSearch", "Skill", "Bash"]) {
-      const command = decodeCommand({
-        type: "thread.tool-overrides.set",
-        commandId: "command-test",
-        threadId: "thread-test",
-        toolOverrides: { enabledBuiltinTools: [tool, "Task"], claudeAiConnectors: false },
-      });
-      expect(command.type === "thread.tool-overrides.set" && command.toolOverrides).toEqual({
-        enabledBuiltinTools: ["Task"],
-        claudeAiConnectors: "default",
-        omittedMcpServers: [],
-      });
+  it("refuses a write that names ToolSearch, Skill or an unknown tool", () => {
+    for (const tool of ["ToolSearch", "Skill", "Bash", "SendMesage"]) {
+      const toolOverrides = { enabledBuiltinTools: [tool, "Task"], claudeAiConnectors: "on" };
+      expect(() =>
+        decodeCommand({
+          type: "thread.tool-overrides.set",
+          commandId: "command-test",
+          threadId: "thread-test",
+          toolOverrides,
+        }),
+      ).toThrow();
+      // The RPC input fails before the request reaches the thread, so its saved overrides stay.
+      expect(() =>
+        decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides }),
+      ).toThrow();
     }
+    expect(
+      decodeSetToolOverridesInput({
+        threadId: "thread-test",
+        toolOverrides: {
+          enabledBuiltinTools: ["Task"],
+          enabledLaterBuiltinTools: ["SendMessage"],
+          claudeAiConnectors: "on",
+        },
+      }).toolOverrides.enabledBuiltinTools,
+    ).toEqual(["Task", "SendMessage"]);
   });
 
   it("stores later tools where builds that predate them still read the thread", () => {
