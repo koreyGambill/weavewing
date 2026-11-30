@@ -369,6 +369,25 @@ describe("PairDeviceForm", () => {
     await userEvent.click(page.getByRole("option", { name: "http://192.168.1.42:3774" }));
     await expect.element(address).toHaveTextContent("http://192.168.1.42:3774");
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    const noRoutes = [laptop, connectedServer(desktopId, "Desktop", undefined, [])];
+    await screen.rerender(
+      <PairDeviceForm servers={noRoutes} model={trustedModel(noRoutes)} qr={false} />,
+    );
+    const desktopCheckbox = screen.getByRole("checkbox", { name: "Desktop" });
+    await expect.element(desktopCheckbox).toBeChecked();
+    await expect
+      .element(screen.getByText("Uncheck this computer to continue.", { exact: false }))
+      .toBeVisible();
+    const createLink = screen.getByRole("button", { name: "Create link" });
+    await expect.element(createLink).toBeDisabled();
+    await userEvent.click(desktopCheckbox);
+    await expect.element(createLink).toBeEnabled();
+    await expect.element(desktopCheckbox).not.toBeInTheDocument();
+
+    await screen.rerender(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+    await userEvent.click(desktopCheckbox);
     const withoutLan = connectedServer(desktopId, "Desktop", undefined, routes.slice(1));
     const changed = [laptop, withoutLan];
     await screen.rerender(
@@ -379,11 +398,10 @@ describe("PairDeviceForm", () => {
       .element(
         screen.getByText(
           "Its chosen address, http://192.168.1.42:3774, is no longer advertised. Choose another.",
-          { exact: true },
+          { exact: false },
         ),
       )
       .toBeVisible();
-    const createLink = screen.getByRole("button", { name: "Create link" });
     await expect.element(createLink).toBeDisabled();
     expect(state.createPairingCredential).not.toHaveBeenCalled();
 
@@ -398,6 +416,46 @@ describe("PairDeviceForm", () => {
         (entry) => entry.origin,
       ),
     ).toEqual(["https://service.example.test", "https://desktop.example.test"]);
+  });
+
+  it("blocks shared invitation addresses before creating grants and lists each route once", async () => {
+    setup([]);
+    const sharedRoute = "https://service.example.test";
+    const laptop = connectedServer(serviceId, "Laptop");
+    const desktop = connectedServer(desktopId, "Desktop", undefined, [
+      { kind: "tailnet", httpBaseUrl: sharedRoute },
+      { kind: "tailnet", httpBaseUrl: sharedRoute + "/" },
+      { kind: "tailnet", httpBaseUrl: "https://desktop.example.test" },
+    ]);
+    const server = connectedServer(serverId, "Server", undefined, [
+      { kind: "tailnet", httpBaseUrl: "https://desktop.example.test" },
+      { kind: "tailnet", httpBaseUrl: "https://server.example.test" },
+    ]);
+    const servers = [laptop, desktop, server];
+    await using screen = await render(
+      <PairDeviceForm servers={servers} model={trustedModel(servers)} qr={false} />,
+    );
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    const createLink = screen.getByRole("button", { name: "Create link" });
+    await expect.element(createLink).toBeDisabled();
+    await expect
+      .element(screen.getByText("Laptop and Desktop both use", { exact: false }))
+      .toBeVisible();
+    const address = screen.getByRole("combobox", { name: "Desktop address" });
+    await userEvent.click(address);
+    const alternate = page.getByRole("option", { name: "https://desktop.example.test" });
+    await expect.element(alternate).toBeVisible();
+    expect(page.getByRole("option", { name: sharedRoute, exact: true }).elements()).toHaveLength(1);
+    await userEvent.click(alternate);
+    await expect.element(createLink).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Server", exact: true }));
+    await expect.element(createLink).toBeDisabled();
+    await expect
+      .element(screen.getByText("Desktop and Server both use", { exact: false }))
+      .toBeVisible();
+    expect(state.createPairingCredential).not.toHaveBeenCalled();
   });
 
   it("shows the issuer's plain route and its warning before inviting from that address", async () => {

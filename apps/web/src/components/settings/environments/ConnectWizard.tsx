@@ -563,18 +563,24 @@ function PairDeviceFields({
             isDesktopLocalConnectionTarget(peer.environment.entry.target),
           ).filter(isQrShareableEndpoint);
           const fallback = selectPeerPairingEndpoint(endpoints);
-          if (fallback === null) return [];
+          if (fallback === null && !includedPeers.has(id)) return [];
           const toRoute = (endpoint: AdvertisedEndpoint) => ({
             origin: new URL(endpoint.httpBaseUrl).origin,
             protectedRoute: isProtectedPairingEndpoint(endpoint),
           });
-          const routes = endpoints.map(toRoute);
+          const routesByOrigin = new Map<string, ReturnType<typeof toRoute>>();
+          for (const endpoint of endpoints) {
+            const route = toRoute(endpoint);
+            if (!routesByOrigin.get(route.origin)?.protectedRoute) {
+              routesByOrigin.set(route.origin, route);
+            }
+          }
           const chosenOrigin = chosenPeerOrigins.get(id);
           // A chosen route that vanished blocks the invitation instead of reverting to the default.
           const route =
             chosenOrigin === undefined
-              ? toRoute(fallback)
-              : (routes.find((candidate) => candidate.origin === chosenOrigin) ?? null);
+              ? fallback && toRoute(fallback)
+              : (routesByOrigin.get(chosenOrigin) ?? null);
           const denied = managedCapabilityDenial(
             serverConfigs.get(id)?.managedPolicy ?? peer.environment.serverConfig?.managedPolicy,
             "remoteClients",
@@ -583,14 +589,18 @@ function PairDeviceFields({
             ? undefined
             : "This connection cannot grant all the selected permissions.";
           const routeIssue =
-            route === null
-              ? `Its chosen address, ${chosenOrigin}, is no longer advertised. Choose another.`
-              : undefined;
+            route !== null
+              ? undefined
+              : routesByOrigin.size === 0
+                ? chosenOrigin === undefined
+                  ? "It has no shareable address. Uncheck this computer to continue."
+                  : `Its chosen address, ${chosenOrigin}, is no longer advertised. Uncheck this computer to continue.`
+                : `Its chosen address, ${chosenOrigin}, is no longer advertised. Choose another.`;
           return [
             {
               id,
               label: peer.input.label,
-              routes,
+              origins: Array.from(routesByOrigin.keys()),
               route,
               issue: denied ?? scopeIssue ?? routeIssue,
             },
@@ -602,24 +612,41 @@ function PairDeviceFields({
       ids.every((id) => group.some((party) => party.environmentId === id)),
     );
   const selectedIds = selectedPeers.map((peer) => peer.id);
+  const invitationTargets =
+    ownOrigin === null
+      ? []
+      : [
+          { id: environmentId, label: server.input.label, origin: ownOrigin },
+          ...selectedPeers.flatMap(({ id, label, route }) =>
+            route === null ? [] : [{ id, label, origin: route.origin }],
+          ),
+        ];
+  const labelsByOrigin = new Map<string, string>();
+  let sharedAddressIssue: string | null = null;
+  for (const { label, origin } of invitationTargets) {
+    const firstLabel = labelsByOrigin.get(origin);
+    if (firstLabel !== undefined) {
+      sharedAddressIssue = `${firstLabel} and ${label} both use ${origin}. Choose a different address or uncheck a computer.`;
+      break;
+    }
+    labelsByOrigin.set(origin, label);
+  }
   const grantIssue = selectedPeers.find((peer) => peer.issue !== undefined);
   const selectionIssue = grantIssue
     ? `${grantIssue.label} cannot create this invitation. ${grantIssue.issue}`
     : selectedIds.length > 0 && !inOneTrustedGroup(selectedIds)
       ? "Select computers in a single trusted group."
-      : null;
-  const createTrustedInvite = async (origin: string, name: string) => {
-    const targets = [
-      { id: environmentId, label: server.input.label, origin },
-      ...selectedPeers.flatMap(({ id, label, route }) =>
-        route === null ? [] : [{ id, label, origin: route.origin }],
-      ),
-    ];
+      : sharedAddressIssue;
+  const createTrustedInvite = async (name: string) => {
+    if (invitationTargets.length !== selectedPeers.length + 1) {
+      setError("A selected computer has no shareable address. Review the selection and try again.");
+      return;
+    }
     const issued: Array<IssuedPairingGrant> = [];
     try {
       const entries = [];
       let earliestExpiryMs = Infinity;
-      for (const target of targets) {
+      for (const target of invitationTargets) {
         const result = await createPairingCredential({
           environmentId: target.id,
           input: { ...(name ? { label: name } : {}), scopes },
@@ -685,7 +712,7 @@ function PairDeviceFields({
         setBusy(false);
         return;
       }
-      await createTrustedInvite(ownOrigin, trimmed);
+      await createTrustedInvite(trimmed);
       setBusy(false);
       return;
     }
@@ -856,7 +883,7 @@ function PairDeviceFields({
                       protectedRoute={peer.route?.protectedRoute ?? true}
                       choice={{
                         label: `${peer.label} address`,
-                        origins: peer.routes.map((route) => route.origin),
+                        origins: peer.origins,
                         onChange: (origin) =>
                           setChosenPeerOrigins((previous) =>
                             new Map(previous).set(peer.id, origin),
@@ -864,7 +891,9 @@ function PairDeviceFields({
                       }}
                     />
                   </div>
-                  {issue ? <p className="ml-6 text-xs text-muted-foreground">{issue}</p> : null}
+                  {issue && grantIssue?.id !== peer.id ? (
+                    <p className="ml-6 text-xs text-muted-foreground">{issue}</p>
+                  ) : null}
                 </div>
               );
             })}
@@ -911,7 +940,9 @@ function PairingRoute({
 }) {
   return (
     <>
-      {choice !== undefined && (origin === null || choice.origins.length > 1) ? (
+      {choice !== undefined &&
+      choice.origins.length > 0 &&
+      (origin === null || choice.origins.length > 1) ? (
         <Select
           // Base UI swaps a vanished value for its initial one; remounting keeps the gap visible.
           key={choice.origins.join(" ")}
@@ -938,9 +969,9 @@ function PairingRoute({
             ))}
           </SelectPopup>
         </Select>
-      ) : (
+      ) : origin !== null ? (
         <p className="font-mono text-xs break-all text-muted-foreground">{origin}</p>
-      )}
+      ) : null}
       {protectedRoute ? null : (
         <p className="text-xs text-warning-foreground">
           The pairing code may cross the network unencrypted at this address.
