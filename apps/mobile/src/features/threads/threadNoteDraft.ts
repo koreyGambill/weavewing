@@ -100,7 +100,8 @@ export async function saveNoteDraft(
       text: draft.text,
       includeThreadId: draft.base.includeThreadId,
     });
-    if (drafts.get(key) === saving) write(key, null);
+    if (drafts.get(key) !== saving) return null;
+    write(key, null);
     return note;
   } catch (cause) {
     if (drafts.get(key) === saving) write(key, { ...draft, saving: false, error: classify(cause) });
