@@ -1,5 +1,10 @@
 import type { ThreadQuestion } from "@t3tools/contracts";
 
+import {
+  threadQuestionImageMarkerNumbers,
+  withoutThreadQuestionImageMarkers,
+} from "./threadQuestions.ts";
+
 /** The answer a question carries as one line: chosen labels, then the note. Empty for none. */
 function questionAnswerLine(question: Pick<ThreadQuestion, "options" | "answer">): string {
   const answer = question.answer;
@@ -33,13 +38,49 @@ export function closedQuestionOutcome(
 }
 
 /**
- * The choice and note an expanded closed card shows. Only an answer is shown: a dismissed or
- * replaced question may still hold a draft, which would read as if it had been answered.
+ * The choice and note an expanded closed card shows. An answer shows both. A dismissed or
+ * replaced question shows only a draft note it still holds, marked `unsent`, since its draft
+ * choice would read as if it had been answered.
  */
 export function closedQuestionShownAnswer(question: Pick<ThreadQuestion, "state" | "answer">): {
   readonly chosenOptionIds: ReadonlyArray<string>;
   readonly notes: string;
+  readonly unsent: boolean;
 } {
-  const answer = question.state === "answered" ? question.answer : null;
-  return { chosenOptionIds: answer?.chosenOptionIds ?? [], notes: answer?.notes.trim() ?? "" };
+  if (question.state !== "answered") {
+    const notes = question.answer?.notes.trim() ?? "";
+    return { chosenOptionIds: [], notes, unsent: notes !== "" };
+  }
+  const answer = question.answer;
+  return {
+    chosenOptionIds: answer?.chosenOptionIds ?? [],
+    notes: answer?.notes.trim() ?? "",
+    unsent: false,
+  };
+}
+
+/**
+ * The note a waiting question can take over from the question it replaced: that question's draft
+ * note without its image markers, which name the old question's images. Null when there is none
+ * or `currentNote` already holds it.
+ */
+export function replacedQuestionNote(
+  question: Pick<ThreadQuestion, "state">,
+  currentNote: string,
+  replaced: Pick<ThreadQuestion, "id" | "answer"> | null,
+): string | null {
+  if (replaced === null || (question.state !== "open" && question.state !== "deferred"))
+    return null;
+  const draft = replaced.answer?.notes ?? "";
+  const note = withoutThreadQuestionImageMarkers(
+    replaced.id,
+    draft,
+    threadQuestionImageMarkerNumbers(replaced.id, draft),
+  ).trim();
+  return note === "" || currentNote.includes(note) ? null : note;
+}
+
+/** `currentNote` with `carried` after it, a blank line apart, or `carried` alone. */
+export function withCarriedNote(currentNote: string, carried: string): string {
+  return currentNote.trim() === "" ? carried : `${currentNote.trimEnd()}\n\n${carried}`;
 }

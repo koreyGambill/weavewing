@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  closedQuestionShownAnswer,
+  replacedQuestionNote,
+  withCarriedNote,
+} from "@t3tools/client-runtime/state/thread-question-card";
+import {
   threadQuestionAnswerRecord,
+  threadQuestionReplaced,
   threadQuestionStatus,
   type ThreadQuestionStatus,
 } from "@t3tools/client-runtime/state/thread-questions";
@@ -76,6 +82,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       composerActionsDisabled={props.composerActionsDisabled ?? false}
       onAddedToComposer={props.onAddedToComposer}
       question={question}
+      replaces={threadQuestionReplaced(workspace.questions, question.id)}
       revision={workspace.revision}
     />
   );
@@ -186,6 +193,8 @@ function QuestionCard(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
   readonly question: ThreadQuestion;
+  /** The question this one replaced, whose unsent note it can take over. */
+  readonly replaces: ThreadQuestion | null;
   readonly composerActionsDisabled: boolean;
   readonly revision: number;
   readonly onAddedToComposer: (() => void) | undefined;
@@ -228,6 +237,8 @@ function QuestionCard(props: {
   const usable = canAct && !busy && editable;
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
   const outcome = closedQuestionOutcome(question);
+  const unsentNote = closedQuestionShownAnswer(question);
+  const carriedNote = replacedQuestionNote(question, notes, props.replaces);
   const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
 
   const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
@@ -313,7 +324,7 @@ function QuestionCard(props: {
         <View className="flex-row items-center gap-2">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${question.id}: ${question.prompt}. ${outcome}`}
+            accessibilityLabel={`${question.id}: ${question.prompt}. ${outcome}${unsentNote.unsent ? `. Unsent note: ${unsentNote.notes}` : ""}`}
             accessibilityHint={expanded ? "Shows one line" : "Shows the whole question"}
             accessibilityState={{ expanded }}
             onPress={() => setExpanded((current) => !current)}
@@ -334,6 +345,15 @@ function QuestionCard(props: {
                 className="font-sans text-xs text-foreground-muted"
               >
                 {outcome}
+              </Text>
+            ) : null}
+            {unsentNote.unsent ? (
+              <Text
+                numberOfLines={expanded ? undefined : 1}
+                className="font-sans text-xs text-foreground-secondary"
+              >
+                <Text className="text-foreground-muted">Unsent note: </Text>
+                {unsentNote.notes}
               </Text>
             ) : null}
           </Pressable>
@@ -410,6 +430,20 @@ function QuestionCard(props: {
         }}
         onBlur={() => void flush()}
       />
+      {carriedNote !== null && props.replaces !== null ? (
+        <View className="flex-row">
+          <Button
+            label={`Use note from ${props.replaces.id}`}
+            accessibilityHint={`Adds the note you left on ${props.replaces.id} to this one`}
+            disabled={!usable}
+            onPress={() => {
+              const next = withCarriedNote(notes, carriedNote);
+              setPendingNotes(next);
+              edit({ notes: next });
+            }}
+          />
+        </View>
+      ) : null}
       <View className="flex-row flex-wrap items-center gap-2">
         {question.state === "deferred" ? (
           <Button

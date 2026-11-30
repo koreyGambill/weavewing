@@ -166,11 +166,9 @@ describe("thread questions", () => {
       question("Q2", "replaced", { replacedBy: "Q3" }),
       question("Q3", "open"),
     ];
-    expect(["Q1", "Q2", "Q3"].map((id) => threadQuestionReplaced(questions, id))).toEqual([
-      null,
-      "Q1",
-      "Q2",
-    ]);
+    expect(
+      ["Q1", "Q2", "Q3"].map((id) => threadQuestionReplaced(questions, id)?.id ?? null),
+    ).toEqual([null, "Q1", "Q2"]);
   });
 
   it("builds a composer answer only from a draft, with one context id per question", () => {

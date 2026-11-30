@@ -214,3 +214,33 @@ it("keeps a question's Discuss reference when the server refuses its dismissal",
   expect(records()).toHaveLength(1);
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
 });
+
+it("copies the replaced question's note into the replacement's draft", async () => {
+  const replaced: ThreadQuestion = {
+    ...answered,
+    id: "Q7",
+    state: "replaced",
+    replacedBy: "Q8",
+    answer: { chosenOptionIds: ["mac"], notes: "Why the PC at all?", submittedAt: null },
+    answeredBy: null,
+  };
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={open} threadRef={threadRef} replaces={replaced} />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Use note from Q7" }));
+  // Through the card's own draft save, so the server stores it like a typed note.
+  await vi.waitFor(() =>
+    expect(writes.sent.at(-1)).toMatchObject({
+      answers: { Q8: { chosenOptionIds: [], notes: "Why the PC at all?" } },
+    }),
+  );
+});

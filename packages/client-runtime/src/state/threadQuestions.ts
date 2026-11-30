@@ -125,11 +125,11 @@ export function withQuestionsRefreshRequest(prompt: string): string {
 }
 
 /** The question `id` replaced, or null when it replaced none. */
-export function threadQuestionReplaced(
-  questions: ReadonlyArray<Pick<ThreadQuestion, "id" | "replacedBy">>,
+export function threadQuestionReplaced<Q extends Pick<ThreadQuestion, "id" | "replacedBy">>(
+  questions: ReadonlyArray<Q>,
   id: string,
-): string | null {
-  return questions.find((question) => question.replacedBy === id)?.id ?? null;
+): Q | null {
+  return questions.find((question) => question.replacedBy === id) ?? null;
 }
 
 const isQuestionAnswer = (record: ArtifactAnswerContextRecord) =>

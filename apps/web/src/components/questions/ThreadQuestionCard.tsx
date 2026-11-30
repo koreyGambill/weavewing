@@ -48,6 +48,8 @@ import {
 import {
   closedQuestionOutcome,
   closedQuestionShownAnswer,
+  replacedQuestionNote,
+  withCarriedNote,
 } from "@t3tools/client-runtime/state/thread-question-card";
 import { questionAnswerForComposer } from "@t3tools/client-runtime/state/thread-question-composer";
 import {
@@ -104,7 +106,7 @@ export function ThreadQuestionCard({
   readonly actions?: ReactNode;
   readonly inTimeline?: boolean;
   /** The question this one replaced, linked from its header. */
-  readonly replaces?: string | null;
+  readonly replaces?: ThreadQuestion | null;
   /** Shows another question's card; the chat's by default. */
   readonly onReveal?: (questionId: string) => void;
 }) {
@@ -247,7 +249,22 @@ export function ThreadQuestionCard({
   const replacesLink =
     replaces === null
       ? null
-      : questionLink(replaces, `Replaces ${replaces}`, `This replaces ${replaces}. Show it.`);
+      : questionLink(
+          replaces.id,
+          `Replaces ${replaces.id}`,
+          `This replaces ${replaces.id}. Show it.`,
+        );
+  const carriedNote = replacedQuestionNote(question, notes, replaces);
+  const carryNoteButton =
+    carriedNote === null || replaces === null ? null : (
+      <HelpButton
+        help={`Add the note you left on ${replaces.id} to this one.`}
+        disabled={!usable}
+        onClick={() => changeNotes(withCarriedNote(notes, carriedNote))}
+      >
+        Use note from {replaces.id}
+      </HelpButton>
+    );
   // A replaced question links to its replacement where its badge would be, so it says it once.
   const statusControl =
     question.state === "replaced" && question.replacedBy !== null ? (
@@ -281,7 +298,9 @@ export function ThreadQuestionCard({
   }
 
   // An expanded closed card keeps the open card's layout, read-only, so it can be inspected whole.
-  const shown = closed ? closedQuestionShownAnswer(question) : { chosenOptionIds, notes };
+  const shown = closed
+    ? closedQuestionShownAnswer(question)
+    : { chosenOptionIds, notes, unsent: false };
   return (
     <ThreadCard
       id={inTimeline ? threadQuestionElementId(question.id) : undefined}
@@ -299,6 +318,7 @@ export function ThreadQuestionCard({
         <>
           {actions}
           {replacesLink}
+          {carryNoteButton}
           {statusControl}
           {nextReference}
           {question.options.some((option) => option.description) ? (
@@ -348,7 +368,7 @@ export function ThreadQuestionCard({
       ) : null}
       {closed ? (
         <QuestionNoteBox
-          text={shown.notes || "No note"}
+          text={shown.unsent ? `Unsent note: ${shown.notes}` : shown.notes || "No note"}
           note={
             <p
               className={cn(
@@ -356,6 +376,7 @@ export function ThreadQuestionCard({
                 !shown.notes && "text-muted-foreground",
               )}
             >
+              {shown.unsent ? <span className="text-muted-foreground">Unsent note: </span> : null}
               {shown.notes || "No note"}
             </p>
           }
