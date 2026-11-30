@@ -21,7 +21,11 @@ it("renders artifact HTML as a static page that cannot script, fetch or navigate
   const props = harness.props!;
   const source = props.source as { html: string; baseUrl: string };
   expect(source.html).toContain(`content="default-src 'none'; img-src data:;`);
-  expect(source.html).toContain("color-scheme:dark");
+  expect(source.html).toContain(
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+  );
+  expect(source.html).toContain(":root{color-scheme:dark;background:Canvas}");
+  expect(source.html).toContain("color:CanvasText");
   expect(source.html.endsWith("<h1>Plan</h1>")).toBe(true);
   expect(props).toMatchObject({
     javaScriptEnabled: false,

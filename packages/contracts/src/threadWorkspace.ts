@@ -82,7 +82,7 @@ export type ThreadArtifactVersion = typeof ThreadArtifactVersion.Type;
  * artifact shows exactly what it holds. Viewers still disable scripts and navigation themselves.
  */
 export function artifactHtmlDocument(content: string, colorScheme: string): string {
-  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><style>body{font:14px system-ui;color-scheme:${colorScheme};margin:16px}</style>${content}`;
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${colorScheme};background:Canvas}body{font:14px system-ui;color:CanvasText;margin:16px}</style>${content}`;
 }
 export const ThreadArtifact = Schema.Struct({
   id: TrimmedNonEmptyString,
