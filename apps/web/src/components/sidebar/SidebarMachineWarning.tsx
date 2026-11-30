@@ -6,22 +6,18 @@ import { memo } from "react";
 import { environmentPresentations } from "../../state/presentation";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { machineWarningLabel } from "./machineWarningLabel.logic";
 
 export const SidebarMachineWarning = memo(function SidebarMachineWarning() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const warnings = machineWarnings(presentations);
   if (warnings.length === 0) return null;
-  const warning = warnings[0];
 
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="warning-outline" size="compact" />}>
         <TriangleAlertIcon />
-        <span className="truncate">
-          {warnings.length === 1 && warning
-            ? `${warning.label} · ${warning.reasons.join(", ")}`
-            : `${warnings.length} machines need attention`}
-        </span>
+        <span className="truncate">{machineWarningLabel(warnings)}</span>
       </PopoverTrigger>
       <PopoverPopup side="top" align="start" padding="compact">
         <PopoverTitle>Machine warnings</PopoverTitle>

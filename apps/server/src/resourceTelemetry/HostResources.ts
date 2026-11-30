@@ -254,15 +254,19 @@ const make = Effect.fn("makeHostResources")(function* () {
           )
         : [];
     const waiting = psi.map(cpuWait).filter((value) => value !== null);
-    const cpuLevel = waiting.length
-      ? cpuPressure(previous.cpu, cpuUtilization, Math.max(...waiting), 25, 60)
-      : cpuPressure(
-          previous.cpu,
-          cpuUtilization,
-          (NodeOS.loadavg()[0] ?? 0) / Math.max(1, cpuCount),
-          1.5,
-          3,
-        );
+    // Node's Windows load average is always zero and the sampler has no run-queue counter.
+    const cpuLevel =
+      platform === "win32"
+        ? "none"
+        : waiting.length > 0
+          ? cpuPressure(previous.cpu, cpuUtilization, Math.max(...waiting), 25, 60)
+          : cpuPressure(
+              previous.cpu,
+              cpuUtilization,
+              (NodeOS.loadavg()[0] ?? 0) / Math.max(1, cpuCount),
+              1.5,
+              3,
+            );
     const memory = shortage(
       previous.memory,
       availableMemoryBytes,
