@@ -186,12 +186,13 @@ function ThreadApiCostSection({
         <Text className="text-xs text-foreground-muted">
           No saved list price covers this model. Set one in Model prices on the desktop Usage page.
         </Text>
-      ) : null}
-      {threadCostNotes(cost).map((note) => (
-        <Text key={note} className="text-xs text-foreground-muted">
-          {note}
-        </Text>
-      ))}
+      ) : (
+        threadCostNotes(cost).map((note) => (
+          <Text key={note} className="text-xs text-foreground-muted">
+            {note}
+          </Text>
+        ))
+      )}
     </View>
   );
 }
