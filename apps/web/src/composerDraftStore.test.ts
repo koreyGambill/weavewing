@@ -886,11 +886,11 @@ describe("composerDraftStore context persistence", () => {
   });
 
   it.each([
-    { budget: 1_700, keepsImage: true },
-    { budget: 800, keepsImage: false },
+    { budget: 2_100, keepsMarkedImage: true },
+    { budget: 1_200, keepsMarkedImage: false },
   ])(
-    "saves text when draft images exceed the $budget-character storage quota",
-    async ({ budget, keepsImage }) => {
+    "keeps already-saved images when a new attachment exceeds the $budget-character quota",
+    async ({ budget, keepsMarkedImage }) => {
       const storage = createMemoryStorage();
       let maxChars = Infinity;
       const quotaStorage = {
@@ -906,10 +906,29 @@ describe("composerDraftStore context persistence", () => {
       vi.useFakeTimers();
       vi.resetModules();
       try {
-        const { useComposerDraftStore: imageTab } = await import("./composerDraftStore");
-        const imageRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("marked-image-draft"));
-        const textRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other-text-draft"));
-        const image = {
+        const { useComposerDraftStore: firstTab } = await import("./composerDraftStore");
+        const untouchedRef = scopeThreadRef(
+          TEST_ENVIRONMENT_ID,
+          ThreadId.make("untouched-image-draft"),
+        );
+        const editedRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("edited-image-draft"));
+        const smallImage = {
+          id: "small-image",
+          name: "small.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          dataUrl: "data:image/png;base64,YQ==",
+        };
+        const untouchedImage = {
+          ...smallImage,
+          id: "untouched-image",
+          original: {
+            name: "small.png",
+            mimeType: "image/png",
+            dataUrl: "data:image/png;base64,Yg==",
+          },
+        };
+        const markedImage = {
           id: "marked-image",
           name: "screenshot.png",
           mimeType: "image/png",
@@ -921,34 +940,35 @@ describe("composerDraftStore context persistence", () => {
             dataUrl: `data:image/png;base64,${btoa("o".repeat(750))}`,
           },
         };
-        const draft = imageTab.getState();
-        draft.setPrompt(imageRef, "Check the marked setting.");
-        draft.addImage(imageRef, hydrateImagesFromPersisted([image])[0]!);
-        await draft.syncPersistedAttachments(imageRef, [image]);
+        const firstDraft = firstTab.getState();
+        firstDraft.setPrompt(untouchedRef, "Keep the existing screenshot.");
+        firstDraft.addImage(untouchedRef, hydrateImagesFromPersisted([untouchedImage])[0]!);
+        await firstDraft.syncPersistedAttachments(untouchedRef, [untouchedImage]);
+        firstDraft.addImage(editedRef, hydrateImagesFromPersisted([smallImage])[0]!);
+        await firstDraft.syncPersistedAttachments(editedRef, [smallImage]);
         await vi.advanceTimersByTimeAsync(300);
 
         vi.resetModules();
-        const { useComposerDraftStore: textTab } = await import("./composerDraftStore");
-        expect(
-          textTab.getState().getComposerDraft(imageRef)?.images[0]?.originalFile,
-        ).toBeDefined();
+        const { useComposerDraftStore: secondTab } = await import("./composerDraftStore");
+        const edit = secondTab.getState();
         maxChars = budget;
-        textTab.getState().setPrompt(textRef, "Keep this unsent text.");
-        try {
-          await vi.advanceTimersByTimeAsync(300);
-        } catch (error) {
-          if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
-        }
+        edit.setPrompt(editedRef, "Keep this unsent text.");
+        edit.addImage(editedRef, hydrateImagesFromPersisted([markedImage])[0]!);
+        await edit.syncPersistedAttachments(editedRef, [smallImage, markedImage]);
+        await vi.advanceTimersByTimeAsync(300);
 
         vi.resetModules();
         const { useComposerDraftStore: reloaded } = await import("./composerDraftStore");
-        expect(reloaded.getState().getComposerDraft(textRef)?.prompt).toBe(
-          "Keep this unsent text.",
+        const edited = reloaded.getState().getComposerDraft(editedRef);
+        expect(edited?.prompt).toBe("Keep this unsent text.");
+        expect(edited?.images.map(({ id }) => id)).toEqual(
+          keepsMarkedImage ? [smallImage.id, markedImage.id] : [smallImage.id],
         );
-        const restored = reloaded.getState().getComposerDraft(imageRef);
-        expect(restored?.prompt).toBe("Check the marked setting.");
-        expect(restored?.images.map(({ id }) => id)).toEqual(keepsImage ? [image.id] : []);
-        expect(restored?.images[0]?.originalFile).toBeUndefined();
+        expect(edited?.images[1]?.originalFile).toBeUndefined();
+        const untouched = reloaded.getState().getComposerDraft(untouchedRef);
+        expect(untouched?.prompt).toBe("Keep the existing screenshot.");
+        expect(untouched?.images.map(({ id }) => id)).toEqual([untouchedImage.id]);
+        expect(await untouched?.images[0]?.originalFile?.text()).toBe("b");
       } finally {
         vi.useRealTimers();
         vi.unstubAllGlobals();
