@@ -539,7 +539,10 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       Assert-UpdatePayload
       $closed = $true
       Save-UpdateStatus 'closing-desktop'
+      # Published before and after the close, because the close may outlast the marker's 60-second lifetime.
+      $null = Probe-Update 'mark-update'
       Close-UpdateDesktop
+      $null = Probe-Update 'mark-update'
       Save-UpdateStatus 'waiting-previous-runtime'
       Wait-UpdateStopped $old.pid
       if (Test-Path -LiteralPath $rollback) { Remove-Item -LiteralPath $rollback -Recurse -Force }

@@ -4,6 +4,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -23,6 +27,7 @@ import {
   checkLocalLink,
   installedReceiptPath,
   selectUpdatePath,
+  publishUpdateMarker,
   runtimeHealth,
   stopLocalRuntime,
 } from "./update-local-desktop.ts";
@@ -796,5 +801,22 @@ export const migrationClassifications = [{id: 1, name: "Initial", destructive: t
     }
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("publishes the update marker SSH launches wait on", () => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-marker-"));
+  try {
+    publishUpdateMarker(home, 1_000);
+    const marker = NodePath.join(home, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
+    expect(JSON.parse(NodeFS.readFileSync(marker, "utf8"))).toEqual({
+      startedAt: 1_000,
+      expiresAt: 1_000 + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+    });
+    expect(NodeFS.readdirSync(NodePath.dirname(marker))).toEqual([
+      DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+    ]);
+  } finally {
+    NodeFS.rmSync(home, { recursive: true, force: true });
   }
 });

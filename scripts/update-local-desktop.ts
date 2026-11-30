@@ -440,6 +440,22 @@ export function selectUpdatePath(
     : "full";
 }
 
+/**
+ * Makes an SSH launch from another machine wait for the restarted desktop's runtime instead of
+ * starting its own server on this home, which would lock the new runtime out.
+ * The standalone worker cannot import contracts, so the file name and TTL repeat
+ * DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE and DESKTOP_UPDATE_IN_PROGRESS_TTL_MS.
+ */
+export function publishUpdateMarker(home: string, now = Date.now()) {
+  const marker = NodePath.join(home, "runtime", "desktop-update-in-progress");
+  NodeFS.mkdirSync(NodePath.dirname(marker), { recursive: true });
+  const expiresAt = now + 60_000;
+  // Renamed into place: a launch must never read a half-written marker.
+  NodeFS.writeFileSync(`${marker}.tmp`, JSON.stringify({ startedAt: now, expiresAt }));
+  NodeFS.renameSync(`${marker}.tmp`, marker);
+  return { published: true, expiresAt };
+}
+
 export async function runtimeHealth(home: string, digest: string, environmentId?: string) {
   try {
     const runtime = JSON.parse(
@@ -809,8 +825,11 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     });
     return { installed: true, digest: config.digest };
   }
-  if (mode === "stop-runtime")
+  if (mode === "mark-update") return publishUpdateMarker(config.wslHome);
+  if (mode === "stop-runtime") {
+    publishUpdateMarker(config.wslHome);
     return stopLocalRuntime(config.wslHome, extra[0]!, config.environmentId);
+  }
   if (mode === "health") return runtimeHealth(config.wslHome, extra[0]!, config.environmentId);
   if (mode === "stopped") {
     try {
