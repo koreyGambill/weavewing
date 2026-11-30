@@ -350,7 +350,7 @@ export const layer = (
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
   currentSettings: Effect.Effect<
     Pick<ServerSettings, "projectSettingsOverrides"> | undefined
-  > = Effect.succeed(undefined),
+  > = Effect.undefined,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) =>
     Effect.gen(function* () {
@@ -358,8 +358,7 @@ export const layer = (
         rpc._tag === WS_METHODS.serverUpdateSettings ? yield* currentSettings : undefined;
       const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload, current);
       const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
-      if (requiredScope !== undefined)
-        return yield* Effect.fail(rpcAuthorizationError(requiredScope));
+      if (requiredScope !== undefined) return yield* rpcAuthorizationError(requiredScope);
       return yield* onAuthorized === undefined
         ? effect
         : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));

@@ -3939,7 +3939,7 @@ export const layer = Layer.unwrap(
                           })
                           .pipe(Effect.ignore);
                   },
-                  serverSettings.getSettings.pipe(Effect.catch(() => Effect.succeed(undefined))),
+                  serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
                 ),
                 rpcInstrumentationLayer,
               ),

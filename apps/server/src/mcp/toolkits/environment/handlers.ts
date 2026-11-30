@@ -73,6 +73,8 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
   );
 }
 
+const decodeMcpServerUpdate = Schema.decodeUnknownEffect(McpServerUpdate);
+
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
@@ -263,12 +265,9 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           if (Object.values(patch).some((value) => value !== undefined)) {
             return yield* invalid("Update MCP and other preferences in separate calls.");
           }
-          const { projectId, name, server } = yield* Schema.decodeUnknownEffect(McpServerUpdate)(
-            mcp,
-            {
-              onExcessProperty: "error",
-            },
-          ).pipe(Effect.mapError(() => invalid("Use mcp={name, projectId?, server}.")));
+          const { projectId, name, server } = yield* decodeMcpServerUpdate(mcp, {
+            onExcessProperty: "error",
+          }).pipe(Effect.mapError(() => invalid("Use mcp={name, projectId?, server}.")));
           const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
           if (projectId !== undefined) {
             yield* requireProject(projectId);
