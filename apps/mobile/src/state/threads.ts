@@ -11,8 +11,11 @@ import {
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentId, ScopedThreadRef, ThreadId, TrackedAsk } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -38,7 +41,26 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
 );
-export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+// How many mounted views read a thread's tracked answers; the thread's subscription asks the
+// server for them only while one does.
+const trackedAnswerReaders = Atom.family((_key: string) => Atom.make(0));
+const trackedAnswersWanted = Atom.family((key: string) =>
+  Atom.map(trackedAnswerReaders(key), (count) => count > 0),
+);
+export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
+  trackedAnswersVisible: (ref) => trackedAnswersWanted(threadKey(ref)),
+});
+// Its own atom, so a streaming thread re-renders its readers only when the asks change.
+const trackedAsksAtom = Atom.family((key: string) => {
+  const { environmentId, threadId } = parseThreadKey(key);
+  return Atom.map(
+    environmentThreads.stateAtom(environmentId, threadId),
+    (result) =>
+      Option.getOrUndefined(
+        AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE).data,
+      )?.thread.trackedAsks,
+  );
+});
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
@@ -110,4 +132,25 @@ export function useEnvironmentThread(
     () => EMPTY_ENVIRONMENT_THREAD_STATE,
   ) as EnvironmentThreadState;
   return state;
+}
+
+/**
+ * The thread's tracked asks, which its subscription carries while this is mounted. Undefined
+ * until the server sends them, and always on a server without tracked answers.
+ */
+export function useThreadTrackedAsks(
+  threadRef: ScopedThreadRef,
+): ReadonlyArray<TrackedAsk> | undefined {
+  const key = threadKey(threadRef);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The thread subscription asks for tracked answers only while a mounted view reads them.
+  useEffect(() => {
+    const readers = trackedAnswerReaders(key);
+    const release = appAtomRegistry.mount(readers);
+    appAtomRegistry.set(readers, appAtomRegistry.get(readers) + 1);
+    return () => {
+      appAtomRegistry.set(readers, appAtomRegistry.get(readers) - 1);
+      release();
+    };
+  }, [key]);
+  return useAtomValue(trackedAsksAtom(key));
 }

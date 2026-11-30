@@ -5,12 +5,16 @@ import {
   qaRef,
   type QaChange,
 } from "@t3tools/client-runtime/qa-card";
-import type {
-  EvidenceLanding,
-  EvidenceThreadResult,
-  ScopedThreadRef,
-  WaitingItemKind,
-  WaitingItemSummary,
+import {
+  threadQuestionTitle,
+  type EvidenceLanding,
+  type EvidenceThreadResult,
+  type ScopedThreadRef,
+  type TrackedAnswerWaitingRow,
+  type TrackedAsk,
+  type WaitingCounts,
+  type WaitingItemKind,
+  type WaitingItemSummary,
 } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -24,14 +28,23 @@ import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
 import { evidenceThread } from "../../../state/evidence";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/query";
+import { useThreadTrackedAsks } from "../../../state/threads";
 import { QA_STATUS_LABEL, findQaChange, qaHistory, qaHistoryCapped } from "./mobileQaCard.logic";
 import { useQaKeysInComposer } from "./qaDiscuss";
+import { TrackedAnswerCard } from "./TrackedAnswerCard";
+import {
+  ANSWER_STATE_LABEL,
+  closedAnswers,
+  waitingAnswerRows,
+  withReturnedAsks,
+} from "./trackedAnswers.logic";
 import { WaitingQaCard } from "./WaitingQaCard";
 import {
   WAITING_KIND_HEADING,
   WAITING_KIND_LABEL,
   groupWaitingRows,
   qaKeyParts,
+  trackedAnswerCountLabel,
   waitingRowNote,
   waitingSummary,
   withQuestionRows,
@@ -42,6 +55,7 @@ export const WAITING_KIND_SYMBOL: Record<WaitingItemKind, AppSymbolName> = {
   qa: "checkmark.circle",
   task: "list.number",
 };
+const ANSWER_SYMBOL: AppSymbolName = "text.bubble";
 
 interface WaitingSheetProps {
   readonly threadRef: ScopedThreadRef;
@@ -57,6 +71,8 @@ interface WaitingSheetProps {
   readonly renderQuestion?: (questionId: string, onDone: () => void) => ReactNode;
   /** The thread's answered questions, listed first under History. */
   readonly questionHistory?: ReactNode;
+  /** Resolves relative file links in tracked answers. */
+  readonly workspaceRoot: string | null;
 }
 
 type RenderQaCard = (landing: EvidenceLanding, change: QaChange, key: string) => ReactNode;
@@ -83,6 +99,10 @@ export function ThreadWaitingStrip(
             ({ kind, count }) =>
               `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
           ),
+          ...(summary.answersToRead
+            ? [trackedAnswerCountLabel(summary.answersToRead, "to read")]
+            : []),
+          ...(summary.owedAnswers ? [trackedAnswerCountLabel(summary.owedAnswers, "owed")] : []),
           ...(summary.discussing > 0 ? [`${summary.discussing} discussing`] : []),
         ].join(", ");
   return (
@@ -110,6 +130,23 @@ export function ThreadWaitingStrip(
               <Text className="text-xs tabular-nums text-foreground-muted">{count}</Text>
             </View>
           ))}
+          {summary.answersToRead ? (
+            <View className="flex-row items-center gap-0.5">
+              <SymbolView
+                name={ANSWER_SYMBOL}
+                size={12}
+                tintColorClassName="accent-foreground-muted"
+              />
+              <Text className="text-xs tabular-nums text-foreground-muted">
+                {summary.answersToRead}
+              </Text>
+            </View>
+          ) : null}
+          {summary.owedAnswers ? (
+            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+              · {summary.owedAnswers} owed
+            </Text>
+          ) : null}
           {summary.discussing > 0 ? (
             <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
               · {summary.discussing} discussing
@@ -123,7 +160,8 @@ export function ThreadWaitingStrip(
         <WaitingSheet
           {...props}
           rows={rows}
-          unlisted={summary?.unlisted ?? 0}
+          counts={shell?.waitingCounts}
+          answerRows={shell?.waitingAnswers}
           onClose={() => props.onOpenChange(false)}
         />
       ) : null}
@@ -135,12 +173,29 @@ export function ThreadWaitingStrip(
 function WaitingSheet(
   props: WaitingSheetProps & {
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
-    readonly unlisted: number;
+    readonly counts: WaitingCounts | undefined;
+    readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
     readonly onClose: () => void;
   },
 ) {
   const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = useState<string | null>(null);
+  // The asks Got it and Reopen returned, shown until the thread's own copy catches up.
+  const [returned, setReturned] = useState<ReadonlyMap<string, TrackedAsk>>(new Map());
+  const asks = withReturnedAsks(useThreadTrackedAsks(props.threadRef), returned);
+  const answers = waitingAnswerRows(props.answerRows, asks);
+  const answered = closedAnswers(asks);
+  const unlisted = waitingSummary(props.rows, props.counts, answers.length)?.unlisted ?? 0;
+  const rememberReturned = (ask: TrackedAsk) =>
+    setReturned((current) => new Map(current).set(ask.id, ask));
+  const renderAnswer = (ask: TrackedAsk) => (
+    <TrackedAnswerCard
+      threadRef={props.threadRef}
+      ask={ask}
+      workspaceRoot={props.workspaceRoot}
+      onChanged={rememberReturned}
+    />
+  );
   // The question whose card the sheet shows in place of the list, opened from its row.
   const [question, setQuestion] = useState<string | null>(null);
   const groups = groupWaitingRows(props.rows);
@@ -217,7 +272,7 @@ function WaitingSheet(
         }}
       >
         <Text className="px-1 font-t3-bold text-base text-foreground">Waiting on you</Text>
-        {groups.length === 0 ? (
+        {groups.length === 0 && answers.length === 0 ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
             Nothing is waiting on you in this thread.
           </Text>
@@ -233,7 +288,7 @@ function WaitingSheet(
               return (
                 <View key={id} className="gap-2">
                   <WaitingRow
-                    kind={row.kind}
+                    symbol={WAITING_KIND_SYMBOL[row.kind]}
                     refLabel={row.ref}
                     title={row.title}
                     note={waitingRowNote(row)}
@@ -259,9 +314,38 @@ function WaitingSheet(
             })}
           </View>
         ))}
-        {props.unlisted > 0 ? (
+        {answers.length === 0 ? null : (
+          <View className="gap-1">
+            <Text className="px-1 font-t3-bold text-xs text-foreground-muted">Answers</Text>
+            {answers.map((row) => {
+              // The same id under History, so an answer the user just closed stays open there.
+              const id = `answer:${row.ref}`;
+              const isOpen = expanded === id;
+              return (
+                <View key={id} className="gap-2">
+                  <WaitingRow
+                    symbol={ANSWER_SYMBOL}
+                    refLabel={row.ref}
+                    title={row.title}
+                    note={ANSWER_STATE_LABEL[row.state]}
+                    noteWarns={false}
+                    highlighted={row.state === "answered"}
+                    expanded={isOpen}
+                    onPress={() => toggle(id)}
+                  />
+                  {!isOpen ? null : row.ask === null ? (
+                    <SlotNote text="Loading…" />
+                  ) : (
+                    renderAnswer(row.ask)
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+        {unlisted > 0 ? (
           <Text className="px-1 font-sans text-xs text-foreground-muted">
-            {props.unlisted} more not listed here. See them on web or desktop.
+            {unlisted} more not listed here. See them on web or desktop.
           </Text>
         ) : null}
 
@@ -286,7 +370,7 @@ function WaitingSheet(
               return (
                 <View key={id} className="gap-2">
                   <WaitingRow
-                    kind="qa"
+                    symbol={WAITING_KIND_SYMBOL.qa}
                     refLabel={qaRef(entry.change)}
                     title={qaCardTitle(entry.change)}
                     note={QA_STATUS_LABEL[status]}
@@ -306,13 +390,37 @@ function WaitingSheet(
             Older QA is on web or desktop.
           </Text>
         ) : null}
+        {answered.length === 0 ? null : (
+          <View className="gap-1">
+            <Text className="px-1 font-t3-bold text-xs text-foreground-muted">Answers</Text>
+            {answered.map((ask) => {
+              const id = `answer:${ask.id}`;
+              const isOpen = expanded === id;
+              return (
+                <View key={id} className="gap-2">
+                  <WaitingRow
+                    symbol={ANSWER_SYMBOL}
+                    refLabel={ask.id}
+                    title={threadQuestionTitle(ask.question)}
+                    note={ANSWER_STATE_LABEL[ask.state]}
+                    noteWarns={false}
+                    highlighted={false}
+                    expanded={isOpen}
+                    onPress={() => toggle(id)}
+                  />
+                  {isOpen ? renderAnswer(ask) : null}
+                </View>
+              );
+            })}
+          </View>
+        )}
       </ScrollView>
     </Sheet>
   );
 }
 
 function WaitingRow(props: {
-  readonly kind: WaitingItemKind;
+  readonly symbol: AppSymbolName;
   readonly refLabel: string;
   readonly title: string;
   readonly note: string | null;
@@ -330,11 +438,7 @@ function WaitingRow(props: {
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
     >
-      <SymbolView
-        name={WAITING_KIND_SYMBOL[props.kind]}
-        size={14}
-        tintColorClassName="accent-foreground-muted"
-      />
+      <SymbolView name={props.symbol} size={14} tintColorClassName="accent-foreground-muted" />
       <Text
         className={cn(
           "shrink-0 font-t3-bold text-sm tabular-nums",
