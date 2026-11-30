@@ -42,7 +42,8 @@ import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
-import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
+import { AnchoredToastProvider, toastManager, ToastProvider } from "../components/ui/toast";
+import { subscribeComposerDraftStoragePressure } from "../composerDraftStore";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
 import {
@@ -152,6 +153,24 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports draft storage failures from outside React
+  useEffect(
+    () =>
+      subscribeComposerDraftStoragePressure((pressure) => {
+        toastManager.add({
+          type: "warning",
+          title: "Draft storage is full",
+          description: {
+            originals:
+              "Your text and edited images were saved. Reset to original may be unavailable after reload.",
+            images: "Your text was saved. You may need to attach images again after reload.",
+            text: "Your latest draft changes could not be saved. Keep this tab open to recover them.",
+          }[pressure],
+        });
+      }),
+    [],
+  );
+
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (

@@ -885,6 +885,78 @@ describe("composerDraftStore context persistence", () => {
     }
   });
 
+  it.each([
+    { budget: 1_700, keepsImage: true },
+    { budget: 800, keepsImage: false },
+  ])(
+    "saves text when draft images exceed the $budget-character storage quota",
+    async ({ budget, keepsImage }) => {
+      const storage = createMemoryStorage();
+      let maxChars = Infinity;
+      const quotaStorage = {
+        ...storage,
+        setItem(name: string, text: string) {
+          if (text.length > maxChars)
+            throw new DOMException("Storage is full", "QuotaExceededError");
+          storage.setItem(name, text);
+        },
+      };
+      vi.stubGlobal("localStorage", quotaStorage);
+      vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: quotaStorage }));
+      vi.useFakeTimers();
+      vi.resetModules();
+      try {
+        const { useComposerDraftStore: imageTab } = await import("./composerDraftStore");
+        const imageRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("marked-image-draft"));
+        const textRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other-text-draft"));
+        const image = {
+          id: "marked-image",
+          name: "screenshot.png",
+          mimeType: "image/png",
+          sizeBytes: 750,
+          dataUrl: `data:image/png;base64,${btoa("m".repeat(750))}`,
+          original: {
+            name: "screenshot.png",
+            mimeType: "image/png",
+            dataUrl: `data:image/png;base64,${btoa("o".repeat(750))}`,
+          },
+        };
+        const draft = imageTab.getState();
+        draft.setPrompt(imageRef, "Check the marked setting.");
+        draft.addImage(imageRef, hydrateImagesFromPersisted([image])[0]!);
+        await draft.syncPersistedAttachments(imageRef, [image]);
+        await vi.advanceTimersByTimeAsync(300);
+
+        vi.resetModules();
+        const { useComposerDraftStore: textTab } = await import("./composerDraftStore");
+        expect(
+          textTab.getState().getComposerDraft(imageRef)?.images[0]?.originalFile,
+        ).toBeDefined();
+        maxChars = budget;
+        textTab.getState().setPrompt(textRef, "Keep this unsent text.");
+        try {
+          await vi.advanceTimersByTimeAsync(300);
+        } catch (error) {
+          if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+        }
+
+        vi.resetModules();
+        const { useComposerDraftStore: reloaded } = await import("./composerDraftStore");
+        expect(reloaded.getState().getComposerDraft(textRef)?.prompt).toBe(
+          "Keep this unsent text.",
+        );
+        const restored = reloaded.getState().getComposerDraft(imageRef);
+        expect(restored?.prompt).toBe("Check the marked setting.");
+        expect(restored?.images.map(({ id }) => id)).toEqual(keepsImage ? [image.id] : []);
+        expect(restored?.images[0]?.originalFile).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    },
+  );
+
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();

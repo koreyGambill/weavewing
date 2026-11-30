@@ -149,6 +149,7 @@ const composerDraftBaseStorage =
 
 interface ComposerDraftWrite {
   readonly text: string;
+  readonly version: number | undefined;
   /** This tab's own state as of the write; entries it still matches were not edited here. */
   readonly local: PersistedComposerDraftStoreState;
   readonly merged: PersistedComposerDraftStoreState;
@@ -217,30 +218,103 @@ function mergeComposerDraftStates(
 }
 
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string {
-  if (!("capturedState" in value.state)) {
-    return JSON.stringify({ state: value.state, version: value.version });
-  }
-  const local = partializeComposerDraftStoreState(value.state.capturedState);
-  const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+  const state = value.state;
+  const local =
+    "capturedState" in state ? partializeComposerDraftStoreState(state.capturedState) : state;
+  const baseline =
+    "capturedState" in state ? (composerDraftLastWrite?.local ?? composerDraftLoadedState) : null;
   const stored = baseline ? readStoredComposerDraftState() : null;
   const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
-  composerDraftPendingWrite = { text, local, merged };
+  composerDraftPendingWrite = { text, version: value.version, local, merged };
   return text;
+}
+
+type ComposerDraftStoragePressure = "originals" | "images" | "text";
+let composerDraftStoragePressure: ComposerDraftStoragePressure | null = null;
+const composerDraftPressureListeners = new Set<(pressure: ComposerDraftStoragePressure) => void>();
+
+/** Reports what could not fit in the last draft save. */
+export function subscribeComposerDraftStoragePressure(
+  listener: (pressure: ComposerDraftStoragePressure) => void,
+): () => void {
+  composerDraftPressureListeners.add(listener);
+  if (composerDraftStoragePressure) listener(composerDraftStoragePressure);
+  return () => {
+    composerDraftPressureListeners.delete(listener);
+  };
+}
+
+function reportComposerDraftStoragePressure(pressure: ComposerDraftStoragePressure | null): void {
+  if (composerDraftStoragePressure === pressure) return;
+  composerDraftStoragePressure = pressure;
+  if (pressure) for (const listener of composerDraftPressureListeners) listener(pressure);
+}
+
+function tryWriteComposerDraft(name: string, text: string): boolean {
+  try {
+    composerDraftBaseStorage.setItem(name, text);
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "QuotaExceededError") return false;
+    throw error;
+  }
+}
+
+function stripDraftImageBytes(
+  state: PersistedComposerDraftStoreState,
+  stage: "originals" | "images",
+): PersistedComposerDraftStoreState {
+  const drafts = { ...state.draftsByThreadKey };
+  let changed = false;
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (stage === "images" && draft.attachments.length > 0) {
+      drafts[key] = { ...draft, attachments: [] };
+      changed = true;
+    } else if (stage === "originals" && draft.attachments.some((image) => image.original)) {
+      drafts[key] = {
+        ...draft,
+        attachments: draft.attachments.map(({ original: _original, ...image }) => image),
+      };
+      changed = true;
+    }
+  }
+  return changed ? { ...state, draftsByThreadKey: drafts } : state;
+}
+
+function writeComposerDraft(name: string, text: string): void {
+  const write = composerDraftPendingWrite;
+  composerDraftPendingWrite = null;
+  if (tryWriteComposerDraft(name, text)) {
+    composerDraftLastWrite = write;
+    reportComposerDraftStoragePressure(null);
+    return;
+  }
+  if (write) {
+    let merged = write.merged;
+    for (const stage of ["originals", "images"] as const) {
+      const candidate = stripDraftImageBytes(merged, stage);
+      if (candidate === merged) continue;
+      merged = candidate;
+      const reduced = JSON.stringify({ state: merged, version: write.version });
+      if (!tryWriteComposerDraft(name, reduced)) continue;
+      composerDraftLastWrite = { ...write, text: reduced, merged };
+      reportComposerDraftStoragePressure(stage);
+      return;
+    }
+  }
+  reportComposerDraftStoragePressure("text");
 }
 
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   {
     getItem: (name) => composerDraftBaseStorage.getItem(name),
-    setItem: (name, text) => {
-      composerDraftBaseStorage.setItem(name, text);
-      if (composerDraftPendingWrite?.text === text)
-        composerDraftLastWrite = composerDraftPendingWrite;
-    },
+    setItem: writeComposerDraft,
     removeItem: (name) => {
       composerDraftBaseStorage.removeItem(name);
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
+      reportComposerDraftStoragePressure(null);
     },
   },
   serializeComposerDraftState,
