@@ -1,15 +1,17 @@
 import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
-import { SourceFileSurface } from "../features/files/SourceFileSurface";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { sentContextSections } from "@t3tools/shared/sentContext";
+import { sentContextSections, sentReferenceQuestionId } from "@t3tools/shared/sentContext";
+import type { ReactNode } from "react";
 import type {
+  ArtifactAnswerContextRecord,
   ComposerContextRecord,
   ElementContextSource,
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
+  WaitingItemContextRecord,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -28,38 +30,12 @@ import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { VideoPreviewModal } from "./ui/VideoPreviewModal";
 import { ComposerContextAttachment } from "./ComposerContextAttachment";
 import { AppText as Text } from "./ui/AppText";
+import { ContextField } from "./ContextField";
+import { SentQuestionDetails } from "../features/threads/questions/SentQuestionDetails";
+import type { QuestionThreadRef } from "../state/thread-questions";
 import { Sheet } from "./ui/Sheet";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
-
-function ContextField(props: { label: string; value: string | null | undefined; code?: boolean }) {
-  if (!props.value) return null;
-  return (
-    <View className="gap-1">
-      <Text className="text-xs text-foreground-muted">{props.label}</Text>
-      {props.code && (props.label === "HTML" || props.label === "Styles") ? (
-        <View
-          className="overflow-hidden rounded-xl border border-border"
-          style={{ height: Math.min(260, Math.max(100, props.value.split("\n").length * 22 + 36)) }}
-        >
-          <SourceFileSurface
-            embedded
-            contents={props.value}
-            path={props.label === "HTML" ? "element.html" : "styles.css"}
-          />
-        </View>
-      ) : (
-        <Text
-          selectable
-          className={props.code ? "text-sm text-foreground" : "text-base text-foreground"}
-          style={props.code ? { fontFamily: REVIEW_MONO_FONT_FAMILY } : undefined}
-        >
-          {props.value}
-        </Text>
-      )}
-    </View>
-  );
-}
 
 function ContextSource(props: { source: ElementContextSource | null }) {
   const source = props.source;
@@ -90,6 +66,8 @@ export function ComposerContextSheet(props: {
   readonly projectId?: ProjectId;
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
+  /** The thread of a sent message, so a question reference shows the question it is about. */
+  readonly questionThreadRef?: QuestionThreadRef;
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -308,11 +286,17 @@ export function ComposerContextSheet(props: {
               <ContextField label="Path" value={record.path} code />
             ) : null}
             {record.kind === "artifact-answer" ? (
-              <>
-                <ContextField label="Question" value={record.question} />
-                <ContextField label="Answer" value={record.choice} />
-                <ContextField label="Note" value={record.note} />
-              </>
+              <SentQuestionReference
+                record={record}
+                threadRef={props.questionThreadRef}
+                fallback={
+                  <>
+                    <ContextField label="Question" value={record.question} />
+                    <ContextField label="Answer" value={record.choice} />
+                    <ContextField label="Note" value={record.note} />
+                  </>
+                }
+              />
             ) : null}
             {record.kind === "thread" ? (
               <View className="gap-3">
@@ -335,28 +319,37 @@ export function ComposerContextSheet(props: {
             {record.kind === "environment" ? (
               <ContextField label="Machine" value={record.label} />
             ) : null}
-            {record.kind === "waiting-item"
-              ? sentContextSections(record).map((section, index) =>
-                  section.label === null ? (
-                    <Text
-                      // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
-                      key={index}
-                      selectable
-                      className="text-base text-foreground"
-                    >
-                      {section.text}
-                    </Text>
-                  ) : (
-                    <ContextField
-                      // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
-                      key={index}
-                      label={section.label}
-                      value={section.text}
-                      code={section.preformatted}
-                    />
-                  ),
-                )
-              : null}
+            {record.kind === "waiting-item" ? (
+              <SentQuestionReference
+                record={record}
+                threadRef={props.questionThreadRef}
+                fallback={
+                  <>
+                    {sentContextSections(record).map((section, index) =>
+                      section.label === null ? (
+                        <Text
+                          // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
+                          key={index}
+                          selectable
+                          className="text-base text-foreground"
+                        >
+                          {section.text}
+                        </Text>
+                      ) : (
+                        <ContextField
+                          // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
+                          key={index}
+                          label={section.label}
+                          value={section.text}
+                          code={section.preformatted}
+                        />
+                      ),
+                    )}
+                    <ContextField label="Note" value={record.note} />
+                  </>
+                }
+              />
+            ) : null}
             {record.kind === "skill" ? (
               <View className="gap-3">
                 <ContextField label="Skill" value={record.name} />
@@ -426,5 +419,24 @@ export function ComposerContextSheet(props: {
         ) : null}
       </ScrollView>
     </Sheet>
+  );
+}
+
+/** A question reference in a sent message shows its question; anything else shows `fallback`. */
+function SentQuestionReference(props: {
+  readonly record: ArtifactAnswerContextRecord | WaitingItemContextRecord;
+  readonly threadRef: QuestionThreadRef | undefined;
+  readonly fallback: ReactNode;
+}) {
+  const questionId = sentReferenceQuestionId(props.record);
+  return props.threadRef === undefined || questionId === null ? (
+    props.fallback
+  ) : (
+    <SentQuestionDetails
+      threadRef={props.threadRef}
+      questionId={questionId}
+      record={props.record}
+      fallback={props.fallback}
+    />
   );
 }

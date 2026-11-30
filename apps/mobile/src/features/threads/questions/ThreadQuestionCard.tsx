@@ -107,7 +107,8 @@ const STATUS_TONES: Record<ThreadQuestionStatus, { pill: string; text: string }>
   replaced: { pill: "bg-subtle", text: "text-foreground-muted" },
 };
 
-function StatusBadge({ status }: { readonly status: ThreadQuestionStatus }) {
+/** A question's status, in the same hue wherever it shows. */
+export function StatusBadge({ status }: { readonly status: ThreadQuestionStatus }) {
   const tone = STATUS_TONES[status];
   return (
     <View className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}>
@@ -118,14 +119,15 @@ function StatusBadge({ status }: { readonly status: ThreadQuestionStatus }) {
   );
 }
 
-function OptionRow(props: {
+/** One option of a question, with its description and recommendation; `onPress` chooses it. */
+export function OptionRow(props: {
   readonly label: string;
   readonly description: string;
   readonly recommended: boolean;
   readonly selected: boolean;
   readonly multiSelect: boolean;
   readonly disabled: boolean;
-  readonly onPress: () => void;
+  readonly onPress?: () => void;
 }) {
   return (
     <Pressable
