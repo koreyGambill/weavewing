@@ -305,7 +305,7 @@ export const AntigravityDriver: ProviderDriver<
             : new ProviderSetupError({
                 instanceId,
                 operation: "start",
-                detail: cause.detail,
+                detail: "Could not prepare the Antigravity profile for sign-in.",
                 cause,
               }),
         ),
