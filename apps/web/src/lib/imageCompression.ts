@@ -170,7 +170,7 @@ interface Canvas2D {
   context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 }
 
-function createCanvas(width: number, height: number): Canvas2D | null {
+export function createCanvas(width: number, height: number): Canvas2D | null {
   if (typeof OffscreenCanvas === "function") {
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d");
@@ -186,7 +186,7 @@ function createCanvas(width: number, height: number): Canvas2D | null {
   return { canvas, context };
 }
 
-async function encodeCanvas(
+export async function encodeCanvas(
   canvas: OffscreenCanvas | HTMLCanvasElement,
   quality: number,
   mimeType: string,

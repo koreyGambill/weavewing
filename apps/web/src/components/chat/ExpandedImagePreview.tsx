@@ -1,6 +1,6 @@
 import type { SnapShotSource } from "@t3tools/contracts";
 
-import type { ComposerFileAttachment } from "../../composerDraftStore";
+import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { type ChatFileAttachment, type ChatImageAttachment, isVideoAttachment } from "../../types";
 import type {
   AssetCreateUrlResult,
@@ -19,6 +19,11 @@ import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 
+type SaveImageEdit = (
+  image: ComposerImageAttachment,
+  file: File | null,
+) => Promise<ComposerImageAttachment | null>;
+
 export interface ExpandedImageItem {
   src: string | null;
   name: string;
@@ -31,6 +36,7 @@ export interface ExpandedImageItem {
   originalUrl?: string;
   srcFragment?: string;
   actionsSource?: MediaActionSource;
+  edit?: { image: ComposerImageAttachment; save: SaveImageEdit };
 }
 
 export interface ExpandedImagePreview {
@@ -159,9 +165,14 @@ export function attachVideoThumbnail(video: HTMLVideoElement, file: File): () =>
   return () => URL.revokeObjectURL(url);
 }
 
+function isDraftImage(image: ChatImageAttachment): image is ComposerImageAttachment {
+  return "file" in image && image.file instanceof File;
+}
+
 export function buildExpandedImagePreview(
   images: ReadonlyArray<ChatImageAttachment | ComposerFileAttachment>,
   selectedImageId: string,
+  editForImage?: (image: ComposerImageAttachment) => SaveImageEdit | undefined,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
@@ -177,18 +188,8 @@ export function buildExpandedImagePreview(
       index: 0,
     };
   }
-  const previewableImages = images.flatMap((image) =>
-    image.type === "image" && image.previewUrl
-      ? [
-          {
-            id: image.id,
-            src: image.previewUrl,
-            name: image.name,
-            mimeType: image.mimeType,
-            source: image.source,
-          },
-        ]
-      : [],
+  const previewableImages = images.filter(
+    (image): image is ChatImageAttachment => image.type === "image" && Boolean(image.previewUrl),
   );
   if (previewableImages.length === 0) {
     return null;
@@ -198,12 +199,17 @@ export function buildExpandedImagePreview(
     return null;
   }
   return {
-    images: previewableImages.map((image) => ({
-      src: image.src,
-      name: image.name,
-      mimeType: image.mimeType,
-      ...(image.source?.kind === "snap-shot" ? { source: image.source } : {}),
-    })),
+    images: previewableImages.map((image) => {
+      const draftImage = editForImage && isDraftImage(image) ? image : null;
+      const save = draftImage && editForImage?.(draftImage);
+      return {
+        src: image.previewUrl ?? null,
+        name: image.name,
+        mimeType: image.mimeType,
+        ...(image.source?.kind === "snap-shot" ? { source: image.source } : {}),
+        ...(draftImage && save ? { edit: { image: draftImage, save } } : {}),
+      };
+    }),
     index: selectedIndex,
   };
 }

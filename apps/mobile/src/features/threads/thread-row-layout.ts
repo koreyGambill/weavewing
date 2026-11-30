@@ -21,6 +21,7 @@ export function threadRowDetailsLineEnabled(preferences: Preferences | null): bo
 export function useThreadRowLayout(): {
   readonly layout: ThreadRowLayout;
   readonly wrapTitle: boolean;
+  readonly placements: Readonly<Record<string, string>>;
 } {
   const result = useAtomValue(mobilePreferencesAtom);
   const preferences = AsyncResult.isSuccess(result) ? result.value : null;
@@ -31,5 +32,5 @@ export function useThreadRowLayout(): {
     () => resolveThreadRowLayout({ placements, order }, detailsLine),
     [placements, order, detailsLine],
   );
-  return { layout, wrapTitle: preferences?.threadTitleWrap === true };
+  return { layout, placements, wrapTitle: preferences?.threadTitleWrap === true };
 }

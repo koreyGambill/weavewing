@@ -2,6 +2,7 @@ import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
+  INDEFINITE_THREAD_SNOOZE_UNTIL,
   type CommandId,
   type RuntimeRequestId,
   ThreadId,
@@ -550,7 +551,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               message: "snooze requires snoozedUntil.",
             });
           }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
+          command = {
+            ...common,
+            type: "thread.snooze",
+            snoozedUntil:
+              input.snoozedUntil === "indefinitely"
+                ? INDEFINITE_THREAD_SNOOZE_UNTIL
+                : input.snoozedUntil,
+          };
           break;
         case "unsnooze":
         case "unsettle":

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EVIDENCE_PROMPT_ORIGIN_EVENT,
+  INDEFINITE_THREAD_SNOOZE_UNTIL,
   MessageId,
   EventId,
   EnvironmentId,
@@ -468,7 +469,7 @@ it.effect("marks a never-visited thread's first completion unread", () =>
 
 const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(function* (
   name: string,
-  snoozeMinutes: number,
+  snoozeMinutes: number | "indefinitely",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -508,7 +509,10 @@ const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(functi
   const completedAt = (yield* projections.getThreadProjection(threadId)).runs.at(-1)?.completedAt;
   assert.ok(completedAt);
   yield* TestClock.adjust("1 second");
-  const snoozedUntil = DateTime.add(yield* DateTime.now, { minutes: snoozeMinutes });
+  const snoozedUntil =
+    snoozeMinutes === "indefinitely"
+      ? DateTime.makeUnsafe(INDEFINITE_THREAD_SNOOZE_UNTIL)
+      : DateTime.add(yield* DateTime.now, { minutes: snoozeMinutes });
   yield* orchestrator.dispatch({
     type: "thread.snooze",
     commandId: CommandId.make(`snooze-${name}`),
@@ -517,6 +521,35 @@ const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(functi
   });
   return { threadId, completedAt, snoozedUntil };
 });
+
+it.effect("an agent message leaves an indefinite snooze in place", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId, snoozedUntil } = yield* completeAndSnoozeThread(
+      "agent-message-indefinite-snooze",
+      "indefinitely",
+    );
+    const messageId = MessageId.make("agent-message-while-snoozed");
+
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "user" },
+      commandId: CommandId.make("dispatch-agent-message-while-snoozed"),
+      threadId,
+      messageId,
+      text: "Continue the background work.",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.isTrue(projection.messages.some((message) => message.id === messageId));
+    assert.deepEqual(projection.thread.snoozedUntil, snoozedUntil);
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("mark unread retires an expired snooze so a dismissed wake stays dismissed", () =>
   Effect.gen(function* () {
@@ -771,7 +804,7 @@ it.effect(
             type: "thread.snooze",
             commandId: CommandId.make("snooze-live-control"),
             threadId,
-            snoozedUntil: "2099-07-25T09:00:00.000Z",
+            snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
           });
         }
         yield* orchestrator.dispatch(
@@ -3760,5 +3793,76 @@ it.effect(
         });
       }
       assert.equal(yield* captureReads, quietParent);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["secret", "link"] as const)(
+  "keeps an indefinite snooze when a $0 request completes",
+  (kind) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make(`thread:snoozed-${kind}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-snoozed-${kind}`),
+        threadId,
+        projectId: ProjectId.make("project:snoozed-card"),
+        title: "Snoozed request",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-snoozed-${kind}`),
+        origin: { kind: "user" },
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: MessageId.make(`message-snoozed-${kind}`),
+        text: "Start work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const [run] = (yield* projections.getThreadProjection(threadId)).runs;
+      assert.ok(run?.rootNodeId);
+      const common = {
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        turnItemId: TurnItemId.make(`item:snoozed-${kind}`),
+        label: "Fixture",
+        reason: "Finish the request",
+      };
+      yield* orchestrator.dispatch({
+        ...common,
+        commandId: CommandId.make(`open-snoozed-${kind}`),
+        ...(kind === "secret"
+          ? { type: "secret_request.record" as const, secretStatus: "pending" as const }
+          : { type: "link_request.record" as const, linkStatus: "pending" as const }),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`snooze-${kind}`),
+        threadId,
+        snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
+      });
+      yield* orchestrator.dispatch({
+        ...common,
+        commandId: CommandId.make(`complete-snoozed-${kind}`),
+        ...(kind === "secret"
+          ? { type: "secret_request.record" as const, secretStatus: "saved" as const }
+          : { type: "link_request.record" as const, linkStatus: "linked" as const }),
+      });
+      assert.deepEqual(
+        (yield* projections.getThread(threadId)).snoozedUntil,
+        DateTime.makeUnsafe(INDEFINITE_THREAD_SNOOZE_UNTIL),
+      );
     }).pipe(Effect.provide(layerTest)),
 );

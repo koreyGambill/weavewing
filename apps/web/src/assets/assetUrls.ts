@@ -54,14 +54,19 @@ export function useAssetUrlRefresh(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): () => Promise<string | null> {
+  const issue = useAssetUrlIssuer(environmentId);
+  return () => (resource === null ? Promise.resolve(null) : issue(resource));
+}
+
+export function useAssetUrlIssuer(environmentId: EnvironmentId | null) {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
-  return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
+  return async (resource: AssetResource) => {
+    if (environmentId === null || httpBaseUrl === null) return null;
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);

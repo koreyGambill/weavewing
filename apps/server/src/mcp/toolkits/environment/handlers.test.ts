@@ -21,6 +21,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import { emptyWorkspace, ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
@@ -42,6 +43,18 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
     const checked = yield* Deferred.make<void>();
     const layerDependencies = Layer.mergeAll(
       Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed([]) }),
+      Layer.mock(HostResources.HostResources)({
+        read: Effect.succeed({
+          sampledAt: 0,
+          cpuUtilization: 0.25,
+          cpuCount: 8,
+          totalMemoryBytes: 1024,
+          availableMemoryBytes: 64,
+          pressure: { cpu: "none", memory: "elevated", disk: "none" },
+          diskFreeBytes: null,
+          diskTotalBytes: null,
+        }),
+      }),
       ThreadCommandExecutor.layer,
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId,
@@ -81,6 +94,16 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
     );
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
+      const read = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(read.at(-1)?.result).toMatchObject({
+        machine: {
+          cpuUtilization: 0.25,
+          availableMemoryBytes: 64,
+          pressure: { memory: "elevated" },
+        },
+      });
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const held = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
@@ -383,6 +406,7 @@ it.effect("shows a linked environment only this machine's own shared status sour
             Layer.provideMerge(
               Layer.mergeAll(
                 Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed(sources) }),
+                Layer.mock(HostResources.HostResources)({}),
                 ThreadCommandExecutor.layer,
                 Layer.succeed(McpInvocationContext.McpInvocationContext, {
                   environmentId,

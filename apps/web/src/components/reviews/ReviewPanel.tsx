@@ -1,3 +1,4 @@
+import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -295,8 +296,14 @@ function ReviewDocument({
         </span>
         {draft.remindAt && !sent ? (
           <span className="shrink-0 text-2xs text-muted-foreground">
-            {Date.parse(draft.remindAt) <= now ? "Due " : "Reminder "}
-            <RelativeTime timestamp={draft.remindAt} />
+            {isIndefiniteThreadSnooze(draft.remindAt) ? (
+              "Snoozed until you wake it"
+            ) : (
+              <>
+                {Date.parse(draft.remindAt) <= now ? "Due " : "Reminder "}
+                <RelativeTime timestamp={draft.remindAt} />
+              </>
+            )}
           </span>
         ) : null}
         <span role="status" className="shrink-0 text-2xs text-muted-foreground">

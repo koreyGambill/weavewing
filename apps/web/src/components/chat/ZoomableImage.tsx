@@ -1,4 +1,11 @@
-import { useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -43,14 +50,19 @@ export function ZoomableImage({
   name,
   mimeType,
   onError,
+  renderOverlay,
   ref,
 }: {
   src: string;
   name: string;
   mimeType?: string | undefined;
   onError: () => void;
+  renderOverlay?:
+    | ((size: { width: number; height: number }, toolbar: HTMLDivElement) => ReactNode)
+    | undefined;
   ref?: Ref<ZoomableImageHandle>;
 }) {
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const viewerSize = useSyncExternalStore(subscribeViewerSize, getViewerSize);
@@ -85,7 +97,7 @@ export function ZoomableImage({
     () => ({
       pan(key) {
         const viewport = viewportRef.current;
-        if (!viewport || zoom <= 1) return false;
+        if (!viewport || zoom <= 1 || renderOverlay) return false;
         // A vertical scrollbar alone must not swallow gallery navigation.
         if (
           (key === "ArrowLeft" || key === "ArrowRight") &&
@@ -111,13 +123,13 @@ export function ZoomableImage({
         return true;
       },
     }),
-    [zoom],
+    [zoom, renderOverlay],
   );
 
   const changeZoom = (next: number, point?: { x: number; y: number }) => {
     const viewport = viewportRef.current;
     const clamped = Math.min(MAX_ZOOM, Math.max(1, next));
-    if (!viewport || zoom === clamped) return;
+    if (!viewport || renderOverlay || zoom === clamped) return;
     const bounds = viewport.getBoundingClientRect();
     const x = point ? point.x - bounds.left : viewport.clientWidth / 2;
     const y = point ? point.y - bounds.top : viewport.clientHeight / 2;
@@ -155,13 +167,19 @@ export function ZoomableImage({
   };
 
   return (
-    <div className="min-w-0">
+    <div className="relative min-w-0">
+      {renderOverlay && (
+        <div
+          ref={setToolbarHost}
+          className="absolute inset-x-0 bottom-full z-10 mb-2 flex justify-center"
+        />
+      )}
       <div
         ref={attachViewport}
         role="region"
         aria-label={`${name}, zoomable image`}
         aria-description="Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit."
-        tabIndex={0}
+        tabIndex={renderOverlay ? -1 : 0}
         className="max-w-[var(--media-width)] overflow-auto overscroll-contain rounded-lg bg-background shadow-2xl ring-1 ring-border/70 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
         style={{
           width: width || undefined,
@@ -191,7 +209,7 @@ export function ZoomableImage({
           }
         }}
         onPointerDown={(event) => {
-          if (dragRef.current) return;
+          if (renderOverlay || dragRef.current) return;
           suppressClickRef.current = false;
           if (event.pointerType !== "mouse" || event.button !== 0 || zoom <= 1) return;
           const viewport = event.currentTarget;
@@ -234,24 +252,27 @@ export function ZoomableImage({
           setDragging(false);
         }}
       >
-        <AttachmentImage
-          name={name}
-          mimeType={mimeType}
-          src={src}
-          alt={name}
-          draggable={false}
-          className="block max-w-none select-none"
-          style={
-            naturalSize.width ? { width, height } : { maxWidth: "var(--media-width)", maxHeight }
-          }
-          onLoad={(event) => {
-            setNaturalSize({
-              width: event.currentTarget.naturalWidth,
-              height: event.currentTarget.naturalHeight,
-            });
-          }}
-          onError={onError}
-        />
+        <div className="relative" style={naturalSize.width ? { width, height } : undefined}>
+          <AttachmentImage
+            name={name}
+            mimeType={mimeType}
+            src={src}
+            alt={name}
+            draggable={false}
+            className="block max-w-none select-none"
+            style={
+              naturalSize.width ? { width, height } : { maxWidth: "var(--media-width)", maxHeight }
+            }
+            onLoad={(event) => {
+              setNaturalSize({
+                width: event.currentTarget.naturalWidth,
+                height: event.currentTarget.naturalHeight,
+              });
+            }}
+            onError={onError}
+          />
+          {toolbarHost && naturalSize.width ? renderOverlay?.(naturalSize, toolbarHost) : null}
+        </div>
       </div>
       <span className="sr-only" aria-live="polite">
         {Math.round(zoom * 100)}% zoom

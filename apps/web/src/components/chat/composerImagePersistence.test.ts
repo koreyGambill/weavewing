@@ -62,6 +62,27 @@ describe("serializeComposerImages", () => {
     expect(readFileAsDataUrl).toHaveBeenCalledTimes(2);
   });
 
+  it("persists the edited bytes with a recoverable original", async () => {
+    const a = image("a");
+    const before = image("original");
+    const marked = { ...a, originalFile: before.file };
+    vi.mocked(readFileAsDataUrl).mockImplementation(async (file) =>
+      file === a.file ? "data:image/png;base64,YQ==" : "data:image/png;base64,b3JpZ2luYWw=",
+    );
+
+    const saved = await serializeComposerImages([marked], []);
+    expect(saved[0]).toMatchObject({
+      dataUrl: "data:image/png;base64,YQ==",
+      original: {
+        name: before.name,
+        mimeType: before.mimeType,
+        dataUrl: "data:image/png;base64,b3JpZ2luYWw=",
+      },
+    });
+    expect(await serializeComposerImages([marked], saved)).toEqual(saved);
+    expect(readFileAsDataUrl).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves cached bytes without trying to read an unavailable file", async () => {
     const a = image("a");
     const persisted = {

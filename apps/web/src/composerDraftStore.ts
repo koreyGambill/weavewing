@@ -155,7 +155,11 @@ interface ComposerDraftWrite {
 }
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
-let composerDraftPendingWrite: ComposerDraftWrite | null = null;
+let composerDraftPendingWrite: {
+  readonly write: ComposerDraftWrite;
+  readonly version: number | undefined;
+  readonly stored: PersistedComposerDraftStoreState | null;
+} | null = null;
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -217,30 +221,121 @@ function mergeComposerDraftStates(
 }
 
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string {
-  if (!("capturedState" in value.state)) {
-    return JSON.stringify({ state: value.state, version: value.version });
-  }
-  const local = partializeComposerDraftStoreState(value.state.capturedState);
-  const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+  const state = value.state;
+  const local =
+    "capturedState" in state ? partializeComposerDraftStoreState(state.capturedState) : state;
+  const baseline =
+    "capturedState" in state ? (composerDraftLastWrite?.local ?? composerDraftLoadedState) : null;
   const stored = baseline ? readStoredComposerDraftState() : null;
   const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
-  composerDraftPendingWrite = { text, local, merged };
+  composerDraftPendingWrite = {
+    write: { text, local, merged },
+    version: value.version,
+    stored: stored ?? baseline,
+  };
   return text;
+}
+
+type ComposerDraftStoragePressure = "originals" | "images" | "text";
+let composerDraftStoragePressure: ComposerDraftStoragePressure | null = null;
+const composerDraftPressureListeners = new Set<(pressure: ComposerDraftStoragePressure) => void>();
+
+/** Reports what could not fit in the last draft save. */
+export function subscribeComposerDraftStoragePressure(
+  listener: (pressure: ComposerDraftStoragePressure) => void,
+): () => void {
+  composerDraftPressureListeners.add(listener);
+  if (composerDraftStoragePressure) listener(composerDraftStoragePressure);
+  return () => {
+    composerDraftPressureListeners.delete(listener);
+  };
+}
+
+function reportComposerDraftStoragePressure(pressure: ComposerDraftStoragePressure | null): void {
+  if (composerDraftStoragePressure === pressure) return;
+  composerDraftStoragePressure = pressure;
+  if (pressure) for (const listener of composerDraftPressureListeners) listener(pressure);
+}
+
+function tryWriteComposerDraft(name: string, text: string): boolean {
+  try {
+    composerDraftBaseStorage.setItem(name, text);
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "QuotaExceededError") return false;
+    throw error;
+  }
+}
+
+function stripDraftImageBytes(
+  state: PersistedComposerDraftStoreState,
+  stored: PersistedComposerDraftStoreState | null,
+  stage: "originals" | "images",
+): PersistedComposerDraftStoreState {
+  const drafts = { ...state.draftsByThreadKey };
+  const savedImageIds =
+    stage === "images"
+      ? new Set(
+          Object.values(stored?.draftsByThreadKey ?? {}).flatMap((draft) =>
+            draft.attachments.map((image) => image.id),
+          ),
+        )
+      : null;
+  let changed = false;
+  for (const [key, draft] of Object.entries(drafts)) {
+    const saved = stored?.draftsByThreadKey[key];
+    if (draft === saved || draft.attachments.length === 0) continue;
+    if (savedImageIds) {
+      const attachments = draft.attachments.filter((image) => savedImageIds.has(image.id));
+      if (attachments.length === draft.attachments.length) continue;
+      drafts[key] = { ...draft, attachments };
+    } else {
+      if (!draft.attachments.some((image) => image.original)) continue;
+      drafts[key] = {
+        ...draft,
+        attachments: draft.attachments.map(({ original: _original, ...image }) => image),
+      };
+    }
+    changed = true;
+  }
+  return changed ? { ...state, draftsByThreadKey: drafts } : state;
+}
+
+function writeComposerDraft(name: string, text: string): void {
+  const pending = composerDraftPendingWrite;
+  composerDraftPendingWrite = null;
+  if (tryWriteComposerDraft(name, text)) {
+    composerDraftLastWrite = pending?.write ?? null;
+    reportComposerDraftStoragePressure(null);
+    return;
+  }
+  if (pending) {
+    const { write, stored, version } = pending;
+    let merged = write.merged;
+    for (const stage of ["originals", "images"] as const) {
+      const candidate = stripDraftImageBytes(merged, stored, stage);
+      if (candidate === merged) continue;
+      merged = candidate;
+      const reduced = JSON.stringify({ state: merged, version });
+      if (!tryWriteComposerDraft(name, reduced)) continue;
+      composerDraftLastWrite = { ...write, text: reduced, merged };
+      reportComposerDraftStoragePressure(stage);
+      return;
+    }
+  }
+  reportComposerDraftStoragePressure("text");
 }
 
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   {
     getItem: (name) => composerDraftBaseStorage.getItem(name),
-    setItem: (name, text) => {
-      composerDraftBaseStorage.setItem(name, text);
-      if (composerDraftPendingWrite?.text === text)
-        composerDraftLastWrite = composerDraftPendingWrite;
-    },
+    setItem: writeComposerDraft,
     removeItem: (name) => {
       composerDraftBaseStorage.removeItem(name);
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
+      reportComposerDraftStoragePressure(null);
     },
   },
   serializeComposerDraftState,
@@ -265,6 +360,14 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   });
 }
 
+const PersistedOriginalImage = Schema.Struct({
+  name: Schema.String,
+  mimeType: Schema.String,
+  dataUrl: Schema.String,
+});
+
+const decodePersistedOriginalImage = Schema.decodeUnknownOption(PersistedOriginalImage);
+
 export const PersistedComposerImageAttachment = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -272,12 +375,14 @@ export const PersistedComposerImageAttachment = Schema.Struct({
   sizeBytes: Schema.Number,
   source: Schema.optional(SnapShotSource),
   dataUrl: Schema.String,
+  original: Schema.optional(PersistedOriginalImage),
 });
 export type PersistedComposerImageAttachment = typeof PersistedComposerImageAttachment.Type;
 
 export interface ComposerImageAttachment extends Omit<ChatImageAttachment, "previewUrl"> {
   previewUrl: string;
   file: File;
+  originalFile?: File;
 }
 
 export interface ComposerFileAttachment extends Omit<ChatFileAttachment, "previewUrl"> {
@@ -732,6 +837,13 @@ interface ComposerDraftStoreState {
     options?: { allowDuplicates?: boolean },
   ) => string[];
   removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
+  /** Swap bytes if the draft still owns the edited file. Pass null to restore the original. */
+  replaceImageFile: (
+    target: ComposerThreadTarget,
+    imageId: string,
+    expectedFile: File,
+    editedFile: File | null,
+  ) => ComposerImageAttachment | null;
   /** Returns the ids of files appended; a re-pick that replaces a marker is not listed. */
   addFiles: (
     threadRef: ComposerThreadTarget,
@@ -1563,12 +1675,14 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
   ) {
     return null;
   }
+  const original = decodePersistedOriginalImage(candidate.original);
   return {
     id,
     name,
     mimeType,
     sizeBytes,
     dataUrl,
+    ...(Option.isSome(original) ? { original: original.value } : {}),
     ...(isSnapShotSource(candidate.source) ? { source: candidate.source } : {}),
   };
 }
@@ -2837,7 +2951,7 @@ function verifyPersistedAttachments(
   }
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
-    if (!current) {
+    if (!current || current.persistedAttachments !== attachments) {
       return state;
     }
     const imageIdSet = new Set(current.images.map((image) => image.id));
@@ -2866,7 +2980,7 @@ function verifyPersistedAttachments(
 }
 
 function hydratePersistedComposerImageAttachment(
-  attachment: PersistedComposerImageAttachment,
+  attachment: typeof PersistedOriginalImage.Type,
 ): File | null {
   const commaIndex = attachment.dataUrl.indexOf(",");
   const header = commaIndex === -1 ? attachment.dataUrl : attachment.dataUrl.slice(0, commaIndex);
@@ -2908,6 +3022,8 @@ export function hydrateImagesFromPersisted(
   return attachments.flatMap((attachment) => {
     const file = hydratePersistedComposerImageAttachment(attachment);
     if (!file) return [];
+    const originalFile =
+      attachment.original && hydratePersistedComposerImageAttachment(attachment.original);
 
     return [
       {
@@ -2918,6 +3034,7 @@ export function hydrateImagesFromPersisted(
         sizeBytes: attachment.sizeBytes,
         previewUrl: attachment.dataUrl,
         file,
+        ...(originalFile ? { originalFile } : {}),
         ...(attachment.source ? { source: attachment.source } : {}),
       } satisfies ComposerImageAttachment,
     ];
@@ -3864,6 +3981,40 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
           return acceptedIds;
+        },
+        replaceImageFile: (target, imageId, expectedFile, editedFile) => {
+          const state = get();
+          const key = resolveComposerDraftKey(state, target);
+          if (!key) return null;
+          const draft = state.draftsByThreadKey[key];
+          const previous = draft?.images.find((image) => image.id === imageId);
+          if (!draft || !previous || previous.file !== expectedFile) return null;
+          const { originalFile, ...image } = previous;
+          const file = editedFile ?? originalFile;
+          if (!file) return null;
+          const replacement: ComposerImageAttachment = {
+            ...image,
+            file,
+            name: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            previewUrl: URL.createObjectURL(file),
+            ...(editedFile ? { originalFile: originalFile ?? expectedFile } : {}),
+          };
+          set({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [key]: {
+                ...draft,
+                images: draft.images.map((image) => (image.id === imageId ? replacement : image)),
+                persistedAttachments: draft.persistedAttachments.filter(
+                  (attachment) => attachment.id !== imageId,
+                ),
+              },
+            },
+          });
+          revokeObjectPreviewUrl(previous.previewUrl);
+          return replacement;
         },
         removeImage: (threadRef, imageId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

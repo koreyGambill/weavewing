@@ -516,6 +516,40 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const SidebarRowItems = Schema.Record(Schema.String, Schema.String);
+export type SidebarRowItems = typeof SidebarRowItems.Type;
+
+const isSidebarRowItemRecord = Schema.is(SidebarRowItems);
+const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+const legacyRowItemIds = {
+  glyph: "glyph",
+  project: "project",
+  provider: "provider",
+  environment: "machine",
+  branchName: "branch",
+  terminals: "terminal",
+  pullRequests: "pullRequests",
+  activityTime: "activityTime",
+} as const;
+
+/** Read placement overrides from device settings written before the shared row editor. */
+export function migrateSidebarRowItems(
+  input: unknown,
+  key: "sidebarRowItems" | "threadRowItems" = "sidebarRowItems",
+): unknown {
+  if (!isSettingsRecord(input) || !Object.hasOwn(input, "sidebarThreadRowItems")) return input;
+  const { sidebarThreadRowItems, ...settings } = input;
+  if (!isSettingsRecord(sidebarThreadRowItems)) return settings;
+  const placements = settings[key];
+  if (placements !== undefined && !isSidebarRowItemRecord(placements)) return settings;
+  const migrated: Record<string, string> = {};
+  for (const [oldId, id] of Object.entries(legacyRowItemIds)) {
+    const visible = sidebarThreadRowItems[oldId];
+    if (visible === false) migrated[id] = "hidden";
+  }
+  return { ...settings, [key]: { ...migrated, ...placements } };
+}
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -680,9 +714,7 @@ export const ClientSettingsSchema = Schema.Struct({
   // Sparse placement overrides and item order for sidebar thread rows. Values stay strings, and
   // missing or unknown ids and placements fall back to the client's defaults, so new items appear
   // for everyone and a downgrade never fails to decode.
-  sidebarRowItems: Schema.Record(Schema.String, Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
+  sidebarRowItems: SidebarRowItems.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sidebarRowItemOrder: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2565,7 +2597,7 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarRowDetailsLine: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
-  sidebarRowItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  sidebarRowItems: Schema.optionalKey(SidebarRowItems),
   sidebarRowItemOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),

@@ -705,7 +705,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const runningTerminalCount = useThreadRunningTerminalCount(thread.environmentId, thread.id);
   const hasDraft = useHasComposerDraft(scopedThreadKey(thread.environmentId, thread.id));
   const pr = useThreadPr(thread);
-  const { layout: rowLayout, wrapTitle } = useThreadRowLayout();
+  const { layout: rowLayout, placements, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
   const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr).accessibilityLabel : null;
   const handleOpenPullRequests = useCallback(() => {
@@ -1210,23 +1210,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? `Opens the thread. Swipe left to ${primaryAction.label.toLowerCase()}.`
       : `Opens the thread. Swipe left for ${primaryAction.label.toLowerCase()} and snooze actions.`;
 
-  const glyph = (
-    <ThreadGlyph
-      threadId={thread.id}
-      seed={thread.glyphSeed}
-      working={props.animateGlyph !== false && glyphWorking}
-      size={48}
-      markSize={40}
-      attention={
-        isUnread ||
-        status === "approval" ||
-        status === "input" ||
-        status === "request" ||
-        status === "failed" ||
-        status === "limited"
-      }
-    />
-  );
+  const glyph =
+    placements.glyph !== "hidden" ? (
+      <ThreadGlyph
+        threadId={thread.id}
+        seed={thread.glyphSeed}
+        working={props.animateGlyph !== false && glyphWorking}
+        size={48}
+        markSize={40}
+        attention={
+          isUnread ||
+          status === "approval" ||
+          status === "input" ||
+          status === "request" ||
+          status === "failed" ||
+          status === "limited"
+        }
+      />
+    ) : null;
   const familyInset = Math.min(props.familyDepth ?? 0, 3) * 12;
   const failureText =
     (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
@@ -1246,7 +1247,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ) : null;
   const metadataProps = {
     thread,
-    project: props.project,
+    project: placements.project !== "hidden" ? props.project : null,
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
     providerInstance,
@@ -1388,7 +1389,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   ) : null}
                 </Text>
               </View>
-            ) : (
+            ) : placements.activityTime !== "hidden" ? (
               <Text
                 className={cn(
                   "text-xs tabular-nums",
@@ -1399,7 +1400,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               >
                 {timeLabel}
               </Text>
-            )}
+            ) : null}
           </View>
         </View>
         {failureText}
@@ -1506,21 +1507,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                       }
                     : {})}
                 />
-                <Text
-                  className={cn(
-                    "text-xs tabular-nums",
-                    selected
-                      ? selectedThreadRowColors.mutedForegroundClassName
-                      : snoozedRow
-                        ? rowAppearance.mutedForegroundClassName
-                        : rowAppearance.tertiaryForegroundClassName,
-                  )}
-                  style={{ fontFamily: MONO_FONT }}
-                >
-                  {snoozedRow && props.snoozeWakeLabelText !== undefined
-                    ? props.snoozeWakeLabelText
-                    : timeLabel}
-                </Text>
+                {snoozedRow || placements.activityTime !== "hidden" ? (
+                  <Text
+                    className={cn(
+                      "text-xs tabular-nums",
+                      selected
+                        ? selectedThreadRowColors.mutedForegroundClassName
+                        : snoozedRow
+                          ? rowAppearance.mutedForegroundClassName
+                          : rowAppearance.tertiaryForegroundClassName,
+                    )}
+                    style={{ fontFamily: MONO_FONT }}
+                  >
+                    {snoozedRow && props.snoozeWakeLabelText !== undefined
+                      ? props.snoozeWakeLabelText
+                      : timeLabel}
+                  </Text>
+                ) : null}
               </View>
             </View>
             {failureText}

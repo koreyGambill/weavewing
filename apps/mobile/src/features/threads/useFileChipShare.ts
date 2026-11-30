@@ -11,8 +11,8 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { fileChipShareSource, type FileChipTarget } from "./fileChipMenu";
 
 export function useFileChipShare(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
   sourceIdentifier: string,
 ) {
   const connection = usePreparedConnection(environmentId);
@@ -25,9 +25,9 @@ export function useFileChipShare(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
   useEffect(() => () => requestRef.current?.abort(), []);
 
-  return (target: FileChipTarget) => {
-    const source = fileChipShareSource(target, threadId);
-    if (!source || requestRef.current) return;
+  return (target: FileChipTarget, cwd?: string | null) => {
+    const source = fileChipShareSource(target, threadId, cwd);
+    if (!source || environmentId === null || requestRef.current) return;
     const request = new AbortController();
     requestRef.current = request;
     void (async () => {

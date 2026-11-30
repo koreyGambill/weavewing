@@ -15,6 +15,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
@@ -345,6 +346,7 @@ export const layer = McpToolAccess.toLayer(
         Effect.gen(function* () {
           const { descriptor, settings } = yield* access;
           const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+          const host = yield* HostResources.HostResources;
           if (projectId !== undefined) yield* requireProject(projectId);
           const servers =
             projectId === undefined
@@ -356,6 +358,7 @@ export const layer = McpToolAccess.toLayer(
             serverVersion: descriptor.serverVersion,
             platform: descriptor.platform,
             preferences: preferences(current),
+            machine: yield* host.read,
             ...(Object.keys(servers).length === 0 ? {} : { mcpServers: mcpServersView(servers) }),
           };
         }),

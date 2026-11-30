@@ -20,7 +20,10 @@ export function resolveSnoozePresets(
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
 ): ReadonlyArray<SnoozePreset> {
-  return resolveSharedSnoozePresets(now, snoozeOptions(timestampFormat, environmentId));
+  return resolveSharedSnoozePresets(now, {
+    ...snoozeOptions(timestampFormat, environmentId),
+    includeIndefinite: true,
+  });
 }
 
 /** A shown menu choice as picked; see the shared `pickSnoozePreset`. */

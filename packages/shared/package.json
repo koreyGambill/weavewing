@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./annotationStroke": {
+      "types": "./src/annotationStroke.ts",
+      "import": "./src/annotationStroke.ts"
+    },
     "./serverPaths": {
       "types": "./src/serverPaths.ts",
       "import": "./src/serverPaths.ts"

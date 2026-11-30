@@ -15,6 +15,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
+  isIndefiniteThreadSnooze,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
@@ -205,9 +206,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const activeThreadPinned = serverConfigLoaded && activeThreadShell?.pinnedAt != null;
   // A clock read in render would stay frozen in the compiler's cache, so the
   // snooze checks read a snapshot that moves when the wake time changes or passes.
-  const snoozeClock = new Date(
-    useNowAfter(Date.parse(activeThreadShell?.snoozedUntil ?? "") || null),
-  ).toISOString();
+  const snoozedUntil = activeThreadShell?.snoozedUntil ?? null;
+  const snoozedIndefinitely = isIndefiniteThreadSnooze(snoozedUntil);
+  const wakeAt = snoozedIndefinitely ? null : Date.parse(snoozedUntil ?? "") || null;
+  const snoozeClock = new Date(useNowAfter(wakeAt)).toISOString();
   const activeThreadSnoozed =
     activeThreadShell !== null &&
     serverConfigLoaded &&
@@ -650,7 +652,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         })
       : null;
   // The relative times read the clock; nowMinute re-renders them on the minute.
-  const snoozedUntil = activeThreadShell?.snoozedUntil ?? null;
   const settledAt = activeThreadShell?.settledAt ?? null;
   // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
   const snoozeWake = snoozedUntil
@@ -660,7 +661,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     limitRecoveryHoldsSnooze ? null : (
       <ThreadStatusLine
         icon={<AlarmClockIcon />}
-        label={snoozeWake && snoozeWake !== "now" ? `Snoozed, ${snoozeWake} left` : "Snoozed"}
+        label={
+          snoozedIndefinitely
+            ? "Snoozed until you wake it"
+            : snoozeWake && snoozeWake !== "now"
+              ? `Snoozed, ${snoozeWake} left`
+              : "Snoozed"
+        }
         clockMinute={nowMinute}
         actionLabel={isUnsnoozing ? "Waking..." : "Wake now"}
         actionDisabled={!canOperateThread || isUnsnoozing}

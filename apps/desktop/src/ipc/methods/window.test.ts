@@ -38,6 +38,7 @@ import {
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
+  downloadSignedAsset,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -281,6 +282,32 @@ describe("installRelayTelemetryEnabled", () => {
     }),
   );
 });
+
+it.effect("starts an exact signed download only for the main renderer", () =>
+  Effect.gen(function* () {
+    const downloadURL = vi.fn();
+    const main = { webContents: { id: 1, downloadURL } } as unknown as Electron.BrowserWindow;
+    const download = (url: string, senderId = 1) =>
+      downloadSignedAsset
+        .handler(url, { sender: { id: senderId } })
+        .pipe(
+          Effect.provide(
+            Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
+          ),
+        );
+    const allowed = "https://remote.example.invalid/api/assets/payload.signature/report.pdf";
+    assert.isFalse(yield* download(allowed, 2));
+    assert.isFalse(yield* download("file:///api/assets/payload.signature/report.pdf"));
+    assert.isFalse(yield* download("https://remote.example.invalid/report.pdf"));
+    assert.isFalse(
+      yield* download(
+        "https://user:password@remote.example.invalid/api/assets/payload.signature/report.pdf",
+      ),
+    );
+    assert.isTrue(yield* download(allowed));
+    assert.deepEqual(downloadURL.mock.calls, [[allowed]]);
+  }),
+);
 
 describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>

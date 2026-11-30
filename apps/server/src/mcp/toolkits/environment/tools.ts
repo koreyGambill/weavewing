@@ -2,6 +2,7 @@ import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
+  HostResourcesSnapshot,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ServerSettings,
@@ -19,6 +20,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
@@ -73,9 +75,9 @@ export type McpServerInput = NonNullable<(typeof McpServerUpdate.Type)["server"]
 
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
-  dependencies: [...shared.dependencies, Project.ProjectService],
+  dependencies: [...shared.dependencies, Project.ProjectService, HostResources.HostResources],
   description:
-    "Read environment preferences and MCP servers. Pass projectId for project MCP overrides.",
+    "Read environment preferences, MCP servers and machine load. Pass projectId for project MCP overrides.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optionalKey(ProjectId),
@@ -87,6 +89,7 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     platform: ExecutionEnvironmentDescriptor.fields.platform,
     preferences: Schema.Struct(PreferenceFields),
     mcpServers: Schema.optionalKey(McpServers),
+    machine: Schema.optionalKey(HostResourcesSnapshot),
   }),
 })
   .annotate(Tool.Readonly, true)

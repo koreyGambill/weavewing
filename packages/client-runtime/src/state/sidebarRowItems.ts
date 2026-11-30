@@ -28,6 +28,14 @@ export const THREAD_ROW_ITEMS = [
   defaultPlacement: ThreadRowPlacement;
 }>;
 
+export const FIXED_THREAD_ROW_ITEMS = [
+  { id: "glyph", label: "Thread glyph", defaultPlacement: "title" },
+  { id: "project", label: "Project", defaultPlacement: "title" },
+  { id: "activityTime", label: "Activity time", defaultPlacement: "title" },
+] as const;
+
+type FixedThreadRowItem = (typeof FIXED_THREAD_ROW_ITEMS)[number];
+
 export type ThreadRowItem = (typeof THREAD_ROW_ITEMS)[number];
 export type ThreadRowItemId = ThreadRowItem["id"];
 
@@ -53,7 +61,7 @@ const ITEM_BY_ID = new Map<string, ThreadRowItem>(THREAD_ROW_ITEMS.map((item) =>
 
 export function resolveThreadRowPlacement(
   placements: ThreadRowItemSettings["placements"],
-  item: ThreadRowItem,
+  item: ThreadRowItem | FixedThreadRowItem,
 ): ThreadRowPlacement {
   const stored = placements[item.id];
   return stored !== undefined && PLACEMENT_IDS.has(stored)
@@ -96,7 +104,7 @@ export function resolveThreadRowLayout(
 /** Stores only placements that differ from the default, so a later default change reaches everyone else. */
 export function setThreadRowPlacement(
   placements: ThreadRowItemSettings["placements"],
-  item: ThreadRowItem,
+  item: ThreadRowItem | FixedThreadRowItem,
   placement: ThreadRowPlacement,
 ): Record<string, string> {
   const { [item.id]: _previous, ...rest } = placements;
@@ -120,7 +128,7 @@ export function moveThreadRowItem(
 
 export function isDefaultThreadRowItems(settings: ThreadRowItemSettings): boolean {
   return (
-    THREAD_ROW_ITEMS.every(
+    [...THREAD_ROW_ITEMS, ...FIXED_THREAD_ROW_ITEMS].every(
       (item) => resolveThreadRowPlacement(settings.placements, item) === item.defaultPlacement,
     ) &&
     orderedThreadRowItems(settings.order).every((item, index) => THREAD_ROW_ITEMS[index] === item)

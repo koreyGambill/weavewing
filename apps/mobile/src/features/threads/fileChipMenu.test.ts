@@ -73,6 +73,8 @@ describe("file chip downloads", () => {
       "video/mp4",
     ],
     ["/tmp/take%2520%23one.mp4:12", "/tmp/take%20#one.mp4", "video/mp4"],
+    ["src/app.ts", "/repo/src/app.ts", "application/octet-stream"],
+    ["/tmp/archive.7z", "/tmp/archive.7z", "application/octet-stream"],
     ["/tmp/report.pdf", "/tmp/report.pdf", "application/pdf"],
     ["screens/image.PNG", "/repo/screens/image.PNG", "image/png"],
     ["/tmp/archive.zip", "/tmp/archive.zip", "application/zip"],
@@ -92,16 +94,21 @@ describe("file chip downloads", () => {
     expect(fileChipShareSource(target, threadId)).toEqual({
       name: path.split("/").at(-1),
       mimeType,
-      resource: { _tag: "media-file", threadId, path },
+      resource: { _tag: "media-file", threadId, path, disposition: "attachment" },
     });
   });
 
-  it("does not offer downloads the host asset endpoint cannot serve", () => {
-    for (const href of ["src/app.ts", "/tmp/archive.7z", "/tmp/clip.mp4.txt"]) {
-      const target = resolveFileChipTarget(href, "/repo")!;
-      expect(fileChipShareSource(target, threadId)).toBeNull();
-      expect(fileChipMenu(target).actions.some(({ id }) => id === "save")).toBe(false);
-    }
+  it("shares a file from a draft using its workspace", () => {
+    expect(fileChipShareSource({ relativePath: "src/app.ts" }, null, "/repo")).toEqual({
+      name: "app.ts",
+      mimeType: "application/octet-stream",
+      resource: {
+        _tag: "draft-workspace-file",
+        cwd: "/repo",
+        path: "src/app.ts",
+        disposition: "attachment",
+      },
+    });
   });
 });
 

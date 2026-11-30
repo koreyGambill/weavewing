@@ -281,15 +281,24 @@ describe("AssetAccess", () => {
         "archive.zip",
         "no-extension",
       ]) {
-        for (const directory of [root, outside]) {
+        for (const source of ["workspace", "host", "draft"] as const) {
+          const directory = source === "host" ? outside : root;
           const filePath = path.join(directory, name);
           yield* fs.writeFileString(filePath, "shared file bytes");
-          const resource = {
-            _tag: "media-file" as const,
-            threadId: ThreadId.make("thread-1"),
-            path: directory === root ? name : filePath,
-            disposition: "attachment" as const,
-          };
+          const resource =
+            source === "draft"
+              ? {
+                  _tag: "draft-workspace-file" as const,
+                  cwd: root,
+                  path: name,
+                  disposition: "attachment" as const,
+                }
+              : {
+                  _tag: "media-file" as const,
+                  threadId: ThreadId.make("thread-1"),
+                  path: source === "host" ? filePath : name,
+                  disposition: "attachment" as const,
+                };
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const separator = suffix.indexOf("/");
@@ -1366,6 +1375,35 @@ describe("AssetAccess", () => {
           fileName: `report.${extension}`,
           mimeType,
         });
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves video attachments as downloads when explicitly requested", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachmentId = "thread-1-00000000-0000-4000-8000-000000000032-mp4";
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(path.join(config.attachmentsDir, `${attachmentId}.mp4`), "video");
+      for (const disposition of ["inline", "attachment"] as const) {
+        const minted = yield* issueAssetUrl({
+          resource: {
+            _tag: "attachment",
+            attachmentId,
+            fileName: "recording.mp4",
+            mimeType: "video/mp4",
+            disposition,
+          },
+        });
+        const [token, name] = minted.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+        const asset = yield* resolveAsset(token!, name!);
+        if (asset?.kind !== "file") throw new Error("Expected video attachment");
+        const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+        expect(response.headers.get("content-disposition")).toBe(
+          disposition === "attachment" ? 'attachment; filename="recording.mp4"' : null,
+        );
       }
     }).pipe(Effect.provide(layerTest)),
   );

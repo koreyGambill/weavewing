@@ -436,6 +436,12 @@ conversation, including nested forks. A family's most recent message determines
 its place in the active list. Pinning, snoozing, or settling a fork gives it its
 own placement in that section.
 
+### Choose what thread rows show
+
+On web and desktop, open **Settings → General → Thread row items** to choose which details
+appear and where they go. Turn on **Details line** to show items such as the branch and worktree
+below the title. On mobile, use **Thread rows** in the project grouping settings. Each device keeps its own choices.
+
 ### Group threads by project (beta)
 
 Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
@@ -613,6 +619,13 @@ To choose what it shows, right-click the card or open
 shortcuts, such as Open in editor and project scripts. **Reset to default** brings
 back the standard rows.
 
+Turn on **Machine load** to see CPU use, available memory, and free disk space
+for the environment running the thread. The disk reading covers the volume
+under the most pressure that holds Weavewing's data or worktrees. Severe
+resource pressure also appears in the web and desktop sidebar and on mobile
+Home while the affected environment is connected. On Windows, Machine load
+still shows CPU usage, and warnings cover memory and disk.
+
 ## Side chats
 
 A side chat lets you ask a question about a thread without adding to it. It starts
@@ -710,7 +723,9 @@ local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
 several selected threads together. Choose **Wake thread** to bring a thread back early.
 
-A snoozed thread keeps working and stays hidden until its wake time, even while
-its agent wakes itself for background work. It comes back early for an approval,
-a new question, a failed run, or a message or answer you send. You can snooze an existing
-question and answer when the thread wakes; the question stays unanswered.
+Choose **Snooze → Until I unsnooze** to skip the wake timer. Find the thread in **Snoozed**
+with the label **until you wake it** and choose **Wake thread** to bring it back.
+
+Snoozed threads can keep working in the background. An approval, a new question,
+a failed run, or a message or answer you send can bring a thread back early.
+You can snooze an existing question and answer it when the thread wakes.

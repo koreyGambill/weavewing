@@ -97,6 +97,9 @@ const errorMappers: Readonly<Record<string, Mapper>> = errorForClient;
 const refusedTask = (result: { readonly task: ScheduledTask }) =>
   hidesScheduledTask(result.task, upstreamClient);
 const REFUSED: Readonly<Record<string, (value: never) => boolean>> = {
+  // The config request must explicitly opt in to this stream event.
+  [WS_METHODS.subscribeServerConfig]: (event: { readonly type: string }) =>
+    event.type === "machinePressureUpdated",
   [WS_METHODS.scheduledTasksUpsert]: refusedTask,
   [WS_METHODS.scheduledTasksSetEnabled]: refusedTask,
   [WS_METHODS.scheduledTasksRunNow]: refusedTask,
