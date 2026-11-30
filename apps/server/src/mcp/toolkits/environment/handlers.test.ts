@@ -133,7 +133,10 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
 const httpServer = { url: "https://example.test/mcp" };
 const commandServer = { command: "/usr/bin/tracker", args: ["--stdio"] };
 it.effect.each([
-  { name: "defaults an agent add to its own project", operation: "http" },
+  {
+    name: "defaults a URL server to the caller project and waits for human approval",
+    operation: "http",
+  },
   { name: "checks approval before saving a command server", operation: "command" },
   { name: "refuses an agent write to another project", operation: "other" },
 ] as const)("$name", ({ operation }) =>
@@ -222,12 +225,16 @@ it.effect.each([
         expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
         return;
       }
-      if (operation === "command") {
-        const requested = yield* write(commandServer);
+      const server = operation === "command" ? commandServer : httpServer;
+      {
+        const requested = yield* write(server);
         expect(requested.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q1" });
         expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
         expect((yield* Ref.get(approvals)).questions).toMatchObject([
-          { id: "Q1", details: '["/usr/bin/tracker","--stdio"]' },
+          {
+            id: "Q1",
+            details: operation === "command" ? '["/usr/bin/tracker","--stdio"]' : httpServer.url,
+          },
         ]);
 
         for (const answeredBy of ["agent", "user"] as const) {
@@ -241,12 +248,10 @@ it.effect.each([
               answer: { chosenOptionIds: ["approve"], notes: "", submittedAt: fakeDate },
             })),
           }));
-          yield* write(commandServer);
+          yield* write(server);
           if (answeredBy === "agent")
             expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
         }
-      } else {
-        yield* write(httpServer);
       }
       const saved = yield* Ref.get(current);
       expect(saved.mcpServers).toEqual({});

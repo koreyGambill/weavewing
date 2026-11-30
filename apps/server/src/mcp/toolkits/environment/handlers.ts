@@ -80,22 +80,26 @@ const encodeApproval = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
-const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
-  server: McpServerInput,
-  existing: McpServerEntry | undefined,
-  projectId: ProjectId | undefined,
+const mcpApprovalDestination = Effect.fn("EnvironmentToolkit.mcpApprovalDestination")(function* (
+  server: McpServerInput | null,
+  inherited: McpServerConfig | undefined,
 ) {
-  if ((server.command === undefined) === (server.url === undefined)) {
-    return yield* invalid("Give either `command` or `url`.");
+  if (server === null) return undefined;
+  if (server.command !== undefined) {
+    if (server.url !== undefined || server.headers !== undefined)
+      return yield* invalid("Give command with args or env, or url with headers.");
+    return [server.command, ...(server.args ?? [])];
   }
-  if (server.command !== undefined && server.headers !== undefined) {
-    return yield* invalid("`headers` go with `url`.");
-  }
-  if (server.url !== undefined && (server.args !== undefined || server.env !== undefined)) {
-    return yield* invalid("`args` and `env` go with `command`.");
-  }
-  if (server.url !== undefined) {
-    const url = URL.parse(server.url);
+  if (server.args !== undefined || server.env !== undefined)
+    return yield* invalid("Args and env require a command.");
+  if (server.url === undefined && server.headers !== undefined)
+    return yield* invalid("Headers require a URL.");
+  const transport = server.enabled === false ? undefined : inherited?.transport;
+  const destination =
+    server.url ??
+    (transport?.type === "stdio" ? [transport.command, ...transport.args] : transport?.url);
+  if (typeof destination === "string") {
+    const url = URL.parse(destination);
     if (
       !url ||
       !["http:", "https:"].includes(url.protocol) ||
@@ -109,6 +113,14 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
       );
     }
   }
+  return destination;
+});
+
+const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
+  server: McpServerInput,
+  existing: McpServerEntry | undefined,
+  projectId: ProjectId | undefined,
+) {
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
   );
@@ -169,11 +181,6 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   if (server.command !== undefined || server.url !== undefined) {
     return yield* mcpServerConfig(server, existing, projectId);
   }
-  if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
-    return yield* invalid(
-      "Give `command` or `url`, or only `enabled` to switch the environment's.",
-    );
-  }
   if (inherited === undefined) {
     return yield* invalid("The environment has no server by that name to switch.");
   }
@@ -201,17 +208,16 @@ const access = Effect.gen(function* () {
 });
 const makeApprovals = () => {
   const pending = new Map<ThreadId, { configuration: string; questionId: string }>();
-  return Effect.fn("EnvironmentToolkit.approveMcpCommand")(function* (
+  return Effect.fn("EnvironmentToolkit.approveMcpServer")(function* (
     threadId: ThreadId,
     projectId: ProjectId,
     name: string,
     server: McpServerInput | null,
-    command: string,
-    args: ReadonlyArray<string>,
+    destination: string | ReadonlyArray<string>,
   ) {
     const workspace = yield* ThreadWorkspace;
-    const configuration = yield* encodeApproval({ projectId, name, server, command, args }).pipe(
-      Effect.mapError(() => invalid("Could not encode the MCP command approval.")),
+    const configuration = yield* encodeApproval({ projectId, name, server, destination }).pipe(
+      Effect.mapError(() => invalid("Could not encode the MCP server approval.")),
     );
     const request = pending.get(threadId);
     if (request?.configuration === configuration) {
@@ -227,7 +233,7 @@ const makeApprovals = () => {
           question.answer.chosenOptionIds[0] !== "approve"
         ) {
           pending.delete(threadId);
-          return yield* invalid("The user declined this MCP command.");
+          return yield* invalid("The user declined this MCP server.");
         }
         pending.delete(threadId);
         return undefined;
@@ -235,18 +241,21 @@ const makeApprovals = () => {
       return request.questionId;
     }
 
-    const details = yield* encodeApproval([command, ...args]).pipe(
-      Effect.mapError(() => invalid("Could not encode the MCP command.")),
-    );
+    const details =
+      typeof destination === "string"
+        ? destination
+        : yield* encodeApproval(destination).pipe(
+            Effect.mapError(() => invalid("Could not encode the MCP command.")),
+          );
     const current = yield* workspace
       .questionAsk({
         threadId,
         questions: [
           {
-            prompt: `Allow the ${name} MCP server to run a command in this project?`,
+            prompt: `Allow the ${name} MCP server in this project?`,
             details,
             options: [
-              { id: "approve", label: "Allow this command" },
+              { id: "approve", label: "Allow this server" },
               { id: "decline", label: "Decline" },
             ],
           },
@@ -267,7 +276,7 @@ const makeApprovals = () => {
 export const layer = McpToolAccess.toLayer(
   EnvironmentToolkit,
   Effect.sync(() => {
-    const approveMcpCommand = makeApprovals();
+    const approveMcpServer = makeApprovals();
     return {
       t3_status_sources: McpToolAccess.reads(() =>
         Effect.gen(function* () {
@@ -353,30 +362,21 @@ export const layer = McpToolAccess.toLayer(
                 ? current.mcpServers[name]
                 : undefined;
               const existing = current.projectSettingsOverrides[projectId]?.mcpServers?.[name];
-              const command =
-                server?.command !== undefined
-                  ? { command: server.command, args: server.args ?? [] }
-                  : server !== null &&
-                      server.url === undefined &&
-                      server.enabled !== false &&
-                      inherited?.transport?.type === "stdio"
-                    ? inherited.transport
-                    : null;
-              if (command !== null) {
-                const approvalQuestionId = yield* approveMcpCommand(
+              const destination = yield* mcpApprovalDestination(server, inherited);
+              if (destination !== undefined) {
+                const approvalQuestionId = yield* approveMcpServer(
                   caller.id,
                   projectId,
                   name,
                   server,
-                  command.command,
-                  command.args,
+                  destination,
                 );
                 if (approvalQuestionId !== undefined) {
                   return {
                     ...preferences(current),
                     approvalQuestionId,
                     message:
-                      "Ask the user to approve the command on the question card. Retry the same change after approval.",
+                      "Ask the user to approve this MCP server on the question card. Retry the same change after approval.",
                   };
                 }
               }

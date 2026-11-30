@@ -100,7 +100,7 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     ThreadWorkspace,
   ],
   description:
-    "Set preferences or mcp={name,projectId?,server} in your project. Server: {command,args?,env?}, {url,headers?}, {enabled}, or null. Use {secretRef,prefix?} from request_secret or {stored:true}. Commands require approval.",
+    "Set preferences or mcp={name,projectId?,server} in your project. Server: {command,args?,env?}, {url,headers?}, {enabled}, or null. Use {secretRef,prefix?} from request_secret or {stored:true}. Servers require approval.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,

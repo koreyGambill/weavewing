@@ -49,7 +49,7 @@ project's current defaults.
 
 ## Ask an agent to add a server
 
-An agent in a full-access thread can add an MCP server to that thread's project. Command servers
-need your approval on the question card before the agent can save them. Approve the command and
-the agent can retry the same change. For credentials, use the private card from `request_secret`.
+An agent in a full-access thread can add an MCP server to that thread's project. URL and command
+servers need your approval on the question card before the agent can save them. Once you approve
+the server, the agent can retry the same change. For credentials, use the private card from `request_secret`.
 Credentials saved through the card live in the environment's secret store.
