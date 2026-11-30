@@ -31,7 +31,7 @@ export function ImportConversations({ environmentId }: { readonly environmentId:
     <ImportScan environmentId={environmentId} />
   ) : (
     <ImportLine
-      status="Import conversations"
+      status="Import conversations from agents with usage access"
       action={
         <Button size="xs" variant="outline" onClick={() => setScanRequested(true)}>
           Scan
@@ -126,7 +126,7 @@ function ImportScan({ environmentId }: { readonly environmentId: EnvironmentId }
     />
   ) : (
     <ImportLine
-      status={`Nothing new to import · ${scanned}`}
+      status={`Nothing new to import · ${scanned}. Manage usage access in Settings → Providers.`}
       action={
         <Button size="xs" variant="outline" onClick={scan.refresh}>
           Scan again

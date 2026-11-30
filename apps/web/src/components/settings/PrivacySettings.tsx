@@ -117,7 +117,7 @@ export function PrivacySettings({
       <SettingsSection {...searchableSetting("what-weavewing-sends")}>
         <SettingsRow
           title="Your providers"
-          description="Prompts, files and tool output go to your thread’s provider. Titles, commits and summaries use its model. Weavewing asks before reading local history or using your sign-in to check limits."
+          description="Your thread’s provider receives prompts, files and tool output. Provider CLIs can report limits automatically. Usage access controls local history and extra sign-in checks."
           control={
             <Button variant="outline" size="sm" render={<Link to="/settings/providers" />}>
               Providers

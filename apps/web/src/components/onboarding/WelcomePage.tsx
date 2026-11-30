@@ -434,7 +434,8 @@ export function WelcomePage({
               ) : (
                 <WelcomeSection title="Projects">
                   <p className="mb-2 text-sm text-muted-foreground">
-                    Look for projects in your enabled agents’ local session history.
+                    Look for projects from enabled agents with usage access. Manage access in
+                    Settings → Providers.
                   </p>
                   <Button variant="outline" size="sm" onClick={() => setScanRequested(true)}>
                     Find my projects
@@ -997,13 +998,18 @@ function ProjectsSection({
     );
   }
   if (candidates.length === 0) {
-    return scan.data?.truncated ? (
+    return (
       <WelcomeSection title="Projects">
-        <p className="text-xs leading-10 text-muted-foreground" role="status">
-          {SCAN_LIMIT_MESSAGE}
+        <p className="text-sm text-muted-foreground" role="status">
+          {scan.data?.truncated
+            ? SCAN_LIMIT_MESSAGE
+            : "No projects found. You can allow usage access in Settings → Providers."}
         </p>
+        <Button variant="outline" size="sm" onClick={scan.refresh}>
+          Scan again
+        </Button>
       </WelcomeSection>
-    ) : null;
+    );
   }
 
   const allKeys = candidates.map((candidate) => candidate.key);

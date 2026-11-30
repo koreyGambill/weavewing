@@ -67,6 +67,7 @@ interface ScannerTestInput {
   readonly importedWorkspaceRoots?: ReadonlyArray<string>;
   readonly configBaseDir?: string;
   readonly providerInstances?: ContractServerSettings["providerInstances"];
+  readonly requireUsageAccess?: boolean;
   readonly importedTranscripts?: {
     readonly cwd: string;
     readonly sources: ReadonlyArray<AgentSessionImportSource>;
@@ -101,21 +102,24 @@ const layerScannerTest = (input: ScannerTestInput) =>
         Layer.provide(input.processRunner),
       )
   ).pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         ServerSettings.layerTest({
           providerInstances: {
             [ProviderInstanceId.make("claudeAgent")]: {
               driver: ProviderDriverKind.make("claudeAgent"),
+              usageAccess: "allowed",
               config: { homePath: input.claudeHomePath },
             },
             [ProviderInstanceId.make("codex")]: {
               driver: ProviderDriverKind.make("codex"),
+              usageAccess: "allowed",
               config: { homePath: input.codexHomePath },
             },
             // Keeps the default Pi instance off the developer's real ~/.pi.
             [ProviderInstanceId.make("pi")]: {
               driver: ProviderDriverKind.make("pi"),
+              usageAccess: "allowed",
               enabled: true,
               environment: [
                 {
@@ -127,7 +131,14 @@ const layerScannerTest = (input: ScannerTestInput) =>
               ],
               config: {},
             },
-            ...input.providerInstances,
+            ...Object.fromEntries(
+              Object.entries(input.providerInstances ?? {}).map(([id, instance]) => [
+                id,
+                input.requireUsageAccess
+                  ? instance
+                  : { usageAccess: "allowed" as const, ...instance },
+              ]),
+            ),
           },
         }),
         ServerConfig.layerTest(
@@ -916,6 +927,58 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           [codexWorkspace, ["codex"]],
           [claudeWorkspace, ["claudeAgent"]],
         ]);
+      }),
+    );
+
+    it.effect("honors usage access for discovery and cached imports", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-consent-workspace-");
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-slug", "session.jsonl"),
+          contents: claudeSessionLine(workspace),
+          mtimeMs: nowMs,
+        });
+
+        yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          expect((yield* scanner.scan).candidates).toEqual([]);
+
+          yield* settings.updateProviderInstance({
+            operation: "setUsageAccess",
+            instanceId,
+            driver,
+            usageAccess: "allowed",
+          });
+          expect((yield* scanner.scan).candidates.map((candidate) => candidate.path)).toEqual([
+            workspace,
+          ]);
+
+          yield* settings.updateProviderInstance({
+            operation: "setUsageAccess",
+            instanceId,
+            driver,
+            usageAccess: "denied",
+          });
+          expect(yield* scanner.recentThreads(workspace).pipe(Stream.runCollect)).toEqual([]);
+          expect((yield* scanner.scan).candidates).toEqual([]);
+        }).pipe(
+          Effect.provide(
+            layerScannerTest({
+              claudeHomePath,
+              codexHomePath,
+              providerInstances: { [instanceId]: { driver, config: { homePath: claudeHomePath } } },
+              requireUsageAccess: true,
+            }),
+          ),
+        );
       }),
     );
 

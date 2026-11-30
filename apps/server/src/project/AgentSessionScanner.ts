@@ -7,13 +7,13 @@ import {
   AgentSessionScanError,
   ClaudeSettings,
   CodexSettings,
-  ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
   type ProviderInstanceConfig,
+  type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1710,11 +1710,26 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
-    );
+  const readSettings = serverSettings.getSettings.pipe(
+    Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
+  );
 
+  const canImportFrom = (
+    settings: ServerSettingsValue,
+    source: AgentSessionSource,
+    instanceId: ProviderInstanceId,
+  ) => {
+    const instance = settings.providerInstances[instanceId];
+    return (
+      instance?.driver === source &&
+      instance.usageAccess === "allowed" &&
+      resolveProviderInstanceEnabled(instance)
+    );
+  };
+
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* (
+    settings: ServerSettingsValue,
+  ) {
     const runtimeRows = yield* runtimes
       .list()
       .pipe(
@@ -1740,22 +1755,8 @@ export const make = Effect.gen(function* () {
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
       }> = Object.entries(settings.providerInstances)
-        .filter(
-          ([, instance]) => instance.driver === source && resolveProviderInstanceEnabled(instance),
-        )
-        .map(([instanceId, config]) => ({
-          instanceId: ProviderInstanceId.make(instanceId),
-          config,
-        }));
-      if (!Object.hasOwn(settings.providerInstances, source)) {
-        const defaultInstance = {
-          instanceId: ProviderInstanceId.make(source),
-          config: { driver: ProviderDriverKind.make(source) },
-        };
-        if (resolveProviderInstanceEnabled(defaultInstance.config)) {
-          instances.push(defaultInstance);
-        }
-      }
+        .map(([id, config]) => ({ instanceId: ProviderInstanceId.make(id), config }))
+        .filter(({ instanceId }) => canImportFrom(settings, source, instanceId));
 
       instances.sort((left, right) => {
         const leftDefault = left.instanceId === source ? 0 : 1;
@@ -1888,7 +1889,7 @@ export const make = Effect.gen(function* () {
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
 
   const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
-    cachedCandidates = yield* collectCandidates();
+    cachedCandidates = yield* collectCandidates(yield* readSettings);
     const { candidates: raw, truncated } = cachedCandidates;
 
     const merged = new Map<
@@ -1996,11 +1997,14 @@ export const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
+    const settings = yield* readSettings;
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
     if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
-      cachedCandidates = yield* collectCandidates();
+      cachedCandidates = yield* collectCandidates(settings);
     }
-    const { candidates } = cachedCandidates;
+    const candidates = cachedCandidates.candidates.filter((candidate) =>
+      canImportFrom(settings, candidate.source, candidate.providerInstanceId),
+    );
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
