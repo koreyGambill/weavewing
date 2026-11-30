@@ -1,7 +1,6 @@
 import { qaCardTitle, qaKey, qaRef, type QaChange } from "@t3tools/client-runtime/qa-card";
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import type { EvidenceLanding, WaitingItemContextRecord } from "@t3tools/contracts";
-
-import { waitingItemDiscussRecord } from "../waiting/waitingItemComposer";
 
 /** The Discuss reference for one QA change, labelled `QA3 · discuss · <title>`. */
 export function qaDiscussRecord(
