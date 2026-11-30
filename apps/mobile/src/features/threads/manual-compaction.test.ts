@@ -11,7 +11,10 @@ import { AsyncResult } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
+import {
+  setThreadComposerError,
+  threadComposerErrorsAtom,
+} from "../../state/thread-composer-error";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
 
 const provider = (overrides: Partial<ServerProvider> = {}): ServerProvider => ({
@@ -38,6 +41,7 @@ const eligible = {
   working: false,
   awaitingUser: false,
   queuedMessageCount: 0,
+  serverQueue: { isHeld: false, queuedRuns: [] },
   editingQueuedMessage: false,
   pendingHandoff: false,
   startingThread: false,
@@ -59,6 +63,12 @@ describe("canCompactThreadContext", () => {
     ["agent working", { working: true }],
     ["question or approval waiting", { awaitingUser: true }],
     ["unsent queued message", { queuedMessageCount: 1 }],
+    ["held server run with no local message", { serverQueue: { isHeld: true, queuedRuns: [{}] } }],
+    [
+      "queued server run with no local message",
+      { serverQueue: { isHeld: false, queuedRuns: [{}] } },
+    ],
+    ["server queue not loaded", { serverQueue: null }],
     ["queued message being edited", { editingQueuedMessage: true }],
     ["provider switch pending", { pendingHandoff: true }],
     ["thread still starting", { startingThread: true }],
@@ -75,6 +85,14 @@ describe("compactThreadContext", () => {
   } as const;
   const modelSelection = { instanceId: ProviderInstanceId.make("agent-a"), model: "model-a" };
   const threadKey = "environment-a:thread-a";
+  const baseRequest = {
+    thread,
+    modelSelection,
+    messageId: MessageId.make("message-a"),
+    createdAt: "2026-11-30T00:00:00.000Z",
+    canStart: () => true,
+    readAppliedSequence: () => 1,
+  } as const;
 
   afterEach(() => {
     appAtomRegistry.set(threadComposerErrorsAtom, {});
@@ -83,13 +101,10 @@ describe("compactThreadContext", () => {
   it("sends /compact alone as a command turn with the selected model", async () => {
     const requests: unknown[] = [];
     await compactThreadContext({
-      thread,
-      modelSelection,
-      messageId: MessageId.make("message-a"),
-      createdAt: "2026-11-30T00:00:00.000Z",
+      ...baseRequest,
       startTurn: async (request) => {
         requests.push(request);
-        return AsyncResult.success(undefined);
+        return AsyncResult.success({ sequence: 1 });
       },
     });
 
@@ -109,6 +124,8 @@ describe("compactThreadContext", () => {
           modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
+          dispatchMode: "start",
+          resendAfterSocketLoss: false,
           createdAt: "2026-11-30T00:00:00.000Z",
         },
       },
@@ -116,21 +133,23 @@ describe("compactThreadContext", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)).toEqual({});
   });
 
-  it("sends once when tapped again before the first send settles", async () => {
+  it("sends once until the first command is reflected in the thread", async () => {
     let calls = 0;
+    let appliedSequence = 0;
     let settle: () => void = () => {};
     const startTurn = () => {
       calls += 1;
-      return new Promise<ReturnType<typeof AsyncResult.success<undefined>>>((resolve) => {
-        settle = () => resolve(AsyncResult.success(undefined));
-      });
+      return new Promise<ReturnType<typeof AsyncResult.success<{ sequence: number }>>>(
+        (resolve) => {
+          settle = () => resolve(AsyncResult.success({ sequence: calls }));
+        },
+      );
     };
     const send = () =>
       compactThreadContext({
-        thread,
-        modelSelection,
+        ...baseRequest,
         messageId: MessageId.make(`message-${calls}`),
-        createdAt: "2026-11-30T00:00:00.000Z",
+        readAppliedSequence: () => appliedSequence,
         startTurn,
       });
 
@@ -140,23 +159,54 @@ describe("compactThreadContext", () => {
     await first;
     expect(calls).toBe(1);
 
+    const beforeProjection = send();
+    const callsBeforeProjection = calls;
+    settle();
+    await beforeProjection;
+    expect(callsBeforeProjection).toBe(1);
+
+    appliedSequence = 2;
     const again = send();
     settle();
     await again;
     expect(calls).toBe(2);
   });
 
-  it("reports a rejected send as the thread's composer error", async () => {
+  it("does not dispatch when conditions changed after the button was offered", async () => {
+    const requests: unknown[] = [];
     await compactThreadContext({
-      thread,
-      modelSelection,
-      messageId: MessageId.make("message-a"),
-      createdAt: "2026-11-30T00:00:00.000Z",
+      ...baseRequest,
+      canStart: () => canCompactThreadContext({ ...eligible, queuedMessageCount: 1 }),
+      startTurn: async (request) => {
+        requests.push(request);
+        return AsyncResult.success({ sequence: 1 });
+      },
+    });
+    expect(requests).toEqual([]);
+  });
+
+  it("clears its own error on retry and preserves another send's error", async () => {
+    await compactThreadContext({
+      ...baseRequest,
       startTurn: async () => AsyncResult.failure(Cause.fail(new Error("Provider is busy."))),
     });
 
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "Provider is busy.",
+    );
+
+    const retry = () =>
+      compactThreadContext({
+        ...baseRequest,
+        startTurn: async () => AsyncResult.success({ sequence: 1 }),
+      });
+    await retry();
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)).toEqual({});
+
+    setThreadComposerError(threadKey, "Failed to send message.", "message-b");
+    await retry();
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
+      "Failed to send message.",
     );
   });
 });
