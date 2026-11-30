@@ -195,7 +195,9 @@ function usageFixtureInstances(settings: Parameters<typeof ServerSettings.layerT
       id,
       { enabled: true, ...instance, usageAccess: "allowed" },
     ]),
-  ]) as NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>["providerInstances"];
+  ]) as NonNullable<
+    NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>["providerInstances"]
+  >;
 }
 
 const layerService = (input: {
@@ -1945,11 +1947,14 @@ describe("UsageService", () => {
         const before = yield* read;
         assert.strictEqual(totalOutputTokens(before), 0);
         assert.deepStrictEqual(cursor.state.credentials, []);
-        assert.includeMembers(before.accessRequests?.map(({ instanceId }) => instanceId) ?? [], [
-          "claudeAgent",
-          "cursor",
-        ]);
-        assert.notInclude(before.accessRequests?.map(({ instanceId }) => instanceId) ?? [], "pi");
+        assert.includeMembers(
+          before.accessRequests?.map(({ instanceId }) => String(instanceId)) ?? [],
+          ["claudeAgent", "cursor"],
+        );
+        assert.notInclude(
+          before.accessRequests?.map(({ instanceId }) => String(instanceId)) ?? [],
+          "pi",
+        );
 
         yield* settingsService.updateProviderInstance({
           operation: "setUsageAccess",
@@ -1970,7 +1975,7 @@ describe("UsageService", () => {
         const denied = yield* read;
         assert.strictEqual(totalOutputTokens(denied), 0);
         assert.notInclude(
-          denied.accessRequests?.map(({ instanceId }) => instanceId) ?? [],
+          denied.accessRequests?.map(({ instanceId }) => String(instanceId)) ?? [],
           "claudeAgent",
         );
       }).pipe(
@@ -1983,7 +1988,10 @@ describe("UsageService", () => {
               ...settings,
               providerInstances: {
                 ...settings.providerInstances,
-                cursor: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+                [ProviderInstanceId.make("cursor")]: {
+                  driver: ProviderDriverKind.make("cursor"),
+                  enabled: true,
+                },
               },
             },
             environment: { CURSOR_API_KEY: "test-key" },
