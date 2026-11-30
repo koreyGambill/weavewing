@@ -1,4 +1,5 @@
 import {
+  artifactContentParts,
   AuthOrchestrationReadScope,
   type ArtifactAnswerContextRecord,
   type ArtifactQuestion,
@@ -352,9 +353,7 @@ function ArtifactDocument({
       </section>
     );
   };
-  const parts = version.content
-    .split(/^```t3-question[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*\r?$/gm)
-    .map((part, index) => ({ part, entry: version.questions[index] }));
+  const parts = artifactContentParts(version.content, version.questions);
   return (
     <div className="mx-auto w-full max-w-[72ch] space-y-6">
       <div
@@ -381,7 +380,7 @@ function ArtifactDocument({
             <DocumentPages name={version.title} html={version.content} markup />
           </div>
         ) : (
-          parts.map(({ part, entry }) => (
+          parts.map(({ part, question: entry }) => (
             <div key={entry ? `question:${entry.id}` : "tail"} className="space-y-3">
               {part.trim() ? (
                 <ChatMarkdown text={part} cwd={undefined} threadRef={threadRef} />

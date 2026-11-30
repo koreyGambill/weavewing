@@ -51,6 +51,19 @@ export function artifactAnswerFits(
   );
 }
 
+const QUESTION_BLOCK = /^```t3-question[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*\r?$/gm;
+
+/**
+ * Splits a Markdown document around its question blocks, so a reader can show each question in
+ * place of its raw block: every part but the last is followed by the question its block held.
+ */
+export function artifactContentParts<Q>(
+  content: string,
+  questions: ReadonlyArray<Q>,
+): ReadonlyArray<{ readonly part: string; readonly question: Q | undefined }> {
+  return content.split(QUESTION_BLOCK).map((part, index) => ({ part, question: questions[index] }));
+}
+
 /** Reads validated question blocks embedded in Markdown documents. */
 export function parseArtifactQuestions(content: string): readonly ArtifactQuestion[] {
   const questions = [

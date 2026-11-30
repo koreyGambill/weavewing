@@ -664,6 +664,20 @@ export const ClientSettingsSchema = Schema.Struct({
   threadDetailsItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  sidebarThreadTitleWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // Null until chosen, so the retired two-line folder rows toggle still decides it.
+  sidebarRowDetailsLine: Schema.NullOr(Schema.Boolean).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  // Sparse placement overrides and item order for sidebar thread rows. Values stay strings, and
+  // missing or unknown ids and placements fall back to the client's defaults, so new items appear
+  // for everyone and a downgrade never fails to decode.
+  sidebarRowItems: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  sidebarRowItemOrder: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE)),
@@ -2445,6 +2459,10 @@ export const ClientSettingsPatch = Schema.Struct({
   forkHistoryPolicy: Schema.optionalKey(OrchestrationV2ForkHistoryPolicy),
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
+  sidebarRowDetailsLine: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sidebarRowItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  sidebarRowItemOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),
   sidebarProjectGroupingOverrides: Schema.optionalKey(

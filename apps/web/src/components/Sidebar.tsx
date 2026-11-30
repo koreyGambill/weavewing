@@ -1281,7 +1281,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     [],
     CollapsedGroupBySections,
   );
-  const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -4534,9 +4533,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const isCard =
                           section === "active" || section === "pinned" || section === "working";
                         const rowVariant = folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
+                          ? "folder"
                           : isCard
                             ? denseRows && section !== "working"
                               ? "dense"
