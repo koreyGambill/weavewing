@@ -218,6 +218,7 @@ const MAX_TRUSTED_PAIRING_LABEL_LENGTH = 64;
 // Bidirectional overrides, embeddings, isolates and marks can make a label read as another name.
 const LABEL_DIRECTION_CHARACTERS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const LABEL_CONTROL_CHARACTERS = /\p{Cc}+/gu;
+const VISIBLE_LABEL_CHARACTER = /[^\s\p{Default_Ignorable_Code_Point}]/u;
 
 const displayInviteLabel = (label: string, host: string): string => {
   const clean = label
@@ -225,10 +226,10 @@ const displayInviteLabel = (label: string, host: string): string => {
     .replace(LABEL_CONTROL_CHARACTERS, " ")
     .replace(/\s+/gu, " ")
     .trim();
-  return Array.from(clean || host)
-    .slice(0, MAX_TRUSTED_PAIRING_LABEL_LENGTH)
-    .join("")
-    .trim();
+  const display = Array.from(clean).slice(0, MAX_TRUSTED_PAIRING_LABEL_LENGTH).join("").trim();
+  return VISIBLE_LABEL_CHARACTER.test(display)
+    ? display
+    : host.slice(0, MAX_TRUSTED_PAIRING_LABEL_LENGTH);
 };
 
 export function buildTrustedPairingInvite(

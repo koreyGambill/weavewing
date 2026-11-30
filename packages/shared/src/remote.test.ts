@@ -186,22 +186,28 @@ describe("remote", () => {
     });
     const invite = buildTrustedPairingInvite([
       entry("laptop", "Lap\u202etop\u0000\nprod\u2066"),
-      entry("desktop", "Renée’s 💻 デスクトップ"),
+      entry("desktop", "Renée’s 👩‍💻 デスクトップ"),
       entry("server", "\u202e\u0007"),
       entry("long", "x".repeat(200)),
+      entry("invisible", "\u200b"),
+      entry("hidden-prefix", "\u200b".repeat(64) + "Computer"),
     ]);
     const labels = readTrustedPairingInvite(invite)?.map((item) => item.label);
     expect(labels).toEqual([
       "Laptop prod",
-      "Renée’s 💻 デスクトップ",
+      "Renée’s 👩‍💻 デスクトップ",
       "server.example.test",
       "x".repeat(64),
+      "invisible.example.test",
+      "hidden-prefix.example.test",
     ]);
     expect(readTrustedPairingInvite(invite)?.map((item) => item.environmentId)).toEqual([
       "laptop",
       "desktop",
       "server",
       "long",
+      "invisible",
+      "hidden-prefix",
     ]);
   });
 
