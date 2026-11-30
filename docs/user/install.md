@@ -87,15 +87,16 @@ launches run that executable by path.
 
 Weavewing keeps its downloaded versions in `~/.t3/runtime/weavewing-versions`.
 Upstream T3 Code and Weavewing installs from before the rename use
-`~/.t3/runtime/versions`, where the same version number can be upstream's build, so
-new installs and updates never write there, with two exceptions. A background
-service installed before this change starts versions only from `runtime/versions`,
-so its in-app updates stage there; run `weavewing service install` once to move it
-to Weavewing's own folder. A downgrade with `--allow-downgrade` to a version older
-than the running one also goes there, because that version may only know that
-folder. Either one first proves the version there is Weavewing's: it records this
-repository's release, or its `t3` matches the release byte for byte. Otherwise it
-stops and says to use a separate home.
+`~/.t3/runtime/versions`, where the same version number can refer to either
+product. An older background service stages its in-app updates there because its
+launcher only starts versions from that folder. Run `weavewing service install`
+to move the service to Weavewing's own folder.
+
+Downgrades below the running version also use the legacy folder because the
+target version may only know that location. If the target folder already exists,
+Weavewing checks its release record or compares its `t3` with the downloaded
+release byte for byte. If neither check confirms the build, the command stops
+and tells you how to use a separate home.
 
 If an earlier install left a `t3` command, it keeps working:
 

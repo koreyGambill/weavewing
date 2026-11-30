@@ -109,16 +109,17 @@ They do not execute NSIS registration because it could replace an existing app.
 
 ## CLI names
 
-Users run the CLI as `weavewing`, but the release keeps upstream's asset
-interface: `t3-<version>-<platform>-<arch>` archives, `SHA256SUMS`, and a `t3`
-(`t3.exe`) executable at the archive root. Keep those names, because installs from
-before the rename run `t3 update`, which downloads exactly them, and the
-background service, the WSL runtime, and SSH launches run `t3` by path. The
-install scripts and the desktop app write only a `weavewing` launcher and never
-create or rewrite a `t3`. Downloaded runtimes go to `<home>/runtime/weavewing-versions`,
-because upstream's `runtime/versions` can hold its own build of the same version.
-Only a service installed before that change stages updates in `runtime/versions`,
-since its launcher starts nothing else.
+The install scripts and desktop app put `weavewing` on PATH. Releases publish
+`t3-<version>-<platform>-<arch>` archives, `SHA256SUMS`, and a `t3` executable
+(`t3.exe` on Windows) at the archive root. Released `t3 update` commands request
+those archive names. The background service, WSL and downloaded SSH runtimes
+run the archive executable by path. SSH also recognizes both generations of the
+desktop launcher.
+
+New downloads go to `<home>/runtime/weavewing-versions` because upstream's
+`runtime/versions` can hold its build of the same version. Older service launchers
+and downgrades below the running version use the
+[legacy runtime location](../user/install.md#command-name-and-release-archives).
 
 The Sparkwing release builds the npm package `t3` only to copy its migration
 number into `release-metadata.json`, and never publishes it, because `t3` on npm is
