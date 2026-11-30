@@ -281,15 +281,24 @@ describe("AssetAccess", () => {
         "archive.zip",
         "no-extension",
       ]) {
-        for (const directory of [root, outside]) {
+        for (const source of ["workspace", "host", "draft"] as const) {
+          const directory = source === "host" ? outside : root;
           const filePath = path.join(directory, name);
           yield* fs.writeFileString(filePath, "shared file bytes");
-          const resource = {
-            _tag: "media-file" as const,
-            threadId: ThreadId.make("thread-1"),
-            path: directory === root ? name : filePath,
-            disposition: "attachment" as const,
-          };
+          const resource =
+            source === "draft"
+              ? {
+                  _tag: "draft-workspace-file" as const,
+                  cwd: root,
+                  path: name,
+                  disposition: "attachment" as const,
+                }
+              : {
+                  _tag: "media-file" as const,
+                  threadId: ThreadId.make("thread-1"),
+                  path: source === "host" ? filePath : name,
+                  disposition: "attachment" as const,
+                };
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const separator = suffix.indexOf("/");

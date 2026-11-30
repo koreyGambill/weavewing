@@ -71,6 +71,7 @@ interface MarkdownFileLinkProps {
   openInEditorMenuLabel: string;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
+  onDownload?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   revealLabel?: string | undefined;
 }
@@ -99,6 +100,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   openInEditorMenuLabel,
   onOpenInBrowser,
   onOpenMedia,
+  onDownload,
   onReveal,
   revealLabel,
   resolveCopyPaths,
@@ -317,6 +319,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
             ? ([{ id: "open-in-browser", label: "Open in integrated browser" }] as const)
             : []),
           ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
+          ...(onDownload && verifiedEntry?.kind !== "directory"
+            ? [{ id: "download", label: "Download file" }]
+            : []),
           ...copyItems.map(({ id, label }) => ({ id, label })),
           ...forgeRows.map((row, index) => ({
             id: `remote:${row.id}`,
@@ -353,6 +358,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               )
             : runRemoteAction(action),
         );
+        return;
+      }
+      if (clicked === "download") {
+        onDownload?.();
         return;
       }
       if (clicked === "preview-media") {
@@ -516,6 +525,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
     previous.onOpenMedia === next.onOpenMedia &&
+    previous.onDownload === next.onDownload &&
     previous.onReveal === next.onReveal &&
     previous.resolveCopyPaths === next.resolveCopyPaths &&
     previous.revealLabel === next.revealLabel

@@ -1,3 +1,4 @@
+import { useFileChipShare } from "../threads/useFileChipShare";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
@@ -664,6 +665,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       : null,
   );
   const metadataPending = !metadata.isSuccess && metadata.error === null;
+  const fileShareSourceId = useId();
+  const shareFile = useFileChipShare(environmentId, threadId, fileShareSourceId);
   const loadFileLink = useAtomQueryRunner(sourceControlEnvironment.fileLink, {
     reportFailure: false,
     reportDefect: false,
@@ -932,6 +935,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
                 ),
             } as const,
           ]),
+      !mediaSource && metadata.data?.kind === "file" && targetPath !== null
+        ? ({
+            id: "save",
+            title: "Save or share",
+            icon: "square.and.arrow.up",
+            inline: false,
+            onPress: () => shareFile({ fullPath: targetPath, relativePath }, cwd),
+          } as const)
+        : null,
       fileData?.contents != null
         ? ({
             id: "copy-contents",

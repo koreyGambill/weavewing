@@ -5,58 +5,80 @@ import { useEffect, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
 
-export function sanitizeDocumentHtml(source: string): string {
+const formattedDocumentPolicy = {
+  ALLOWED_TAGS: [
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "div",
+    "span",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "pre",
+    "code",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "caption",
+    "figure",
+    "figcaption",
+    "br",
+    "hr",
+    "sub",
+    "sup",
+    "dl",
+    "dt",
+    "dd",
+    "img",
+  ],
+  ALLOWED_ATTR: ["src", "alt", "colspan", "rowspan", "data-odf-whitespace"],
+};
+
+const markupPolicy = {
+  USE_PROFILES: { html: true, svg: true, svgFilters: true },
+  FORCE_BODY: true,
+  ADD_TAGS: ["style"],
+  FORBID_TAGS: [
+    "a",
+    "area",
+    "base",
+    "link",
+    "meta",
+    "form",
+    "animate",
+    "animateMotion",
+    "animateTransform",
+    "set",
+    "discard",
+  ],
+};
+
+export function sanitizeDocumentHtml(source: string, markup = false): string {
   const fragment = DOMPurify.sanitize(source, {
+    ...(markup ? markupPolicy : formattedDocumentPolicy),
     RETURN_DOM_FRAGMENT: true,
-    ALLOWED_TAGS: [
-      "p",
-      "h1",
-      "h2",
-      "h3",
-      "h4",
-      "h5",
-      "h6",
-      "div",
-      "span",
-      "strong",
-      "b",
-      "em",
-      "i",
-      "u",
-      "s",
-      "ul",
-      "ol",
-      "li",
-      "blockquote",
-      "pre",
-      "code",
-      "table",
-      "thead",
-      "tbody",
-      "tr",
-      "th",
-      "td",
-      "caption",
-      "figure",
-      "figcaption",
-      "br",
-      "hr",
-      "sub",
-      "sup",
-      "dl",
-      "dt",
-      "dd",
-      "img",
-    ],
-    ALLOWED_ATTR: ["src", "alt", "colspan", "rowspan", "data-odf-whitespace"],
   });
+  const imageSource = markup
+    ? /^data:image\//i
+    : /^data:image\/(png|jpeg|gif|webp);base64,[a-z\d+/]*={0,2}$/i;
   for (const image of fragment.querySelectorAll("img")) {
-    if (
-      !/^data:image\/(png|jpeg|gif|webp);base64,[a-z\d+/]*={0,2}$/i.test(
-        image.getAttribute("src") ?? "",
-      )
-    )
-      image.remove();
+    if (!imageSource.test(image.getAttribute("src") ?? "")) image.remove();
+    image.removeAttribute("srcset");
   }
   const container = document.createElement("div");
   container.append(fragment);
@@ -74,6 +96,7 @@ export default function DocumentPages(props: {
   readonly html: string;
   readonly name: string;
   readonly output?: boolean;
+  readonly markup?: boolean;
   readonly details?: string;
 }) {
   const { theme, resolvedTheme, themeHalves } = useTheme();
@@ -90,11 +113,16 @@ export default function DocumentPages(props: {
   const stopObserving = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disconnect the iframe body's resize observer when the document unmounts.
   useEffect(() => () => stopObserving.current?.(), []);
-  const html = sanitizeDocumentHtml(props.html);
-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${resolvedTheme}}html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:${props.output ? "0" : "20px auto"};padding:${props.output ? "16px" : "32px"};width:${props.output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${props.output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace]{white-space:pre-wrap}*{scrollbar-width:thin}${props.output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}</style></head><body>${html}</body></html>`;
+  const measureOutput = props.output === true && !props.markup;
+  const html = sanitizeDocumentHtml(props.html, props.markup);
+  const documentCss = `html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:${props.output ? "0" : "20px auto"};padding:${props.output ? "16px" : "32px"};width:${props.output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${props.output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace]{white-space:pre-wrap}*{scrollbar-width:thin}${props.output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
+  const policy =
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+  const markupCss = "body{font:14px/1.5 system-ui,sans-serif;margin:16px}";
+  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}${props.markup ? "; font-src data:" : ""}"><style>:root{color-scheme:${resolvedTheme}}${props.markup ? markupCss : documentCss}</style></head><body>${html}</body></html>`;
   return (
     <>
-      {!props.output ? (
+      {!props.output && !props.markup ? (
         <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 text-muted-foreground tabular-nums" role="status">
             {props.details}
@@ -127,9 +155,9 @@ export default function DocumentPages(props: {
         title={props.name}
         srcDoc={srcDoc}
         // Same-origin access lets the parent measure saved output; scripts remain blocked.
-        sandbox={props.output ? "allow-same-origin" : ""}
+        sandbox={measureOutput ? "allow-same-origin" : ""}
         onLoad={(event) => {
-          if (!props.output) return;
+          if (!measureOutput) return;
           stopObserving.current?.();
           const body = event.currentTarget.contentDocument?.body;
           if (!body) return;
@@ -137,8 +165,8 @@ export default function DocumentPages(props: {
           stopObserving.current = observeResize(body, measure);
           measure();
         }}
-        style={props.output ? { height: outputHeight } : undefined}
-        className={props.output ? "block w-full border-0" : "min-h-0 flex-1 border-0"}
+        style={measureOutput ? { height: outputHeight } : undefined}
+        className={measureOutput ? "block w-full border-0" : "min-h-0 flex-1 border-0"}
       />
     </>
   );

@@ -25,6 +25,8 @@ import {
 } from "@t3tools/shared/composerContextClipboard";
 import {
   FileSpreadsheetIcon,
+  Code2Icon,
+  EyeIcon,
   FileTextIcon,
   GlobeIcon,
   ImageIcon,
@@ -181,6 +183,8 @@ import {
 import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
+import DocumentPages from "./files/DocumentPages";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { chatMarkdownUrlTransform, createMarkdownRenderer } from "./chat/markdownRenderer";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
@@ -198,6 +202,7 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { RemoteMediaGate } from "./chat/RemoteMediaGate";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
+import { useFileDownload } from "./files/useFileDownload";
 import {
   canUseMarkdownFileShellActions,
   missingLinkedMediaPath,
@@ -219,6 +224,8 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
+  previewCodeFences?: boolean;
+  offlinePreview?: boolean;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -473,6 +480,8 @@ function resolveFileLinkSources(
 }
 
 function useChatMarkdownState({
+  previewCodeFences = false,
+  offlinePreview = false,
   text,
   inline = false,
   cwd,
@@ -636,6 +645,7 @@ function useChatMarkdownState({
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
   const projects = useProjects();
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const downloadFile = useFileDownload(environmentId);
   // A linked file can sit in any repository, so its forge is known only once a row is chosen.
   const forgePreflight = fileLinkPreflight({ canReadFiles, identity: undefined });
   const [preferredEditor] = usePreferredEditor(availableEditors);
@@ -853,6 +863,20 @@ function useChatMarkdownState({
               : undefined
         }
         resolveCopyPaths={async () => markdownFileCopyPaths(fileLinkMeta)}
+        onDownload={
+          downloadFile && cwd && !isAppBundle
+            ? () =>
+                downloadFile(
+                  cwd,
+                  needsVerification
+                    ? verifyFileLink(fileLinkMeta).then((verified) => {
+                        if (!verified) throw new Error("The linked file could not be found.");
+                        return verified.path;
+                      })
+                    : fileLinkMeta.filePath,
+                )
+            : undefined
+        }
         fileLink={
           environmentId === null || panelPath === null || isAppBundle
             ? undefined
@@ -902,6 +926,8 @@ function useChatMarkdownState({
   };
 
   const componentState = {
+    previewCodeFences,
+    offlinePreview,
     autoLoadRemoteMedia,
     canOperateHost,
     canOperatePreview,
@@ -1400,6 +1426,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   img: function MarkdownImage({ node, title, src, alt, ...props }) {
     const {
+      offlinePreview,
       autoLoadRemoteMedia,
       expandMedia,
       cwd,
@@ -1440,6 +1467,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
+    if (offlinePreview && !/^data:image\//i.test(classifiedSrc)) {
+      return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} />;
+    }
     const mediaKind = mediaKindFromPath(classifiedSrc);
     if (mediaKind === "audio") {
       const filePath = imageSource._tag === "WorkspaceFile" ? imageSource.path : null;
@@ -1640,6 +1670,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       onRunShellCommand,
       inline,
       mathEnabled,
+      previewCodeFences,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
@@ -1697,6 +1728,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </MarkdownMermaidCodeBlock>
       );
     }
+    if (previewCodeFences && !isStreaming && isClosedCodeFence(node, text, codeBlock.code)) {
+      const format = language === "md" ? "markdown" : language;
+      if (format === "markdown" || format === "html" || format === "svg") {
+        return (
+          <PreviewableCodeFence
+            code={codeBlock.code}
+            language={language}
+            theme={resolvedTheme}
+            fenceTitle={fenceTitle}
+            format={format}
+          >
+            {highlightedCode}
+          </PreviewableCodeFence>
+        );
+      }
+    }
     return (
       <MarkdownCodeBlock
         code={codeBlock.code}
@@ -1715,6 +1762,73 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
 } satisfies Components;
+
+function PreviewableCodeFence(props: {
+  code: string;
+  language: string;
+  theme: "light" | "dark";
+  fenceTitle: string | null;
+  format: "markdown" | "html" | "svg";
+  children: ReactNode;
+}) {
+  const [showPreview, setShowPreview] = useState(false);
+  const { headingLevelOffset } = use(ChatMarkdownRendererContext);
+  const label = showPreview ? "Show source" : "Show preview";
+
+  return (
+    <MarkdownCodeBlock
+      code={props.code}
+      language={props.language}
+      theme={props.theme}
+      fenceTitle={props.fenceTitle}
+      isStreaming={false}
+      canWrap={!showPreview}
+      viewToggle={
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost-muted"
+                size="icon-xs"
+                aria-label={label}
+                aria-pressed={showPreview}
+                onClick={() => setShowPreview(!showPreview)}
+              />
+            }
+          >
+            {showPreview ? <Code2Icon className="size-3" /> : <EyeIcon className="size-3" />}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{label}</TooltipPopup>
+        </Tooltip>
+      }
+    >
+      {showPreview ? (
+        <div data-assistant-text-skip="" data-thread-find-ignore="">
+          {props.format === "markdown" ? (
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(props.code)}
+              cwd={undefined}
+              headingLevelOffset={headingLevelOffset}
+              offlinePreview
+              className="mt-1 border-t border-border/70 bg-background px-3 py-3"
+            />
+          ) : (
+            <div className="flex h-80 border-t border-border/70">
+              <DocumentPages
+                html={props.code}
+                name={`${props.format.toUpperCase()} preview`}
+                markup
+              />
+            </div>
+          )}
+        </div>
+      ) : (
+        props.children
+      )}
+    </MarkdownCodeBlock>
+  );
+}
 
 const REMARK_MATH: Pluggable = [remarkMath, { singleDollarTextMath: true }];
 // Shared lists, so every message with the same options shares a processor and its cache.

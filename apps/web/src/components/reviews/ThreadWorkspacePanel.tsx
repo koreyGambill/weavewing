@@ -21,6 +21,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { threadWorkspaceGet, threadArtifactAnswer } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import DocumentPages from "../files/DocumentPages";
 import { QuestionOptions } from "../questions/QuestionOptions";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -376,12 +377,9 @@ function ArtifactDocument({
         className="space-y-6"
       >
         {version.format === "html" ? (
-          <iframe
-            title={version.title}
-            sandbox=""
-            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><style>body{font:14px system-ui;color-scheme:light dark;margin:16px}</style>${version.content}`}
-            className="h-96 w-full rounded border border-border"
-          />
+          <div className="flex h-96 w-full overflow-hidden rounded border border-border">
+            <DocumentPages name={version.title} html={version.content} markup />
+          </div>
         ) : (
           parts.map(({ part, entry }) => (
             <div key={entry ? `question:${entry.id}` : "tail"} className="space-y-3">

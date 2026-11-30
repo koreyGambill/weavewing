@@ -112,6 +112,8 @@ import { fileVimCommand } from "./fileVimCommand";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
+import { downloadMedia } from "../media/mediaContent";
+import { useFileDownload } from "./useFileDownload";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel, { type FileBrowserPanelHandle } from "./FileBrowserPanel";
@@ -1566,6 +1568,23 @@ export default function FilePreviewPanel({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const showsLargeText =
+    relativePath !== null &&
+    absolutePath !== null &&
+    file.data?.truncated === true &&
+    !isDocument &&
+    !draft &&
+    !isMarkdown &&
+    !isMermaid &&
+    !isHtml;
+  const downloadFile = useFileDownload(environmentId);
+  const canSave =
+    downloadFile !== null &&
+    previewPath !== null &&
+    attachment === undefined &&
+    file.isFile &&
+    !showsLargeText &&
+    (isMedia || isPdf || (!isDocument && file.readError?.failure !== "binary_file"));
   const vimCommand =
     previewPath && absolutePath && !attachment && canOperateTerminal
       ? fileVimCommand(absolutePath, serverConfig?.environment.platform.os === "windows")
@@ -1792,6 +1811,11 @@ export default function FilePreviewPanel({
               <SquareArrowOutUpRightIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {canSave && previewPath !== null ? (
+            <FileSurfaceAction label="Save file" onPress={() => downloadFile?.(cwd, previewPath)}>
+              <DownloadIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
           {headerActions.copyPath && absolutePath ? (
             <FileSurfaceAction
               label={pathCopied ? "Copied path" : "Copy path"}
@@ -2016,14 +2040,7 @@ export default function FilePreviewPanel({
               title={relativePath}
               workspaceMutationId={workspaceMutationId}
             />
-          ) : relativePath &&
-            absolutePath &&
-            file.data?.truncated &&
-            !isDocument &&
-            !draft &&
-            !isMarkdown &&
-            !isMermaid &&
-            !isHtml ? (
+          ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
               key={`${absolutePath}:${renderTable}:${fileRefreshRevision}`}
               environmentId={environmentId}
@@ -2264,14 +2281,7 @@ export function WorkspaceLargeTextPreview(props: {
             void (async () => {
               const url = await refreshAssetUrl();
               if (!url) throw new Error("Reconnect to the environment and try again.");
-              const response = await fetch(url);
-              if (!response.ok) throw new Error("The file could not be loaded. Try again.");
-              const downloadUrl = URL.createObjectURL(await response.blob());
-              setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
-              const anchor = document.createElement("a");
-              anchor.href = downloadUrl;
-              anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
-              anchor.click();
+              await downloadMedia(url, props.name.split(/[\\/]/).at(-1) || props.name);
             })()
               .catch(showError)
               .finally(() => setSaving(false));

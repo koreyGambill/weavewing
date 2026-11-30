@@ -188,6 +188,46 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
 
+it.each([
+  ["markdown", "# Fence heading", "Fence heading"],
+  [
+    "html",
+    '<h2>Fence heading</h2><script>document.body.dataset.ran = "yes"</script>' +
+      '<link rel="preconnect" href="https://example.invalid"><a href="https://example.invalid"><span>Offsite</span></a>',
+    "Fence heading",
+  ],
+  [
+    "svg",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="30"><text y="20">Fence heading</text></svg>',
+    "Fence heading",
+  ],
+])("toggles a %s fence between source and preview", async (language, source, heading) => {
+  setup();
+  const props = { previewCodeFences: true };
+  await using screen = await renderText(["```" + language, source, "```"].join("\n"), props);
+  const preview = screen.getByRole("button", { name: "Show preview" });
+  await expect.element(preview).toBeVisible();
+  await preview.click();
+  if (language === "markdown") {
+    await expect.element(screen.getByRole("heading", { name: heading })).toBeVisible();
+  } else {
+    const frame = screen.container.querySelector("iframe")!;
+    expect(frame).toHaveAttribute("title", `${language.toUpperCase()} preview`);
+    expect(frame).toHaveAttribute("sandbox", "");
+    const previewDocument = document.createElement("template");
+    previewDocument.innerHTML = frame.srcdoc;
+    expect(
+      previewDocument.content.querySelector(language === "html" ? "h2" : "svg text"),
+    ).toHaveTextContent(heading);
+    expect(previewDocument.content.querySelector("script, a[href], link")).toBeNull();
+    expect(
+      previewDocument.content.querySelector('meta[http-equiv="Content-Security-Policy"]'),
+    ).toHaveAttribute("content", expect.stringContaining("default-src 'none'; img-src data:;"));
+  }
+  await screen.getByRole("button", { name: "Show source" }).click();
+  await expect.element(preview).toBeVisible();
+});
+
 function buttonsLabelled(container: HTMLElement, label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
     (button) => button.getAttribute("aria-label") === label,
