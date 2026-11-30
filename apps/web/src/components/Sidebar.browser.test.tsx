@@ -26,6 +26,7 @@ import * as scratchProject from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import {
   useCatalogEnvironmentIds,
@@ -189,6 +190,49 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+it("opens the detail stream on row intent and releases it after leaving", async () => {
+  const activeProject = project("active");
+  const thread = threadShell(activeProject.id, 0);
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const row = screen.getByRole("button", { name: /^Thread 0/ }).element();
+  using _timers = fakeTimers();
+  const release = vi.fn();
+  const mount = appAtomRegistry.mount.bind(appAtomRegistry);
+  const detailMount = vi.fn(() => release);
+  using _mount = vi.spyOn(appAtomRegistry, "mount").mockImplementation((atom) =>
+    atom.label?.[0].startsWith("environment-thread-state:")
+      ? detailMount()
+      : mount(atom),
+  );
+  const pointer = (type: string) =>
+    act(() => row.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" })));
+
+  await pointer("pointerover");
+  await pointer("pointerout");
+  await act(() => vi.advanceTimersByTime(150));
+  expect(detailMount).not.toHaveBeenCalled();
+
+  await pointer("pointerover");
+  await act(() => vi.advanceTimersByTime(150));
+  expect(detailMount).toHaveBeenCalledOnce();
+  await pointer("pointerout");
+  expect(release).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(1_000));
+  expect(release).toHaveBeenCalledOnce();
+
+  await pointer("pointerdown");
+  expect(detailMount).toHaveBeenCalledTimes(2);
+  await screen.unmount();
+  expect(release).toHaveBeenCalledTimes(2);
+});
 
 it("alternates the current thread outline only on ordinary row clicks", async () => {
   await page.viewport(1280, 800);
