@@ -66,16 +66,11 @@ function copyWorkspaceManifestFixture(targetRoot: string): void {
     NodeFS.cpSync(sourcePath, destinationPath);
   }
 
-  const mobileDependencies = NodePath.resolve(repoRoot, "apps/mobile/deps");
-  if (NodeFS.existsSync(mobileDependencies)) {
-    NodeFS.cpSync(mobileDependencies, NodePath.resolve(targetRoot, "apps/mobile/deps"), {
-      recursive: true,
-    });
-  }
-
-  const patchesDirectory = NodePath.resolve(repoRoot, "patches");
-  if (NodeFS.existsSync(patchesDirectory)) {
-    NodeFS.cpSync(patchesDirectory, NodePath.resolve(targetRoot, "patches"), { recursive: true });
+  for (const relativePath of ["apps/mobile/deps", "apps/web/deps", "patches"]) {
+    const sourcePath = NodePath.resolve(repoRoot, relativePath);
+    if (NodeFS.existsSync(sourcePath)) {
+      NodeFS.cpSync(sourcePath, NodePath.resolve(targetRoot, relativePath), { recursive: true });
+    }
   }
 }
 

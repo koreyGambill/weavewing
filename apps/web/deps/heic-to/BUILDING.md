@@ -23,12 +23,8 @@ The full upstream license texts are in `licenses/`. Attribution shown to users i
 | Emscripten      | 3.1.74                          | `emcc 3.1.74` build `1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5`, clang `322eb1a92e6d4266184060346616fa0dbe39e731` | https://github.com/emscripten-core/emsdk (`./emsdk install 3.1.74`, release `c2655005234810c7c42e02a18e4696554abe0352`) |
 | build script    | libheif's `build-emscripten.sh` | `6a8c8c06e2a640844459db109bc11b697b073864be4cec84e18dcc7c5bb7b74a`                                               | inside the libheif tarball above                                                                                        |
 
-`./emsdk install 3.1.74` resolves to the content-addressed release
-`c2655005234810c7c42e02a18e4696554abe0352` and fetches two fixed artifacts, which are the
-reproducible toolchain pin:
-
-- `https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/c2655005234810c7c42e02a18e4696554abe0352/wasm-binaries.tar.xz`
-- `https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/node-v24.19.0-linux-x64.tar.xz`
+The SDK manager is pinned to `bb61a8b851c4e40563cf61b9e06be0b85d3a2238`.
+The Linux x64 steps below verify both SDK archive checksums before installation.
 
 ## What is and is not in the decoder
 
@@ -45,7 +41,7 @@ reproducible toolchain pin:
   -sALLOW_MEMORY_GROWTH -std=c++11 -lembind --post-js post.js`. `-sWASM=0` emits asm.js, not
   WebAssembly, matching the form the package shipped.
 
-The two decoder blobs differ only in two flags:
+Both builds use `USE_WASM=0`. The CSP build also disables unsafe evaluation.
 
 - `src/lib/libheif.js` (default and `heic-to/next`): `USE_WASM=0`.
 - `src/lib/libheif-without-unsafe-eval.js` (`heic-to/csp`): `USE_WASM=0 USE_UNSAFE_EVAL=0`,
@@ -53,26 +49,47 @@ The two decoder blobs differ only in two flags:
 
 ## Rebuild the two decoder blobs
 
-```sh
-# toolchain
-git clone https://github.com/emscripten-core/emsdk.git
-( cd emsdk && ./emsdk install 3.1.74 && ./emsdk activate 3.1.74 )
-source emsdk/emsdk_env.sh
+Use Bash on Linux x64 with GNU tar, gzip, Make, CMake, and a fresh scratch `TMPDIR`.
 
-# sources (verify the SHA-256 digests above)
-curl -LO https://github.com/strukturag/libheif/releases/download/v1.22.2/libheif-1.22.2.tar.gz
-curl -LO https://github.com/strukturag/libde265/releases/download/v1.0.16/libde265-1.0.16.tar.gz
-tar xf libheif-1.22.2.tar.gz
+```bash
+set -eo pipefail
+build_dir="${TMPDIR:?}/weavewing-heic"
+sdk="$build_dir/emsdk"
+sdk_release=c2655005234810c7c42e02a18e4696554abe0352
+sdk_base=https://storage.googleapis.com/webassembly/emscripten-releases-builds
+mkdir "$build_dir"
+git clone --no-checkout https://github.com/emscripten-core/emsdk.git "$sdk"
+git -C "$sdk" checkout --detach bb61a8b851c4e40563cf61b9e06be0b85d3a2238
+mkdir "$sdk/downloads"
+curl -fL "$sdk_base/linux/$sdk_release/wasm-binaries.tar.xz" \
+  -o "$sdk/downloads/$sdk_release-wasm-binaries.tar.xz"
+curl -fL "$sdk_base/deps/node-v24.19.0-linux-x64.tar.xz" \
+  -o "$sdk/downloads/node-v24.19.0-linux-x64.tar.xz"
+env -C "$sdk/downloads" sha256sum -c <<SUMS
+a987bb4cded4f29437e8589accac204ce3c134feaaaf251bb97d0fdf450dce65  $sdk_release-wasm-binaries.tar.xz
+14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647  node-v24.19.0-linux-x64.tar.xz
+SUMS
+EMSDK_KEEP_DOWNLOADS=1 "$sdk/emsdk" install 3.1.74
+"$sdk/emsdk" activate 3.1.74
+source "$sdk/emsdk_env.sh"
 
-# default / heic-to/next blob
-mkdir A && ( cd A && cp ../libde265-1.0.16.tar.gz . \
-  && LIBDE265_VERSION=1.0.16 USE_WASM=0 bash ../libheif-1.22.2/build-emscripten.sh ../libheif-1.22.2 )
-# A/libheif.js  -> heic-to src/lib/libheif.js
-
-# heic-to/csp blob
-mkdir B && ( cd B && cp ../libde265-1.0.16.tar.gz . \
-  && LIBDE265_VERSION=1.0.16 USE_WASM=0 USE_UNSAFE_EVAL=0 bash ../libheif-1.22.2/build-emscripten.sh ../libheif-1.22.2 )
-# B/libheif.js  -> heic-to src/lib/libheif-without-unsafe-eval.js
+curl -fL https://github.com/strukturag/libheif/releases/download/v1.22.2/libheif-1.22.2.tar.gz \
+  -o "$build_dir/libheif-1.22.2.tar.gz"
+curl -fL https://github.com/strukturag/libde265/releases/download/v1.0.16/libde265-1.0.16.tar.gz \
+  -o "$build_dir/libde265-1.0.16.tar.gz"
+env -C "$build_dir" sha256sum -c <<'SUMS'
+eea48e4841f83fbe51d029337ffd2d14512d0203015dad40b90213d872958af3  libheif-1.22.2.tar.gz
+b92beb6b53c346db9a8fae968d686ab706240099cdd5aff87777362d668b0de7  libde265-1.0.16.tar.gz
+SUMS
+tar xf "$build_dir/libheif-1.22.2.tar.gz" -C "$build_dir"
+libheif_dir="$build_dir/libheif-1.22.2"
+mkdir "$build_dir/next" "$build_dir/csp"
+cp "$build_dir/libde265-1.0.16.tar.gz" "$build_dir/next/"
+cp "$build_dir/libde265-1.0.16.tar.gz" "$build_dir/csp/"
+env -C "$build_dir/next" CORES=3 LIBDE265_VERSION=1.0.16 USE_WASM=0 \
+  bash "$libheif_dir/build-emscripten.sh" "$libheif_dir"
+env -C "$build_dir/csp" CORES=3 LIBDE265_VERSION=1.0.16 USE_WASM=0 USE_UNSAFE_EVAL=0 \
+  bash "$libheif_dir/build-emscripten.sh" "$libheif_dir"
 ```
 
 Expected decoder blobs:
@@ -84,15 +101,18 @@ Expected decoder blobs:
 
 ## Rebuild the package and the tarball
 
-```sh
-# pristine wrapper (verify the sha512 integrity above)
-curl -LO https://registry.npmjs.org/heic-to/-/heic-to-1.5.2.tgz
-tar xf heic-to-1.5.2.tgz            # -> package/
-
-# swap in the two rebuilt blobs, then rebuild dist with the wrapper's bundler
-cp A/libheif.js package/src/lib/libheif.js
-cp B/libheif.js package/src/lib/libheif-without-unsafe-eval.js
-( cd package && npm install --no-save esbuild@0.28.2 && node esbuild.mjs )
+```bash
+curl -fL https://registry.npmjs.org/heic-to/-/heic-to-1.5.2.tgz \
+  -o "$build_dir/heic-to-1.5.2.tgz"
+test "$(openssl dgst -sha512 -binary "$build_dir/heic-to-1.5.2.tgz" | openssl base64 -A)" \
+  = '8Fns+lZHAWmz5U5IUxDeXKwIf3foBoKNPLxxFY4B0MkLjNuomEIHCoDbDE+x/llFK3NCEO1cu4+n3iUKY+Svmw=='
+tar xf "$build_dir/heic-to-1.5.2.tgz" -C "$build_dir"
+package_dir="$build_dir/package"
+cp "$build_dir/next/libheif.js" "$package_dir/src/lib/libheif.js"
+cp "$build_dir/csp/libheif.js" "$package_dir/src/lib/libheif-without-unsafe-eval.js"
+npm install --prefix "$build_dir/tools" --no-save --ignore-scripts esbuild@0.28.2
+ln -s "$build_dir/tools/node_modules" "$package_dir/node_modules"
+env -C "$package_dir" node esbuild.mjs
 ```
 
 `esbuild.mjs` bundles each decoder blob into its `dist` entry point, so the pinned decoder
@@ -105,16 +125,24 @@ dist bytes:
 | `dist/csp/heic-to.js`  | `83130970be9ab1247a564be4ddee1c0f807765b451fe014213ca92d4c73e469f` |
 | `dist/next/heic-to.js` | `e576fe55b18db2688f6c7d92bf7ea8fba263a6621b667039f6270ea72893d28b` |
 
-Trim to the files the three exports need plus the source that rebuilds them, then pack with
-fixed metadata so the tarball hashes the same every time:
+Stage the three exports and their rebuild inputs explicitly. Pack the stage with fixed
+archive metadata and derive the name from the resulting hash.
 
-```sh
-rm -rf package/tmp package/example package/dist/iife
-rm -f  package/dist/heic-to.min.js package/dist/csp/heic-to.min.js
-find package -type d -exec chmod 755 {} + ; find package -type f -exec chmod 644 {} +
+```bash
+pack_dir="$build_dir/pack"
+mkdir -p "$pack_dir/package"
+for member in .tool-versions LICENSE README.md esbuild.mjs package.json \
+  src/{iife,index,worker}.js src/next/index.js \
+  src/lib/{libheif,libheif-without-unsafe-eval}.js \
+  dist/heic-to.{d.ts,js} dist/{csp,next}/heic-to.{d.ts,js}; do
+  install -D -m 0644 "$package_dir/$member" "$pack_dir/package/$member"
+done
+find "$pack_dir/package" -type d -exec chmod 0755 {} +
 tar --sort=name --format=gnu --mtime='2020-01-01 00:00:00Z' \
-    --owner=0 --group=0 --numeric-owner -cf heic-to.tar package
-gzip -n -9 -c heic-to.tar > heic-to-1.5.2-pinned-<sha8>.tgz
+  --owner=0 --group=0 --numeric-owner -cf "$build_dir/heic-to.tar" -C "$pack_dir" package
+gzip -n -9 -c "$build_dir/heic-to.tar" > "$build_dir/heic-to.tgz"
+digest=$(sha256sum "$build_dir/heic-to.tgz")
+mv "$build_dir/heic-to.tgz" "$build_dir/heic-to-1.5.2-pinned-${digest:0:8}.tgz"
 ```
 
 The committed tarball `heic-to-1.5.2-pinned-9f37f554.tgz` is 3,686,810 bytes,
