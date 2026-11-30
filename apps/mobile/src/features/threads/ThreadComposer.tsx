@@ -1160,6 +1160,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         props.contextThreadRef.threadId,
                       )}
                       threadRef={props.contextThreadRef}
+                      providerInstanceId={currentModelSelection.instanceId}
+                      providers={
+                        serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? []
+                      }
+                      working={props.activeThreadBusy}
                     />
                   ) : null}
                   {props.agents ? (
