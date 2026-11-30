@@ -261,12 +261,8 @@ export function resolveThreadListV2WokeAt(
     : null;
 }
 
-function isListedChat(thread: EnvironmentThreadShell, isSearch = false): boolean {
-  return (
-    thread.archivedAt === null &&
-    (isSearch || thread.delegatedFrom == null) &&
-    isListedThreadLineage(thread.lineage)
-  );
+function isListedChat(thread: EnvironmentThreadShell): boolean {
+  return thread.archivedAt === null && isListedThreadLineage(thread.lineage);
 }
 
 export function resolveThreadListV2Status(
@@ -862,7 +858,7 @@ export function buildThreadListV2Items(input: {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const listedThreads = input.threads.filter(
     (thread) =>
-      isListedChat(thread, query.length > 0) &&
+      isListedChat(thread) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
       (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );

@@ -2398,6 +2398,7 @@ function renderFeedEntry(
                 <MessageFollowUpButton
                   environmentId={props.environmentId}
                   threadId={props.threadId}
+                  sourceThreadId={message.sourceThreadId}
                   messageId={message.id}
                   role="user"
                 />
@@ -2470,6 +2471,7 @@ function renderFeedEntry(
             <MessageFollowUpButton
               environmentId={props.environmentId}
               threadId={props.threadId}
+              sourceThreadId={message.sourceThreadId}
               messageId={message.id}
               role="assistant"
             />

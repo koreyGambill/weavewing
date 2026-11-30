@@ -1364,7 +1364,7 @@ describe("cross-section thread drops", () => {
   });
 });
 
-it("hides subagents from Chats and keeps linked tasks with unavailable parents searchable", () => {
+it("hides subagents and keeps a pinned task with an unavailable parent in Chats", () => {
   const root = makeThread({ id: ThreadId.make("root"), title: "Root" });
   const child = makeThread({
     id: ThreadId.make("child"),
@@ -1391,7 +1391,7 @@ it("hides subagents from Chats and keeps linked tasks with unavailable parents s
     buildThreadListV2Items({ threads, environmentId: null, searchQuery: "", now: NOW }).items.map(
       (item) => item.thread.id,
     ),
-  ).toEqual([fork.id, root.id]);
+  ).toEqual([delegated.id, fork.id, root.id]);
   expect(
     buildThreadListV2Items({
       threads,
@@ -1399,6 +1399,11 @@ it("hides subagents from Chats and keeps linked tasks with unavailable parents s
       searchQuery: "Child",
       now: NOW,
     }).items.map((item) => item.thread.id),
+  ).toEqual([delegated.id]);
+  expect(
+    getThreadListV2OrderedSection({ threads, section: "pinned", now: NOW }).map(
+      (thread) => thread.id,
+    ),
   ).toEqual([delegated.id]);
   expect(
     getThreadListV2OrderedSection({ threads, section: "active", now: NOW }).map(

@@ -1,3 +1,7 @@
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   MessageFollowUp,
@@ -10,6 +14,7 @@ import { Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -26,6 +31,7 @@ export function MessageFollowUpButton(
   props: ThreadTarget & {
     readonly role: "user" | "assistant";
     readonly messageId: MessageId;
+    readonly sourceThreadId: ThreadId;
   },
 ) {
   const { environmentId, threadId, messageId, role } = props;
@@ -34,13 +40,14 @@ export function MessageFollowUpButton(
     threadId,
     role,
   );
-  const update = useAtomCommand(updateMessageFollowUp);
+  const update = useAtomCommand(updateMessageFollowUp, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const existing = query.data?.find(
     (item) => item.messageId === messageId && item.anchor === undefined,
   );
   const activeKind = existing ? (existing.todo === false ? "bookmark" : "todo") : null;
-  if (!supported || (!canWrite && activeKind === null)) return null;
+  if (props.sourceThreadId !== threadId || !supported || (!canWrite && activeKind === null))
+    return null;
 
   const disabled = !canWrite || busy || query.isPending || query.data === null;
   const toggle = async (kind: MessageMarkKind) => {
@@ -63,7 +70,15 @@ export function MessageFollowUpButton(
         ...(modern && !existing ? { todo: kind === "todo" } : {}),
       },
     });
-    if (result._tag === "Success") query.refresh();
+    if (result._tag === "Success") {
+      query.refresh();
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        kind === "bookmark" ? "Could not update bookmark" : "Could not update follow-up",
+        error instanceof Error ? error.message : "Try again.",
+      );
+    }
     setBusy(false);
   };
   return markKinds.map((kind) => {
@@ -106,7 +121,7 @@ export function ThreadFollowUpsSheet(
 ) {
   const { environmentId, threadId, kind } = props;
   const { canWrite, query } = useThreadMessageFollowUps(environmentId, threadId);
-  const update = useAtomCommand(updateMessageFollowUp);
+  const update = useAtomCommand(updateMessageFollowUp, { reportFailure: false });
   const [leavingTo, setLeavingTo] = useState<MessageId | null>(null);
   const [busy, setBusy] = useState(false);
   const [dismissal] = useState(createInboxDismissal);
@@ -134,7 +149,15 @@ export function ThreadFollowUpsSheet(
         ...(item.id ? { bookmarkId: item.id } : {}),
       },
     });
-    if (result._tag === "Success") query.refresh();
+    if (result._tag === "Success") {
+      query.refresh();
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        kind === "bookmark" ? "Could not update bookmark" : "Could not update follow-up",
+        error instanceof Error ? error.message : "Try again.",
+      );
+    }
     setBusy(false);
   };
   const bookmarks = kind === "bookmark";

@@ -1,4 +1,5 @@
 import { EnvironmentId, MessageId, ThreadId, type MessageFollowUp } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,6 +8,7 @@ const harness = vi.hoisted(() => ({
   data: [] as MessageFollowUp[],
   update: vi.fn(),
   refresh: vi.fn(),
+  alert: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
@@ -31,6 +33,7 @@ vi.mock("react-native", () => ({
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: harness.alert }));
 vi.mock("../../components/ui/FitSheet", () => ({ FitSheet: () => null }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: () => null }));
 vi.mock("../../state/message-follow-ups", () => ({
@@ -45,6 +48,34 @@ vi.mock("../../state/message-follow-ups", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.update }));
 
 import { MessageFollowUpButton } from "./ThreadFollowUps";
+
+it("hides mark controls when the message belongs to a different thread", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("test-env");
+  const threadId = ThreadId.make("fork");
+  const sourceThreadId = ThreadId.make("source");
+  const messageId = MessageId.make("inherited-message");
+  try {
+    await act(async () => {
+      root.render(
+        <>
+          <MessageFollowUpButton
+            {...{ environmentId, threadId, sourceThreadId, messageId }}
+            role="user"
+          />
+          <MessageFollowUpButton
+            {...{ environmentId, threadId, sourceThreadId, messageId }}
+            role="assistant"
+          />
+        </>,
+      );
+    });
+    expect(container.querySelector("button")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 it("makes an existing whole-message bookmark a to-do without creating a second bookmark", async () => {
   const environmentId = EnvironmentId.make("test-env");
@@ -74,6 +105,7 @@ it("makes an existing whole-message bookmark a to-do without creating a second b
       <MessageFollowUpButton
         environmentId={environmentId}
         threadId={threadId}
+        sourceThreadId={threadId}
         messageId={messageId}
         role="assistant"
       />,
@@ -104,6 +136,17 @@ it("makes an existing whole-message bookmark a to-do without creating a second b
       environmentId,
       input: { threadId, messageId, action: "untodo", bookmarkId: bookmark.id },
     });
+    expect(save?.getAttribute("aria-pressed")).toBe("true");
+
+    harness.update.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("This message is no longer available.")),
+    });
+    await act(async () => save?.click());
+    expect(harness.alert).toHaveBeenCalledWith(
+      "Could not update bookmark",
+      "This message is no longer available.",
+    );
     expect(save?.getAttribute("aria-pressed")).toBe("true");
   } finally {
     await act(async () => root.unmount());
