@@ -442,7 +442,10 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
     ...(options.credentialBinding === undefined
       ? {}
       : { credentialBinding: options.credentialBinding }),
-    isChangingCredentials: Effect.sync(() => operation === "auth" || operation === "logout"),
+    // A cancelled CLI keeps the store busy until its process has stopped.
+    isChangingCredentials: Effect.sync(
+      () => operation === "auth" || operation === "logout" || operation === "cancel",
+    ),
     invalidate: lock
       .withPermits(1)(
         Effect.gen(function* () {

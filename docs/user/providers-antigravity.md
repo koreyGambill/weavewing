@@ -162,7 +162,8 @@ When an older thread continues, Antigravity cannot resume its native session, so
 new one and gives it the thread's history. The agent's own memory of that session, such as its
 plans and tool state, does not carry over. To resume older threads natively and keep that profile's
 Google account, set the instance's **Private profile path** to its folder under
-`providers/antigravity/`.
+`providers/antigravity/` before you continue any older thread. A thread that already continued in
+a new session stays in it.
 
 ## Run a native goal
 

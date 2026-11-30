@@ -74,6 +74,8 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly submit?: Effect.Effect<void, ProviderSetupError>;
     readonly onInvalidated?: Effect.Effect<void>;
+    /** Runs while the CLI sign-in process is being stopped. */
+    readonly loginTeardown?: Effect.Effect<void>;
   } = {},
 ) {
   const loginFinished = yield* Deferred.make<void, ProviderSetupError>();
@@ -93,7 +95,8 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     startLogin: Effect.gen(function* () {
       events.push("login-open");
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => events.push("login-close")).pipe(
+        (options.loginTeardown ?? Effect.void).pipe(
+          Effect.andThen(Effect.sync(() => events.push("login-close"))),
           Effect.andThen(Deferred.succeed(loginClosed, undefined)),
         ),
       );
@@ -534,6 +537,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.isFalse(yield* controller.isChangingCredentials!);
       yield* controller.invalidate!;
       assert.equal(invalidated, 1);
+    }),
+  );
+
+  it.effect("keeps the shared store busy until a cancelled CLI has stopped", () =>
+    Effect.gen(function* () {
+      const stopping = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        loginTeardown: Deferred.succeed(stopping, undefined).pipe(
+          Effect.andThen(Deferred.await(stopped)),
+        ),
+      });
+      const controller = harness.auth.controller;
+      const state = yield* controller.start(owner);
+      yield* phase(harness.auth, "waiting");
+      const cancelling = yield* controller.cancel(owner, state.flowId!).pipe(Effect.forkScoped);
+      yield* Deferred.await(stopping);
+      // A peer sharing this store checks this before it may start its own sign-in.
+      assert.isTrue(yield* controller.isChangingCredentials!);
+      const peer = yield* controller.start(otherOwner).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(peer));
+      yield* Deferred.succeed(stopped, undefined);
+      yield* Fiber.join(cancelling);
+      assert.isFalse(yield* controller.isChangingCredentials!);
     }),
   );
 

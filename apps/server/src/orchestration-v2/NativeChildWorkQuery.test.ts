@@ -27,7 +27,10 @@ const childThreadId = ThreadId.make("thread-child");
 const launch = describeAntigravitySubagentLaunches([LAUNCH]);
 
 // A permission-prompt batch in session ROOT, plus an older batch with no launch text in `olderRun`.
-const records = (olderRun: string) => ({
+// After a failed native resume, recovery gives the provider thread a new session.
+const REPLACEMENT = "11111111-1111-4111-8111-111111111111";
+
+const records = (olderRun: string, recovered = false) => ({
   thread: {
     id: childThreadId,
     creationSource: "provider",
@@ -63,16 +66,26 @@ const records = (olderRun: string) => ({
     { id: "run-other", providerThreadId: "provider-other" },
   ],
   providerThreads: [
-    { id: "provider-root", providerInstanceId: instanceId, nativeThreadRef: { nativeId: ROOT } },
+    {
+      id: "provider-root",
+      providerInstanceId: instanceId,
+      nativeThreadRef: { nativeId: recovered ? REPLACEMENT : ROOT },
+    },
     {
       id: "provider-other",
       providerInstanceId: instanceId,
       nativeThreadRef: { nativeId: "00000000-0000-4000-8000-000000000000" },
     },
   ],
+  attempts: recovered
+    ? [
+        { runId: "run-root", attemptOrdinal: 1, nativeThreadId: ROOT },
+        { runId: "run-root-later", attemptOrdinal: 1, nativeThreadId: REPLACEMENT },
+      ]
+    : [],
 });
 
-const readChildren = (olderRun: string, homePath: string) =>
+const readChildren = (olderRun: string, homePath: string, recovered = false) =>
   Effect.gen(function* () {
     const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
     return (yield* query.getNativeChildWork({ threadId: childThreadId })).children;
@@ -82,7 +95,7 @@ const readChildren = (olderRun: string, homePath: string) =>
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadRecords: () => Effect.succeed(records(olderRun) as never),
+              getThreadRecords: () => Effect.succeed(records(olderRun, recovered) as never),
             }),
             ServerSettings.layerTest({
               providerInstances: {
@@ -148,6 +161,9 @@ it.layer(
       });
       const children = yield* readChildren("run-other", "");
       expect(children.map((child) => child.conversationId)).toEqual([CHILD]);
+      // The first turn after the upgrade cannot resume ROOT and continues in a new session.
+      const afterRecovery = yield* readChildren("run-other", "", true);
+      expect(afterRecovery.map((child) => child.conversationId)).toEqual([CHILD]);
     }),
   );
 });
