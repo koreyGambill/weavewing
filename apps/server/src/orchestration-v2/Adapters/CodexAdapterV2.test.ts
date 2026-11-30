@@ -2893,7 +2893,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ? {
                     ...entry,
                     frame: {
-                      ...entry.frame,
+                      id: 2,
+                      method: "thread/start",
                       params: {
                         config: {
                           ...CodexAdapterV2.CODEX_THREAD_CONFIG,
