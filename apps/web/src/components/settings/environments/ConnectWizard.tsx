@@ -36,7 +36,8 @@ import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } fro
 import { AddComputerFields } from "../AddComputerFields";
 import { SettingsSearchTarget } from "../settingsLayout";
 import { searchableSetting } from "../settingsSearch";
-import { PairingClientsList } from "../AuthorizedClientsSettings";
+import { PairingClientsList, PairingExpiresIn } from "../AuthorizedClientsSettings";
+import { useNowSecond } from "~/hooks/useNowSecond";
 import {
   isProtectedPairingEndpoint,
   isQrShareableEndpoint,
@@ -296,6 +297,80 @@ interface IssuedPairingGrant {
   readonly id: AuthPairingCredentialResult["id"];
 }
 
+interface TrustedInvite {
+  readonly value: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly grants: ReadonlyArray<IssuedPairingGrant>;
+  /** The earliest grant expiry the servers reported, after which the invitation is incomplete. */
+  readonly expiresAt: string;
+}
+
+function TrustedInviteView({
+  invite,
+  qr,
+  onRevokeAll,
+}: {
+  readonly invite: TrustedInvite;
+  readonly qr: boolean;
+  readonly onRevokeAll: () => Promise<void>;
+}) {
+  const nowMs = useNowSecond();
+  const [revoking, setRevoking] = useState(false);
+  const usable = !revoking && new Date(invite.expiresAt).getTime() > nowMs;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm">{invite.labels.join(", ")}</p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          <PairingExpiresIn expiresAt={invite.expiresAt} nowMs={nowMs} />
+        </p>
+        <Button
+          type="button"
+          size="xs"
+          variant="destructive-outline"
+          disabled={revoking}
+          onClick={() => {
+            setRevoking(true);
+            void onRevokeAll();
+          }}
+        >
+          {revoking ? "Revoking…" : "Revoke all"}
+        </Button>
+      </div>
+      {!usable ? (
+        <p className="text-sm text-muted-foreground">
+          {revoking
+            ? "Revoking this invitation on every computer."
+            : "This invitation expired. Revoke it and create a new one."}
+        </p>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {qr
+              ? "Scan in Weavewing on your phone to pair with these computers."
+              : "Copy this invitation and paste it into Add environment on your phone."}
+          </p>
+          {qr ? (
+            <QRCodeSvg
+              value={invite.value}
+              size={260}
+              marginSize={4}
+              title="Pair with these computers"
+            />
+          ) : (
+            <Input
+              aria-label="Pairing invitation"
+              readOnly
+              value={invite.value}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Pair a named device with one server or selected mutually trusted servers. */
 export function PairDeviceForm({
   servers,
@@ -453,10 +528,7 @@ function PairDeviceFields({
   >(null);
   const scopes = custom ?? deviceScopes(level, delegatable);
   const [includedPeers, setIncludedPeers] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  const [trustedInvite, setTrustedInvite] = useState<{
-    readonly value: string;
-    readonly labels: ReadonlyArray<string>;
-  } | null>(null);
+  const [trustedInvite, setTrustedInvite] = useState<TrustedInvite | null>(null);
   const ownEndpoint = selectPairingEndpoint(
     endpoints.filter(isQrShareableEndpoint),
     defaultEndpointKey,
@@ -514,6 +586,7 @@ function PairDeviceFields({
     const issued: Array<IssuedPairingGrant> = [];
     try {
       const entries = [];
+      const expiries: Array<DateTime.Utc> = [];
       for (const target of targets) {
         const result = await createPairingCredential({
           environmentId: target.id,
@@ -525,6 +598,7 @@ function PairDeviceFields({
           return;
         }
         issued.push({ environmentId: target.id, label: target.label, id: result.value.id });
+        expiries.push(result.value.expiresAt);
         entries.push({
           environmentId: target.id,
           label: target.label,
@@ -535,6 +609,8 @@ function PairDeviceFields({
       setTrustedInvite({
         value: buildTrustedPairingInvite(entries),
         labels: entries.map((entry) => entry.label),
+        grants: issued,
+        expiresAt: DateTime.formatIso(expiries.reduce((left, right) => DateTime.min(left, right))),
       });
     } catch (failure) {
       await revokeUnused(issued);
@@ -594,29 +670,14 @@ function PairDeviceFields({
 
   if (trustedInvite !== null) {
     return (
-      <div className="space-y-3">
-        <p className="text-sm">{trustedInvite.labels.join(", ")}</p>
-        <p className="text-sm text-muted-foreground">
-          {qr
-            ? "Scan in Weavewing on your phone to pair with these computers."
-            : "Copy this invitation and paste it into Add environment on your phone."}
-        </p>
-        {qr ? (
-          <QRCodeSvg
-            value={trustedInvite.value}
-            size={260}
-            marginSize={4}
-            title="Pair with these computers"
-          />
-        ) : (
-          <Input
-            aria-label="Pairing invitation"
-            readOnly
-            value={trustedInvite.value}
-            onFocus={(event) => event.currentTarget.select()}
-          />
-        )}
-      </div>
+      <TrustedInviteView
+        invite={trustedInvite}
+        qr={qr}
+        onRevokeAll={async () => {
+          await revokeUnused(trustedInvite.grants);
+          setTrustedInvite(null);
+        }}
+      />
     );
   }
 

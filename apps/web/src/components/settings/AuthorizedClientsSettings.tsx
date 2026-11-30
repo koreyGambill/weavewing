@@ -109,6 +109,22 @@ type PairingLinkListRowProps = {
   canRevoke: boolean;
 };
 
+/** A pairing grant's remaining lifetime, with its exact expiry on hover. */
+export function PairingExpiresIn({
+  expiresAt,
+  nowMs,
+}: {
+  readonly expiresAt: string;
+  readonly nowMs: number;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span />}>{formatExpiresInLabel(expiresAt, nowMs)}</TooltipTrigger>
+      <TooltipPopup side="top">{formatAccessTimestamp(expiresAt)}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 const PairingLinkListRow = memo(function PairingLinkListRow({
   pairingLink,
   credential,
@@ -219,8 +235,6 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     if (credential) copyPairingValue(credential, "code");
   };
 
-  const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt);
-
   const primaryLabel = pairingLink.label ?? "Pairing link";
   const selectedQrOption = selectQrEndpointOption(
     endpointCopyOptions,
@@ -245,12 +259,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             <h3 className="text-sm font-medium text-foreground">{primaryLabel}</h3>
           </div>
           <p className="text-xs text-muted-foreground">
-            <Tooltip>
-              <TooltipTrigger render={<span />}>
-                {formatExpiresInLabel(pairingLink.expiresAt, nowMs)}
-              </TooltipTrigger>
-              <TooltipPopup side="top">{expiresAbsolute}</TooltipPopup>
-            </Tooltip>
+            <PairingExpiresIn expiresAt={pairingLink.expiresAt} nowMs={nowMs} />
             <span aria-hidden> · </span>
             <AccessScopeSummary scopes={pairingLink.scopes} label="Pairing link scopes" />
           </p>
