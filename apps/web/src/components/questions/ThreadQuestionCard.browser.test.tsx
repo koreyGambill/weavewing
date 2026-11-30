@@ -1,5 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ResolvedKeybindingsConfig,
+  type ThreadQuestion,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -13,7 +19,6 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { primaryServerKeybindingsAtom } from "../../state/server";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
@@ -42,13 +47,15 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
 });
 
 // The app's keybindings, which a test can replace to try a custom binding.
+const appKeybindings = vi.hoisted(() => ({
+  atom: null as Atom.Writable<ResolvedKeybindingsConfig> | null,
+}));
 vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { mergeWithDefaultKeybindings } = await import("@t3tools/shared/keybindings");
-  return {
-    ...(await original()),
-    primaryServerKeybindingsAtom: Atom.make(mergeWithDefaultKeybindings([])).pipe(Atom.keepAlive),
-  };
+  const atom = Atom.make(mergeWithDefaultKeybindings([])).pipe(Atom.keepAlive);
+  appKeybindings.atom = atom;
+  return { ...(await original()), primaryServerKeybindingsAtom: atom };
 });
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
@@ -297,14 +304,14 @@ it("leaves the answer shortcut to an input method that is composing", async () =
 it("answers through a leader binding for the shortcut", async () => {
   using _composer = emptyComposer();
   appAtomRegistry.set(
-    primaryServerKeybindingsAtom,
+    appKeybindings.atom!,
     mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([{ key: "leader enter", command: "question.answer" }]),
     ),
   );
   using _bindings = {
     [Symbol.dispose]: () =>
-      appAtomRegistry.set(primaryServerKeybindingsAtom, mergeWithDefaultKeybindings([])),
+      appAtomRegistry.set(appKeybindings.atom!, mergeWithDefaultKeybindings([])),
   };
   // router: false because the card never navigates.
   await using screen = await render(<DraftedCard />, { router: false });
