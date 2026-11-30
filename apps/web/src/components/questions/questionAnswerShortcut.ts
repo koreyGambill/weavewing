@@ -1,22 +1,42 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, type RefObject } from "react";
 
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
+import { isImeComposing, shortcutLabelForCommand } from "../../keybindings";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 
-// The card resolves its own key events, so focus inside it is what `questionCardFocus` means.
 const CARD_CONTEXT = { questionCardFocus: true };
 
 /**
- * The `question.answer` shortcut for a question card: its label for the Answer button's hint,
- * null when unbound, and whether a key event inside the card presses it.
+ * Runs `answer` on the `question.answer` shortcut while focus is inside `card` and `enabled`,
+ * through the app's shortcut dispatcher, so leader sequences reach it too. Returns the shortcut's
+ * label for the Answer button's hint, or null when unbound.
  */
-export function useQuestionAnswerShortcut() {
+export function useQuestionAnswerShortcut(
+  card: RefObject<HTMLElement | null>,
+  enabled: boolean,
+  answer: () => void,
+): string | null {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  return {
-    label: shortcutLabelForCommand(keybindings, "question.answer", { context: CARD_CONTEXT }),
-    matches: (event: KeyboardEvent) =>
-      resolveShortcutCommand(event.nativeEvent, keybindings, { context: CARD_CONTEXT }) ===
-      "question.answer",
-  };
+  const onAnswer = useEffectEvent(answer);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the dispatcher is outside React; an open card registers its shortcut while mounted
+  useEffect(() => {
+    if (!enabled) return;
+    return registerCommands(
+      {
+        "question.answer": (event) => {
+          event.preventDefault();
+          onAnswer();
+        },
+      },
+      {
+        when: (event) =>
+          !isImeComposing(event) &&
+          event.target instanceof Node &&
+          card.current?.contains(event.target) === true,
+        context: () => CARD_CONTEXT,
+      },
+    );
+  }, [card, enabled]);
+  return shortcutLabelForCommand(keybindings, "question.answer", { context: CARD_CONTEXT });
 }

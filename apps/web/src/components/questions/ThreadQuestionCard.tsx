@@ -20,7 +20,7 @@ import {
 } from "@t3tools/contracts";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -122,7 +122,6 @@ export function ThreadQuestionCard({
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [descriptionsCollapsed, setDescriptionsCollapsed] = useState(false);
-  const answerShortcut = useQuestionAnswerShortcut();
   const chosenOptionIds = pendingChoice ?? question.answer?.chosenOptionIds ?? [];
   const notes = pendingNotes ?? question.answer?.notes ?? "";
   const status = threadQuestionStatus(
@@ -223,6 +222,10 @@ export function ThreadQuestionCard({
   };
 
   const closed = outcome !== null;
+  const cardRef = useRef<HTMLElement>(null);
+  const answerShortcut = useQuestionAnswerShortcut(cardRef, !closed, () => {
+    if (usable && !answerInComposer && hasDraft) void toComposer();
+  });
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const reopen = () => {
     setExpanded(false);
@@ -297,12 +300,7 @@ export function ThreadQuestionCard({
         />
       }
       onCollapse={closed ? () => setExpanded(false) : undefined}
-      onKeyDown={(event) => {
-        if (closed || !answerShortcut.matches(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (usable && !answerInComposer && hasDraft) void toComposer();
-      }}
+      ref={cardRef}
       controls={
         <>
           {actions}
@@ -456,8 +454,8 @@ export function ThreadQuestionCard({
                     : answerInComposer
                       ? HELP.cancel
                       : hasDraft
-                        ? answerShortcut.label
-                          ? `${HELP.answer} (${answerShortcut.label})`
+                        ? answerShortcut
+                          ? `${HELP.answer} (${answerShortcut})`
                           : HELP.answer
                         : HELP.answerDisabled
                 }

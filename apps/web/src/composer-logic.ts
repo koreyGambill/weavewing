@@ -16,6 +16,7 @@ import {
 } from "./composer-editor-mentions";
 
 import {
+  isImeComposing,
   resolveShortcutCommand,
   type ShortcutEventLike,
   type ShortcutMatchContext,
@@ -73,7 +74,7 @@ export function composerSubmissionIntentForKey(input: {
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
+  if (isImeComposing(event) || event.repeat) return null;
   if (input.isSoftwareKeyboardOpen && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
