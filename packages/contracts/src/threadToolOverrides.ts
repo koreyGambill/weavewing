@@ -3,10 +3,9 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 /**
- * Claude Code built-in tools a user may leave out of the sessions T3 starts. ToolSearch and Skill
- * are never offered: removing either loads more context than it saves. `description` says what the
- * tool lets Claude do. `estimatedTokens` is a measured estimate of the context each tool adds, not
- * an exact figure.
+ * Claude Code built-in tools a user may leave out; ToolSearch and Skill cost more to remove than
+ * they save. `estimatedTokens` is a measured estimate. A tool with `leftOutOnlyWith` duplicates a
+ * T3 tool and is left out only while T3 offers it: its question tools, or any T3 MCP tools.
  */
 export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
   {
@@ -51,11 +50,82 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     label: "ReportFindings",
     description: "Report review findings as a typed list",
   },
+  {
+    value: "AskUserQuestion",
+    estimatedTokens: 1_500,
+    label: "AskUserQuestion",
+    description: "Ask with Claude's own prompt; left out only while Waiting-on-you cards are on",
+    leftOutOnlyWith: "question-tools",
+  },
+  {
+    value: "PushNotification",
+    estimatedTokens: 500,
+    label: "PushNotification",
+    description: "Send Claude's own push notifications instead of T3 notifications",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "CronCreate",
+    estimatedTokens: 1_200,
+    label: "CronCreate",
+    description: "Schedule Claude's own recurring prompts instead of T3 scheduled tasks",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "CronDelete",
+    estimatedTokens: 110,
+    label: "CronDelete",
+    description: "Delete Claude's own scheduled prompts",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "CronList",
+    estimatedTokens: 70,
+    label: "CronList",
+    description: "List Claude's own scheduled prompts",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "RemoteTrigger",
+    estimatedTokens: 500,
+    label: "RemoteTrigger",
+    description: "Manage claude.ai remote triggers instead of T3 scheduled tasks",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "EnterWorktree",
+    estimatedTokens: 1_000,
+    label: "EnterWorktree",
+    description: "Move Claude into a git worktree it creates instead of T3 worktrees",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "ExitWorktree",
+    estimatedTokens: 730,
+    label: "ExitWorktree",
+    description: "Leave a worktree EnterWorktree made",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "SendMessage",
+    estimatedTokens: 1_550,
+    label: "SendMessage",
+    description: "Message Claude's own agents and sessions instead of T3 threads",
+    leftOutOnlyWith: "t3-tools",
+  },
+  {
+    value: "ListAgents",
+    estimatedTokens: 490,
+    label: "ListAgents",
+    description: "List the agents and sessions SendMessage can reach",
+    leftOutOnlyWith: "t3-tools",
+  },
 ] as const satisfies ReadonlyArray<{
   readonly value: string;
   readonly label: string;
   readonly description: string;
   readonly estimatedTokens: number;
+  readonly leftOutOnlyWith?: "question-tools" | "t3-tools";
 }>;
 
 export const ClaudeRemovableBuiltinTool = Schema.Literals(
@@ -65,6 +135,19 @@ export type ClaudeRemovableBuiltinTool = typeof ClaudeRemovableBuiltinTool.Type;
 
 /** Estimated context the claude.ai connectors add as a whole; individual connectors are unmeasured. */
 export const CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS = 3_200;
+
+const isClaudeRemovableBuiltinTool = Schema.is(ClaudeRemovableBuiltinTool);
+
+// The tools the first builds with thread tool overrides accept in `enabledBuiltinTools`.
+const FIRST_ENABLED_BUILTIN_TOOLS: ReadonlyArray<string> = [
+  "Artifact",
+  "ArtifactData",
+  "ArtifactComments",
+  "Task",
+  "Workflow",
+  "ScheduleWakeup",
+  "ReportFindings",
+];
 
 /** A thread's claude.ai connectors: the provider's default, or on or off for this thread. */
 export const ThreadClaudeAiConnectors = Schema.Literals(["default", "on", "off"]);
@@ -89,13 +172,80 @@ const ThreadClaudeAiConnectorsField = Schema.Union([Schema.Boolean, ThreadClaude
  * the provider's connectors default, and `omittedMcpServers` names MCP servers left out of this
  * thread only. An absent field on a thread means no override.
  */
-export const ThreadToolOverrides = Schema.Struct({
-  enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+const StoredThreadToolOverrides = Schema.Struct({
+  enabledBuiltinTools: Schema.Array(Schema.String),
+  enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(Schema.String)),
   claudeAiConnectors: ThreadClaudeAiConnectorsField,
   omittedMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
 });
+const StrictStoredThreadToolOverrides = Schema.Struct({
+  ...StoredThreadToolOverrides.fields,
+  enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+  enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(ClaudeRemovableBuiltinTool)),
+});
+const DecodedThreadToolOverrides = Schema.Struct({
+  enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
+  claudeAiConnectors: ThreadClaudeAiConnectors,
+  omittedMcpServers: Schema.Array(Schema.String),
+});
+
+// Builds that predate `enabledLaterBuiltinTools` refuse any other name in `enabledBuiltinTools`,
+// so later tools go in the field those builds ignore.
+function storedToolOverrides<T extends string>({
+  enabledBuiltinTools,
+  ...rest
+}: Omit<typeof DecodedThreadToolOverrides.Encoded, "enabledBuiltinTools"> & {
+  readonly enabledBuiltinTools: ReadonlyArray<T>;
+}) {
+  const later = enabledBuiltinTools.filter((tool) => !FIRST_ENABLED_BUILTIN_TOOLS.includes(tool));
+  return {
+    ...rest,
+    enabledBuiltinTools: enabledBuiltinTools.filter((tool) =>
+      FIRST_ENABLED_BUILTIN_TOOLS.includes(tool),
+    ),
+    ...(later.length === 0 ? {} : { enabledLaterBuiltinTools: later }),
+  };
+}
+
+/** Saved overrides; names this build does not know, such as a newer build's, are dropped. */
+export const ThreadToolOverrides = StoredThreadToolOverrides.pipe(
+  Schema.decodeTo(
+    DecodedThreadToolOverrides,
+    SchemaTransformation.transform<
+      typeof DecodedThreadToolOverrides.Encoded,
+      typeof StoredThreadToolOverrides.Type
+    >({
+      decode: ({ enabledBuiltinTools, enabledLaterBuiltinTools, ...rest }) => ({
+        ...rest,
+        enabledBuiltinTools: [
+          ...new Set([...enabledBuiltinTools, ...(enabledLaterBuiltinTools ?? [])]),
+        ].filter(isClaudeRemovableBuiltinTool),
+      }),
+      encode: storedToolOverrides,
+    }),
+  ),
+);
+
+/** Overrides a client asks to store; an unknown name fails the request instead of being dropped. */
+export const ThreadToolOverridesInput = StrictStoredThreadToolOverrides.pipe(
+  Schema.decodeTo(
+    DecodedThreadToolOverrides,
+    SchemaTransformation.transform<
+      typeof DecodedThreadToolOverrides.Encoded,
+      typeof StrictStoredThreadToolOverrides.Type
+    >({
+      decode: ({ enabledBuiltinTools, enabledLaterBuiltinTools, ...rest }) => ({
+        ...rest,
+        enabledBuiltinTools: [
+          ...new Set([...enabledBuiltinTools, ...(enabledLaterBuiltinTools ?? [])]),
+        ],
+      }),
+      encode: storedToolOverrides,
+    }),
+  ),
+);
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
 /** The MCP server that carries a thread's T3 tools; a thread can never leave it out. */

@@ -907,9 +907,25 @@ export const CodexSettings = makeProviderSettingsSchema(
         providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
       }),
     ),
+    nativeSubagents: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Let Codex run its own subagents",
+        description:
+          "Codex's multi-agent tool duplicates T3's delegate_task. On gives Codex its own subagents; off, the default, leaves the tool out while T3's tools are attached. Applies when a thread's Codex session next starts.",
+        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "contextRewind"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "shadowHomePath",
+      "launchArgs",
+      "contextRewind",
+      "nativeSubagents",
+    ],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
@@ -1046,7 +1062,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Built-in tools",
         description:
-          "Claude has the ticked tools. Unticked tools are left out of Claude's context to save tokens; the figures are estimates. Recommended, the default, leaves out all seven. Applies when a thread's Claude process next starts.",
+          "Claude has the ticked tools. Unticked tools are left out of Claude's context to save tokens; the figures are estimates. Recommended, the default, leaves out every one; a tool that duplicates a T3 tool goes only while T3 offers that tool. Applies when a thread's Claude process next starts.",
         providerSettingsForm: {
           control: "checklist",
           options: CLAUDE_REMOVABLE_BUILTIN_TOOLS,
@@ -1749,6 +1765,13 @@ export const ServerSettings = Schema.Struct({
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Claude built-in tools already added to saved tool lists, each once, so restarts cannot undo a
+   * later choice to give Claude one back.
+   */
+  claudeBuiltinToolsFolded: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Enabling the Device panel must not grant providers device control. */

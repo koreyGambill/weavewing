@@ -22,7 +22,7 @@ import {
   withRowSwitched,
 } from "./ComposerToolsControl.logic";
 
-const ALL_SEVEN = [
+const ALL_REMOVABLE = [
   "Artifact",
   "ArtifactData",
   "ArtifactComments",
@@ -30,8 +30,18 @@ const ALL_SEVEN = [
   "Workflow",
   "ScheduleWakeup",
   "ReportFindings",
+  "AskUserQuestion",
+  "PushNotification",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "RemoteTrigger",
+  "EnterWorktree",
+  "ExitWorktree",
+  "SendMessage",
+  "ListAgents",
 ] as const;
-const defaults = { omittedBuiltinTools: ALL_SEVEN, claudeAiConnectors: "off" } as const;
+const defaults = { omittedBuiltinTools: ALL_REMOVABLE, claudeAiConnectors: "off" } as const;
 const connectorsOff = defaults;
 const connectorsDefaultOn = { ...defaults, claudeAiConnectors: "on" } as const;
 const wakeupAndConnectors: ThreadToolOverrides = {
@@ -46,22 +56,22 @@ const connectorsForcedOff: ThreadToolOverrides = {
 
 describe("toolsLabel", () => {
   it.each([
-    ["provider defaults", defaults, undefined, "Tools 8 off"],
-    ["connectors on by default", connectorsDefaultOn, undefined, "Tools 1 on · 7 off"],
-    ["two switched on", defaults, wakeupAndConnectors, "Tools 2 on · 6 off"],
+    ["provider defaults", defaults, undefined, "Tools 18 off"],
+    ["connectors on by default", connectorsDefaultOn, undefined, "Tools 1 on · 17 off"],
+    ["two switched on", defaults, wakeupAndConnectors, "Tools 2 on · 16 off"],
     [
       "connectors off for the thread over an On default",
       connectorsDefaultOn,
       connectorsForcedOff,
-      "Tools 8 off",
+      "Tools 18 off",
     ],
-    ["an override with nothing on", defaults, EMPTY_TOOL_OVERRIDES, "Tools 8 off"],
+    ["an override with nothing on", defaults, EMPTY_TOOL_OVERRIDES, "Tools 18 off"],
     // A left-out MCP server is one more item, whatever its name.
     [
       "two MCP servers left out",
       defaults,
       { ...EMPTY_TOOL_OVERRIDES, omittedMcpServers: ["fixture-notes", "claude.ai Fixture Board"] },
-      "Tools 10 off",
+      "Tools 20 off",
     ],
   ] as const)("reads %s", (_name, provider, overrides, text) => {
     expect(toolsLabel(provider, overrides)).toMatchObject({ hidden: false, text });
@@ -84,8 +94,8 @@ describe("toolsLabel", () => {
   });
 
   it("gives the thread menu the value after Tools", () => {
-    expect(toolsLabel(defaults, undefined).value).toBe("8 off");
-    expect(toolsLabel(defaults, wakeupAndConnectors).value).toBe("2 on · 6 off");
+    expect(toolsLabel(defaults, undefined).value).toBe("18 off");
+    expect(toolsLabel(defaults, wakeupAndConnectors).value).toBe("2 on · 16 off");
     expect(toolsLabel({ omittedBuiltinTools: [], claudeAiConnectors: "on" }, undefined).value).toBe(
       "all on",
     );
@@ -115,9 +125,19 @@ describe("toolRows", () => {
       ["Task", 3_300],
       ["Workflow", 2_100],
       ["ScheduleWakeup", 1_700],
+      ["SendMessage", 1_550],
+      ["AskUserQuestion", 1_500],
+      ["CronCreate", 1_200],
+      ["EnterWorktree", 1_000],
       ["ReportFindings", 900],
+      ["ExitWorktree", 730],
       ["ArtifactData", 500],
+      ["PushNotification", 500],
+      ["RemoteTrigger", 500],
+      ["ListAgents", 490],
+      ["CronDelete", 110],
       ["ArtifactComments", 70],
+      ["CronList", 70],
     ]);
   });
 
@@ -225,7 +245,7 @@ describe("claudeSettingsForInstance", () => {
     expect(
       claudeSettingsForInstance({ providerInstances: {} }, ProviderInstanceId.make("claudeAgent"))
         ?.omittedBuiltinTools,
-    ).toEqual(ALL_SEVEN);
+    ).toEqual(ALL_REMOVABLE);
     expect(
       claudeSettingsForInstance({ providerInstances: {} }, ProviderInstanceId.make("codex")),
     ).toBeNull();

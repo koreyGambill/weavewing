@@ -84,6 +84,16 @@ it("saves a ticked tool as kept and an unticked one as left out", async () => {
       "Workflow",
       "ScheduleWakeup",
       "ReportFindings",
+      "AskUserQuestion",
+      "PushNotification",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "EnterWorktree",
+      "ExitWorktree",
+      "SendMessage",
+      "ListAgents",
     ],
   });
   await userEvent.keyboard(" ");
@@ -97,6 +107,16 @@ it("saves a ticked tool as kept and an unticked one as left out", async () => {
       "Workflow",
       "ScheduleWakeup",
       "ReportFindings",
+      "AskUserQuestion",
+      "PushNotification",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "EnterWorktree",
+      "ExitWorktree",
+      "SendMessage",
+      "ListAgents",
     ],
   });
 });

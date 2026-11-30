@@ -25,7 +25,7 @@ export const QuestionToolkit = Toolkit.make(
   Tool.make("question_ask", {
     ...common,
     description:
-      'Ask the user for decisions that are theirs to make, including ones you work around with a default for now. Your turn continues. Returns ids (Q1, ...). `kind: "task"` asks for work only the user can do. `replaces` supersedes one of your open questions.',
+      'Ask the user any question or decision that is theirs to make, including ones you work around with a default for now. The call returns at once; end your turn when you cannot continue without the answer. Returns ids (Q1, ...). `kind: "task"` asks for work only the user can do. `replaces` supersedes one of your open questions.',
     parameters: Schema.Struct({ questions: ThreadQuestionAskInput.fields.questions }),
     success: Schema.Struct({ ids: Schema.Array(Schema.String) }),
   })

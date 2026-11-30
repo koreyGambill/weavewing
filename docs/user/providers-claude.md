@@ -65,9 +65,22 @@ its configured context threshold.
 
 ## Built-in tools
 
-**Built-in tools** lists seven Claude Code tools. Claude has the ticked ones; an unticked tool is
-left out of the model's context to save tokens, and each shows an estimate of what it adds. By
-default all seven are unticked, so Claude cannot publish claude.ai artifact pages from threads.
+**Built-in tools** lists Claude Code tools that Weavewing can leave out. Claude has the ticked
+ones; an unticked tool is left out of the model's context to save tokens, and each shows an
+estimate of what it adds. By default every one is unticked, so Claude cannot publish claude.ai
+artifact pages from threads, and it uses Weavewing's own tools where Claude Code has a duplicate:
+
+- Question cards, not **AskUserQuestion**. It is left out only while **Waiting-on-you cards** are
+  on; with them off, Claude keeps it whatever the list says, because it would have no other way
+  to ask.
+- Weavewing notifications, not **PushNotification**.
+- Scheduled tasks, not **CronCreate**, **CronDelete**, **CronList** or **RemoteTrigger**.
+- Weavewing worktrees, not **EnterWorktree** or **ExitWorktree**.
+- Weavewing threads, not **SendMessage** or **ListAgents**.
+
+These duplicates are left out only in sessions that have Weavewing's tools. Weavewing added each
+one to a saved list once, when it became removable; tick it to give it back.
+
 **Artifact tools only** ticks the three artifact tools; **All tools** ticks every tool;
 **Recommended** returns to the default. A change applies when a thread's Claude process next
 starts, which includes an existing thread resuming after a restart or an idle period.
