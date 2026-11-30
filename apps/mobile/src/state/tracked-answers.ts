@@ -11,7 +11,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
-import { environmentSession, useEnvironmentScope } from "./session";
+import { environmentSession, useEnvironmentScope, useEnvironmentScopeDenied } from "./session";
 import { environmentThreads } from "./threads";
 
 const answersRevision = Atom.family((key: string) => {
@@ -53,3 +53,29 @@ export const threadUpdateAsk = createEnvironmentRpcCommand(connectionAtomRuntime
   label: "mobile:answer:update",
   tag: WS_METHODS.threadUpdateAsk,
 });
+
+const readArtifact = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:answer:artifact",
+  tag: WS_METHODS.threadArtifactRead,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+});
+
+/**
+ * The latest version of the artifact an answer points to, read from the answer's own thread only
+ * while the caller is mounted and the device may read the thread. `denied` once the host has
+ * answered without the read scope.
+ */
+export function useAnswerArtifact(ref: ScopedThreadRef, artifactId: string) {
+  const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
+  const denied = useEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationReadScope);
+  const query = useEnvironmentQuery(
+    canRead
+      ? readArtifact({
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId, id: artifactId },
+        })
+      : null,
+  );
+  return { ...query, denied };
+}

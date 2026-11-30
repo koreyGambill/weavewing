@@ -6,6 +6,7 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   session: null as unknown,
   canRead: false,
+  denied: false,
   revision: 1 as number | undefined,
   mounted: [] as Array<unknown>,
 }));
@@ -32,6 +33,7 @@ vi.mock("./threads", () => ({ environmentThreads: { stateAtom: () => "thread" } 
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => "session" },
   useEnvironmentScope: () => harness.canRead,
+  useEnvironmentScopeDenied: () => harness.denied,
 }));
 vi.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => {
@@ -40,7 +42,7 @@ vi.mock("./query", () => ({
   },
 }));
 
-import { useTrackedAnswers } from "./tracked-answers";
+import { useAnswerArtifact, useTrackedAnswers } from "./tracked-answers";
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
 
@@ -89,5 +91,20 @@ it("resumes reading answers when the session recovers from a transient failure",
   expect(harness.mounted).toEqual([
     null,
     { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+  ]);
+});
+
+it("reads an answer's artifact from the answer's thread only while the device may read it", () => {
+  harness.canRead = false;
+  harness.denied = true;
+  expect(useAnswerArtifact(ref, "artifact-1").denied).toBe(true);
+  expect(harness.mounted).toEqual([null]);
+
+  harness.canRead = true;
+  harness.denied = false;
+  expect(useAnswerArtifact(ref, "artifact-1").denied).toBe(false);
+  expect(harness.mounted).toEqual([
+    null,
+    { environmentId: ref.environmentId, input: { threadId: ref.threadId, id: "artifact-1" } },
   ]);
 });
