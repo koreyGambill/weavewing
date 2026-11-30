@@ -21,6 +21,7 @@ import {
 import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
+import { ThreadNoteSheet } from "./ThreadNoteSheet";
 import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 
 export function ThreadHeader(props: {
@@ -42,9 +43,9 @@ export function ThreadHeader(props: {
 }) {
   const goBack = useWorkspaceBackNavigation();
   const recent = useRecentChats({ exclude: props.thread });
-  const [openSheet, setOpenSheet] = useState<MessageMarkKind | "details" | "automations" | null>(
-    null,
-  );
+  const [openSheet, setOpenSheet] = useState<
+    MessageMarkKind | "details" | "note" | "automations" | null
+  >(null);
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
     .capabilities;
   const supportsBookmarks = capabilities?.messageBookmarks === true;
@@ -111,6 +112,12 @@ export function ThreadHeader(props: {
       });
     }
     items.push({
+      id: "note",
+      title: "Personal note",
+      icon: "doc.text",
+      onPress: () => setOpenSheet("note"),
+    });
+    items.push({
       id: "follow-ups",
       title: "Follow-ups",
       icon: "flag",
@@ -159,6 +166,12 @@ export function ThreadHeader(props: {
           projectName={props.projectName}
           computerName={props.computerName}
           parentChat={props.parentChat}
+          onClose={() => setOpenSheet(null)}
+        />
+      ) : openSheet === "note" ? (
+        <ThreadNoteSheet
+          environmentId={props.thread.environmentId}
+          threadId={props.thread.id}
           onClose={() => setOpenSheet(null)}
         />
       ) : openSheet === "automations" ? (
