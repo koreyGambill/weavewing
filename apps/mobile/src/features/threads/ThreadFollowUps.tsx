@@ -2,16 +2,17 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  MessageFollowUp,
-  MessageFollowUpUpdateInput,
-  MessageId,
-  ThreadId,
+import {
+  MESSAGE_BOOKMARK_NOTE_MAX_LENGTH,
+  type EnvironmentId,
+  type MessageFollowUp,
+  type MessageFollowUpUpdateInput,
+  type MessageId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
-import { AppText } from "../../components/ui/AppText";
+import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -24,6 +25,7 @@ import { createInboxDismissal } from "../inbox/inboxDismissal";
 import { requestThreadMessageJump } from "./threadMessageJump";
 
 type ThreadTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+type NoteEdit = { readonly thread: string; readonly bookmarkId: string; readonly text: string };
 export type MessageMarkKind = "bookmark" | "todo";
 const markKinds = ["bookmark", "todo"] as const;
 
@@ -120,10 +122,14 @@ export function ThreadFollowUpsSheet(
   props: ThreadTarget & { readonly onClose: () => void; readonly kind: MessageMarkKind },
 ) {
   const { environmentId, threadId, kind } = props;
-  const { canWrite, query } = useThreadMessageFollowUps(environmentId, threadId);
+  const { canWrite, notes, query } = useThreadMessageFollowUps(environmentId, threadId);
   const update = useAtomCommand(updateMessageFollowUp, { reportFailure: false });
   const [leavingTo, setLeavingTo] = useState<MessageId | null>(null);
   const [busy, setBusy] = useState(false);
+  const thread = scopedThreadKey(environmentId, threadId);
+  const [noteEdit, setNoteEdit] = useState<NoteEdit | null>(null);
+  // Bookmark IDs are unique only within one environment, so an edit belongs to its thread.
+  const editing = noteEdit?.thread === thread ? noteEdit : null;
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
@@ -137,8 +143,12 @@ export function ThreadFollowUpsSheet(
     dismissal.arm(() => finish(messageId));
   };
   const changeDisabled = !canWrite || busy || query.isPending || leavingTo !== null;
-  const change = async (item: MessageFollowUp, action: MessageFollowUpUpdateInput["action"]) => {
-    if (changeDisabled) return;
+  const change = async (
+    item: MessageFollowUp,
+    action: MessageFollowUpUpdateInput["action"],
+    note?: string,
+  ) => {
+    if (changeDisabled) return false;
     setBusy(true);
     const result = await update({
       environmentId,
@@ -147,20 +157,33 @@ export function ThreadFollowUpsSheet(
         messageId: item.messageId,
         action,
         ...(item.id ? { bookmarkId: item.id } : {}),
+        ...(note === undefined ? {} : { note }),
       },
     });
+    setBusy(false);
     if (result._tag === "Success") {
       query.refresh();
-    } else if (!isAtomCommandInterrupted(result)) {
+      return true;
+    }
+    if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        kind === "bookmark" ? "Could not update bookmark" : "Could not update follow-up",
+        action === "note"
+          ? "Could not save note"
+          : kind === "bookmark"
+            ? "Could not update bookmark"
+            : "Could not update follow-up",
         error instanceof Error ? error.message : "Try again.",
       );
     }
-    setBusy(false);
+    return false;
+  };
+  // A failed save keeps the editor and its text so the user can retry.
+  const saveNote = async (item: MessageFollowUp, text: string) => {
+    if (await change(item, "note", text)) setNoteEdit(null);
   };
   const bookmarks = kind === "bookmark";
+  const canEditNotes = bookmarks && notes && canWrite;
   const noun = bookmarks ? "bookmarks" : "follow-ups";
   const items = query.data?.filter((item) => (item.todo === false) === bookmarks) ?? [];
   return (
@@ -180,39 +203,108 @@ export function ThreadFollowUpsSheet(
         ) : items.length === 0 ? (
           <AppText className="text-sm text-foreground-muted">No {noun} in this chat.</AppText>
         ) : (
-          items.map((item) => (
-            <View
-              key={item.id ?? item.messageId}
-              className="flex-row items-center gap-2 border-b border-border-subtle"
-            >
-              <Pressable
-                accessibilityRole="button"
-                disabled={leavingTo !== null}
-                className="min-h-11 flex-1 justify-center py-2 active:opacity-60"
-                onPress={() => openMessage(item.messageId)}
-              >
-                <AppText numberOfLines={3}>{item.excerpt || "Message without text"}</AppText>
-                {item.note ? (
-                  <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
+          items.map((item) => {
+            const itemEdit = editing !== null && editing.bookmarkId === item.id ? editing : null;
+            const tooLong = (itemEdit?.text.length ?? 0) > MESSAGE_BOOKMARK_NOTE_MAX_LENGTH;
+            return (
+              <View key={item.id ?? item.messageId} className="border-b border-border-subtle">
+                <View className="flex-row items-center gap-2">
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={leavingTo !== null}
+                    className="min-h-11 flex-1 justify-center py-2 active:opacity-60"
+                    onPress={() => openMessage(item.messageId)}
+                  >
+                    <AppText numberOfLines={3}>{item.excerpt || "Message without text"}</AppText>
+                    {item.note ? (
+                      <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
+                    ) : null}
+                  </Pressable>
+                  {!bookmarks ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={item.doneAt ? "Reopen follow-up" : "Mark follow-up done"}
+                      disabled={changeDisabled}
+                      className="size-11 items-center justify-center active:opacity-60"
+                      onPress={() => void change(item, item.doneAt ? "reopen" : "done")}
+                    >
+                      <SymbolView
+                        name={item.doneAt ? "checkmark.circle.fill" : "circle"}
+                        size={21}
+                        tintColorClassName="accent-icon"
+                      />
+                    </Pressable>
+                  ) : canEditNotes && item.id !== undefined && itemEdit === null ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={item.note ? "Edit note" : "Add note"}
+                      disabled={changeDisabled || editing !== null}
+                      className="size-11 items-center justify-center active:opacity-60"
+                      onPress={() => {
+                        if (item.id === undefined) return;
+                        setNoteEdit({ thread, bookmarkId: item.id, text: item.note ?? "" });
+                      }}
+                    >
+                      <SymbolView
+                        name="square.and.pencil"
+                        size={19}
+                        tintColorClassName="accent-icon"
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+                {itemEdit !== null ? (
+                  <View className="gap-2 pb-3">
+                    <AppTextInput
+                      multiline
+                      autoFocus
+                      editable={!busy}
+                      accessibilityLabel="Bookmark note"
+                      placeholder="Add a note…"
+                      textAlignVertical="top"
+                      className="max-h-40"
+                      value={itemEdit.text}
+                      onChangeText={(text) => setNoteEdit({ ...itemEdit, text })}
+                    />
+                    {tooLong ? (
+                      <AppText className="text-sm text-danger-foreground">
+                        Notes can contain up to {MESSAGE_BOOKMARK_NOTE_MAX_LENGTH.toLocaleString()}{" "}
+                        characters.
+                      </AppText>
+                    ) : null}
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      <Button
+                        label="Cancel"
+                        size="compact"
+                        disabled={busy}
+                        onPress={() => setNoteEdit(null)}
+                      />
+                      {item.note ? (
+                        <Button
+                          label="Remove note"
+                          tone="danger"
+                          size="compact"
+                          disabled={changeDisabled}
+                          onPress={() => void saveNote(item, "")}
+                        />
+                      ) : null}
+                      <Button
+                        label="Save"
+                        tone="primary"
+                        size="compact"
+                        disabled={changeDisabled || tooLong}
+                        loading={busy}
+                        onPress={() => {
+                          if (itemEdit.text.trim() === (item.note ?? "")) setNoteEdit(null);
+                          else void saveNote(item, itemEdit.text);
+                        }}
+                      />
+                    </View>
+                  </View>
                 ) : null}
-              </Pressable>
-              {!bookmarks ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={item.doneAt ? "Reopen follow-up" : "Mark follow-up done"}
-                  disabled={changeDisabled}
-                  className="size-11 items-center justify-center active:opacity-60"
-                  onPress={() => void change(item, item.doneAt ? "reopen" : "done")}
-                >
-                  <SymbolView
-                    name={item.doneAt ? "checkmark.circle.fill" : "circle"}
-                    size={21}
-                    tintColorClassName="accent-icon"
-                  />
-                </Pressable>
-              ) : null}
-            </View>
-          ))
+              </View>
+            );
+          })
         )}
       </FitSheet>
     </Sheet>
