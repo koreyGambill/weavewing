@@ -829,12 +829,15 @@ it("keeps a discussed child approval in the parent while the child's agent expla
   // Discuss resolves the request, so the child no longer reports one pending.
   registry.set(pending, { approvals: [], userInputs: [] });
   registry.set(cards, {
-    statuses: new Map([[approval.requestId, "discussing"]]),
+    statuses: new Map([[approval.requestId, "discussing" as const]]),
     discussing: approval,
   });
   registry.set(children, [shell(false)]);
   expect(shown()).toEqual([[approval.requestId, "discussing"]]);
-  registry.set(cards, { statuses: new Map([[approval.requestId, "discussed"]]), discussing: null });
+  registry.set(cards, {
+    statuses: new Map([[approval.requestId, "discussed" as const]]),
+    discussing: null,
+  });
   expect(shown()).toEqual([]);
   expect(registry.get(approvalsAtom(parent))).toEqual([]);
   unmount();
