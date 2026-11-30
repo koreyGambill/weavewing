@@ -2608,7 +2608,7 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
-  const hasT3Mcp = input.mcpServers !== undefined;
+  const hasT3Mcp = input.mcpServers?.[T3_MCP_SERVER_NAME] !== undefined;
   const questionTools = hasT3Mcp && input.questionToolsAvailable === true;
   // The SDK removes disallowed tools from the model's context, not only their calls.
   const threadEnabledTools = input.toolOverrides?.enabledBuiltinTools ?? [];

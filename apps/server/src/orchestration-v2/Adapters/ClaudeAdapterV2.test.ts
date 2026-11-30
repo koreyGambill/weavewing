@@ -752,34 +752,53 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual(options.disallowedTools, ["Workflow"]);
   });
 
-  it("drops the T3 duplicates with T3 tools on, and keeps them without T3 tools", () => {
-    const duplicates = [
-      "PushNotification",
-      "CronCreate",
-      "CronDelete",
-      "CronList",
-      "RemoteTrigger",
-      "EnterWorktree",
-      "ExitWorktree",
-      "SendMessage",
-      "ListAgents",
-    ];
-    const disallowed = (t3: boolean) =>
+  const T3_DUPLICATE_TOOLS = [
+    "PushNotification",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "RemoteTrigger",
+    "EnterWorktree",
+    "ExitWorktree",
+    "SendMessage",
+    "ListAgents",
+  ];
+  const fixtureServer = { type: "http" as const, url: "http://127.0.0.1/mcp" };
+
+  it("drops the T3 duplicates when T3's own MCP server is attached", () => {
+    const disallowed =
       ClaudeAdapterV2.makeClaudeQueryOptions({
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         nativeThreadId: "native-t3-duplicates",
         resume: false,
         cwd: "/workspace",
         settings: DEFAULT_CLAUDE_SETTINGS,
-        ...(t3 ? { mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } } } : {}),
+        mcpServers: { "t3-code": fixtureServer },
       }).disallowedTools ?? [];
-    const withT3 = disallowed(true);
-    assert.includeMembers(withT3, duplicates);
+    assert.includeMembers(disallowed, T3_DUPLICATE_TOOLS);
     // T3 offers no question tools here, so AskUserQuestion stays.
-    assert.notInclude(withT3, "AskUserQuestion");
-    const withoutT3 = disallowed(false);
-    for (const tool of [...duplicates, "AskUserQuestion"]) assert.notInclude(withoutT3, tool);
-    assert.include(withoutT3, "Workflow");
+    assert.notInclude(disallowed, "AskUserQuestion");
+  });
+
+  it.each([
+    ["no MCP servers", undefined],
+    ["an empty MCP map", {}],
+    ["only an unrelated MCP server", { "fixture-notes": fixtureServer }],
+  ])("keeps the T3 duplicates and AskUserQuestion with %s", (_name, mcpServers) => {
+    const disallowed =
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-no-t3-server",
+        resume: false,
+        cwd: "/workspace",
+        settings: DEFAULT_CLAUDE_SETTINGS,
+        ...(mcpServers === undefined ? {} : { mcpServers }),
+        questionToolsAvailable: true,
+      }).disallowedTools ?? [];
+    for (const tool of [...T3_DUPLICATE_TOOLS, "AskUserQuestion"]) {
+      assert.notInclude(disallowed, tool);
+    }
+    assert.include(disallowed, "Workflow");
   });
 
   it("keeps AskUserQuestion with question tools on when the user ticked it", () => {
