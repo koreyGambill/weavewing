@@ -17,6 +17,7 @@ import { ConnectWizard, PairDeviceForm } from "./ConnectWizard";
 import { openConnectWizard } from "./connectWizardStore";
 import { buildReachModel } from "./reachModel.logic";
 import { authEnvironment } from "~/state/auth";
+import { useUiStateStore } from "~/uiStateStore";
 import type { SquareChangeState } from "./useSquareChange";
 import type { ReachServer } from "./useReachModel";
 
@@ -83,6 +84,7 @@ function setup(policies: ReadonlyArray<readonly [EnvironmentId, ManagedPolicySum
   state.policies = new Map(policies);
   state.createPairingCredential.mockReset();
   state.revokePairingLink.mockReset();
+  useUiStateStore.setState({ defaultAdvertisedEndpointKey: null });
 }
 
 const service = {
@@ -99,6 +101,9 @@ function connectedServer(
   environmentId: EnvironmentId,
   label: string,
   appScopes: ReachServer["input"]["appScopes"] = AuthStandardClientScopes,
+  directEndpoints: ReadonlyArray<{ kind: "lan" | "tailnet"; httpBaseUrl: string }> = [
+    { kind: "tailnet", httpBaseUrl: `https://${environmentId}.example.test` },
+  ],
 ) {
   return {
     environment: {
@@ -106,11 +111,7 @@ function connectedServer(
       environmentId,
       label,
       connection: { phase: "connected" },
-      serverConfig: {
-        directEndpoints: [
-          { kind: "tailnet", httpBaseUrl: `https://${environmentId}.example.test` },
-        ],
-      },
+      serverConfig: { directEndpoints },
     },
     input: { ...service.input, environmentId, label, appScopes },
   } as unknown as ReachServer;
@@ -230,6 +231,52 @@ describe("PairDeviceForm", () => {
     expect(
       state.createPairingCredential.mock.calls.map(([request]) => request.environmentId),
     ).toEqual([serviceId, desktopId]);
+  });
+
+  it("invites each peer at its own protected route, shown before the invitation is made", async () => {
+    setup([]);
+    useUiStateStore.setState({ defaultAdvertisedEndpointKey: "tailscale:magicdns:https" });
+    state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
+      AsyncResult.success({ id: `${environmentId}-grant`, credential: `${environmentId}-code` }),
+    );
+    const laptop = connectedServer(serviceId, "Laptop");
+    const desktop = connectedServer(desktopId, "Desktop", undefined, [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.84.12.7:3774/" },
+      { kind: "tailnet", httpBaseUrl: "https://desktop.example.test/" },
+    ]);
+    const lanOnly = connectedServer(serverId, "Server", undefined, [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.50:3774/" },
+    ]);
+    const model = trustedModel([laptop, desktop, lanOnly]);
+    await using screen = await render(
+      <PairDeviceForm servers={[laptop, desktop, lanOnly]} model={model} qr={false} />,
+    );
+
+    await expect
+      .element(screen.getByText("http://100.84.12.7:3774", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("http://192.168.1.50:3774", { exact: true }))
+      .toBeVisible();
+    // A single match also shows the Desktop peer carries no plain-address warning.
+    await expect
+      .element(screen.getByText("Only a plain local-network address", { exact: false }))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Server", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
+    const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });
+    await expect.element(invitation).toBeVisible();
+    expect(
+      readTrustedPairingInvite((invitation.element() as HTMLInputElement).value)?.map(
+        (entry) => entry.origin,
+      ),
+    ).toEqual([
+      "https://service.example.test",
+      "http://100.84.12.7:3774",
+      "http://192.168.1.50:3774",
+    ]);
   });
 
   it("keeps one trust group and checks each peer's pairing policy and permissions", async () => {

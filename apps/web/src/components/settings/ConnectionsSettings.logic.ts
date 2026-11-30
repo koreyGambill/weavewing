@@ -374,6 +374,26 @@ export function selectPairingEndpoint(
   );
 }
 
+/** Whether a pairing code sent to this endpoint is encrypted in transit: a private network or HTTPS. */
+export function isProtectedPairingEndpoint(endpoint: AdvertisedEndpoint): boolean {
+  return (
+    endpoint.reachability === "private-network" ||
+    new URL(endpoint.httpBaseUrl).protocol === "https:"
+  );
+}
+
+/**
+ * Picks the route a phone should use for another computer in a pairing invitation, from that
+ * computer's own shareable routes. A protected route wins; plain local-network HTTP is the
+ * fallback, so callers should say when they got one.
+ */
+export function selectPeerPairingEndpoint(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+): AdvertisedEndpoint | null {
+  const shareable = endpoints.filter(isQrShareableEndpoint);
+  return shareable.find(isProtectedPairingEndpoint) ?? shareable[0] ?? null;
+}
+
 /** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;
