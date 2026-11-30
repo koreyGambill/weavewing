@@ -331,7 +331,7 @@ function VariablesEditor({
                       size="icon-micro"
                       variant="ghost-muted"
                       aria-pressed={variable.sensitive}
-                      aria-label={`Mark ${variable.name || `${label} ${index + 1}`} as secret`}
+                      aria-label={`${variable.sensitive ? "Show" : "Hide"} typed ${variable.name || `${label} ${index + 1}`} value`}
                       onClick={() =>
                         update(variable.id, {
                           sensitive: !variable.sensitive,
@@ -355,8 +355,8 @@ function VariablesEditor({
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {variable.sensitive
-                    ? "Hide typed value"
-                    : "Show typed value. Literal values are stored as secrets."}
+                    ? "Show typed value"
+                    : "Hide typed value. Literal values are stored as secrets."}
                 </TooltipPopup>
               </Tooltip>
               <Button

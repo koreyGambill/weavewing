@@ -216,7 +216,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.notInclude(raw, "project-token");
         assert.notInclude(raw, "only-readable");
         assert.include(raw, "${MCP_NO_PROXY}");
-        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved);
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences: true,
+        });
         assert.deepEqual(envVars(forClient, "env"), [
           { name: "SUPABASE_ACCESS_TOKEN", value: "", sensitive: true, valueRedacted: true },
           { name: "READ_ONLY", value: "", sensitive: true, valueRedacted: true },
@@ -390,7 +392,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         `mcp-env-${Buffer.from(server).toString("base64url")}-env-${Buffer.from(variable).toString("base64url")}`;
       assert.isTrue(Option.isNone(yield* secrets.get(secretName("supabase", "SUPABASE_TOKEN"))));
       assert.isTrue(Option.isSome(yield* secrets.get(secretName("db", "SUPABASE_ACCESS_TOKEN"))));
-      const forClient = ServerSettingsModule.redactServerSettingsForClient(renamed);
+      const forClient = ServerSettingsModule.redactServerSettingsForClient(renamed, {
+        secretReferences: true,
+      });
       const echoed = forClient.mcpServers.db?.transport;
       assert.notProperty(echoed?.type === "stdio" ? echoed.env[0] : {}, "storedAs");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
