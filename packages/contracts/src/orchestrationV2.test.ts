@@ -763,6 +763,25 @@ describe("upstream client payloads", () => {
     ).toMatchObject({ origin: { kind: "wake", detail: "check" } });
   });
 
+  it("accepts archive requests and reserves transfer receipts for the server", () => {
+    const archive = { type: "thread.archive", commandId: "archive-1", threadId: "thread-1" };
+    expect(decodeDispatchCommand(archive)).toEqual(archive);
+    expect(() =>
+      decodeDispatchCommand({
+        ...archive,
+        handoff: {
+          snapshotSequence: 1,
+          target: {
+            environmentId: "env-peer",
+            threadId: "thread-peer",
+            title: "Continued thread",
+            environmentLabel: "Peer",
+          },
+        },
+      }),
+    ).toThrow(/Thread transfer receipts are set by the server/);
+  });
+
   it("decodes launchThread's initialMessage without origin as a user turn", () => {
     const decoded = decodeLaunchThread({
       commandId: "command-1",

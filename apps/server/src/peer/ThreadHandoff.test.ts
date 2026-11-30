@@ -14,7 +14,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -90,24 +89,22 @@ const layerFor = (options?: {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("desktop")),
         }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeed(Option.some(project)),
+          getById: () => Effect.succeedSome(project),
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
         Layer.mock(PeerLinks.PeerLinks)({
           enabled: Effect.succeed(true),
           get: () =>
-            Effect.succeed(
-              Option.some({
-                environmentId: source.environmentId,
-                label: origin.label,
-                urls: [],
-                access: origin.access,
-                linkedAt: DateTime.makeUnsafe(now),
-                expiresAt: DateTime.makeUnsafe(now),
-                lastReachedAt: null,
-                lastError: null,
-              }),
-            ),
+            Effect.succeedSome({
+              environmentId: source.environmentId,
+              label: origin.label,
+              urls: [],
+              access: origin.access,
+              linkedAt: DateTime.makeUnsafe(now),
+              expiresAt: DateTime.makeUnsafe(now),
+              lastReachedAt: null,
+              lastError: null,
+            }),
         }),
         Layer.mock(PeerMcpClient.PeerMcpClient)(options ? { call: options.call } : {}),
         Layer.mock(Orchestrator.OrchestratorV2)({

@@ -9,15 +9,17 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+export interface ImportedHistoryMessage {
+  readonly role: "user" | "assistant" | "reasoning";
+  readonly text: string;
+  readonly createdAt: string;
+}
+
 export function importedMessageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
   readonly prefix: string;
-  readonly message: {
-    readonly role: "user" | "assistant" | "reasoning";
-    readonly text: string;
-    readonly createdAt: string;
-  };
+  readonly message: ImportedHistoryMessage;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");

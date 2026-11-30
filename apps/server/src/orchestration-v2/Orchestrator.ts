@@ -5059,7 +5059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
     }
-    if (command.type === "thread.archive" && "handoff" in command) {
+    if (command.type === "thread.archive" && command.handoff !== undefined) {
       const sequence = yield* eventSink
         .latestSequence({ threadId: command.threadId })
         .pipe(mapDispatchError(command));
@@ -5517,7 +5517,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
-            ...("handoff" in command ? { continuedOn: command.handoff.target } : {}),
+            ...(command.handoff !== undefined ? { continuedOn: command.handoff.target } : {}),
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),

@@ -3512,6 +3512,12 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.archive"),
     commandId: CommandId,
     threadId: ThreadId,
+    handoff: Schema.optionalKey(
+      Schema.Struct({
+        snapshotSequence: NonNegativeInt,
+        target: OrchestrationV2ThreadContinuation,
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.close"),
@@ -4032,15 +4038,6 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("thread.archive"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    handoff: Schema.Struct({
-      snapshotSequence: NonNegativeInt,
-      target: OrchestrationV2ThreadContinuation,
-    }),
-  }),
   /** Replaces the thread's waiting items with everything its three stores report now. */
   Schema.Struct({
     type: Schema.Literal("thread.waiting.sync"),
@@ -5189,16 +5186,24 @@ export const OrchestrationV2RpcSchemas = {
   },
   dispatchCommand: {
     input: Schema.Union([OrchestrationV2Command, OrchestrationV2ThreadTransferCommand]).check(
-      Schema.makeFilter((command) =>
-        command.type === "thread.metadata.update" &&
-        (command.linkDevelopmentEnvironments !== undefined ||
-          command.unlinkDevelopmentEnvironmentId !== undefined)
-          ? "Environment discovery links are set by the server."
-          : command.type === "delegated_task.request" &&
-              command.developmentEnvironment !== undefined
-            ? "A delegated task's Xwing checkout is set by the server."
-            : true,
-      ),
+      Schema.makeFilter((command) => {
+        if (command.type === "thread.archive" && command.handoff !== undefined) {
+          return "Thread transfer receipts are set by the server.";
+        }
+        if (
+          command.type === "thread.metadata.update" &&
+          (command.linkDevelopmentEnvironments !== undefined ||
+            command.unlinkDevelopmentEnvironmentId !== undefined)
+        )
+          return "Environment discovery links are set by the server.";
+        if (
+          command.type === "delegated_task.request" &&
+          command.developmentEnvironment !== undefined
+        ) {
+          return "A delegated task's Xwing checkout is set by the server.";
+        }
+        return true;
+      }),
     ),
     output: OrchestrationV2DispatchCommandResult,
   },
