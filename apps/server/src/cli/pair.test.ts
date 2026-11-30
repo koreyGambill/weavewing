@@ -505,8 +505,8 @@ describe("t3 pair", () => {
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
             const message = String(Cause.squash(exit.cause));
-            assert.include(message, "Install t3 0.0.45 from https://github.com/");
-            assert.include(message, `\`t3 pair --base-dir ${baseDir}\``);
+            assert.include(message, "Install Weavewing 0.0.45 from https://github.com/");
+            assert.include(message, `\`weavewing pair --base-dir ${baseDir}\``);
             assert.notInclude(message, "npx");
           }
         }),
