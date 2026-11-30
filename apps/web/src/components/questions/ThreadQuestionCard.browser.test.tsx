@@ -262,7 +262,7 @@ it("copies the replaced question's note into the replacement's draft", async () 
   );
 });
 
-it("keeps what was typed and refetches the questions when the server refuses the draft", async () => {
+it("keeps what was typed, on the card and once it closes, when the server refuses the draft", async () => {
   const open: ThreadQuestion = {
     ...answered,
     state: "open",
@@ -281,6 +281,22 @@ it("keeps what was typed and refetches the questions when the server refuses the
   await userEvent.tab();
   await vi.waitFor(() => expect(writes.refreshes).toBe(refreshesBefore + 1));
   await expect.element(note).toHaveValue("Still needed");
+  // The refetch shows the agent replaced it meanwhile: the closed card still holds what was typed.
+  await screen.rerender(
+    <ThreadQuestionCard
+      question={{
+        ...open,
+        state: "replaced",
+        replacedBy: "Q9",
+        closedAt: "2026-11-24T12:10:00.000Z",
+      }}
+      threadRef={threadRef}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
+  await expect
+    .element(screen.getByRole("paragraph"))
+    .toHaveTextContent("Unsent note: Still needed");
 });
 
 it("keeps a question the agent withdrew answerable, and says it was withdrawn", async () => {
@@ -303,4 +319,22 @@ it("keeps a question the agent withdrew answerable, and says it was withdrawn", 
   await expect.element(screen.getByRole("radio", { name: /Mac only/ })).toBeEnabled();
   await expect.element(screen.getByRole("button", { name: "Answer" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+});
+
+it("turns Discuss off for a draft longer than a reference carries, and keeps the draft whole", async () => {
+  const long = "x".repeat(16_001);
+  const open: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answer: { chosenOptionIds: [], notes: long, submittedAt: null },
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(<ThreadQuestionCard question={open} threadRef={threadRef} />, {
+    router: false,
+  });
+  await expect.element(screen.getByRole("button", { name: "Discuss Q8" })).toBeDisabled();
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toHaveValue(long);
+  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeEnabled();
 });

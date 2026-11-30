@@ -56,32 +56,50 @@ describe("closedQuestionShownAnswer", () => {
     [
       "an answer's choice and trimmed note",
       question("answered", { answer: answer(["b"], " check X ") }),
-      { chosenOptionIds: ["b"], notes: "check X", unsent: false },
+      null,
+      { chosenOptionIds: ["b"], notes: "check X", unsentNote: "" },
     ],
     [
       "an answer with nothing recorded",
       question("answered"),
-      { chosenOptionIds: [], notes: "", unsent: false },
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "" },
     ],
     // A draft left on a dismissed or replaced question was never sent: its note shows as unsent,
     // and its choice not at all, so neither reads as the answer.
     [
       "a dismissal's draft note as unsent",
       question("withdrawn", { answer: answer(["a"], " maybe ") }),
-      { chosenOptionIds: [], notes: "maybe", unsent: true },
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "maybe" },
     ],
     [
       "a replacement's draft note as unsent",
       question("replaced", { replacedBy: "Q7", answer: answer([], "why do we need it?") }),
-      { chosenOptionIds: [], notes: "why do we need it?", unsent: true },
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "why do we need it?" },
     ],
     [
       "no draft choice on a replacement",
       question("replaced", { replacedBy: "Q7", answer: answer(["a"]) }),
-      { chosenOptionIds: [], notes: "", unsent: false },
+      null,
+      { chosenOptionIds: [], notes: "", unsentNote: "" },
     ],
-  ] as const)("shows %s", (_name, entry, shown) => {
-    expect(closedQuestionShownAnswer(entry)).toEqual(shown);
+    // Typed here while the question closed elsewhere, so the save was refused.
+    [
+      "a refused note on a replacement, over its saved draft",
+      question("replaced", { replacedBy: "Q7", answer: answer([], "older") }),
+      " typed after it closed ",
+      { chosenOptionIds: [], notes: "", unsentNote: "typed after it closed" },
+    ],
+    [
+      "a refused note apart from the answer",
+      question("answered", { answer: answer(["b"], "check X") }),
+      "also check Y",
+      { chosenOptionIds: ["b"], notes: "check X", unsentNote: "also check Y" },
+    ],
+  ] as const)("shows %s", (_name, entry, localNote, shown) => {
+    expect(closedQuestionShownAnswer(entry, localNote)).toEqual(shown);
   });
 });
 

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   closedQuestionShownAnswer,
+  questionNoteDiscussBlock,
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
   withCarriedNote,
@@ -237,12 +238,17 @@ function QuestionCard(props: {
     inComposer === "answer" ? "answer" : discussing ? "discuss" : undefined,
   );
   const agentWithdrew = threadQuestionAgentWithdrew(question);
+  const discussBlock = questionNoteDiscussBlock(notes);
   const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
   const outcome = closedQuestionOutcome(question);
-  const unsentNote = closedQuestionShownAnswer(question);
+  // What was typed and refused stays readable once the question closed under it.
+  const { unsentNote } = closedQuestionShownAnswer(
+    question,
+    pendingNotes ?? unsaved?.notes ?? null,
+  );
   const carriedNote = replacedQuestionNote(question, notes, props.replaces);
   const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
 
@@ -334,7 +340,7 @@ function QuestionCard(props: {
         <View className="flex-row items-center gap-2">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${question.id}: ${question.prompt}. ${outcome}${unsentNote.unsent ? `. Unsent note: ${unsentNote.notes}` : ""}`}
+            accessibilityLabel={`${question.id}: ${question.prompt}. ${outcome}${unsentNote ? `. Unsent note: ${unsentNote}` : ""}`}
             accessibilityHint={expanded ? "Shows one line" : "Shows the whole question"}
             accessibilityState={{ expanded }}
             onPress={() => setExpanded((current) => !current)}
@@ -357,13 +363,13 @@ function QuestionCard(props: {
                 {outcome}
               </Text>
             ) : null}
-            {unsentNote.unsent ? (
+            {unsentNote ? (
               <Text
                 numberOfLines={expanded ? undefined : 1}
                 className="font-sans text-xs text-foreground-secondary"
               >
                 <Text className="text-foreground-muted">Unsent note: </Text>
-                {unsentNote.notes}
+                {unsentNote}
               </Text>
             ) : null}
           </Pressable>
@@ -446,6 +452,9 @@ function QuestionCard(props: {
         }}
         onBlur={() => void flush()}
       />
+      {discussBlock !== null && !agentWithdrew ? (
+        <Text className="font-sans text-xs text-foreground-muted">{discussBlock}</Text>
+      ) : null}
       {carriedNote !== null && props.replaces !== null ? (
         <View className="flex-row">
           <Button
@@ -498,7 +507,7 @@ function QuestionCard(props: {
                   ? undefined
                   : "Puts a reference to this question in the composer to write about. It stays open."
               }
-              disabled={!usable || !canUseComposer}
+              disabled={!usable || !canUseComposer || (!discussing && discussBlock !== null)}
               onPress={discussing ? stopDiscussing : discuss}
             />
           </>

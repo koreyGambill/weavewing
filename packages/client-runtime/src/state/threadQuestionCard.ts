@@ -12,6 +12,16 @@ import {
 /** The longest note a question card takes, so a Discuss reference can carry all of it. */
 export const THREAD_QUESTION_NOTE_MAX_CHARS = COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS;
 
+/**
+ * Why a card's note cannot go with a Discuss reference, or null when it can. Only a draft saved
+ * before the card's limit can be this long; the draft itself is kept whole.
+ */
+export function questionNoteDiscussBlock(notes: string): string | null {
+  return notes.length > THREAD_QUESTION_NOTE_MAX_CHARS
+    ? `This note is longer than Discuss can send (${THREAD_QUESTION_NOTE_MAX_CHARS.toLocaleString("en-US")} characters). Shorten it to discuss, or send it with Answer.`
+    : null;
+}
+
 /** The answer a question carries as one line: chosen labels, then the note. Empty for none. */
 function questionAnswerLine(question: Pick<ThreadQuestion, "options" | "answer">): string {
   const answer = question.answer;
@@ -48,23 +58,32 @@ export function closedQuestionOutcome(
 
 /**
  * The choice and note an expanded closed card shows. An answer shows both. A dismissed or
- * replaced question shows only a draft note it still holds, marked `unsent`, since its draft
- * choice would read as if it had been answered.
+ * replaced question shows only an unsent note, since its draft choice would read as if it had
+ * been answered: what this device typed and could not save, else the draft's note.
  */
-export function closedQuestionShownAnswer(question: Pick<ThreadQuestion, "state" | "answer">): {
+export function closedQuestionShownAnswer(
+  question: Pick<ThreadQuestion, "state" | "answer">,
+  /** What this device typed that never saved, such as a note refused once the question closed. */
+  localNote: string | null = null,
+): {
   readonly chosenOptionIds: ReadonlyArray<string>;
+  /** The answer's note; empty unless answered. */
   readonly notes: string;
-  readonly unsent: boolean;
+  /** A note that was never sent, shown apart from any answer; empty for none. */
+  readonly unsentNote: string;
 } {
-  if (question.state !== "answered") {
-    const notes = question.answer?.notes.trim() ?? "";
-    return { chosenOptionIds: [], notes, unsent: notes !== "" };
-  }
-  const answer = question.answer;
+  const local = localNote?.trim() ?? "";
+  if (question.state !== "answered")
+    return {
+      chosenOptionIds: [],
+      notes: "",
+      unsentNote: local || (question.answer?.notes.trim() ?? ""),
+    };
+  const notes = question.answer?.notes.trim() ?? "";
   return {
-    chosenOptionIds: answer?.chosenOptionIds ?? [],
-    notes: answer?.notes.trim() ?? "",
-    unsent: false,
+    chosenOptionIds: question.answer?.chosenOptionIds ?? [],
+    notes,
+    unsentNote: local === notes ? "" : local,
   };
 }
 

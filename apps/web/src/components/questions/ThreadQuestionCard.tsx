@@ -50,6 +50,7 @@ import {
 import {
   closedQuestionOutcome,
   closedQuestionShownAnswer,
+  questionNoteDiscussBlock,
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
   withCarriedNote,
@@ -139,6 +140,7 @@ export function ThreadQuestionCard({
     answerInComposer ? "answer" : discussing ? "discuss" : undefined,
   );
   const agentWithdrew = threadQuestionAgentWithdrew(question);
+  const discussBlock = questionNoteDiscussBlock(notes);
   const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
@@ -311,8 +313,8 @@ export function ThreadQuestionCard({
 
   // An expanded closed card keeps the open card's layout, read-only, so it can be inspected whole.
   const shown = closed
-    ? closedQuestionShownAnswer(question)
-    : { chosenOptionIds, notes, unsent: false };
+    ? closedQuestionShownAnswer(question, pendingNotes)
+    : { chosenOptionIds, notes, unsentNote: "" };
   return (
     <ThreadCard
       id={inTimeline ? threadQuestionElementId(question.id) : undefined}
@@ -385,16 +387,25 @@ export function ThreadQuestionCard({
       ) : null}
       {closed ? (
         <QuestionNoteBox
-          text={shown.unsent ? `Unsent note: ${shown.notes}` : shown.notes || "No note"}
+          text={
+            [shown.notes, shown.unsentNote && `Unsent note: ${shown.unsentNote}`]
+              .filter(Boolean)
+              .join("\n") || "No note"
+          }
           note={
             <p
               className={cn(
                 "w-full px-2.5 py-1 text-sm whitespace-pre-wrap wrap-anywhere",
-                !shown.notes && "text-muted-foreground",
+                !shown.notes && !shown.unsentNote && "text-muted-foreground",
               )}
             >
-              {shown.unsent ? <span className="text-muted-foreground">Unsent note: </span> : null}
-              {shown.notes || "No note"}
+              {shown.notes || (shown.unsentNote ? null : "No note")}
+              {shown.unsentNote ? (
+                <span className={cn(shown.notes && "block")}>
+                  <span className="text-muted-foreground">Unsent note: </span>
+                  {shown.unsentNote}
+                </span>
+              ) : null}
             </p>
           }
           actions={reopenButton}
@@ -464,10 +475,16 @@ export function ThreadQuestionCard({
               )}
               {agentWithdrew ? null : (
                 <HelpButton
-                  help={!editable ? HELP.sent : discussing ? HELP.discussOff : HELP.discuss}
+                  help={
+                    !editable
+                      ? HELP.sent
+                      : discussing
+                        ? HELP.discussOff
+                        : (discussBlock ?? HELP.discuss)
+                  }
                   aria-label={`Discuss ${question.id}`}
                   aria-pressed={discussing}
-                  disabled={!canAct || !editable}
+                  disabled={!canAct || !editable || (!discussing && discussBlock !== null)}
                   onClick={(event) =>
                     toggleWaitingItemDiscuss(
                       threadRef,
