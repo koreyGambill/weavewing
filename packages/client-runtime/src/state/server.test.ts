@@ -19,6 +19,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -473,8 +474,9 @@ describe("server state projection", () => {
       yield* sendStatus(start);
       yield* TestClock.adjust("1 second");
 
-      for (let second = 10; second < 300; second += 10) {
-        const stamp = new Date(Date.parse(start) + second * 1000).toISOString();
+      const startedAt = DateTime.makeUnsafe(start);
+      for (let seconds = 10; seconds < 300; seconds += 10) {
+        const stamp = DateTime.formatIso(DateTime.add(startedAt, { seconds }));
         const live = yield* sendStatus(stamp);
         expect(live.config.providers[0]?.checkedAt).toBe(stamp);
         yield* TestClock.adjust("10 seconds");

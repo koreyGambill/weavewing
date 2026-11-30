@@ -273,20 +273,23 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // Teardown sends an interrupt per open stream, and a write to a closed
         // socket waits out the client's 1s interrupt timeout before reconnecting.
         // Requests still go through, so they fail with the protocol error.
-        Effect.map((protocol) => ({
-          ...protocol,
-          send: (clientId, request, transferables) => {
-            if (request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)) {
-              return Effect.void;
+        Effect.map((protocol) => {
+          // A span for each protocol message would duplicate request tracing.
+          const send = Effect.fnUntraced(function* (...args: Parameters<typeof protocol.send>) {
+            const [, request] = args;
+            if (request._tag === "Request") {
+              const rpc = WsRpcGroup.requests.get(request.tag);
+              // Some subscriptions wait for an event before sending a first frame.
+              if (rpc !== undefined && !RpcSchema.isStreamSchema(rpc.successSchema)) {
+                pendingRequest.openUnsafe();
+              }
+            } else if (Deferred.isDoneUnsafe(disconnected)) {
+              return;
             }
-            const send = protocol.send(clientId, request, transferables);
-            if (request._tag !== "Request") return send;
-            const rpc = WsRpcGroup.requests.get(request.tag);
-            // Some subscriptions intentionally wait for an event before sending a first frame.
-            if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) return send;
-            return pendingRequest.open.pipe(Effect.andThen(send));
-          },
-        })),
+            yield* protocol.send(...args);
+          });
+          return { ...protocol, send };
+        }),
       ),
     ).pipe(
       Layer.provide(
