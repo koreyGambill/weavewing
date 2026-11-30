@@ -522,10 +522,26 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["hide fold running monitoring threads inbox sidebar shelf"],
   },
   {
-    id: "boring-sidebar-multiline",
-    title: "Two-line folder rows",
-    to: "/settings/labs",
-    searchTerms: ["beta boring sidebar folder rows multiline branch pull request group project"],
+    id: "sidebar-details-line",
+    title: "Details line",
+    to: "/settings/general",
+    searchTerms: [
+      "sidebar thread rows two line multiline second line branch pull request agents changes",
+    ],
+  },
+  {
+    id: "sidebar-title-wrap",
+    title: "Wrap thread titles",
+    to: "/settings/general",
+    searchTerms: ["sidebar long titles truncate ellipsis cut off full title multiline"],
+  },
+  {
+    id: "sidebar-row-items",
+    title: "Thread row items",
+    to: "/settings/general",
+    searchTerms: [
+      "sidebar customize show hide order pull requests agents subagents changes diff branch worktree terminal provider machine automation waiting",
+    ],
   },
   {
     id: "tool-call-visibility",
