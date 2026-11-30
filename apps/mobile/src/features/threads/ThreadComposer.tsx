@@ -77,6 +77,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerContextMeter } from "./ComposerContextMeter";
+import { ThreadToolsControl } from "./ThreadToolsControl";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -121,6 +122,7 @@ import {
   type NavigationWithFinishTransitioning,
 } from "./use-thread-settings-sheet-presentation";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
+import { threadToolsProvider } from "@t3tools/client-runtime/thread-tools";
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
 
@@ -870,6 +872,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </View>
   );
 
+  const toolsProvider =
+    props.isDraft || props.contextThreadRef === null
+      ? null
+      : threadToolsProvider(props.serverConfig, props.selectedThread.providerInstanceId);
+  const toolsControl =
+    toolsProvider !== null && props.contextThreadRef !== null ? (
+      <ThreadToolsControl
+        size={usesLargeControls ? "large" : "regular"}
+        environmentId={props.contextThreadRef.environmentId}
+        thread={props.selectedThread}
+        provider={toolsProvider}
+        canOperate={props.canOperateThread}
+      />
+    ) : null;
+
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
       ? props.compactBeforeSend
@@ -1226,6 +1243,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       }
                     />
                   ) : null}
+                  {toolsControl}
                   {props.agents ? (
                     <ComposerInlineControl
                       size={usesLargeControls ? "large" : "regular"}
