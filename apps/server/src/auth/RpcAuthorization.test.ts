@@ -204,6 +204,13 @@ it("serves automation summaries to readers and guards them on the client too", (
   ]);
 });
 
+it("keeps the throughput summary's host and process measurements behind diagnostics read", () => {
+  expect(requiredScopeForRpcMethod(WS_METHODS.throughputSummary)).toBe(AuthDiagnosticsReadScope);
+  expect(clientRpcRequiredScopes(WS_METHODS.throughputSummary, {})).toEqual([
+    AuthDiagnosticsReadScope,
+  ]);
+});
+
 it("requires source control and thread operation to hand a thread off to a worktree", () => {
   const input = { threadId: "thread-1", branch: "feature/handoff" };
   expect(clientRpcRequiredScopes(WS_METHODS.threadsHandoffToWorktree, input)).toEqual([

@@ -116,6 +116,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as Throughput from "./throughput/Throughput.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ThreadMcpServers from "./orchestration-v2/ThreadMcpServers.ts";
@@ -897,6 +898,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),
+  Layer.mock(Throughput.Throughput)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(ThreadMcpServers.ThreadMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
