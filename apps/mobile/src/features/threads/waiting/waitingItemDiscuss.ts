@@ -70,7 +70,8 @@ function dropDiscusses(draftKey: string, drop: (record: WaitingItemContextRecord
   const dropped = new Set(
     draftWaitingItemDiscusses(draft).flatMap((record) => (drop(record) ? [record.contextId] : [])),
   );
-  if (dropped.size > 0) setComposerDraftText(draftKey, withoutContextReferences(draft.text, dropped));
+  if (dropped.size > 0)
+    setComposerDraftText(draftKey, withoutContextReferences(draft.text, dropped));
 }
 
 /** Takes the item's Discuss reference out of the draft, if it holds one. */

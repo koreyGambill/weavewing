@@ -175,7 +175,8 @@ export function WaitingQaCard(props: {
   };
   const settle = async (state: "confirmed" | "waived") => {
     if (!(await answer(state))) return;
-    if (props.draftKey !== null && props.inComposer) removeWaitingItemDiscuss(props.draftKey, "qa", record.key);
+    if (props.draftKey !== null && props.inComposer)
+      removeWaitingItemDiscuss(props.draftKey, "qa", record.key);
   };
   const discuss = () => {
     if (props.draftKey === null) return;

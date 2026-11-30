@@ -24,6 +24,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadShell,
+  type ThreadQuestion,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
 } from "@t3tools/contracts";
@@ -175,9 +176,12 @@ import {
   formatComposerContextReference,
   projectComposerContextForProvider,
   threadContextRecord,
-  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { addQaDiscuss, removeQaDiscuss } from "../features/threads/waiting/qaDiscuss";
+import {
+  addWaitingItemDiscuss,
+  removeWaitingItemDiscuss,
+  syncWaitingItemDiscusses,
+} from "../features/threads/waiting/waitingItemDiscuss";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { threadOutboxManager } from "./thread-outbox";
@@ -228,6 +232,7 @@ import {
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
 import { threadQuestionAnswerRecord } from "@t3tools/client-runtime/state/thread-questions";
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import { withComposerQuestionRecords } from "../features/threads/questions/questionComposerDraft";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
@@ -1049,33 +1054,84 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
   });
 
-  it("sends a QA Discuss reference as the line the agent reads, and takes it out again", () => {
-    const draftKey = "discuss-environment:discuss-thread";
-    const record = {
-      version: 1 as const,
-      kind: "waiting-item" as const,
-      contextId: toKindScopedComposerContextId("waiting-item", "landing-1/change-a"),
-      label: "QA3 · discuss · Compact strip",
-      itemKind: "qa" as const,
-      key: "landing-1/change-a",
-      ref: "QA3",
-      title: "Compact strip",
-      sha: "0123456789abcdef",
+  it.each([
+    {
+      item: "QA change",
+      record: waitingItemDiscussRecord({
+        itemKind: "qa",
+        key: "landing-1/change-a",
+        ref: "QA3",
+        title: "Compact strip",
+        sha: "0123456789abcdef",
+      }),
+      line: "About QA3 (landing 0123456789abcdef, change change-a): Compact strip",
+    },
+    {
+      item: "question",
+      record: waitingItemDiscussRecord({
+        itemKind: "question",
+        key: "Q1",
+        ref: "Q1",
+        title: "Which cache?",
+      }),
+      line: "About Q1 (question): Which cache?",
+    },
+  ])(
+    "sends a $item Discuss reference once as the line the agent reads, and takes it out again",
+    ({ record, line }) => {
+      const draftKey = "discuss-environment:discuss-thread";
+      setComposerDraftText(draftKey, "Looks off");
+      expect(addWaitingItemDiscuss(draftKey, record)).toBe(true);
+      expect(addWaitingItemDiscuss(draftKey, record)).toBe(true);
+      const draft = getComposerDraftSnapshot(draftKey);
+      expect(draft.context?.records).toEqual([record]);
+      expect(collectComposerContextReferences(draft.text)).toHaveLength(1);
+      // The send path hands the draft's text and context to the outbox unchanged.
+      expect(composerContextSendBlockReason(draft.context)).toBeNull();
+      expect(
+        projectComposerContextForProvider({
+          text: draft.text,
+          records: draft.context!.records,
+        }).trimEnd(),
+      ).toBe(`${line}\n\nLooks off`);
+      removeWaitingItemDiscuss(draftKey, record.itemKind, record.key);
+      expect(getComposerDraftSnapshot(draftKey)).toMatchObject({
+        text: "Looks off",
+        context: undefined,
+      });
+    },
+  );
+
+  it("drops Discuss references to questions that closed or were sent and keeps the rest", () => {
+    const draftKey = "discuss-environment:sync-thread";
+    const reference = (itemKind: "question" | "qa", key: string) =>
+      waitingItemDiscussRecord({ itemKind, key, ref: key, title: `About ${key}` });
+    const [open, answered, sent, qa] = [
+      reference("question", "Q1"),
+      reference("question", "Q2"),
+      reference("question", "Q3"),
+      reference("qa", "landing/change"),
+    ];
+    setComposerDraftText(draftKey, "Thoughts");
+    for (const record of [open, answered, sent, qa]) addWaitingItemDiscuss(draftKey, record);
+    const question = (id: string, patch: Partial<ThreadQuestion> = {}) =>
+      ({ id, state: "open", ...patch }) as ThreadQuestion;
+    const workspace = {
+      questions: [
+        question("Q1"),
+        question("Q2", { state: "answered" }),
+        question("Q3", { sentInMessageId: MessageId.make("message-1") }),
+      ],
+      items: [],
     };
-    setComposerDraftText(draftKey, "Looks off");
-    expect(addQaDiscuss(draftKey, record)).toBe(true);
+    syncWaitingItemDiscusses(draftKey, workspace);
     const draft = getComposerDraftSnapshot(draftKey);
-    expect(draft.context?.records).toEqual([record]);
-    // The send path hands the draft's text and context to the outbox unchanged.
-    expect(composerContextSendBlockReason(draft.context)).toBeNull();
-    expect(
-      projectComposerContextForProvider({
-        text: draft.text,
-        records: draft.context!.records,
-      }).trimEnd(),
-    ).toBe("About QA3 (landing 0123456789abcdef, change change-a): Compact strip\n\nLooks off");
-    removeQaDiscuss(draftKey, record);
-    expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
+    expect(draft.context?.records).toEqual([open, qa]);
+    expect(draft.text).toBe(
+      `Thoughts ${formatComposerContextReference(open)} ${formatComposerContextReference(qa)} `,
+    );
+    syncWaitingItemDiscusses(draftKey, workspace);
+    expect(getComposerDraftSnapshot(draftKey)).toEqual(draft);
   });
 
   it("adds and removes a question answer with its reference, kept through persistence", () => {
