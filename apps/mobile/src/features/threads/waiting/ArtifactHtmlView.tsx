@@ -1,8 +1,6 @@
 import { artifactHtmlDocument } from "@t3tools/contracts";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import { WebView } from "react-native-webview";
-
-import { AppText as Text } from "../../../components/ui/AppText";
 
 const DOCUMENT_URL = "about:blank";
 const HTML_FRAME_HEIGHT = 420;
@@ -16,15 +14,6 @@ export function ArtifactHtmlView(props: {
   readonly title: string;
   readonly colorScheme: "light" | "dark";
 }) {
-  // The Android WebView can allow a navigation when its navigation check times out.
-  if (Platform.OS === "android") {
-    return (
-      <Text className="px-1 font-sans text-sm text-foreground-secondary">
-        Open this artifact on web or desktop.
-      </Text>
-    );
-  }
-
   return (
     <View
       style={{ height: HTML_FRAME_HEIGHT }}

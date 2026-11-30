@@ -3,12 +3,10 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
-  platform: { OS: "ios" },
   props: null as Record<string, unknown> | null,
 }));
 
 vi.mock("react-native", () => ({
-  Platform: harness.platform,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("../../../components/ui/AppText", () => ({
@@ -23,6 +21,7 @@ vi.mock("react-native-webview", () => ({
 }));
 
 import { ArtifactHtmlView } from "./ArtifactHtmlView";
+import { ArtifactHtmlView as AndroidArtifactHtmlView } from "./ArtifactHtmlView.android";
 
 it("renders artifact HTML as a static page that cannot script, fetch or navigate away", async () => {
   const root = createRoot(document.createElement("div"));
@@ -65,18 +64,16 @@ it("renders artifact HTML as a static page that cannot script, fetch or navigate
 });
 
 it("offers an Android fallback without mounting a WebView for the artifact", async () => {
-  harness.platform.OS = "android";
   harness.props = null;
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(<ArtifactHtmlView html="<h1>Plan</h1>" title="Plan" colorScheme="light" />);
+      root.render(<AndroidArtifactHtmlView />);
     });
     expect(harness.props).toBeNull();
     expect(container.textContent).toContain("Open this artifact on web or desktop.");
   } finally {
-    harness.platform.OS = "ios";
     await act(async () => root.unmount());
   }
 });
