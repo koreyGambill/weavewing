@@ -1,3 +1,8 @@
+import {
+  apiKeyThreadCost,
+  threadApiCostQuery,
+  type ThreadApiCost,
+} from "@t3tools/client-runtime/state/thread-cost";
 import type {
   EnvironmentId,
   ProviderInstanceId,
@@ -6,9 +11,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { useEnvironmentQuery } from "../../state/query";
-import { revisionedQuery } from "../../state/revisionedQuery";
 import { serverEnvironment } from "../../state/server";
-import { apiKeyThreadCost, isApiKeyInstance, type ThreadApiCost } from "./threadCost.logic";
 
 /**
  * The thread's API-key spend, or null when its provider is not billed by API key. `settledAt`
@@ -21,18 +24,6 @@ export function useThreadApiCost(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settledAt: string | null | undefined;
 }): ThreadApiCost | null {
-  const enabled =
-    input.threadId !== null && isApiKeyInstance(input.providers, input.providerInstanceId);
-  const query = useEnvironmentQuery(
-    enabled && input.threadId !== null
-      ? revisionedQuery(
-          serverEnvironment.threadCost({
-            environmentId: input.environmentId,
-            input: { threadId: input.threadId },
-          }),
-          input.settledAt,
-        )
-      : null,
-  );
+  const query = useEnvironmentQuery(threadApiCostQuery(serverEnvironment.threadCost, input));
   return query.data === null ? null : apiKeyThreadCost(query.data, input.providers);
 }

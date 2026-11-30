@@ -12,7 +12,7 @@ import {
   paceOf,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatUsd } from "@t3tools/shared/usageFormat";
 import type { ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -24,7 +24,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import type { ThreadApiCost } from "./threadCost.logic";
+import { threadCostNotes, type ThreadApiCost } from "@t3tools/client-runtime/state/thread-cost";
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: "Ahead of pace",
@@ -182,23 +182,11 @@ export function ThreadCostDetails({
       {cost.costUsd === null ? (
         <span className="text-muted-foreground">Set one under Usage, in Model prices.</span>
       ) : null}
-      <span className="text-muted-foreground">
-        Estimated at list price from {formatTokens(cost.tokens + cost.otherTokens)} reported tokens.
-        Your bill may differ.
-      </span>
-      {cost.otherTokens > 0 ? (
-        <span className="text-muted-foreground">
-          Subagents and compaction ({formatTokens(cost.otherTokens)} tokens) are estimated.
+      {threadCostNotes(cost).map((note) => (
+        <span key={note} className="text-muted-foreground">
+          {note}
         </span>
-      ) : null}
-      {cost.unpricedTokens > 0 && cost.costUsd !== null ? (
-        <span className="text-muted-foreground">
-          {formatTokens(cost.unpricedTokens)} tokens have no list price and are left out.
-        </span>
-      ) : null}
-      {cost.excludesOtherInstances ? (
-        <span className="text-muted-foreground">Turns on subscription providers are left out.</span>
-      ) : null}
+      ))}
     </>
   );
 }
