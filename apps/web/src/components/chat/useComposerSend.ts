@@ -29,7 +29,6 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   type WaitingItemContextRecord,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInteractionMode,
   RuntimeMode,
   XwingEnvironmentId,
@@ -131,7 +130,6 @@ import { enqueueOfflineSubmission, offlineOutbox } from "../../state/offlineOutb
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
-import { discussNoteImages } from "../questions/questionNoteImages";
 import { withDiscussNotes } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -744,7 +742,7 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
-    const { images: draftImages, previewAnnotations: composerPreviewAnnotations } =
+    const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
         fileCount: composerFiles.length,
@@ -752,27 +750,6 @@ export function useComposerSend(input: ComposerSendInput) {
         direct: directAnnotation,
       });
     const composerWaitingItems = discussRecordsForSend(draftWaitingItems);
-    // A queued message already carries the images its first send brought.
-    const composerImages =
-      queuedRunEdit.isEditing || questionThreadRef === null
-        ? draftImages
-        : [
-            ...draftImages,
-            ...discussNoteImages(questionThreadRef, composerWaitingItems, draftImages),
-          ];
-    if (
-      composerImages.length > draftImages.length &&
-      composerImages.length + composerFiles.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
-          description: "Remove an attachment from your message, then try again.",
-        }),
-      );
-      return;
-    }
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
     const draftPrompt = directAnnotation

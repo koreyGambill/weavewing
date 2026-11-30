@@ -6,7 +6,6 @@ import {
   THREAD_QUESTIONS_ARTIFACT_ID,
   ThreadId,
   type ThreadQuestion,
-  type WaitingItemContextRecord,
   type ThreadWorkspace,
 } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -18,7 +17,7 @@ import {
 } from "../../composerDraftStore";
 import { addQuestionAnswersToComposer } from "./questionComposer";
 import { createQuestionDraftWriter, type QuestionDraft } from "./questionDraftWriter";
-import { discussNoteImages, reconcileQuestionNoteImages } from "./questionNoteImages";
+import { reconcileQuestionNoteImages } from "./questionNoteImages";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("environment-local"),
@@ -160,30 +159,5 @@ describe("addQuestionAnswersToComposer", () => {
     // One image fits.
     expect(addQuestionAnswersToComposer(threadRef, [chip("Q1", "[Q1 image 2]")])).toBe(true);
     expect(composerIds()).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
-  });
-});
-
-describe("discussNoteImages", () => {
-  const reference = (note?: string): WaitingItemContextRecord => ({
-    version: 1,
-    kind: "waiting-item",
-    contextId: ComposerContextId.make("waiting-item_question-Q1"),
-    label: "Q1 · discuss · Prompt Q1",
-    itemKind: "question",
-    key: "Q1",
-    ref: "Q1",
-    title: "Prompt Q1",
-    ...(note === undefined ? {} : { note }),
-  });
-
-  it("brings the held images the sent note marks, except those already in the message", () => {
-    const ids = (images: ReadonlyArray<{ readonly id: string }>) => images.map((entry) => entry.id);
-    expect(ids(discussNoteImages(threadRef, [reference("see [Q1 image 2]")], []))).toEqual([
-      "q1-2",
-    ]);
-    expect(
-      ids(discussNoteImages(threadRef, [reference("[Q1 image 1] [Q1 image 2]")], [{ id: "q1-1" }])),
-    ).toEqual(["q1-2"]);
-    expect(discussNoteImages(threadRef, [reference()], [])).toEqual([]);
   });
 });

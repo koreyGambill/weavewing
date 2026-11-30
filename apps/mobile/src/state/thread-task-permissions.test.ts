@@ -9,7 +9,9 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2ThreadProjection,
+  type ThreadQuestion,
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -32,7 +34,11 @@ const state = vi.hoisted(() => ({
     attachments: [] as DraftComposerImageAttachment[],
     modelSelection: undefined as ModelSelection | undefined,
     runtimeMode: undefined as RuntimeMode | undefined,
+    context: undefined as OrchestrationMessageContext | undefined,
   },
+  /** The thread's questions as the cards read them, and edits still waiting to save. */
+  questions: [] as ThreadQuestion[],
+  pendingNotes: {} as Record<string, string>,
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
@@ -134,6 +140,18 @@ vi.mock("./use-thread-outbox", async () => {
   return { dispatchingQueuedMessageIdAtom: Atom.make(null), useThreadOutboxMessages: () => ({}) };
 });
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
+vi.mock("./thread-questions", () => ({
+  useThreadQuestionsWorkspace: () => ({ workspace: { questions: state.questions } }),
+}));
+vi.mock("../features/threads/questions/questionDrafts", () => ({
+  questionDraft: (_threadRef: unknown, questionId: string) => ({
+    pending: () => {
+      const notes = state.pendingNotes[questionId];
+      return notes === undefined ? null : { chosenOptionIds: [], notes };
+    },
+    flush: async () => ({ saved: null }),
+  }),
+}));
 vi.mock("./composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -182,6 +200,8 @@ vi.mock("../lib/commandMetadata", () => ({
 vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
+import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
@@ -196,7 +216,10 @@ beforeEach(() => {
     attachments: [],
     modelSelection: undefined,
     runtimeMode: undefined,
+    context: undefined,
   };
+  state.questions = [];
+  state.pendingNotes = {};
   state.freshPending = false;
   state.thread.latestRun = null;
   state.projection = null;
@@ -219,6 +242,44 @@ beforeEach(() => {
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
+});
+
+describe("mobile Discuss notes", () => {
+  it("queues a question's Discuss reference with the note its card holds when sent", async () => {
+    state.grantedEnvironments.add("secondary");
+    const reference = waitingItemDiscussRecord({
+      itemKind: "question",
+      key: "Q19",
+      ref: "Q19",
+      title: "Set up the proxy",
+    });
+    state.draft = {
+      ...state.draft,
+      text: `${formatComposerContextReference(reference)} Thoughts?`,
+      context: { version: 1, records: [reference] },
+    };
+    state.questions = [
+      {
+        id: "Q19",
+        answer: { chosenOptionIds: [], notes: "why do we need the proxy?", submittedAt: null },
+      } as ThreadQuestion,
+    ];
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        context: { version: 1, records: [{ ...reference, note: "why do we need the proxy?" }] },
+      }),
+    );
+    // An edit still saving is what the card shows, so it is what goes.
+    state.pendingNotes = { Q19: "why the proxy, really?" };
+    await composer.onSendMessage();
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        context: { version: 1, records: [{ ...reference, note: "why the proxy, really?" }] },
+      }),
+    );
+  });
 });
 
 describe("mobile task permissions", () => {

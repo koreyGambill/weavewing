@@ -337,6 +337,18 @@ describe("sentContextBlocks", () => {
         ["Replying to", "The build failed because the cache expired."],
       ],
     ],
+    [
+      "a Discuss reference shows its About line and the note it carried",
+      RECORDS.waitingItem,
+      "expandable",
+      [
+        [
+          null,
+          "About QA1 (landing 3f2a91c, change toast-retry-count): Toast shows the retry count",
+        ],
+        ["Note", "It overlaps the close button.\nOnly on narrow windows."],
+      ],
+    ],
   ] as const)("%s", (_name, record, display, sections) => {
     const [block] = blocksFor([record]);
     expect(block?.display).toBe(display);

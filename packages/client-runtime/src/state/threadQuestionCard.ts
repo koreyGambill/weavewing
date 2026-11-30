@@ -1,9 +1,15 @@
-import type { ThreadQuestion } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS,
+  type ThreadQuestion,
+} from "@t3tools/contracts";
 
 import {
   threadQuestionImageMarkerNumbers,
   withoutThreadQuestionImageMarkers,
 } from "./threadQuestions.ts";
+
+/** The longest note a question card takes, so a Discuss reference can carry all of it. */
+export const THREAD_QUESTION_NOTE_MAX_CHARS = COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS;
 
 /** The answer a question carries as one line: chosen labels, then the note. Empty for none. */
 function questionAnswerLine(question: Pick<ThreadQuestion, "options" | "answer">): string {
@@ -61,8 +67,8 @@ export function closedQuestionShownAnswer(question: Pick<ThreadQuestion, "state"
 
 /**
  * The note a waiting question can take over from the question it replaced: that question's draft
- * note without its image markers, which name the old question's images. Null when there is none
- * or `currentNote` already holds it.
+ * note without its image markers, which name the old question's images. Null when there is none,
+ * `currentNote` already holds it, or both together would pass the card's note limit.
  */
 export function replacedQuestionNote(
   question: Pick<ThreadQuestion, "state">,
@@ -77,7 +83,8 @@ export function replacedQuestionNote(
     draft,
     threadQuestionImageMarkerNumbers(replaced.id, draft),
   ).trim();
-  return note === "" || currentNote.includes(note) ? null : note;
+  if (note === "" || currentNote.includes(note)) return null;
+  return withCarriedNote(currentNote, note).length > THREAD_QUESTION_NOTE_MAX_CHARS ? null : note;
 }
 
 /** `currentNote` with `carried` after it, a blank line apart, or `carried` alone. */

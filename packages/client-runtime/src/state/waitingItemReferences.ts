@@ -1,5 +1,4 @@
 import {
-  COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   type ComposerContextRecord,
@@ -16,6 +15,11 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+
+import {
+  threadQuestionImageMarkerNumbers,
+  withoutThreadQuestionImageMarkers,
+} from "./threadQuestions.ts";
 
 /** The waiting item a card shows, as its references name it. */
 export type ReferencedItem =
@@ -211,9 +215,9 @@ const isQuestionDiscuss = (record: ComposerContextRecord): record is WaitingItem
   record.kind === "waiting-item" && "itemKind" in record && record.itemKind === "question";
 
 /**
- * `records` as a message sends them: each question's Discuss reference carries the note its card
- * holds now, the unsaved edit before the saved draft, and a blank note carries none. The server
- * clears that note from the draft once a provider accepts the message, unless it changed since.
+ * `records` as a message sends them: each question's Discuss reference carries its card's note,
+ * the unsaved edit first, without image markers since a Discuss sends no images. A note that had
+ * markers no longer matches the draft, so the server keeps it and its images on the card.
  */
 export function withDiscussNotes<R extends ComposerContextRecord>(
   records: ReadonlyArray<R>,
@@ -226,12 +230,15 @@ export function withDiscussNotes<R extends ComposerContextRecord>(
   return records.map((record): R | WaitingItemContextRecord => {
     if (!isQuestionDiscuss(record)) return record;
     const { note: _sent, ...reference }: WaitingItemContextRecord = record;
-    const note =
+    const draft =
       card.pendingNote(record.key) ??
       card.questions.find((question) => question.id === record.key)?.answer?.notes ??
       "";
-    return note.trim() === ""
-      ? reference
-      : { ...reference, note: note.slice(0, COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS) };
+    const note = withoutThreadQuestionImageMarkers(
+      record.key,
+      draft,
+      threadQuestionImageMarkerNumbers(record.key, draft),
+    );
+    return note.trim() === "" ? reference : { ...reference, note };
   });
 }

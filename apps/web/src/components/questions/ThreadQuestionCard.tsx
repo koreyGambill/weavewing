@@ -49,6 +49,7 @@ import {
   closedQuestionOutcome,
   closedQuestionShownAnswer,
   replacedQuestionNote,
+  THREAD_QUESTION_NOTE_MAX_CHARS,
   withCarriedNote,
 } from "@t3tools/client-runtime/state/thread-question-card";
 import { questionAnswerForComposer } from "@t3tools/client-runtime/state/thread-question-composer";
@@ -391,6 +392,7 @@ export function ThreadQuestionCard({
               size="sm"
               rows={1}
               aria-label={`Note for ${question.id}`}
+              maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
               placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
               value={notes}
               disabled={!canAct || !editable}

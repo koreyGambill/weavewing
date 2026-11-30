@@ -259,11 +259,16 @@ describe("withDiscussNotes", () => {
     expect(sent[5]).toBe(records[5]);
   });
 
-  it("cuts a note to the length a reference carries", () => {
+  it("sends a note without its image markers, which a Discuss does not send", () => {
     const [sent] = withDiscussNotes([discuss("question", "Q1")], {
-      questions: [draft("Q1", "x".repeat(20_000))],
+      questions: [draft("Q1", "see [Q1 image 1] here")],
       pendingNote: () => undefined,
     });
-    expect(sent && "note" in sent ? sent.note?.length : null).toBe(16_000);
+    expect(sent && "note" in sent ? sent.note : null).toBe("see here");
+    const [imageOnly] = withDiscussNotes([discuss("question", "Q1")], {
+      questions: [draft("Q1", "[Q1 image 1]")],
+      pendingNote: () => undefined,
+    });
+    expect(imageOnly).not.toHaveProperty("note");
   });
 });

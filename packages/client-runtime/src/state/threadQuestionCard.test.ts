@@ -98,6 +98,8 @@ describe("replacedQuestionNote", () => {
     expect(replacedQuestionNote(question("open"), "", { id: "Q19", answer: null })).toBeNull();
     expect(replacedQuestionNote(question("open"), "", null)).toBeNull();
     expect(replacedQuestionNote(question("answered"), "", old("why"))).toBeNull();
+    // Together they would pass the card's note limit, which the note box enforces.
+    expect(replacedQuestionNote(question("open"), "x".repeat(15_999), old("why"))).toBeNull();
   });
 
   it("puts the carried note after the card's own, or alone", () => {
