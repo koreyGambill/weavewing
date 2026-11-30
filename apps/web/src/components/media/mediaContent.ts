@@ -72,14 +72,30 @@ export async function downloadMedia(src: string, name: string): Promise<void> {
   saveFileBlob(await readMediaBlob(src), name);
 }
 
+function clickDownload(url: string, name: string): void {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.referrerPolicy = "no-referrer";
+  anchor.click();
+}
+
+/** Start the native transfer for a URL minted with attachment disposition. */
+export async function downloadSignedAsset(url: string, name: string): Promise<void> {
+  const desktop = window.desktopBridge;
+  if (desktop?.downloadSignedAsset) {
+    if (!(await desktop.downloadSignedAsset(url))) {
+      throw new Error("The file could not be downloaded.");
+    }
+    return;
+  }
+  clickDownload(url, name);
+}
+
 export function saveFileBlob(blob: Blob, name: string): void {
-  // A blob keeps Electron's custom app origin from opening the asset in an external browser.
   const url = URL.createObjectURL(blob);
   try {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = name;
-    anchor.click();
+    clickDownload(url, name);
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }

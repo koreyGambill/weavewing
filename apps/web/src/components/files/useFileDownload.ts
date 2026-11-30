@@ -4,7 +4,7 @@ import { fileBasename } from "@t3tools/shared/path";
 import { useAssetUrlIssuer } from "~/assets/assetUrls";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 
-import { downloadMedia } from "../media/mediaContent";
+import { downloadSignedAsset } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
@@ -22,7 +22,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       };
       const url = await issue(resource);
       if (!url) throw new Error("Reconnect to the environment and try again.");
-      await downloadMedia(url, fileBasename(path));
+      await downloadSignedAsset(url, fileBasename(path));
     })().catch((cause: unknown) =>
       toastManager.add({
         type: "error",

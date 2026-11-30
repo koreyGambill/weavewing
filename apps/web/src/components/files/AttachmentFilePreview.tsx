@@ -37,7 +37,7 @@ import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
-import { downloadMedia, saveFileBlob } from "../media/mediaContent";
+import { downloadSignedAsset, saveFileBlob } from "../media/mediaContent";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
@@ -247,7 +247,7 @@ export function AttachmentFilePreview(props: {
       }
       const target = await prepareDownload();
       if (!target) throw new Error("Reconnect to the environment and try again.");
-      await downloadMedia(target, props.name);
+      await downloadSignedAsset(target, props.name);
     }).then((result) => {
       if (!AsyncResult.isSuccess(result)) {
         const cause = Cause.squash(result.cause);

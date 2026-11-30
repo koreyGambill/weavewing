@@ -1275,6 +1275,37 @@ describe("attachment HTML preview recovery", () => {
   });
 });
 
+it("hands a signed remote file to the browser download manager", async () => {
+  const signed = "https://remote.example.invalid/api/assets/payload.signature/archive.bin";
+  refresh.mockReset().mockResolvedValue(signed);
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="archive.bin"
+      mimeType="application/octet-stream"
+      sizeBytes={100}
+      asset={{ environmentId: EnvironmentId.make("remote"), attachmentId: "archive" }}
+    />,
+  );
+  const save = screen.getByRole("button", { name: "Save file" });
+  await expect.element(save).toBeVisible();
+  const urls: string[] = [];
+  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    urls.push(this.href);
+  });
+  const fetch = window.fetch.bind(window);
+  const readAsset = vi.fn(async () => new Response("sample"));
+  using _fetch = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    (input instanceof Request ? input.url : String(input)) === signed
+      ? readAsset()
+      : fetch(input, init),
+  );
+  await save.click();
+  await vi.waitFor(() => expect(urls).toEqual([signed]));
+  expect(readAsset).not.toHaveBeenCalled();
+});
+
 describe("document output sanitization", () => {
   it("fits saved HTML outputs to their content and resizes when the content changes", async () => {
     await using screen = await render(

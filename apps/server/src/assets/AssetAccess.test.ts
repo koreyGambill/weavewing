@@ -1379,6 +1379,35 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("serves video attachments as downloads when explicitly requested", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachmentId = "thread-1-00000000-0000-4000-8000-000000000032-mp4";
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(path.join(config.attachmentsDir, `${attachmentId}.mp4`), "video");
+      for (const disposition of ["inline", "attachment"] as const) {
+        const minted = yield* issueAssetUrl({
+          resource: {
+            _tag: "attachment",
+            attachmentId,
+            fileName: "recording.mp4",
+            mimeType: "video/mp4",
+            disposition,
+          },
+        });
+        const [token, name] = minted.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+        const asset = yield* resolveAsset(token!, name!);
+        if (asset?.kind !== "file") throw new Error("Expected video attachment");
+        const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+        expect(response.headers.get("content-disposition")).toBe(
+          disposition === "attachment" ? 'attachment; filename="recording.mp4"' : null,
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps inline requests for other attachment types as downloads", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

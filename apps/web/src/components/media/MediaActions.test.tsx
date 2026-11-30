@@ -58,7 +58,11 @@ vi.mock("../../rpc/atomRegistry", () => ({
     },
   },
 }));
-vi.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
+vi.mock("./mediaContent", () => ({
+  downloadMedia: state.download,
+  downloadSignedAsset: state.download,
+  readMediaPng: state.png,
+}));
 vi.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
   TooltipTrigger: "TooltipTrigger",

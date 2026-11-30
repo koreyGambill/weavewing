@@ -112,7 +112,7 @@ import { fileVimCommand } from "./fileVimCommand";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
-import { downloadMedia } from "../media/mediaContent";
+import { downloadSignedAsset } from "../media/mediaContent";
 import { useFileDownload } from "./useFileDownload";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
@@ -2281,7 +2281,7 @@ export function WorkspaceLargeTextPreview(props: {
             void (async () => {
               const url = await refreshAssetUrl();
               if (!url) throw new Error("Reconnect to the environment and try again.");
-              await downloadMedia(url, props.name.split(/[\\/]/).at(-1) || props.name);
+              await downloadSignedAsset(url, props.name.split(/[\\/]/).at(-1) || props.name);
             })()
               .catch(showError)
               .finally(() => setSaving(false));

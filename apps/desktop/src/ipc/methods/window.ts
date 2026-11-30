@@ -411,6 +411,30 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const downloadSignedAsset = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.DOWNLOAD_SIGNED_ASSET_CHANNEL,
+  payload: Schema.String.check(Schema.isMaxLength(8192)),
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.downloadSignedAsset")(function* (url, event) {
+    const main = yield* (yield* ElectronWindow.ElectronWindow).main;
+    const target = URL.parse(url);
+    if (
+      event === undefined ||
+      Option.isNone(main) ||
+      main.value.webContents.id !== event.sender.id ||
+      !target ||
+      !/^https?:$/.test(target.protocol) ||
+      target.username ||
+      target.password ||
+      !/^\/api\/assets\/[\w-]+\.[\w-]+\/[^/]+$/.test(target.pathname)
+    ) {
+      return false;
+    }
+    main.value.webContents.downloadURL(target.href);
+    return true;
+  }),
+});
+
 export const openSystemSettings = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL,
   payload: SystemSettingsPaneSchema,
