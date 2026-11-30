@@ -13,6 +13,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "lineage", label: "Lineage", defaultVisible: true },
   { id: "sideChats", label: "Side chats", defaultVisible: true },
   { id: "usage", label: "Usage limits", defaultVisible: false },
+  { id: "machineLoad", label: "Machine load", defaultVisible: false },
   { id: "context", label: "Context window", defaultVisible: false },
   // Shown only on API-key threads, so on by default.
   { id: "cost", label: "API cost", defaultVisible: true },

@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as StatusSources from "../../../statusSources/StatusSources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -35,6 +36,18 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
     const checked = yield* Deferred.make<void>();
     const layerDependencies = Layer.mergeAll(
       Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed([]) }),
+      Layer.mock(HostResources.HostResources)({
+        read: Effect.succeed({
+          sampledAt: 0,
+          cpuUtilization: 0.25,
+          cpuCount: 8,
+          totalMemoryBytes: 1024,
+          availableMemoryBytes: 64,
+          pressure: { cpu: "none", memory: "elevated", disk: "none" },
+          diskFreeBytes: null,
+          diskTotalBytes: null,
+        }),
+      }),
       ThreadCommandExecutor.layer,
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId,
@@ -69,6 +82,16 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
     );
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
+      const read = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(read.at(-1)?.result).toMatchObject({
+        machine: {
+          cpuUtilization: 0.25,
+          availableMemoryBytes: 64,
+          pressure: { memory: "elevated" },
+        },
+      });
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const held = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
@@ -137,6 +160,7 @@ it.effect("shows a linked environment only this machine's own shared status sour
             Layer.provideMerge(
               Layer.mergeAll(
                 Layer.mock(StatusSources.StatusSources)({ list: () => Effect.succeed(sources) }),
+                Layer.mock(HostResources.HostResources)({}),
                 ThreadCommandExecutor.layer,
                 Layer.succeed(McpInvocationContext.McpInvocationContext, {
                   environmentId,

@@ -619,6 +619,13 @@ To choose what it shows, right-click the card or open
 shortcuts, such as Open in editor and project scripts. **Reset to default** brings
 back the standard rows.
 
+Turn on **Machine load** to see CPU use, available memory, and free disk space
+for the environment running the thread. The disk reading covers the volume
+under the most pressure that holds Weavewing's data or worktrees. Severe
+resource pressure also appears in the web and desktop sidebar and on mobile
+Home while the affected environment is connected. On Windows, Machine load
+still shows CPU usage, and warnings cover memory and disk.
+
 ## Side chats
 
 A side chat lets you ask a question about a thread without adding to it. It starts

@@ -3,6 +3,7 @@ import {
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
+import { MachineWarning } from "./MachineWarning";
 import { useSidebarThreadGrouping } from "../threads/useSidebarThreadGrouping";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -661,6 +662,7 @@ export function HomeScreen(props: HomeScreenProps) {
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           {props.environments.length > 0 ? listControlsWithoutFilters : null}
+          {props.visible ? <MachineWarning /> : null}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -710,6 +712,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {props.visible ? <MachineWarning /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
