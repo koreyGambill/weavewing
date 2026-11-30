@@ -11,6 +11,10 @@
       "types": "./src/qaCard.logic.ts",
       "default": "./src/qaCard.logic.ts"
     },
+    "./thread-tools": {
+      "types": "./src/threadTools.ts",
+      "default": "./src/threadTools.ts"
+    },
     "./thread-glyphs": {
       "types": "./src/threadGlyphs.ts",
       "default": "./src/threadGlyphs.ts"
