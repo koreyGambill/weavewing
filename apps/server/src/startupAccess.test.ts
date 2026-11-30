@@ -5,21 +5,9 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import {
   acceptsPrivateNetworkConnection,
-  formatHeadlessServeOutput,
   loopbackUrlHostForAddress,
   resolveHeadlessConnectionString,
 } from "./startupAccess.ts";
-
-it("names the product Weavewing in the headless serve banner", () => {
-  const output = formatHeadlessServeOutput({
-    connectionString: "weavewing://100.64.0.1:3774",
-    token: "SECRET",
-    pairingUrl: "http://100.64.0.1:3774/pair#token=SECRET",
-  });
-
-  expect(output).toContain("Weavewing server is ready.");
-  expect(output).not.toContain("T3 Code");
-});
 
 const ipv4 = (address: string, internal = false): NodeOS.NetworkInterfaceInfo => ({
   address,

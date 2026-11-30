@@ -190,7 +190,7 @@ to reach this page.
 
 The link works once and expires in five minutes. In the
 mobile app, copy it, then paste it into **Address** under **Add environment**.
-On a computer, **Open in T3 Code desktop** adds it directly, and the QR code
+On a computer, **Open in Weavewing desktop** adds it directly, and the QR code
 works from another device's **Add environment** scanner.
 
 Each server asks Tailscale who the device is. By default only the Tailscale
