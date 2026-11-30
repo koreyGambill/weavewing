@@ -238,6 +238,12 @@ if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-
   [ "$(cat "${target_dir}/.install-source" 2>/dev/null)" = "$source_record" ] && [ -f "${target_dir}/t3" ] && [ -x "${target_dir}/t3" ]; then
   step "Version ${version} is already downloaded."
 else
+  # A complete folder this repository did not record may be upstream's same version, which an
+  # upstream `t3` launcher runs. Only a build that names itself weavewing is ours to replace.
+  if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ] &&
+    [ -x "${target_dir}/t3" ] && [ "$("${target_dir}/t3" --version 2>/dev/null | tail -n 1)" != "weavewing v${version}" ]; then
+    fail "${target_dir} already holds another build of ${version}, such as upstream T3 Code's, which a t3 command may run. Install into a separate home with T3CODE_HOME=<directory>, or remove that folder if nothing runs it."
+  fi
   mkdir -p "$versions_dir"
   staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
   download_pid=

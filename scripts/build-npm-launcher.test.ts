@@ -416,7 +416,7 @@ syncBuiltinESMExports();
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "builds a weavewing package that runs this repository's release and never an upstream one",
+    "builds a weavewing package that runs this repository's release and never replaces an upstream one",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -449,23 +449,34 @@ syncBuiltinESMExports();
         ]);
 
         const release = yield* serveFakeRelease(root, undefined, RELEASE_TAG_PREFIX);
-        const home = path.join(root, "home");
-        // Upstream's npm launcher left the same version, with no record of where it came from.
-        const versionDir = path.join(home, "runtime/versions", VERSION);
-        yield* fs.makeDirectory(versionDir, { recursive: true });
-        yield* fs.writeFileString(path.join(versionDir, ".install-complete"), `${VERSION}\n`);
-        yield* fs.writeFileString(path.join(versionDir, "t3"), "#!/bin/sh\necho upstream\n", {
-          mode: 0o755,
-        });
         const launcher = path.join(installed, "package/bin/weavewing.mjs");
-        const result = yield* run(process.execPath, [launcher, "serve"], {
-          cwd: root,
-          env: { PATH: hostPath, T3CODE_HOME: home, T3CODE_RELEASE_BASE_URL: release.baseUrl },
-        });
+        const runIn = (home: string) =>
+          run(process.execPath, [launcher, "serve"], {
+            cwd: root,
+            env: { PATH: hostPath, T3CODE_HOME: home, T3CODE_RELEASE_BASE_URL: release.baseUrl },
+          });
+
+        // Upstream's npm launcher left the same version in a shared home, where its t3 runs it.
+        const shared = path.join(root, "shared");
+        const sharedDir = path.join(shared, "runtime/versions", VERSION);
+        const upstream = "#!/bin/sh\necho t3 v1.2.3\n";
+        yield* fs.makeDirectory(sharedDir, { recursive: true });
+        yield* fs.writeFileString(path.join(sharedDir, ".install-complete"), `${VERSION}\n`);
+        yield* fs.writeFileString(path.join(sharedDir, "t3"), upstream, { mode: 0o755 });
+        const refused = yield* runIn(shared);
+        assert.equal(refused.exitCode, 1);
+        assert.include(refused.stderr, "T3CODE_HOME=<directory>");
+        assert.equal(yield* fs.readFileString(path.join(sharedDir, "t3")), upstream);
+        assert.deepStrictEqual(release.requests, []);
+
+        const home = path.join(root, "home");
+        const result = yield* runIn(home);
         assert.equal(result.stdout.trim(), `stub serve launcher=${launcher}`, result.stderr);
         assert.include(release.requests, `/${RELEASE_TAG_PREFIX}${VERSION}/SHA256SUMS`);
         assert.equal(
-          (yield* fs.readFileString(path.join(versionDir, ".install-source"))).trim(),
+          (yield* fs.readFileString(
+            path.join(home, "runtime/versions", VERSION, ".install-source"),
+          )).trim(),
           `${RELEASE_REPOSITORY} ${RELEASE_TAG_PREFIX}${VERSION}`,
         );
       }),

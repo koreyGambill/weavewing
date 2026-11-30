@@ -195,6 +195,19 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version) -a
   (Test-Path -PathType Leaf (Join-Path $targetDir "t3.exe"))) {
   Step "Version $version is already downloaded."
 } else {
+  # A complete folder this repository did not record may be upstream's same version, which an
+  # upstream t3.cmd runs. Only a build that names itself weavewing is ours to replace.
+  $existingExe = Join-Path $targetDir "t3.exe"
+  if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version) -and
+    (Test-Path -PathType Leaf $existingExe)) {
+    $savedPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $existingBrand = try { (& $existingExe --version 2>$null | Select-Object -Last 1) } catch { "" }
+    $ErrorActionPreference = $savedPreference
+    if ("$existingBrand".Trim() -ne "weavewing v$version") {
+      Fail "$targetDir already holds another build of $version, such as upstream T3 Code's, which a t3 command may run. Install into a separate home with T3CODE_HOME=<directory>, or remove that folder if nothing runs it."
+    }
+  }
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $staging | Out-Null

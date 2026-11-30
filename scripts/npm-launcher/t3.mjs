@@ -155,6 +155,20 @@ const isComplete = (dir) => {
   }
 };
 
+/** A complete folder of this version that the fork did not record and that does not name itself weavewing. */
+function isForeign(dir) {
+  try {
+    if (fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() !== version)
+      return false;
+  } catch {
+    return false;
+  }
+  const executable = path.join(dir, process.platform === "win32" ? "t3.exe" : "t3");
+  if (!fs.existsSync(executable)) return false;
+  const probe = spawnSync(executable, ["--version"], { encoding: "utf8", timeout: 30_000 });
+  return (probe.stdout ?? "").trim().split("\n").at(-1) !== `${command} v${version}`;
+}
+
 /** Preserve concurrently published complete installs; replace only incomplete folders without the completion marker. */
 function publish(staging, dir) {
   try {
@@ -201,7 +215,14 @@ async function main() {
     );
   }
   const dir = path.join(t3Home(), "runtime", "versions", version);
-  if (!isComplete(dir)) await install(dir, key);
+  if (!isComplete(dir)) {
+    if (sourceRecord !== undefined && isForeign(dir)) {
+      throw new Error(
+        `${dir} already holds another build of ${version}, such as upstream T3 Code's, which a t3 command may run. Use a separate home with T3CODE_HOME=<directory>, or remove that folder if nothing runs it.`,
+      );
+    }
+    await install(dir, key);
+  }
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.
   const ipc = process.send !== undefined;

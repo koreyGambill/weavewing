@@ -95,6 +95,9 @@ If an earlier install left a `t3` command, it keeps working:
   longer use it, or run `weavewing uninstall` to remove both launchers and every
   downloaded version.
 - Cleanup keeps every version that either launcher runs.
+- If the shared `~/.t3` already holds upstream T3 Code's copy of the same version,
+  the install script stops instead of replacing it, because an upstream `t3` may run
+  it. Install into a separate home with `T3CODE_HOME=<directory>`.
 
 To run a release without the script, download the archive for your platform from
 [Weavewing Releases](https://github.com/koreyGambill/weavewing/releases), check it

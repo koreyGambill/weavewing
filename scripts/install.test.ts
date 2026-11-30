@@ -614,52 +614,53 @@ async function serveRelease(root: string, version: string, label: string) {
   return { server, requests, origin: `http://127.0.0.1:${address.port}` };
 }
 
+/** Runs install.sh against a fixture release without blocking this process's fixture server. */
+const installFrom = (input: {
+  readonly home: string;
+  readonly bin: string;
+  readonly origin: string;
+}) =>
+  new Promise<{ status: number | null; stderr: string }>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(
+      "sh",
+      [NodePath.resolve(import.meta.dirname, "install.sh")],
+      {
+        env: {
+          ...process.env,
+          T3CODE_CHANNEL: "",
+          T3CODE_VERSION: "1.2.3",
+          T3CODE_HOME: input.home,
+          T3CODE_INSTALL_BIN_DIR: input.bin,
+          T3CODE_RELEASE_BASE_URL: input.origin,
+        },
+        stdio: ["ignore", "ignore", "pipe"],
+      },
+    );
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stderr }));
+  });
+
 describe.skipIf(!linuxX64)("installer cache provenance", () => {
   it.each([
-    ["a bare version marker", undefined, true],
-    ["an upstream release record", "pingdotgg/t3code v1.2.3\n", true],
-    ["both markers but no executable", "koreyGambill/weavewing weavewing-v1.2.3\n", false],
-  ])("replaces a same-version folder with %s", async (_name, sourceRecord, withExecutable) => {
+    ["a bare marker on a build that names itself weavewing", undefined, "weavewing v1.2.3"],
+    ["both markers but no executable", "koreyGambill/weavewing weavewing-v1.2.3\n", undefined],
+  ])("replaces a same-version folder with %s", async (_name, sourceRecord, prints) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-source-"));
     const home = NodePath.join(root, "home");
     const target = NodePath.join(home, "runtime/versions/1.2.3");
     const { server, requests, origin } = await serveRelease(root, "1.2.3", "fork");
     try {
       await NodeFSP.mkdir(target, { recursive: true });
-      if (withExecutable)
-        await NodeFSP.writeFile(
-          NodePath.join(target, "t3"),
-          "#!/bin/sh\necho 't3 v1.2.3 upstream'\n",
-          {
-            mode: 0o755,
-          },
-        );
+      if (prints !== undefined)
+        await NodeFSP.writeFile(NodePath.join(target, "t3"), `#!/bin/sh\necho '${prints}'\n`, {
+          mode: 0o755,
+        });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
       if (sourceRecord !== undefined)
         await NodeFSP.writeFile(NodePath.join(target, ".install-source"), sourceRecord);
-      // Async, because a synchronous child would block this process's fixture server.
-      const install = () =>
-        new Promise<{ status: number | null; stderr: string }>((resolve, reject) => {
-          const child = NodeChildProcess.spawn(
-            "sh",
-            [NodePath.resolve(import.meta.dirname, "install.sh")],
-            {
-              env: {
-                ...process.env,
-                T3CODE_CHANNEL: "",
-                T3CODE_VERSION: "1.2.3",
-                T3CODE_HOME: home,
-                T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-                T3CODE_RELEASE_BASE_URL: origin,
-              },
-              stdio: ["ignore", "ignore", "pipe"],
-            },
-          );
-          let stderr = "";
-          child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-          child.on("error", reject);
-          child.on("close", (status) => resolve({ status, stderr }));
-        });
+      const install = () => installFrom({ home, bin: NodePath.join(root, "bin"), origin });
 
       const first = await install();
       expect(first.status, first.stderr).toBe(0);
@@ -685,6 +686,52 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["an upstream release record", "pingdotgg/t3code v1.2.3\n"],
+    ["no record, from a build that does not name itself", undefined],
+  ])(
+    "never replaces the runtime under an upstream t3 in a shared home, with %s",
+    async (_name, sourceRecord) => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-source-"));
+      const home = NodePath.join(root, "home");
+      const target = NodePath.join(home, "runtime/versions/1.2.3");
+      const bin = NodePath.join(root, "bin");
+      const { server, requests, origin } = await serveRelease(root, "1.2.3", "fork");
+      try {
+        await NodeFSP.mkdir(target, { recursive: true });
+        const upstream = "#!/bin/sh\necho 't3 v1.2.3'\n";
+        await NodeFSP.writeFile(NodePath.join(target, "t3"), upstream, { mode: 0o755 });
+        await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
+        if (sourceRecord !== undefined)
+          await NodeFSP.writeFile(NodePath.join(target, ".install-source"), sourceRecord);
+        await NodeFSP.mkdir(bin);
+        const upstreamLauncher = launcherScript(NodePath.join(target, "t3"));
+        await NodeFSP.writeFile(NodePath.join(bin, "t3"), upstreamLauncher, { mode: 0o755 });
+
+        const result = await installFrom({ home, bin, origin });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain("T3CODE_HOME=<directory>");
+        expect(requests).toEqual([]);
+        expect(await NodeFSP.readFile(NodePath.join(target, "t3"), "utf8")).toBe(upstream);
+        expect(await NodeFSP.readFile(NodePath.join(bin, "t3"), "utf8")).toBe(upstreamLauncher);
+        expect(await NodeFSP.readdir(bin)).toEqual(["t3"]);
+
+        // A separate home installs beside it.
+        const separate = await installFrom({
+          home: NodePath.join(root, "weavewing-home"),
+          bin,
+          origin,
+        });
+        expect(separate.status, separate.stderr).toBe(0);
+        expect(await NodeFSP.readFile(NodePath.join(target, "t3"), "utf8")).toBe(upstream);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer platforms", () => {
