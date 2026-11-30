@@ -26,7 +26,6 @@ import {
 const CONFLICT_MESSAGE =
   "This note changed elsewhere after you started editing. Copy your text, then discard your draft to see the latest note.";
 
-/** The thread's private note: read it, then edit and save it explicitly. Text-only. */
 export function ThreadNoteSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -70,8 +69,8 @@ export function ThreadNoteSheet(props: {
       : noteDraftChanged(draft)
         ? "Unsaved"
         : "Editing"
-    : note
-      ? "Private to you"
+    : note?.revision
+      ? "Saved"
       : null;
 
   return (
@@ -150,7 +149,7 @@ export function ThreadNoteSheet(props: {
               value={draft.text}
               editable={!draft.saving}
               onChangeText={(text) => editNoteDraft(key, text)}
-              placeholder="Write a private note for this thread…"
+              placeholder="Write a note for this thread…"
               textAlignVertical="top"
               className="min-h-48 rounded-xl bg-subtle px-4 py-3 text-base"
             />
