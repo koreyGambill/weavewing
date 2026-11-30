@@ -1121,7 +1121,15 @@ it.effect("a compacted thread reads every run, and run records only for its rece
     });
 
     // Nothing is compacted yet, so the whole history is current.
-    assert.deepEqual(yield* read(), expected(all));
+    const trace = traceSqlStatements();
+    assert.deepEqual(yield* read().pipe(Effect.withTracer(trace.tracer)), expected(all));
+    const plan = yield* queryPlan(
+      trace.statements.find((query) => query.includes("WITH compaction AS")),
+    );
+    assert.include(
+      plan.join("\n"),
+      "turn_items_thread_type_idx (thread_id=? AND type=? AND status=?)",
+    );
 
     // The window starts at the compaction's run. Queued run 2 and held run 4 are older but had
     // not ended by then.
