@@ -214,7 +214,11 @@ function withConfig(config: Partial<StatusSource["config"]>, extra: Partial<Stat
 describe("findEditableStatusSource", () => {
   const groups = [
     { environmentId: laptop, label: "Laptop", result: loaded([withConfig({ name: "Laptop CI" })]) },
-    { environmentId: desktop, label: "Desktop", result: loaded([withConfig({ name: "Desktop CI" })]) },
+    {
+      environmentId: desktop,
+      label: "Desktop",
+      result: loaded([withConfig({ name: "Desktop CI" })]),
+    },
   ];
 
   it("resolves the row by owning environment and source ID", () => {
@@ -296,7 +300,10 @@ describe("statusSourceEditInput", () => {
     ]) {
       expect(statusSourceEditInput(source(), invalid).kind).toBe("invalid");
     }
-    expect(statusSourceEditInput(source(), { ...draft, intervalSeconds: "86400", timeoutSeconds: "1" }).kind).toBe("save");
+    expect(
+      statusSourceEditInput(source(), { ...draft, intervalSeconds: "86400", timeoutSeconds: "1" })
+        .kind,
+    ).toBe("save");
   });
 
   it("ignores timings for a webhook source, which is never polled", () => {
@@ -314,8 +321,8 @@ describe("statusSourceSaveErrorMessage", () => {
     expect(
       statusSourceSaveErrorMessage(new StatusSourcesError({ operation: "source-not-found" })),
     ).toBe("This source was removed on the server.");
-    expect(statusSourceSaveErrorMessage(new Error("This connection requires settings.write."))).toBe(
-      "This connection requires settings.write.",
-    );
+    expect(
+      statusSourceSaveErrorMessage(new Error("This connection requires settings.write.")),
+    ).toBe("This connection requires settings.write.");
   });
 });

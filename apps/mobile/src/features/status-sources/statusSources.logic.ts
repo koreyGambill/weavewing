@@ -194,9 +194,7 @@ export interface StatusSourceEditDraft {
   readonly timeoutSeconds: string;
 }
 
-export function statusSourceEditDraft(
-  source: Pick<StatusSource, "config">,
-): StatusSourceEditDraft {
+export function statusSourceEditDraft(source: Pick<StatusSource, "config">): StatusSourceEditDraft {
   return {
     name: source.config.name,
     intervalSeconds: String(source.config.intervalSeconds),

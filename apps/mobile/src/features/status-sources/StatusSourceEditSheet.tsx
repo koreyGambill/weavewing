@@ -63,12 +63,7 @@ export function StatusSourceEditSheet(props: {
 
   const polls = statusSourcePolls(kind);
   return (
-    <Sheet
-      title="Edit status source"
-      open={open}
-      dismissDisabled={pending}
-      onClose={props.onClose}
-    >
+    <Sheet title="Edit status source" open={open} dismissDisabled={pending} onClose={props.onClose}>
       <FitSheet
         header={null}
         avoidsKeyboard
@@ -78,12 +73,7 @@ export function StatusSourceEditSheet(props: {
         footer={
           <View className="flex-row gap-3">
             <View className="flex-1">
-              <Button
-                label="Cancel"
-                fullWidth
-                disabled={pending}
-                onPress={() => setOpen(false)}
-              />
+              <Button label="Cancel" fullWidth disabled={pending} onPress={() => setOpen(false)} />
             </View>
             <View className="flex-1">
               <Button
