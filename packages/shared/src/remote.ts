@@ -218,13 +218,28 @@ const MAX_TRUSTED_PAIRING_LABEL_LENGTH = 64;
 // Bidirectional overrides, embeddings, isolates and marks can make a label read as another name.
 const LABEL_DIRECTION_CHARACTERS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const LABEL_CONTROL_CHARACTERS = /\p{Cc}+/gu;
-const VISIBLE_LABEL_CHARACTER = /[^\s\p{Default_Ignorable_Code_Point}]/u;
+// The braille blank renders as empty space but is neither whitespace nor default-ignorable.
+const LABEL_BLANK_CHARACTERS = /[\s\u2800]+/gu;
+// Ordinary scripts stack at most a few marks on one base; longer runs paint over nearby text.
+const MAX_LABEL_MARKS_PER_BASE = 4;
+const LABEL_MARK_RUN = new RegExp(
+  `(?:\\p{M}\\p{Default_Ignorable_Code_Point}*){${MAX_LABEL_MARKS_PER_BASE + 1},}`,
+  "gu",
+);
+const LABEL_MARK = /\p{M}/u;
+const VISIBLE_LABEL_CHARACTER = /[^\s\p{Default_Ignorable_Code_Point}\p{M}]/u;
 
 const displayInviteLabel = (label: string, host: string): string => {
   const clean = label
     .replace(LABEL_DIRECTION_CHARACTERS, "")
     .replace(LABEL_CONTROL_CHARACTERS, " ")
-    .replace(/\s+/gu, " ")
+    .replace(LABEL_BLANK_CHARACTERS, " ")
+    .replace(LABEL_MARK_RUN, (run) =>
+      Array.from(run)
+        .filter((character) => LABEL_MARK.test(character))
+        .slice(0, MAX_LABEL_MARKS_PER_BASE)
+        .join(""),
+    )
     .trim();
   const display = Array.from(clean).slice(0, MAX_TRUSTED_PAIRING_LABEL_LENGTH).join("").trim();
   return VISIBLE_LABEL_CHARACTER.test(display)

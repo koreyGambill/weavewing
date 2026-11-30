@@ -209,6 +209,22 @@ describe("remote", () => {
       "invisible",
       "hidden-prefix",
     ]);
+    const blankLooking = buildTrustedPairingInvite([
+      entry("stacked", "Lap" + "\u0301".repeat(12) + "top"),
+      entry("joined-stack", "Desk" + "\u0301\u200d".repeat(8) + "top"),
+      entry("accented", "ngày le\u0302\u0303 \u0e2a\u0e49\u0e21 \u0939\u093f\u0928\u094d\u0926\u0940"),
+      entry("marks-only", "\u0301\u0302\u0303"),
+      entry("braille-blank", "\u2800\u2800"),
+      entry("braille-prefix", "\u2800".repeat(64) + "Computer"),
+    ]);
+    expect(readTrustedPairingInvite(blankLooking)?.map((item) => item.label)).toEqual([
+      "Lap\u0301\u0301\u0301\u0301top",
+      "Desk\u0301\u0301\u0301\u0301top",
+      "ngày le\u0302\u0303 \u0e2a\u0e49\u0e21 \u0939\u093f\u0928\u094d\u0926\u0940",
+      "marks-only.example.test",
+      "braille-blank.example.test",
+      "Computer",
+    ]);
   });
 
   it("round-trips pairing urls through app links on every channel scheme", () => {
