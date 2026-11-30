@@ -66,7 +66,12 @@ const make = Effect.gen(function* () {
           yield* HostProcess.Environment,
         );
         const candidates = yield* provide(
-          discoverClaudeSkillCandidates(settings.value, input.cwd ?? undefined, env),
+          discoverClaudeSkillCandidates(
+            settings.value,
+            input.cwd ?? undefined,
+            env,
+            input.entry?.usageAccess === "allowed",
+          ),
         );
         return { support: "exact", skills: yield* provide(describeSkills(candidates, locations)) };
       }

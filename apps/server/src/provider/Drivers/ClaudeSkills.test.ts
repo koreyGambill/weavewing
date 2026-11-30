@@ -13,9 +13,9 @@ import { planClaudeSkillDispatch } from "./ClaudeSkillDispatch.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
 const discoverClaudeSkills = (
-  ...[config, cwd, environment = {}]: Parameters<typeof discoverSkills>
+  ...[config, cwd, environment = {}, allowStoredAccount]: Parameters<typeof discoverSkills>
 ) =>
-  discoverSkills(config, cwd, environment).pipe(
+  discoverSkills(config, cwd, environment, allowStoredAccount).pipe(
     Effect.provideService(HostProcess.Platform, "win32"),
   );
 
@@ -438,8 +438,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         }),
       );
 
+      assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}), []);
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {})).map((skill) => [
+        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}, true)).map((skill) => [
           skill.name,
           skill.path,
         ]),
@@ -458,16 +459,26 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ],
       );
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
-          CLAUDE_CODE_PLUGIN_CACHE_DIR: path.join(configDir, "relocated-cache"),
-        })).map((skill) => skill.name),
+        (yield* discoverClaudeSkills(
+          { homePath: configDir },
+          undefined,
+          {
+            CLAUDE_CODE_PLUGIN_CACHE_DIR: path.join(configDir, "relocated-cache"),
+          },
+          true,
+        )).map((skill) => skill.name),
         ["design:design-critique", "pstack:poteto-mode"],
       );
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
-          CLAUDE_CODE_OAUTH_TOKEN: "token",
-          CLAUDE_CODE_ACCOUNT_UUID: "77777777-8888-4999-aaaa-bbbbbbbbbbbb",
-        })).map((skill) => skill.name),
+        (yield* discoverClaudeSkills(
+          { homePath: configDir },
+          undefined,
+          {
+            CLAUDE_CODE_OAUTH_TOKEN: "token",
+            CLAUDE_CODE_ACCOUNT_UUID: "77777777-8888-4999-aaaa-bbbbbbbbbbbb",
+          },
+          true,
+        )).map((skill) => skill.name),
         ["design:design-critique-other-account", "pstack:poteto-mode-other-account"],
       );
       yield* fs.writeFileString(
@@ -475,7 +486,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         '{"enabledPlugins":{"pstack@synced":false}}',
       );
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {})).map(
+        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}, true)).map(
           (skill) => skill.name,
         ),
         ["design:design-critique"],
@@ -484,7 +495,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         path.join(configDir, "settings.json"),
         '{"syncClaudeAiPlugins":false}',
       );
-      assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}), []);
+      assert.deepEqual(
+        yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}, true),
+        [],
+      );
     }),
   );
 

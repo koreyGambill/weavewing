@@ -203,6 +203,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       {
         scopedLimitNames,
+        usageAccess,
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
         probeMcpServers: ({ cwd }) =>
@@ -333,6 +334,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
               ),
+            yield* usageAccess,
           );
           if (provider.auth.status === "unauthenticated") {
             yield* Cache.invalidateAll(capabilitiesProbeCache);
@@ -471,7 +473,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>
-            probeClaudeWorkspaceSnapshot(effectiveConfig, machineSnapshot, cwd, processEnv),
+            Effect.flatMap(usageAccess, (allowed) =>
+              probeClaudeWorkspaceSnapshot(
+                effectiveConfig,
+                machineSnapshot,
+                cwd,
+                processEnv,
+                allowed,
+              ),
+            ),
           ),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),

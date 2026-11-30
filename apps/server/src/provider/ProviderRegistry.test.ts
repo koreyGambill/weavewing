@@ -4200,6 +4200,27 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("publishes user skills in the environment status", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "claude-status-skills-" });
+        const skill = path.join(homePath, "skills", "review");
+        yield* fs.makeDirectory(skill, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(skill, "SKILL.md"),
+          "---\nname: review\ndescription: Review a change\n---\n",
+        );
+        const status = yield* checkClaudeProviderStatus(
+          { ...defaultClaudeSettings, homePath },
+          claudeCapabilities(),
+          { ANTHROPIC_BASE_URL: "" },
+        );
+
+        assert.include(status.skills?.map(({ name }) => name) ?? [], "review");
+      }).pipe(Effect.provide(layerMockSpawner(() => ({ stdout: "1.0.0\n", stderr: "", code: 0 })))),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
