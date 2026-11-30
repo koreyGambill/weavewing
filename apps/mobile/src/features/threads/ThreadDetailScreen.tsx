@@ -1746,6 +1746,7 @@ function ThreadDetailBody(
                         open={props.waitingSheetOpen === true}
                         onOpenChange={(open) => props.onWaitingSheetOpenChange?.(open)}
                         questionRows={questionRows}
+                        workspaceRoot={props.threadCwd}
                         renderQuestion={(questionId, onDone) => (
                           <ThreadQuestionPane
                             threadRef={questionThreadRef}

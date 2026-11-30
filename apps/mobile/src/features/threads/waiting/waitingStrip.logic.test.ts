@@ -68,6 +68,22 @@ describe("waitingSummary", () => {
     // Only a discussion remains, so the strip still shows.
     expect(waitingSummary(rows.slice(1), counts({}))?.discussing).toBe(1);
   });
+
+  it("counts tracked answers to read and owed, and the answers the sheet does not list", () => {
+    expect(waitingSummary([], counts({ owed: 2, live: 0 }))).toEqual({
+      counts: [],
+      discussing: 0,
+      owedAnswers: 2,
+      total: 0,
+      unlisted: 2,
+    });
+    expect(waitingSummary([], counts({ answer: 3, owed: 4, live: 0 }), 5)).toMatchObject({
+      answersToRead: 3,
+      owedAnswers: 4,
+      total: 3,
+      unlisted: 2,
+    });
+  });
 });
 
 describe("groupWaitingRows", () => {

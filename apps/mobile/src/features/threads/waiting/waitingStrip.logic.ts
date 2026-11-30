@@ -1,6 +1,7 @@
 import {
   isWaitingItemState,
   waitingTotal,
+  waitingTotalWithAnswers,
   type WaitingCounts,
   type WaitingItemKind,
   type WaitingItemSummary,
@@ -23,33 +24,49 @@ export const WAITING_KIND_HEADING: Record<WaitingItemKind, string> = {
 export interface WaitingSummary {
   readonly counts: ReadonlyArray<{ readonly kind: WaitingItemKind; readonly count: number }>;
   readonly discussing: number;
+  /** Tracked answers the user has not read yet. */
+  readonly answersToRead?: number;
+  /** Tracked asks the agent still owes an answer. */
+  readonly owedAnswers?: number;
   readonly total: number;
   /** Items still waiting that the thread's capped rows do not list. */
   readonly unlisted: number;
 }
 
+export function trackedAnswerCountLabel(count: number, status: "to read" | "owed"): string {
+  return `${count} ${count === 1 ? "answer" : "answers"} ${status}`;
+}
+
 /**
- * What the strip says, or null when nothing waits on the user and nothing is being discussed.
- * Every number comes from the exact counts, never from how many rows the thread lists.
+ * What the strip says, or null when nothing waits on the user, nothing is being discussed and
+ * no answer is owed. Every number comes from the exact counts, never from how many rows the
+ * thread lists; `listedAnswers` is how many tracked answers the sheet lists.
  */
 export function waitingSummary(
   rows: ReadonlyArray<WaitingItemSummary> | undefined,
   counts: WaitingCounts | undefined,
+  listedAnswers = 0,
 ): WaitingSummary | null {
   if (counts === undefined) return null;
   const live = (rows ?? []).filter((row) => isWaitingItemState(row.state));
   // An older server omits `discussing` and `live`; the rows stand in for the first, and without
-  // the second nothing claims that rows are missing.
+  // the second nothing claims that rows are missing. It omits `answer` and `owed` too, which
+  // then count nothing.
   const discussing = counts.discussing ?? live.filter((row) => row.state === "discussing").length;
-  const total = waitingTotal(counts);
-  if (total === 0 && discussing === 0) return null;
+  const total = waitingTotalWithAnswers(counts);
+  const owedAnswers = counts.owed ?? 0;
+  if (total === 0 && discussing === 0 && owedAnswers === 0) return null;
   return {
     counts: WAITING_KINDS.flatMap((kind) =>
       counts[kind] > 0 ? [{ kind, count: counts[kind] }] : [],
     ),
     discussing,
+    ...(counts.answer ? { answersToRead: counts.answer } : {}),
+    ...(owedAnswers ? { owedAnswers } : {}),
     total,
-    unlisted: counts.live === undefined ? 0 : Math.max(0, counts.live - live.length),
+    unlisted:
+      (counts.live === undefined ? 0 : Math.max(0, counts.live - live.length)) +
+      Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers),
   };
 }
 
