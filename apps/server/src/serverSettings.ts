@@ -254,7 +254,7 @@ function ensureProviderInstanceMutationAllowed(
       return Effect.fail(
         new ServerSettingsError({
           settingsPath,
-          operation: "set-provider-usage-access",
+          operation: "write-file",
           providerInstanceId: mutation.instanceId,
         }),
       );

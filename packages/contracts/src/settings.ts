@@ -2049,7 +2049,6 @@ export const ServerSettingsOperation = Schema.Literals([
   "normalize",
   "check-exists",
   "create-provider-instance",
-  "set-provider-usage-access",
   "read-file",
   "read-provider-history",
   "read-project-settings",
