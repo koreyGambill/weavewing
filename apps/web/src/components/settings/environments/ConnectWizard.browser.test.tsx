@@ -9,7 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { readTrustedPairingInvite } from "@t3tools/shared/remote";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
@@ -144,13 +144,6 @@ function trustedModel(...groups: ReadonlyArray<ReadonlyArray<ReachServer>>) {
 }
 
 describe("PairDeviceForm", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(NOW);
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
   const denial = managedCapabilityDenial(remoteClientsOff, "remoteClients")!;
 
   it("follows the chosen server's policy, not the primary's", async () => {
@@ -171,6 +164,7 @@ describe("PairDeviceForm", () => {
 
   it("pairs selected trusted computers and revokes unused grants if one refuses", async () => {
     setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
     state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
       issuedGrant(environmentId),
     );
@@ -253,6 +247,7 @@ describe("PairDeviceForm", () => {
 
   it("invites each peer at its own protected route, shown before the invitation is made", async () => {
     setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
     useUiStateStore.setState({ defaultAdvertisedEndpointKey: "tailscale:magicdns:https" });
     state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
       issuedGrant(environmentId),
@@ -299,6 +294,7 @@ describe("PairDeviceForm", () => {
 
   it("shows an invitation's earliest grant expiry and hides it once that grant expires", async () => {
     setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
     const laptop = connectedServer(serviceId, "Laptop");
     const desktop = connectedServer(desktopId, "Desktop");
     const servers = [laptop, desktop];
@@ -329,6 +325,7 @@ describe("PairDeviceForm", () => {
 
   it("revokes every grant an invitation issued and retries only the ones that failed", async () => {
     setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
     state.createPairingCredential.mockImplementation(async ({ environmentId }) =>
       issuedGrant(environmentId),
     );
