@@ -40,6 +40,8 @@ export interface CheckpointCaptureServiceV2Shape {
     readonly runId: RunId;
     readonly scopeId: CheckpointScopeId;
   }) => Effect.Effect<void, CheckpointCaptureExecutionError>;
+  /** Release a finished run when its capture has exhausted the outbox retry budget. */
+  readonly releasePending: CheckpointCaptureServiceV2Shape["execute"];
 }
 
 export class CheckpointCaptureServiceV2 extends Context.Service<
@@ -74,11 +76,11 @@ export const layer: Layer.Layer<
       // Stopped runs remain terminal; their checkpoint is the next message's rollback point.
       const stopped = run?.status === "interrupted" || run?.status === "cancelled";
 
-      // A checkpoint on a settled run proves this at-least-once effect already committed.
+      // At-least-once retries also see runs whose failed capture was already released.
       if (
         run !== undefined &&
-        run.checkpointId !== null &&
-        (run.status === "completed" || stopped)
+        ((run.status === "completed" && run.checkpointPending !== true) ||
+          (stopped && run.checkpointId !== null))
       ) {
         return;
       }
@@ -203,6 +205,15 @@ export const layer: Layer.Layer<
           });
           const current = runs[0];
           if (
+            current?.checkpointPending === true &&
+            current.activeAttemptId !== run.activeAttemptId
+          ) {
+            return yield* new CheckpointCaptureExecutionError({
+              ...input,
+              cause: "The checkpoint target changed during capture.",
+            });
+          }
+          if (
             current === undefined ||
             current.activeAttemptId !== run.activeAttemptId ||
             current.checkpointId !== null ||
@@ -270,6 +281,46 @@ export const layer: Layer.Layer<
     });
 
     return CheckpointCaptureServiceV2.of({
+      releasePending: Effect.fn("CheckpointCaptureServiceV2.releasePending")(function (input) {
+        return commands
+          .withLock(
+            input.threadId,
+            Effect.gen(function* () {
+              const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [input.runId],
+              });
+              const run = runs[0];
+              if (run?.checkpointPending !== true) return;
+              const { checkpointPending: _pending, delegatedCompletion: _cohort, ...payload } = run;
+              const now = yield* DateTime.now;
+              const commandId = CommandId.make(
+                `command:effect:checkpoint.capture:${run.id}:release`,
+              );
+              yield* eventSink.commitCommand({
+                commandId,
+                threadId: input.threadId,
+                commandType: "checkpoint.capture.release",
+                acceptedAt: now,
+                effects: [],
+                events: [
+                  {
+                    id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
+                    type: "run.updated",
+                    threadId: input.threadId,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: now,
+                    payload,
+                  },
+                ],
+              });
+            }),
+          )
+          .pipe(
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.void }),
+            Effect.mapError((cause) => new CheckpointCaptureExecutionError({ ...input, cause })),
+          );
+      }),
       execute: Effect.fn("CheckpointCaptureServiceV2.execute")(function (input) {
         return execute(input).pipe(
           Effect.mapError((cause) =>

@@ -81,6 +81,16 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
     ),
   );
 
+// A failed release still owns the run's checkpoint barrier.
+const checkpointReleaseFailed = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists(
+      (error) =>
+        isOrchestrationEffectExecutionError(error) &&
+        RunFinalizationService.isCheckpointReleaseError(error.cause),
+    ),
+  );
+
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
@@ -609,6 +619,7 @@ export const layerExecutor: Layer.Layer<
                 threadId: effect.threadId,
                 runId: effect.request.runId,
                 scopeId: effect.request.scopeId,
+                releaseOnFailure: !willRetry,
               })
               .pipe(
                 // Completion bookkeeping must survive a missed live run update, including capture retries.
@@ -1028,7 +1039,8 @@ export const layerWithOptions = (
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
             : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause))
+                (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause)) &&
+                !checkpointReleaseFailed(exit.cause)
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))

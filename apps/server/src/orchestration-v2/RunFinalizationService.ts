@@ -1,4 +1,5 @@
 import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -21,10 +22,15 @@ export class RunFinalizationError extends Schema.TaggedError<RunFinalizationErro
     threadId: ThreadId,
     runId: RunId,
     scopeId: CheckpointScopeId,
-    operation: Schema.Literals(["capture-checkpoint", "refresh-workspace"]),
+    operation: Schema.Literals(["capture-checkpoint", "release-checkpoint", "refresh-workspace"]),
     cause: Schema.Defect(),
   },
 ) {}
+
+const isRunFinalizationError = Schema.is(RunFinalizationError);
+
+export const isCheckpointReleaseError = (error: unknown) =>
+  isRunFinalizationError(error) && error.operation === "release-checkpoint";
 
 export class RunFinalizationRefreshError extends Schema.TaggedError<RunFinalizationRefreshError>()(
   "RunFinalizationRefreshError",
@@ -49,6 +55,7 @@ export class RunFinalizationService extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly scopeId: CheckpointScopeId;
+      readonly releaseOnFailure?: boolean;
     }) => Effect.Effect<void, RunFinalizationError>;
   }
 >()("t3/orchestration-v2/RunFinalizationService") {}
@@ -62,13 +69,26 @@ const make = Effect.gen(function* () {
   const finalize: RunFinalizationService["Service"]["finalize"] = Effect.fn(
     "RunFinalizationService.finalize",
   )(function* (input) {
-    yield* checkpointCapture
-      .execute(input)
-      .pipe(
-        Effect.mapError(
-          (cause) => new RunFinalizationError({ ...input, operation: "capture-checkpoint", cause }),
-        ),
-      );
+    yield* checkpointCapture.execute(input).pipe(
+      Effect.mapError(
+        (cause) => new RunFinalizationError({ ...input, operation: "capture-checkpoint", cause }),
+      ),
+      Effect.catchCauseIf(
+        (cause) => input.releaseOnFailure === true && !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          checkpointCapture.releasePending(input).pipe(
+            Effect.mapError(
+              (failure) =>
+                new RunFinalizationError({
+                  ...input,
+                  operation: "release-checkpoint",
+                  cause: failure,
+                }),
+            ),
+            Effect.andThen(Effect.failCause(cause)),
+          ),
+      ),
+    );
     const projection = yield* projections
       .getCheckpointContext(input.threadId)
       .pipe(
