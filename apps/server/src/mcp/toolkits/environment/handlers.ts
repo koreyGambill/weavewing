@@ -75,6 +75,7 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
 }
 
 const decodeMcpServerUpdate = Schema.decodeUnknownEffect(McpServerUpdate);
+const encodeApproval = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -209,7 +210,9 @@ const makeApprovals = () => {
     args: ReadonlyArray<string>,
   ) {
     const workspace = yield* ThreadWorkspace;
-    const configuration = JSON.stringify({ projectId, name, server, command, args });
+    const configuration = yield* encodeApproval({ projectId, name, server, command, args }).pipe(
+      Effect.mapError(() => invalid("Could not encode the MCP command approval.")),
+    );
     const request = pending.get(threadId);
     if (request?.configuration === configuration) {
       const current = yield* workspace.get({ threadId }).pipe(Effect.mapError(unavailable));
@@ -232,13 +235,16 @@ const makeApprovals = () => {
       return request.questionId;
     }
 
+    const details = yield* encodeApproval([command, ...args]).pipe(
+      Effect.mapError(() => invalid("Could not encode the MCP command.")),
+    );
     const current = yield* workspace
       .questionAsk({
         threadId,
         questions: [
           {
             prompt: `Allow the ${name} MCP server to run a command in this project?`,
-            details: JSON.stringify([command, ...args]),
+            details,
             options: [
               { id: "approve", label: "Allow this command" },
               { id: "decline", label: "Decline" },

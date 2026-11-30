@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -42,13 +43,16 @@ function layer(input: {
   return ThreadMcpServers.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ServerSettings.ServerSettingsService.layerTest({
-          mcpServers: {
-            "managed-docs": {
-              enabled: false,
-              transport: { type: "http", url: "https://example.test/mcp", headers: [] },
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              "managed-docs": {
+                enabled: false,
+                transport: { type: "http", url: "https://example.test/mcp", headers: [] },
+              },
             },
-          },
+          }),
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadRecords: () =>

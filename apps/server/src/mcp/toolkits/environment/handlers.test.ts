@@ -13,7 +13,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
@@ -70,7 +69,7 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
         }),
       }),
       Layer.mock(Project.ProjectService)({
-        getById: () => Effect.succeed(Option.some({} as never)),
+        getById: () => Effect.succeedSome({} as never),
       }),
       Layer.mock(ThreadWorkspace)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
@@ -168,7 +167,7 @@ it.effect.each([
         }),
       }),
       Layer.mock(Project.ProjectService)({
-        getById: () => Effect.succeed(Option.some({} as never)),
+        getById: () => Effect.succeedSome({} as never),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(Settings.ServerSettingsService)({
@@ -224,9 +223,12 @@ it.effect.each([
         return;
       }
       if (operation === "command") {
-        yield* write(commandServer);
+        const requested = yield* write(commandServer);
+        expect(requested.at(-1)?.result).toMatchObject({ approvalQuestionId: "Q1" });
         expect(yield* Ref.get(current)).toEqual(DEFAULT_SERVER_SETTINGS);
-        expect((yield* Ref.get(approvals)).questions).toHaveLength(1);
+        expect((yield* Ref.get(approvals)).questions).toMatchObject([
+          { id: "Q1", details: '["/usr/bin/tracker","--stdio"]' },
+        ]);
 
         for (const answeredBy of ["agent", "user"] as const) {
           yield* Ref.update(approvals, (old) => ({
@@ -234,7 +236,7 @@ it.effect.each([
             questions: old.questions.map((q) => ({
               ...q,
               answeredBy,
-              state: "answered",
+              state: "answered" as const,
               closedAt: fakeDate,
               answer: { chosenOptionIds: ["approve"], notes: "", submittedAt: fakeDate },
             })),
