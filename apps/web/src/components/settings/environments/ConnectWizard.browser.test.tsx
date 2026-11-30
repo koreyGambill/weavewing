@@ -1,3 +1,4 @@
+import { recordServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
@@ -13,7 +14,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
-import { render } from "../../../../test/render";
+import { act, fakeTimers, render } from "../../../../test/render";
 import { ConnectWizard, PairDeviceForm } from "./ConnectWizard";
 import { openConnectWizard } from "./connectWizardStore";
 import { buildReachModel } from "./reachModel.logic";
@@ -292,9 +293,8 @@ describe("PairDeviceForm", () => {
     ]);
   });
 
-  it("shows an invitation's earliest grant expiry and hides it once that grant expires", async () => {
+  it("hides an open invitation at its earliest grant deadline across server clocks", async () => {
     setup([]);
-    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
     const laptop = connectedServer(serviceId, "Laptop");
     const desktop = connectedServer(desktopId, "Desktop");
     const servers = [laptop, desktop];
@@ -303,24 +303,38 @@ describe("PairDeviceForm", () => {
     );
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Desktop" }));
-    state.createPairingCredential
-      .mockResolvedValueOnce(issuedGrant("service", 10 * 60_000))
-      .mockResolvedValueOnce(issuedGrant("desktop", 90_000));
-    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
-    await expect.element(screen.getByRole("textbox", { name: "Pairing invitation" })).toBeVisible();
-    await expect.element(screen.getByText("Expires in 1m 30s", { exact: true })).toBeVisible();
+    using _timers = fakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const peerSkewMs = 4 * 60_000;
+    const peerLifetimeMs = 90_500;
+    recordServerClock(desktopId, {
+      serverTimeMs: NOW + peerSkewMs,
+      requestedAtMs: NOW,
+      receivedAtMs: NOW,
+    });
+    try {
+      state.createPairingCredential
+        .mockResolvedValueOnce(issuedGrant("service", 120_000))
+        .mockResolvedValueOnce(issuedGrant("desktop", peerLifetimeMs + peerSkewMs));
+      const createLink = screen.getByRole("button", { name: "Create link" }).element();
+      await act(async () => (createLink as HTMLButtonElement).click());
+      const invitation = screen.getByRole("textbox", { name: "Pairing invitation" });
+      expect(invitation.query()).not.toBeNull();
+      expect(screen.getByText("Expires in 1m 30s", { exact: true }).query()).not.toBeNull();
 
-    state.revokePairingLink.mockResolvedValue(AsyncResult.success({ revoked: true }));
-    await userEvent.click(screen.getByRole("button", { name: "Revoke all" }));
-    state.createPairingCredential
-      .mockResolvedValueOnce(issuedGrant("service"))
-      .mockResolvedValueOnce(issuedGrant("desktop", -1_000));
-    await userEvent.click(screen.getByRole("button", { name: "Create link" }));
-    await expect.element(screen.getByText("Expired", { exact: true })).toBeVisible();
-    await expect
-      .element(screen.getByText("This invitation expired.", { exact: false }))
-      .toBeVisible();
-    expect(screen.getByRole("textbox", { name: "Pairing invitation" }).query()).toBeNull();
+      await act(() => vi.advanceTimersByTime(peerLifetimeMs - 1));
+      expect(invitation.query()).not.toBeNull();
+
+      await act(() => vi.advanceTimersByTime(1));
+      expect(invitation.query()).toBeNull();
+      expect(screen.getByText("Expired", { exact: true }).query()).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Revoke all" }).query()).not.toBeNull();
+    } finally {
+      recordServerClock(desktopId, {
+        serverTimeMs: undefined,
+        requestedAtMs: NOW,
+        receivedAtMs: NOW,
+      });
+    }
   });
 
   it("revokes every grant an invitation issued and retries only the ones that failed", async () => {
