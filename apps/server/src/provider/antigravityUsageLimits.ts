@@ -208,7 +208,7 @@ function modelWindows(models: typeof Models.Type) {
 }
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
-  readonly profileDirectory: string;
+  readonly appDataDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -217,7 +217,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const crypto = yield* Digest.Digest;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "acp_token.json");
+  const tokenPath = path.join(input.appDataDirectory, "acp_token.json");
   let cached:
     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
     | undefined;

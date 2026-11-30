@@ -14,7 +14,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
+import {
+  resolveAntigravityInstanceDirectories,
+  resolveAntigravityProfileLocation,
+} from "../antigravityAuthSupport.ts";
+import { resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 import {
   antigravityRateModel,
   makeAntigravityUsageCache,
@@ -68,7 +72,11 @@ const make = Effect.gen(function* () {
   }) {
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-    for (const { instanceId } of instances.filter((instance) => instance.configured)) {
+    const platform = yield* HostProcess.Platform;
+    const home = yield* HostProcess.HomeDirectory;
+    for (const { instanceId, config, environment } of instances.filter(
+      (instance) => instance.configured,
+    )) {
       const directories = yield* resolveAntigravityInstanceDirectories(
         host.paths.stateDir,
         instanceId,
@@ -85,6 +93,12 @@ const make = Effect.gen(function* () {
         ),
       );
       roots.push(path.join(directories.profile, "antigravity-acp"));
+      roots.push(
+        resolveAntigravityProfileLocation(path, {
+          homePath: config?.homePath ?? "",
+          userHome: resolveAntigravityUserHome(platform, environment, home),
+        }).appDataDirectory,
+      );
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {

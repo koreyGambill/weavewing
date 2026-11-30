@@ -141,7 +141,7 @@ function turnFailure(
   });
 }
 
-const conversationSegments = ["antigravity-acp", "conversations"];
+const conversationSegments = ["conversations"];
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -150,7 +150,7 @@ const conversationSegments = ["antigravity-acp", "conversations"];
  * that evidence a typed `refusal` still fails the turn.
  */
 export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
-  profileDirectory: string,
+  appDataDirectory: string,
   sessionId: string,
 ) {
   const typedOnly = (result: EffectAcpSchema.PromptResponse) =>
@@ -159,7 +159,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
     try: async () => {
-      const root = await antigravityProfileRoot(profileDirectory);
+      const root = await antigravityProfileRoot(appDataDirectory);
       if (root === undefined) return undefined;
       if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
         return undefined;

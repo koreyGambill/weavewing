@@ -1,19 +1,26 @@
 import {
+  AntigravitySettings,
   isProviderNativeSubagentThread,
   OrchestrationV2GetNativeChildWorkError,
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
 } from "@t3tools/contracts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import * as ServerConfig from "../config.ts";
 import { readAntigravityChildWork } from "../provider/acp/AntigravityChildWork.ts";
-import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import { resolveAntigravityProfileLocation } from "../provider/antigravityAuthSupport.ts";
+import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkills.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+
+const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
 
 /** Reads what a provider-native subagent's children did, on demand. Other providers stream real child sessions. */
 export class NativeChildWorkQuery extends Context.Service<
@@ -32,8 +39,7 @@ const NO_CHILDREN: OrchestrationV2GetNativeChildWorkResult = { children: [] };
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const { stateDir } = yield* ServerConfig.ServerConfig;
-  const digest = yield* Digest.Digest;
+  const settings = yield* ServerSettingsService;
   const path = yield* Path.Path;
 
   const getNativeChildWork = Effect.fn("NativeChildWorkQuery.getNativeChildWork")(
@@ -82,12 +88,24 @@ const make = Effect.gen(function* () {
       if (!rootSessionId || providerThread?.providerInstanceId !== subagent.providerInstanceId) {
         return NO_CHILDREN;
       }
-      const directories = yield* resolveAntigravityInstanceDirectories(
-        stateDir,
-        subagent.providerInstanceId,
-      ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
+      const entry = (yield* settings.getSettings).providerInstances[subagent.providerInstanceId];
+      const environment = yield* mergeProviderInstanceEnvironment(
+        entry?.environment,
+        yield* HostProcess.Environment,
+      );
+      const location = resolveAntigravityProfileLocation(path, {
+        homePath: Option.match(decodeAntigravitySettings(entry?.config ?? {}), {
+          onNone: () => "",
+          onSome: (config) => config.homePath,
+        }),
+        userHome: resolveAntigravityUserHome(
+          yield* HostProcess.Platform,
+          environment,
+          yield* HostProcess.HomeDirectory,
+        ),
+      });
       const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
+        appDataDirectory: location.appDataDirectory,
         rootSessionId,
         nativeTaskId,
         launch: { title: subagent.title, prompt: subagent.prompt },

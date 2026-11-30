@@ -12,9 +12,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient } from "effect/http";
 
@@ -22,10 +24,7 @@ import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
-import {
-  ANTIGRAVITY_AUTH_STDOUT_PREFIX,
-  resolveAntigravityInstanceDirectories,
-} from "../antigravityAuthSupport.ts";
+import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -56,8 +55,16 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+const loginUrl =
+  "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=fixture-state";
+
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
-  options: { readonly config?: Partial<AntigravitySettings>; readonly enabled?: boolean } = {},
+  options: {
+    readonly config?: Partial<AntigravitySettings>;
+    readonly enabled?: boolean;
+    /** Share the CLI sign-in in the fixture home's ~/.gemini instead of a private profile. */
+    readonly shared?: boolean;
+  } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -73,6 +80,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
+  const userHome = path.join(root, "home");
+  const loginCodePath = path.join(root, "login-code.txt");
   const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}`;
 
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -88,15 +97,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     const executablePath = path.join(directory, "agy_acp_server.par");
     const harnessPath = path.join(directory, "localharness_external");
     yield* fs.makeDirectory(directory, { recursive: true });
-    const authorizationUrl =
-      "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=fixture-state";
     yield* fs.writeFileString(
       executablePath,
       [
         "#!/bin/sh",
-        ...(options.loginRequired
-          ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
-          : []),
+        // `agy acp --login` prints its link, reads one pasted line, stores the sign-in and exits.
+        `case " $* " in *" --login "*)`,
+        `  printf 'Open this link in a browser to log in with Google:\\n\\n  %s\\n\\nThen paste the authorization code:\\n' ${shellQuote(loginUrl)}`,
+        `  IFS= read -r code && printf '%s' "$code" > "$T3_TEST_LOGIN_CODE_PATH"; exit $?;;`,
+        "esac",
+        ...(options.loginRequired ? ["export T3_ACP_REQUIRE_AUTH=1"] : []),
         ...(options.newSessionErrorData === undefined
           ? []
           : [
@@ -209,9 +219,15 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     instanceId,
     displayName: "Google test account",
     enabled: options.enabled ?? true,
-    config: { ...AntigravityDriver.defaultConfig(), ...options.config },
+    config: {
+      ...AntigravityDriver.defaultConfig(),
+      ...(options.shared ? {} : { homePath: profileDirectory }),
+      ...options.config,
+    },
     environment: [
       { name: "PATH", value: instancePath },
+      { name: "HOME", value: userHome },
+      { name: "T3_TEST_LOGIN_CODE_PATH", value: loginCodePath },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
@@ -250,6 +266,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     fs,
     path,
     profileDirectory,
+    userHome,
+    loginCodePath,
     directories,
     instancePath,
     first,
@@ -338,19 +356,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
         expect(h.releases).toEqual([h.first.version, h.second.version]);
         const requests = yield* h.readRequests;
+        // Google sign-in comes from `agy acp --login`, so sessions never authenticate themselves.
         expect(requests.map((request) => request.method)).toEqual([
           "initialize",
-          "auth/login",
           "session/new",
           "initialize",
-          "auth/login",
           "session/new",
         ]);
-        expect(
-          requests
-            .filter((request) => request.method === "auth/login")
-            .map((request) => request.params?.methodId),
-        ).toEqual(["oauth-personal", "oauth-personal"]);
         expect(
           requests
             .filter((request) => request.method === "session/new")
@@ -540,6 +552,88 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(JSON.stringify(after)).not.toContain("sk-secret-123");
         yield* h.assertClosed;
       }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "shares the CLI's own sign-in in ~/.gemini by default and leaves that folder untouched",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ shared: true });
+        h.controls.selected = { ...h.first, harnessPath: null };
+        yield* h.refresh();
+        const geminiHome = h.path.join(h.userHome, ".gemini");
+        const launch = h.launches.at(-1);
+        expect(launch?.args).toEqual(["acp", "--gemini-dir", geminiHome]);
+        expect(launch?.profileDirectory).toBe(geminiHome);
+        expect(launch?.forceFileStorage).toBeUndefined();
+        expect(launch?.credentialKeys).toEqual([]);
+        expect(yield* h.fs.exists(geminiHome)).toBe(false);
+        expect(yield* h.fs.exists(h.profileDirectory)).toBe(false);
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.auth.canLogout).toBe(false);
+        const auth = h.instance.auth;
+        if (!auth) return yield* Effect.die("Antigravity does not expose sign-in.");
+        const signOut = yield* auth.logout(Effect.void).pipe(Effect.flip);
+        expect(signOut.detail).toContain("sign out with the agy CLI");
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "signs in with the CLI's paste-code flow and passes the pasted code to it",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ shared: true });
+        h.controls.selected = { ...h.first, harnessPath: null };
+        const auth = h.instance.auth;
+        if (!auth?.respond) return yield* Effect.die("Antigravity does not expose sign-in.");
+        const owner = "driver-test-owner";
+        const started = yield* auth.start(owner);
+        const waiting = yield* auth.subscribe(owner).pipe(
+          Stream.filter((state) => state.phase === "waiting"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(waiting.authorizationUrl).toBe(loginUrl);
+        yield* auth.respond(owner, {
+          instanceId: h.instance.instanceId,
+          flowId: started.flowId!,
+          interactionId: started.flowId!,
+          response: { type: "credentials", values: { code: "4/0Ab-driver-code" } },
+        });
+        const finished = yield* auth.subscribe(owner).pipe(
+          Stream.filter((state) => state.phase === "succeeded" || state.phase === "failed"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(finished.phase).toBe("succeeded");
+        expect(yield* h.fs.readFileString(h.loginCodePath)).toBe("4/0Ab-driver-code");
+        expect(h.launches[0]?.args).toEqual([
+          "acp",
+          "--login",
+          "--gemini-dir",
+          h.path.join(h.userHome, ".gemini"),
+        ]);
+        expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("authenticated");
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)("refuses in-app sign-in on the 1.4.5 harness runtime", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const auth = h.instance.auth;
+      if (!auth) return yield* Effect.die("Antigravity does not expose sign-in.");
+      yield* auth.start("driver-test-owner");
+      const failed = yield* auth.subscribe("driver-test-owner").pipe(
+        Stream.filter((state) => state.phase === "failed"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(failed.message).toContain("Update Antigravity");
+      expect(h.launches).toEqual([]);
+    }),
   );
 
   it.effect.skipIf(windowsHost)(

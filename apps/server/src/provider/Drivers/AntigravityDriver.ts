@@ -7,10 +7,6 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
-import {
-  NodeRuntimeUnavailableError,
-  nodeRuntimeUnavailableMessage,
-} from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -41,6 +37,8 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  resolveAntigravityProfileLocation,
+  startAntigravityLogin,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
@@ -76,7 +74,6 @@ import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./Antigra
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
-const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
 const REFRESH_FAILED =
@@ -147,13 +144,22 @@ export const AntigravityDriver: ProviderDriver<
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
     };
-    const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
     const userHome = resolveAntigravityUserHome(
       yield* HostProcess.Platform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
+    const location = resolveAntigravityProfileLocation(path, {
+      homePath: settings.homePath,
+      userHome,
+    });
+    // The shared CLI profile signs in with Google through the CLI and keeps the CLI's own method.
+    const authConfigIssue = location.isPrivate ? antigravityAuthConfigIssue(auth) : null;
+    const usesBrowser = !location.isPrivate || antigravityAuthUsesBrowser(auth.authMethod);
+    const authLabel = location.isPrivate
+      ? antigravityAuthLabel(auth.authMethod)
+      : "Antigravity CLI account";
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
@@ -170,10 +176,9 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const profileDirectory = directories.profile;
     for (const directory of [
       directories.runtimeTemp,
-      path.join(profileDirectory, "antigravity-acp", "tmp"),
+      path.join(directories.profile, "antigravity-acp", "tmp"),
     ]) {
       const removeRetired = yield* retireAntigravityRuntimeTempDirs(directory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -197,13 +202,7 @@ export const AntigravityDriver: ProviderDriver<
         Effect.map((catalog) => stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog))),
       );
 
-    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner">,
-    ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
-      AcpErrors.AcpError | ProviderSetupError,
-      Scope.Scope
-    > {
+    const prepareLaunch = Effect.fn("AntigravityDriver.prepareLaunch")(function* () {
       if (authConfigIssue !== null) {
         return yield* new ProviderSetupError({
           instanceId,
@@ -223,7 +222,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        location,
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -231,17 +230,6 @@ export const AntigravityDriver: ProviderDriver<
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : cause,
-        ),
       );
       // Use one directory per process; shared cleanup could delete files another session still reads.
       // Remove after the child dies, best-effort on Windows where handles may outlive the kill;
@@ -267,10 +255,22 @@ export const AntigravityDriver: ProviderDriver<
               ),
             ),
       );
+      return { executable, profile, runtimeTempDirectory };
+    });
+
+    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
+      input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner">,
+    ): Effect.fn.Return<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      AcpErrors.AcpError | ProviderSetupError,
+      Scope.Scope
+    > {
+      const { executable, profile, runtimeTempDirectory } = yield* prepareLaunch();
       const runtime = yield* makeAntigravityAcpRuntime({
         ...input,
         runtimeVersion: executable.version,
-        authMethod: auth.authMethod,
+        // Google sign-in is stored by `agy acp --login`; only credential methods authenticate here.
+        ...(usesBrowser ? {} : { authenticateWith: auth.authMethod }),
         childProcessSpawner: spawner,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
@@ -291,57 +291,85 @@ export const AntigravityDriver: ProviderDriver<
             .start()
             .pipe(
               Effect.tapError((cause): Effect.Effect<void> =>
-                input.onAuthorizationUrl === undefined && isAntigravitySignInRequiredError(cause)
-                  ? provider.onAuthRequired
-                  : Effect.void,
+                isAntigravitySignInRequiredError(cause) ? provider.onAuthRequired : Effect.void,
               ),
             ),
       };
     });
 
-    const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
-      input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
-    ) {
-      const cwd = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ProviderSetupError({
+    const startLogin = Effect.gen(function* () {
+      const { executable, profile, runtimeTempDirectory } = yield* prepareLaunch().pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "ProviderSetupError"
+            ? cause
+            : new ProviderSetupError({
                 instanceId,
                 operation: "start",
-                detail: "Could not create an Antigravity setup workspace.",
+                detail: cause.detail,
+                cause,
               }),
-          ),
-        );
-      let sessionId: string | undefined;
-      yield* Effect.addFinalizer(() =>
-        removeAntigravitySessionFiles({
-          profileDirectory,
-          sessionId,
-          cwd,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
         ),
       );
-      const runtime = yield* makeRuntime({
-        cwd,
-        mcpServers: [],
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-      });
-      return {
-        ...runtime,
-        start: () =>
-          runtime.start().pipe(
-            Effect.tap((started) =>
-              Effect.sync(() => {
-                sessionId = started.sessionId;
-              }),
-            ),
-          ),
-      };
+      if (executable.harnessPath !== null) {
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "start",
+          detail: "This Antigravity runtime cannot sign in from T3 Code. Update Antigravity first.",
+        });
+      }
+      return yield* startAntigravityLogin({
+        instanceId,
+        spawn: buildAntigravityAcpSpawnInput({
+          installation: executable,
+          profile,
+          cwd: runtimeTempDirectory,
+          baseEnv: processEnvironment,
+          auth,
+          runtimeTempDirectory,
+          login: true,
+        }),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     });
+
+    const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(
+      function* () {
+        const cwd = yield* fileSystem
+          .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: "Could not create an Antigravity setup workspace.",
+                }),
+            ),
+          );
+        let sessionId: string | undefined;
+        yield* Effect.addFinalizer(() =>
+          removeAntigravitySessionFiles({
+            appDataDirectory: location.appDataDirectory,
+            sessionId,
+            cwd,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          ),
+        );
+        const runtime = yield* makeRuntime({ cwd, mcpServers: [] });
+        return {
+          ...runtime,
+          start: () =>
+            runtime.start().pipe(
+              Effect.tap((started) =>
+                Effect.sync(() => {
+                  sessionId = started.sessionId;
+                }),
+              ),
+            ),
+        };
+      },
+    );
 
     const publishCatalog = Effect.fn("AntigravityDriver.publishCatalog")(function* (
       started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -382,7 +410,9 @@ export const AntigravityDriver: ProviderDriver<
           Effect.andThen(publishCatalog(started, runtime)),
         ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
-      usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
+      startLogin,
+      usesBrowser,
+      canLogout: location.isPrivate,
     });
 
     // The probe must not spawn. The agent is a PyInstaller one-file bundle
@@ -425,8 +455,8 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const usage = yield* makeAntigravityUsageProbe({
-      profileDirectory,
-      authMethod: auth.authMethod,
+      appDataDirectory: location.appDataDirectory,
+      authMethod: location.isPrivate ? auth.authMethod : "oauth-personal",
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -439,8 +469,12 @@ export const AntigravityDriver: ProviderDriver<
       probe,
       probeUsage: usage.probe,
       clearUsage: usage.clear,
-      auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+      auth: {
+        type: location.isPrivate ? auth.authMethod : "oauth-personal",
+        label: authLabel,
+        canLogout: location.isPrivate,
+      },
+      supportsTextGeneration: isAntigravityTextGenerationAvailable(location.geminiHome).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
@@ -468,7 +502,7 @@ export const AntigravityDriver: ProviderDriver<
           (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
         ),
       ),
-      profileDirectory,
+      appDataDirectory: location.appDataDirectory,
       onSessionStarted: provider.onSessionStarted,
       onSessionEvent: (event) => {
         if (event._tag === "ConfigOptionsUpdated") {
@@ -487,7 +521,7 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
     const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
+      profile: location,
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>
@@ -505,7 +539,7 @@ export const AntigravityDriver: ProviderDriver<
           .withProcess(
             Scope.close(processScope, Exit.void),
             Effect.gen(function* () {
-              const runtime = yield* makeDisposableRuntime({});
+              const runtime = yield* makeDisposableRuntime();
               const started = yield* runtime.start();
               yield* publishCatalog(started, runtime);
             }),

@@ -11,7 +11,7 @@ const decodeSessionMetadata = Schema.decodeEffect(
 /** Call after the process closes. The unique temporary cwd proves which session we own. */
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
-    readonly profileDirectory: string;
+    readonly appDataDirectory: string;
     readonly sessionId: string | undefined;
     readonly cwd: string;
   }) {
@@ -20,7 +20,7 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
+    const acpDirectory = input.appDataDirectory;
     const base = path.join(acpDirectory, "conversations", input.sessionId);
     if (!(yield* fs.exists(`${base}.meta`))) {
       return;

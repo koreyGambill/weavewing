@@ -252,7 +252,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     });
 
   const textGeneration = yield* makeAntigravityTextGeneration({
-    profileDirectory,
+    profile: {
+      geminiHome: profileDirectory,
+      appDataDirectory: path.join(profileDirectory, "antigravity-acp"),
+    },
     makeRuntime,
     withProcess,
   });
@@ -620,7 +623,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       const metadata = yield* encodeMetadata({ cwd: fixture.projectDirectory });
       yield* fixture.fs.writeFileString(`${fixture.sessionBase}.meta`, metadata);
       yield* removeAntigravitySessionFiles({
-        profileDirectory: fixture.profileDirectory,
+        appDataDirectory: fixture.path.join(fixture.profileDirectory, "antigravity-acp"),
         sessionId: SESSION_ID,
         cwd: "different-temporary-workspace",
       });

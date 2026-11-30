@@ -369,14 +369,7 @@ async function readChildTranscript(
   const expected = (
     await antigravityManagedPath(
       profileRoot,
-      [
-        "antigravity-acp",
-        "brain",
-        child.conversationId,
-        ".system_generated",
-        "logs",
-        "transcript.jsonl",
-      ],
+      ["brain", child.conversationId, ".system_generated", "logs", "transcript.jsonl"],
       "file",
     )
   )?.path;
@@ -419,7 +412,7 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
 
 /** Children a subagent tool call launched, proven by the parent's own session record. */
 export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(function* (input: {
-  readonly profileDirectory: string;
+  readonly appDataDirectory: string;
   readonly rootSessionId: string;
   readonly nativeTaskId: string;
   readonly launch: BatchLaunch;
@@ -429,14 +422,14 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   return yield* Effect.tryPromise({
     try: async (): Promise<ReadonlyArray<OrchestrationV2NativeChildWork>> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.appDataDirectory);
       const databasePath =
         profileRoot === undefined
           ? undefined
           : (
               await antigravityManagedPath(
                 profileRoot,
-                ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
+                ["conversations", `${input.rootSessionId}.db`],
                 "file",
               )
             )?.path;

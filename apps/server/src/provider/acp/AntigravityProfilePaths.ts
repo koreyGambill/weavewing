@@ -4,9 +4,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 /**
- * Proves a native runtime entry is at its literal path below the canonical profile: every
- * component exists with the expected type and none is a link. A link could point at another
- * child's transcript or another session's database under the same profile.
+ * Proves a native runtime entry is at its literal path below the canonical app data directory:
+ * every component exists with the expected type and none is a link. A link could point at another
+ * child's transcript or another session's database under the same directory.
  */
 export async function antigravityManagedPath(
   profileRoot: string,
@@ -33,5 +33,5 @@ export async function antigravityManagedPath(
     : undefined;
 }
 
-export const antigravityProfileRoot = (profileDirectory: string) =>
-  NodeFSP.realpath(profileDirectory).catch(() => undefined);
+export const antigravityProfileRoot = (appDataDirectory: string) =>
+  NodeFSP.realpath(appDataDirectory).catch(() => undefined);

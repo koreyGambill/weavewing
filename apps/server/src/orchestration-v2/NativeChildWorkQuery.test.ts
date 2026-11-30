@@ -1,12 +1,10 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ServerConfig from "../config.ts";
-import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   describeAntigravitySubagentLaunches,
@@ -71,7 +69,7 @@ const records = (olderRun: string) => ({
   ],
 });
 
-const readChildren = (olderRun: string) =>
+const readChildren = (olderRun: string, profile: string) =>
   Effect.gen(function* () {
     const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
     return (yield* query.getNativeChildWork({ threadId: childThreadId })).children;
@@ -79,29 +77,25 @@ const readChildren = (olderRun: string) =>
     Effect.provide(
       NativeChildWorkQuery.layer.pipe(
         Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadRecords: () => Effect.succeed(records(olderRun) as never),
-          }),
+          Layer.mergeAll(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadRecords: () => Effect.succeed(records(olderRun) as never),
+            }),
+            ServerSettings.layerTest({
+              providerInstances: {
+                [instanceId]: { driver: "antigravity", config: { homePath: profile } },
+              },
+            }),
+          ),
         ),
       ),
     ),
   );
 
-it.layer(
-  Layer.mergeAll(
-    NodeServices.layer,
-    NodeCrypto.layer,
-    ServerConfig.layerTest(process.cwd(), { prefix: "native-child-work-" }).pipe(
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  ),
-)("NativeChildWorkQuery", (it) => {
-  it.effect("weighs only batches from the same agent session", () =>
+it.layer(NodeServices.layer)("NativeChildWorkQuery", (it) => {
+  it.effect("reads batches from the instance's own profile, only from the same agent session", () =>
     Effect.gen(function* () {
-      const { stateDir } = yield* ServerConfig.ServerConfig;
-      const { profile } = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
-      yield* makeProfile({
-        profile,
+      const { profile } = yield* makeProfile({
         steps: (logUri) => [
           [
             2,
@@ -110,10 +104,10 @@ it.layer(
           ],
         ],
       });
-      const fromOtherSession = yield* readChildren("run-other");
+      const fromOtherSession = yield* readChildren("run-other", profile);
       expect(fromOtherSession.map((child) => child.conversationId)).toEqual([CHILD]);
       // An earlier run in the same session may own the only record.
-      expect(yield* readChildren("run-root-earlier")).toEqual([]);
+      expect(yield* readChildren("run-root-earlier", profile)).toEqual([]);
     }),
   );
 });
