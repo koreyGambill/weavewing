@@ -18161,20 +18161,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  const awaitSourceCheckpoint = Effect.fn("Orchestrator.awaitSourceCheckpoint")(function* (
-    threadId: ThreadId,
-    point: OrchestrationV2ThreadForkSourcePoint,
-  ) {
-    if (point.type !== "run" && point.type !== "latest_stable") return;
-    const { runs } = yield* projectionStore.getThreadRecords(
-      threadId,
-      ["runs"],
-      point.type === "run" ? { runIds: [point.runId] } : undefined,
-    );
-    const run = point.type === "run" ? runs[0] : latestExecutedRun(runs);
-    if (run?.checkpointPending !== true) return;
-    yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${run.id}`);
-  }, Effect.ignore);
+  const awaitSourceCheckpoint = Effect.fn("Orchestrator.awaitSourceCheckpoint")(
+    function* (threadId: ThreadId, point: OrchestrationV2ThreadForkSourcePoint) {
+      if (point.type !== "run" && point.type !== "latest_stable") return;
+      const { runs } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs"],
+        point.type === "run" ? { runIds: [point.runId] } : undefined,
+      );
+      const run = point.type === "run" ? runs[0] : latestExecutedRun(runs);
+      if (run?.checkpointPending !== true) return;
+      yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${run.id}`);
+    },
+    (effect) => Effect.ignore(effect),
+  );
 
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (
