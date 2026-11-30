@@ -717,8 +717,8 @@ you confirm; one day means 24 hours. On web and desktop, you can also snooze
 several selected threads together. Choose **Wake thread** to bring a thread back early.
 
 Choose **Snooze → Until I unsnooze** to skip the wake timer. Find the thread in **Snoozed**
-with an infinity symbol and choose **Wake thread** to bring it back.
+with the label **until you wake it** and choose **Wake thread** to bring it back.
 
-Snoozed threads can keep working in the background. A timed snooze can end early
-for an approval, a new question, a failed run, or a message or answer you send.
+Snoozed threads can keep working in the background. An approval, a new question,
+a failed run, or a message or answer you send can bring a thread back early.
 You can snooze an existing question and answer it when the thread wakes.

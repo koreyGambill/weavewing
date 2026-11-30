@@ -159,7 +159,6 @@ export function effectiveSnoozed(
   options: { readonly now: string },
 ): boolean {
   if (shell.snoozedUntil == null) return false;
-  if (isIndefiniteThreadSnooze(shell.snoozedUntil)) return true;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
   if (Number.isNaN(wakeAtMs)) return false;
   if (wakeAtMs <= Date.parse(options.now)) return false;
@@ -170,7 +169,7 @@ export function threadWokeAt(
   shell: ThreadSnoozeShell,
   options: { readonly now: string },
 ): string | null {
-  if (shell.snoozedUntil == null || isIndefiniteThreadSnooze(shell.snoozedUntil)) return null;
+  if (shell.snoozedUntil == null) return null;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
   if (Number.isNaN(wakeAtMs)) return null;
   // An early hand-raise wake stays authoritative even after the scheduled
@@ -217,6 +216,7 @@ export interface SnoozePreset {
 }
 
 export interface SnoozePresetOptions {
+  readonly includeIndefinite?: boolean;
   readonly presets?: ReadonlyArray<SnoozePresetSetting>;
   readonly formatTime?: (date: Date) => string;
 }
@@ -316,23 +316,24 @@ export function resolveSnoozePresets(
   // minute tie, and the stable sort keeps whichever comes first in settings.
   const wakeMinute = (preset: SnoozePreset) => Math.floor(Date.parse(preset.snoozedUntil) / 60_000);
   const seen = new Set<number>();
-  return (
-    (options.presets ?? DEFAULT_SNOOZE_PRESETS)
-      .flatMap((setting) => resolveSnoozePreset(setting, now, options.formatTime) ?? [])
-      // flatMap returned a new array; Hermes has no `toSorted`.
-      .sort((a, b) => wakeMinute(a) - wakeMinute(b))
-      .filter((preset) => {
-        if (seen.has(wakeMinute(preset))) return false;
-        seen.add(wakeMinute(preset));
-        return true;
-      })
-      .concat({
-        id: "indefinite",
-        label: "Until I unsnooze",
-        whenLabel: "",
-        snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
-      })
-  );
+  const presets = (options.presets ?? DEFAULT_SNOOZE_PRESETS)
+    .flatMap((setting) => resolveSnoozePreset(setting, now, options.formatTime) ?? [])
+    // flatMap returned a new array; Hermes has no `toSorted`.
+    .sort((a, b) => wakeMinute(a) - wakeMinute(b))
+    .filter((preset) => {
+      if (seen.has(wakeMinute(preset))) return false;
+      seen.add(wakeMinute(preset));
+      return true;
+    });
+  if (options.includeIndefinite) {
+    presets.push({
+      id: "indefinite",
+      label: "Until I unsnooze",
+      whenLabel: "",
+      snoozedUntil: INDEFINITE_THREAD_SNOOZE_UNTIL,
+    });
+  }
+  return presets;
 }
 
 /**
@@ -356,7 +357,7 @@ export function pickSnoozePreset(input: {
 }
 
 export function snoozeWakeLabel(snoozedUntil: string, options: { readonly now: string }): string {
-  if (isIndefiniteThreadSnooze(snoozedUntil)) return "∞";
+  if (isIndefiniteThreadSnooze(snoozedUntil)) return "until you wake it";
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return "now";

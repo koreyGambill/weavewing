@@ -1,3 +1,4 @@
+import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { NotificationTab } from "@t3tools/client-runtime/state/notifications";
@@ -231,7 +232,9 @@ function InboxItemDetail(props: {
         ? "Unverified"
         : null,
     tab === "snoozed" && notification.snoozedUntil !== null
-      ? `Snoozed until ${new Date(notification.snoozedUntil).toLocaleString()}`
+      ? isIndefiniteThreadSnooze(notification.snoozedUntil)
+        ? "Snoozed until you wake it"
+        : `Snoozed until ${new Date(notification.snoozedUntil).toLocaleString()}`
       : null,
     tab === "dismissed" ? "Dismissed" : null,
   ].filter((fact) => fact !== null);

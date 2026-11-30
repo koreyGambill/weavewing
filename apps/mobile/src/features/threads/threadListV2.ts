@@ -88,7 +88,10 @@ export function resolveThreadListV2SnoozePresets(input: {
   readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
 }): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets))
+    ? resolveSnoozePresets(new Date(input.now), {
+        ...presetOptions(input.presets),
+        includeIndefinite: true,
+      })
     : [];
 }
 
