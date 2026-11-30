@@ -209,6 +209,7 @@ const RECORDS = {
     ref: "QA1",
     title: "Toast shows the retry count",
     sha: "3f2a91c",
+    note: "It overlaps the close button.\nOnly on narrow windows.",
   },
   image: {
     version: 1,

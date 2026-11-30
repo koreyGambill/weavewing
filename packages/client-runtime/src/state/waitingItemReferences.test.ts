@@ -20,6 +20,7 @@ import {
   trackedAnswerPointers,
   waitingItemDiscussRecord,
   waitingItemReferenceIndex,
+  withDiscussNotes,
 } from "./waitingItemReferences.ts";
 
 const answer = (questionId: string, artifactId = THREAD_QUESTIONS_ARTIFACT_ID) =>
@@ -223,5 +224,46 @@ describe("discussesStillWaiting", () => {
     expect(
       discussesStillWaiting([reference("task", "t1")], { questions: [], items: [task("t1")] }),
     ).toBeNull();
+  });
+});
+
+describe("withDiscussNotes", () => {
+  const draft = (id: string, notes: string) => ({
+    id,
+    answer: { chosenOptionIds: [], notes, submittedAt: null },
+  });
+
+  it("gives each question reference its card's note at send time, the unsaved edit first", () => {
+    const records = [
+      discuss("question", "Q1"),
+      discuss("question", "Q2"),
+      { ...discuss("question", "Q3"), note: "sent before" },
+      discuss("question", "Q4"),
+      discuss("task", "t1"),
+      answer("Q5"),
+    ];
+    const sent = withDiscussNotes(records, {
+      questions: [draft("Q1", "saved note"), draft("Q2", "saved"), draft("Q3", "  ")],
+      pendingNote: (id) => (id === "Q2" ? "typed after Discuss" : undefined),
+    });
+    expect(sent.map((record) => ("note" in record ? record.note : undefined))).toEqual([
+      "saved note",
+      "typed after Discuss",
+      // A blank note, or a question with no draft, sends none, even after an earlier send did.
+      undefined,
+      undefined,
+      undefined,
+      "",
+    ]);
+    expect(sent[4]).toBe(records[4]);
+    expect(sent[5]).toBe(records[5]);
+  });
+
+  it("cuts a note to the length a reference carries", () => {
+    const [sent] = withDiscussNotes([discuss("question", "Q1")], {
+      questions: [draft("Q1", "x".repeat(20_000))],
+      pendingNote: () => undefined,
+    });
+    expect(sent && "note" in sent ? sent.note?.length : null).toBe(16_000);
   });
 });

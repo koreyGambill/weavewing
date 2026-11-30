@@ -1,6 +1,8 @@
 import {
+  COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  type ComposerContextRecord,
   type EvidenceChangeQa,
   type MessageId,
   type OrchestrationMessageContext,
@@ -203,4 +205,33 @@ export function discussesStillWaiting(
     return true;
   });
   return kept.length === records.length ? null : kept;
+}
+
+const isQuestionDiscuss = (record: ComposerContextRecord): record is WaitingItemContextRecord =>
+  record.kind === "waiting-item" && "itemKind" in record && record.itemKind === "question";
+
+/**
+ * `records` as a message sends them: each question's Discuss reference carries the note its card
+ * holds now, the unsaved edit before the saved draft, and a blank note carries none. The server
+ * clears that note from the draft once a provider accepts the message, unless it changed since.
+ */
+export function withDiscussNotes<R extends ComposerContextRecord>(
+  records: ReadonlyArray<R>,
+  card: {
+    readonly questions: ReadonlyArray<Pick<ThreadQuestion, "id" | "answer">>;
+    /** The note of a card edit still waiting to save, newer than the saved draft. */
+    readonly pendingNote: (questionId: string) => string | undefined;
+  },
+): Array<R | WaitingItemContextRecord> {
+  return records.map((record): R | WaitingItemContextRecord => {
+    if (!isQuestionDiscuss(record)) return record;
+    const { note: _sent, ...reference }: WaitingItemContextRecord = record;
+    const note =
+      card.pendingNote(record.key) ??
+      card.questions.find((question) => question.id === record.key)?.answer?.notes ??
+      "";
+    return note.trim() === ""
+      ? reference
+      : { ...reference, note: note.slice(0, COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS) };
+  });
 }

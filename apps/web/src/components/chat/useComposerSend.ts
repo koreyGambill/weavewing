@@ -28,6 +28,8 @@ import {
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
   type ThreadId,
+  type WaitingItemContextRecord,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInteractionMode,
   RuntimeMode,
   XwingEnvironmentId,
@@ -80,6 +82,7 @@ import {
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
   useComposerDraftStore,
+  useComposerWaitingItems,
   clearSentTrackedAnswer,
   DraftId,
 } from "../../composerDraftStore";
@@ -126,6 +129,10 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { enqueueOfflineSubmission, offlineOutbox } from "../../state/offlineOutbox";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import { questionDraftWriter } from "../questions/questionDraftWriter";
+import { discussNoteImages } from "../questions/questionNoteImages";
+import { withDiscussNotes } from "@t3tools/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
@@ -348,6 +355,33 @@ export function useComposerSend(input: ComposerSendInput) {
     linkCheckoutPullRequest,
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const questionThreadRef = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
+  // Read only while the composer discusses a question, whose card already loaded them.
+  const discussesQuestion = useComposerWaitingItems(composerDraftTarget).some(
+    (record) => record.itemKind === "question",
+  );
+  const { workspace: questionWorkspace } = useThreadQuestionsWorkspace(
+    questionThreadRef,
+    input.waitingCardsEnabled === true && discussesQuestion,
+  );
+  const saveQuestionDraft = useSaveQuestionDraft(questionThreadRef);
+  /**
+   * The Discuss references as they send: each question's carries the note its card holds now. A
+   * waiting note save starts now, so the server's draft holds the note it compares on delivery.
+   */
+  const discussRecordsForSend = <R extends WaitingItemContextRecord>(records: ReadonlyArray<R>) => {
+    if (questionThreadRef === null || !records.some((record) => record.itemKind === "question"))
+      return records;
+    const writer = questionDraftWriter(scopedThreadKey(questionThreadRef));
+    for (const record of records)
+      if (record.itemKind === "question") void writer.flush(record.key, saveQuestionDraft);
+    return withDiscussNotes(records, {
+      questions: questionWorkspace?.questions ?? [],
+      pendingNote: (questionId) => writer.pending(questionId)?.notes,
+    });
+  };
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
@@ -556,7 +590,7 @@ export function useComposerSend(input: ComposerSendInput) {
                   previewAnnotations: context.previewAnnotations,
                   threadContexts: context.threadContexts,
                   environmentContexts: context.environmentContexts,
-                  waitingItems: context.waitingItems,
+                  waitingItems: discussRecordsForSend(context.waitingItems),
                   artifactAnswers: context.artifactAnswers,
                   attachments: [],
                   trackedAnswer: { text: promptAtSend, draft: answerDraft },
@@ -702,7 +736,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
-      waitingItems: composerWaitingItems,
+      waitingItems: draftWaitingItems,
       artifactAnswers: composerArtifactAnswers,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
@@ -710,13 +744,35 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
-    const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
+    const { images: draftImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
         fileCount: composerFiles.length,
         previewAnnotations: sendContextPreviewAnnotations,
         direct: directAnnotation,
       });
+    const composerWaitingItems = discussRecordsForSend(draftWaitingItems);
+    // A queued message already carries the images its first send brought.
+    const composerImages =
+      queuedRunEdit.isEditing || questionThreadRef === null
+        ? draftImages
+        : [
+            ...draftImages,
+            ...discussNoteImages(questionThreadRef, composerWaitingItems, draftImages),
+          ];
+    if (
+      composerImages.length > draftImages.length &&
+      composerImages.length + composerFiles.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+          description: "Remove an attachment from your message, then try again.",
+        }),
+      );
+      return;
+    }
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
     const draftPrompt = directAnnotation

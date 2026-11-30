@@ -2,7 +2,9 @@ import {
   isThreadQuestionRecord,
   nextThreadQuestionImageNumber,
   threadQuestionImageMarker,
+  threadQuestionImageMarkerNumbers,
   threadQuestionImageName,
+  threadQuestionImageNumber,
   threadQuestionImagesWithoutMarkers,
   threadQuestionMarkersDroppedByChip,
   withoutThreadQuestionImageMarkers,
@@ -14,6 +16,7 @@ import {
   type ScopedThreadRef,
   type ThreadQuestion,
   type ThreadWorkspace,
+  type WaitingItemContextRecord,
 } from "@t3tools/contracts";
 
 import {
@@ -166,6 +169,35 @@ async function persistHeldImages(draftId: ReturnType<typeof threadQuestionNoteIm
     draftId,
     serialized.filter((attachment) => current.has(attachment.id)),
   );
+}
+
+/**
+ * The pasted images a message brings for its Discuss references: those each question's sent note
+ * marks, except any already in `present`. Each copy gets its own preview URL, since the card's
+ * draft revokes its own.
+ */
+export function discussNoteImages(
+  threadRef: ScopedThreadRef,
+  records: ReadonlyArray<WaitingItemContextRecord>,
+  present: ReadonlyArray<{ readonly id: string }>,
+): ComposerImageAttachment[] {
+  const presentIds = new Set(present.map((image) => image.id));
+  const store = useComposerDraftStore.getState();
+  return records.flatMap((record) => {
+    if (record.itemKind !== "question" || record.note === undefined) return [];
+    const marked = threadQuestionImageMarkerNumbers(record.key, record.note);
+    const held =
+      store.getComposerDraft(threadQuestionNoteImageDraftId(threadRef, record.key))?.images ?? [];
+    return held.flatMap((image) => {
+      const number = threadQuestionImageNumber(record.key, image.name);
+      if (number === null || !marked.has(number) || presentIds.has(image.id)) return [];
+      return [
+        image.previewUrl.startsWith("blob:")
+          ? { ...image, previewUrl: URL.createObjectURL(image.file) }
+          : image,
+      ];
+    });
+  });
 }
 
 /** Takes held images off the question, and out of the thread's composer if they are there. */

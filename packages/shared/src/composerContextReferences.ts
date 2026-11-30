@@ -569,8 +569,14 @@ export function composerContextPayloadFields(
       );
       return fields;
     }
-    case "waiting-item":
-      return [{ key: null, value: waitingItemAboutLine(record), shown: shownAs(null) }];
+    case "waiting-item": {
+      const fields: ComposerContextPayloadField[] = [
+        { key: null, value: waitingItemAboutLine(record), shown: shownAs(null) },
+      ];
+      const note = record.note?.trim();
+      if (note) fields.push({ key: "note", value: note, shown: shownAs("Note") });
+      return fields;
+    }
     case "environment":
       return [
         { key: "label", value: record.label },
@@ -588,11 +594,20 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
   return formatPayloadFields(composerContextPayloadFields(record));
 }
 
-/** What a Discuss reference tells the agent, ahead of the user's own words. */
 function waitingItemAboutLine(record: WaitingItemContextRecord): string {
   if (record.itemKind !== "qa") return `About ${record.ref} (${record.itemKind}): ${record.title}`;
   const changeId = record.key.slice(record.key.indexOf("/") + 1);
   return `About ${record.ref} (landing ${record.sha ?? "unknown"}, change ${changeId}): ${record.title}`;
+}
+
+/**
+ * What a Discuss reference tells the agent, ahead of the user's own words: the About line, then
+ * the note the user wrote on the item's card, indented so it reads apart from the message.
+ */
+function waitingItemAboutText(record: WaitingItemContextRecord): string {
+  const note = record.note?.trim();
+  if (!note) return waitingItemAboutLine(record);
+  return `${waitingItemAboutLine(record)}\nNote:\n${indent(escapeComposerContextPayloadText(note))}`;
 }
 
 function formatEnvelopeEntry(
@@ -624,7 +639,7 @@ export function projectComposerContextForProvider(input: {
   const replaced = replaceComposerContextReferences(input.text, (occurrence) => {
     const record = recordsById.get(occurrence.contextId);
     if (record?.kind === "waiting-item" && !("payload" in record)) {
-      const line = waitingItemAboutLine(record);
+      const line = waitingItemAboutText(record);
       if (!about.includes(line)) about.push(line);
       return "";
     }

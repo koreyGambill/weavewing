@@ -31,6 +31,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
@@ -121,6 +122,9 @@ import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { useThreadQuestionsWorkspace } from "./thread-questions";
+import { questionDraft } from "../features/threads/questions/questionDrafts";
+import { withDiscussNotes } from "@t3tools/client-runtime/state/waiting-item-references";
 import { APP_BASE_NAME } from "../lib/mobileBranding";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
@@ -221,6 +225,28 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
+  const questionThreadRef = selectedThreadShell
+    ? { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id }
+    : null;
+  const { workspace: questionWorkspace } = useThreadQuestionsWorkspace(questionThreadRef);
+  /**
+   * A message's context as it sends: each question's Discuss reference carries the note its card
+   * holds now. A waiting note save starts now, so the server's draft holds the note it compares
+   * on delivery.
+   */
+  const contextForSend = (context: OrchestrationMessageContext | undefined) => {
+    if (context === undefined || questionThreadRef === null) return context;
+    for (const record of context.records)
+      if (record.kind === "waiting-item" && "itemKind" in record && record.itemKind === "question")
+        void questionDraft(questionThreadRef, record.key).flush();
+    return {
+      ...context,
+      records: withDiscussNotes(context.records, {
+        questions: questionWorkspace?.questions ?? [],
+        pendingNote: (questionId) => questionDraft(questionThreadRef, questionId).pending()?.notes,
+      }),
+    };
+  };
   const selectedThreadQueuedMessages = selectedThreadKey
     ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []).filter(
         (message) => message.creation === undefined,
@@ -494,7 +520,7 @@ export function useThreadComposerState(input: {
     }
     const payload = resolveQueuedEditPayload({
       edit,
-      draftContext: draft.context,
+      draftContext: contextForSend(draft.context),
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
@@ -766,7 +792,7 @@ export function useThreadComposerState(input: {
       commandId: CommandId.make(metadata.commandId),
       text,
       attachments,
-      context: draft.context,
+      context: contextForSend(draft.context),
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,

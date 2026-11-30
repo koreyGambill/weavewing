@@ -60,20 +60,28 @@ export const threadQuestionDraft = createEnvironmentRpcCommand(connectionAtomRun
   onSuccess: remember,
 });
 
+const NO_ENVIRONMENT_SETTINGS = Atom.make(null);
+
 /** Null while the environment's settings load, so only a setting known to be off reads false. */
-export function useWaitingCardsEnabled(environmentId: EnvironmentId): boolean | null {
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+export function useWaitingCardsEnabled(environmentId: EnvironmentId | null): boolean | null {
+  const settings = useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_SETTINGS
+      : serverEnvironment.settingsValueAtom(environmentId),
+  );
   return settings === null || settings === undefined ? null : settings.waitingCardsEnabled;
 }
 
 /**
  * The thread's questions from its workspace, newest of the query and the last command reply.
- * Reads nothing while waiting cards are off or the connection cannot read the thread.
+ * Reads nothing for a null thread, while waiting cards are off, or when the connection cannot
+ * read the thread.
  */
-export function useThreadQuestionsWorkspace(threadRef: QuestionThreadRef) {
-  const enabled = useWaitingCardsEnabled(threadRef.environmentId) === true;
-  const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
-  const active = enabled && canRead;
+export function useThreadQuestionsWorkspace(threadRef: QuestionThreadRef | null) {
+  const environmentId = threadRef?.environmentId ?? null;
+  const enabled = useWaitingCardsEnabled(environmentId) === true;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const active = enabled && canRead && threadRef !== null;
   const query = useEnvironmentQuery(
     active
       ? threadWorkspaceGet({
@@ -83,7 +91,9 @@ export function useThreadQuestionsWorkspace(threadRef: QuestionThreadRef) {
       : null,
   );
   const returned = useAtomValue(
-    returnedWorkspaceAtom(threadKey(threadRef.environmentId, threadRef.threadId)),
+    returnedWorkspaceAtom(
+      threadRef === null ? "" : threadKey(threadRef.environmentId, threadRef.threadId),
+    ),
   );
   const workspace =
     returned !== null && returned.revision > (query.data?.revision ?? -1) ? returned : query.data;

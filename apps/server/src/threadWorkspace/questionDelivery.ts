@@ -39,18 +39,17 @@ export function runsWithProviderTurn(
 
 type Reach = "none" | "sent" | "received";
 
-/** Whether the user's message carries a card's Discuss reference to this question. */
-const discussesQuestion = (message: Message, questionId: string) =>
-  message.role === "user" &&
-  message.createdBy === "user" &&
-  (message.context?.records.some(
-    (record) =>
-      record.kind === "waiting-item" &&
-      "itemKind" in record &&
-      record.itemKind === "question" &&
-      record.key === questionId,
-  ) ??
-    false);
+/** The card's Discuss reference to this question that the user's message carries, if any. */
+const discussReference = (message: Message, questionId: string) =>
+  message.role === "user" && message.createdBy === "user"
+    ? message.context?.records.find(
+        (record) =>
+          record.kind === "waiting-item" &&
+          "itemKind" in record &&
+          record.itemKind === "question" &&
+          record.key === questionId,
+      )
+    : undefined;
 
 function runReach(
   run: Run,
@@ -177,15 +176,29 @@ export function questionDiscussions(
       message.id === question.discussedInMessageId &&
       (((answer === null || answer.notes === "") && commentOf(message) !== undefined) ||
         recordOf(message, THREAD_QUESTIONS_ARTIFACT_ID) !== undefined);
-    // A Discuss reference keeps the question discussing while its message can still reach the agent.
+    // A Discuss reference keeps the question discussing while its message can still reach the
+    // agent, and takes the note it carried once received, while the draft still holds that note.
     const referenced = messages.find(
       (message) =>
         message.id === question.discussedInMessageId &&
-        discussesQuestion(message, question.id) &&
+        discussReference(message, question.id) !== undefined &&
         messageReach(message, runs, accepted) !== "none",
     );
+    const referenceNote = (message: Message) => {
+      const record = discussReference(message, question.id);
+      return record !== undefined && "note" in record ? record.note : undefined;
+    };
     let found: QuestionDiscussion | undefined =
-      referenced === undefined ? undefined : { messageId: referenced.id, clearNote: false };
+      referenced === undefined
+        ? undefined
+        : {
+            messageId: referenced.id,
+            clearNote:
+              answer !== null &&
+              answer.notes.trim() !== "" &&
+              referenceNote(referenced) === answer.notes &&
+              messageReach(referenced, runs, accepted) === "received",
+          };
     for (const message of messages) {
       const current = isCurrent(message);
       if (!current && !consumed(message)) continue;

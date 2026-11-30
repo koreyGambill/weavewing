@@ -259,6 +259,33 @@ describe("questionDiscussions", () => {
     ).toEqual({});
   });
 
+  it("clears the note a Discuss reference carried once received, unless the draft changed", () => {
+    const reference: WaitingItemContextRecord = {
+      version: 1,
+      kind: "waiting-item",
+      contextId: ComposerContextId.make("waiting-item_Q1"),
+      label: "Q1 · discuss · Q1",
+      itemKind: "question",
+      key: "Q1",
+      ref: "Q1",
+      title: "Q1",
+      note: "yes",
+    };
+    const m1 = message("m1", [reference]);
+    const marked = question("Q1", { discussedInMessageId: MessageId.make("m1") });
+    const received = [run("r1", "m1", "running", { accepted: true })];
+    expect(discussed([marked], [m1], [run("r1", "m1", "queued")])).toEqual({ Q1: "m1" });
+    expect(discussed([marked], [m1], received)).toEqual({ Q1: "m1:clear" });
+    // The user edited the note after sending, or the reference carried none: the draft stays.
+    const edited = question("Q1", {
+      discussedInMessageId: MessageId.make("m1"),
+      answer: { chosenOptionIds: [], notes: "yes, and more", submittedAt: null, draftRevision: 4 },
+    });
+    expect(discussed([edited], [m1], received)).toEqual({ Q1: "m1" });
+    const { note: _note, ...bare } = reference;
+    expect(discussed([marked], [message("m1", [bare])], received)).toEqual({ Q1: "m1" });
+  });
+
   it("ends when the comment's turn ends before a provider accepted it", () => {
     const m1 = message("m1", [comment("Q1")]);
     for (const status of ["cancelled", "failed", "rolled_back"] as const)
