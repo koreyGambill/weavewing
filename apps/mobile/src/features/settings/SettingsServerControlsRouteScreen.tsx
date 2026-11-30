@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -704,11 +706,12 @@ function EnvironmentToolDefaults({
 }) {
   const { environmentId, serverConfig } = target.environment;
   const { settings } = serverConfig;
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const writeSettings = useSettingsWriter();
   const [saving, setSaving] = useState(false);
   const skills = [
     ...new Set(
-      serverConfig.providers.flatMap((provider) =>
+      providers.flatMap((provider) =>
         provider.skills.filter((skill) => skill.enabled).map((skill) => skill.name),
       ),
     ),

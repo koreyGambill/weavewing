@@ -20,6 +20,7 @@ import { WrenchIcon } from "lucide-react";
 import { type Ref, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useEnvironmentProviders } from "../../state/environments";
 import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -82,6 +83,7 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
     environmentId !== null && shell !== null ? { environmentId, projectId: shell.projectId } : null,
   );
   const configs = useServerConfigs();
+  const providerCatalogs = useEnvironmentProviders();
   const config = environmentId === null ? undefined : configs.get(environmentId);
   const controlRef = useRef<ComposerToolsControlHandle>(null);
   const provider =
@@ -89,9 +91,10 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
       ? claudeSettingsForInstance(config.settings, shell.providerInstanceId)
       : null;
   const managed =
-    config && shell
+    config && shell && environmentId !== null
       ? managedToolsForThread(
           config,
+          providerCatalogs.get(environmentId) ?? [],
           shell.projectId,
           shell.providerInstanceId,
           shell.worktreePath ?? project?.workspaceRoot ?? null,
@@ -332,7 +335,7 @@ function ToolsPopoverContent({
                     }
                     on={typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled}
                     onChange={(on) => {
-                      const switches = { ...staged[kind] };
+                      const switches: Record<string, boolean> = { ...staged[kind] };
                       if (on === enabled) delete switches[name];
                       else switches[name] = on;
                       onStage({ ...staged, [kind]: switches });

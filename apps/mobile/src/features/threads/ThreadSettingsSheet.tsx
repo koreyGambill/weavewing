@@ -877,7 +877,13 @@ function ThreadToolSwitches({
   });
   const [saving, setSaving] = useState(false);
   if (!thread || !config) return null;
-  const entries = managedToolsForThread(config, thread.projectId, thread.providerInstanceId, cwd);
+  const entries = managedToolsForThread(
+    config,
+    config.providers,
+    thread.projectId,
+    thread.providerInstanceId,
+    cwd,
+  );
   const overrides = thread.toolOverrides ?? {
     enabledBuiltinTools: [],
     claudeAiConnectors: "default" as const,
@@ -901,7 +907,7 @@ function ThreadToolSwitches({
               overrides[kind]?.[name] === undefined ? "Follows Settings" : "Set for this thread"
             }
             onValueChange={(on) => {
-              const switches = { ...overrides[kind] };
+              const switches: Record<string, boolean> = { ...overrides[kind] };
               if (on === enabled) delete switches[name];
               else switches[name] = on;
               setSaving(true);

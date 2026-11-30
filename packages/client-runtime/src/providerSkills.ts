@@ -404,13 +404,14 @@ type ManagedTools = ReadonlyArray<{
 }>;
 
 export function managedToolsForThread(
-  config: ServerConfig,
+  config: Pick<ServerConfig, "environment" | "settings">,
+  providers: ServerConfig["providers"],
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
   cwd: string | null,
 ): ManagedTools {
   if (!config.environment.capabilities.agentTools) return [];
-  const provider = config.providers.find((entry) => entry.instanceId === instanceId);
+  const provider = providers.find((entry) => entry.instanceId === instanceId);
   const support = providerAgentTools(provider?.driver);
   const defaults = resolveProjectSettings(config.settings, projectId).settings;
   const skills =
