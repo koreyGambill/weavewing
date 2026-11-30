@@ -8,6 +8,8 @@ import {
   type ScopedThreadRef,
   NodeId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -15,12 +17,14 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
+  createApprovalCardsProjector,
   derivePendingThreadRequests,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -368,6 +372,129 @@ describe("pending v2 questions", () => {
       ),
     };
     expect(derivePendingThreadRequests(live).userInputs[0]?.dismissible).toBe(false);
+  });
+});
+
+describe("approval cards", () => {
+  const turnId = ProviderTurnId.make("approval-turn");
+  const approvalRequest = (
+    id: string,
+    fields: Partial<OrchestrationV2ThreadProjection["runtimeRequests"][number]> = {},
+  ): OrchestrationV2ThreadProjection["runtimeRequests"][number] => ({
+    id: RuntimeRequestId.make(id),
+    nodeId: NodeId.make(`${id}-node`),
+    providerTurnId: turnId,
+    nativeRequestRef: null,
+    kind: "command",
+    status: "pending",
+    responseCapability: {
+      type: "live",
+      providerSessionId: ProviderSessionId.make("session"),
+      supportsDiscuss: true,
+    },
+    createdAt: v2Now,
+    resolvedAt: null,
+    ...fields,
+  });
+  const withTurn = (
+    status: OrchestrationV2ThreadProjection["providerTurns"][number]["status"],
+    runtimeRequests: OrchestrationV2ThreadProjection["runtimeRequests"],
+  ) => ({
+    runtimeRequests,
+    providerTurns: [
+      {
+        id: turnId,
+        providerThreadId: ProviderThreadId.make("provider-thread"),
+        nodeId: NodeId.make("turn-node"),
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status,
+        startedAt: v2Now,
+        completedAt: null,
+      },
+    ],
+  });
+
+  it("keeps the command, the agent's purpose and the safety reason apart", () => {
+    const request = approvalRequest("purpose");
+    const approval = derivePendingThreadRequests({
+      runtimeRequests: [request],
+      turnItems: [
+        {
+          id: TurnItemId.make("purpose-item"),
+          threadId: v2Projection.thread.id,
+          runId: null,
+          nodeId: request.nodeId,
+          providerThreadId: null,
+          providerTurnId: turnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "waiting",
+          title: null,
+          startedAt: v2Now,
+          completedAt: null,
+          updatedAt: v2Now,
+          type: "approval_request",
+          requestId: request.id,
+          requestKind: "command",
+          prompt: "rm -rf build",
+          purpose: "Clear stale build output",
+          reason: "Removes files",
+        },
+      ],
+    }).approvals[0];
+    expect(approval).toMatchObject({
+      detail: "rm -rf build",
+      purpose: "Clear stale build output",
+      reason: "Removes files",
+      supportsDiscuss: true,
+    });
+  });
+
+  it("reports each resolution, and a discussion only until the agent asks again or the turn ends", () => {
+    const resolved = { status: "resolved" as const, resolvedAt: v2Now };
+    const requests = [
+      approvalRequest("waiting"),
+      approvalRequest("approved", { ...resolved, decision: "acceptForSession" }),
+      approvalRequest("declined", { ...resolved, decision: "decline" }),
+      approvalRequest("cancelled", { ...resolved, decision: "cancel" }),
+      approvalRequest("expired", { status: "expired", resolvedAt: v2Now }),
+    ];
+    const discussed = approvalRequest("discussed", {
+      ...resolved,
+      decision: "decline",
+      discussed: true,
+      createdAt: DateTime.add(v2Now, { seconds: 1 }),
+    });
+    const statuses = (projection: ReturnType<typeof withTurn>) =>
+      Object.fromEntries(createApprovalCardsProjector()({ ...projection, turnItems: [] }).statuses);
+    expect(statuses(withTurn("running", [...requests, discussed]))).toEqual({
+      waiting: "waiting",
+      approved: "approved",
+      declined: "declined",
+      cancelled: "cancelled",
+      expired: "cancelled",
+      discussed: "discussing",
+    });
+    expect(statuses(withTurn("completed", [discussed])).discussed).toBe("discussed");
+    const askedAgain = approvalRequest("again", { createdAt: DateTime.add(v2Now, { seconds: 2 }) });
+    expect(statuses(withTurn("running", [discussed, askedAgain])).discussed).toBe("discussed");
+  });
+
+  it("keeps the discussed card and its statuses while nothing they show changes", () => {
+    const discussed = approvalRequest("discussed", {
+      status: "resolved",
+      resolvedAt: v2Now,
+      decision: "decline",
+      discussed: true,
+    });
+    const project = createApprovalCardsProjector();
+    const first = project({ ...withTurn("running", [discussed]), turnItems: [] });
+    expect(first.discussing?.requestId).toBe(discussed.id);
+    expect(project({ ...withTurn("running", [{ ...discussed }]), turnItems: [] })).toBe(first);
+    expect(project({ ...withTurn("completed", [discussed]), turnItems: [] }).discussing).toBeNull();
   });
 });
 

@@ -74,12 +74,158 @@ export interface ThreadPendingApproval {
   readonly requestKind: ProviderRequestKind;
   readonly createdAt: string;
   readonly detail?: string;
+  /** The agent's own reason for the request. */
+  readonly purpose?: string;
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
   readonly appName?: string;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
+  readonly supportsDiscuss?: boolean;
+}
+
+/** Where an approval stands; `discussing` lasts until the agent asks again or its turn ends. */
+export type ThreadApprovalStatus =
+  | "waiting"
+  | "approved"
+  | "discussing"
+  | "discussed"
+  | "declined"
+  | "cancelled";
+
+type ApprovalRequest = OrchestrationV2RuntimeRequest & { readonly kind: ProviderRequestKind };
+
+const isApprovalRequest = (request: OrchestrationV2RuntimeRequest): request is ApprovalRequest =>
+  request.kind !== "user_input" &&
+  request.kind !== "auth_refresh" &&
+  request.kind !== "dynamic_tool_call";
+
+function threadApproval(
+  request: ApprovalRequest,
+  item: ThreadStructure["turnItems"][number] | undefined,
+): ThreadPendingApproval {
+  const approvalItem = item?.type === "approval_request" ? item : undefined;
+  return {
+    requestId: request.id,
+    requestKind: request.kind,
+    createdAt: DateTime.formatIso(request.createdAt),
+    ...(approvalItem?.prompt ? { detail: approvalItem.prompt } : {}),
+    ...(approvalItem?.purpose ? { purpose: approvalItem.purpose } : {}),
+    ...(approvalItem?.reason ? { reason: approvalItem.reason } : {}),
+    ...(approvalItem?.fullAccessOverride
+      ? { fullAccessOverride: approvalItem.fullAccessOverride }
+      : {}),
+    ...(approvalItem?.appName ? { appName: approvalItem.appName } : {}),
+    ...(approvalItem?.options !== undefined ? { options: approvalItem.options } : {}),
+    responseCapability: request.responseCapability.type === "live" ? "live" : "not_resumable",
+    ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
+      ? { supportsFeedback: true }
+      : {}),
+    ...(request.responseCapability.type === "live" && request.responseCapability.supportsDiscuss
+      ? { supportsDiscuss: true }
+      : {}),
+  };
+}
+
+/**
+ * The status of every approval request in a thread. A discussed request is `discussing` while it
+ * is the thread's newest request and its provider turn still runs, then `discussed`.
+ */
+function deriveApprovalStatuses(
+  projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns">,
+): Map<RuntimeRequestId, ThreadApprovalStatus> {
+  const newest = projection.runtimeRequests.reduce<OrchestrationV2RuntimeRequest | undefined>(
+    (latest, request) =>
+      latest === undefined || DateTime.isGreaterThanOrEqualTo(request.createdAt, latest.createdAt)
+        ? request
+        : latest,
+    undefined,
+  );
+  const statuses = new Map<RuntimeRequestId, ThreadApprovalStatus>();
+  for (const request of projection.runtimeRequests) {
+    if (!isApprovalRequest(request)) continue;
+    statuses.set(request.id, approvalStatus(request, request === newest, projection.providerTurns));
+  }
+  return statuses;
+}
+
+export interface ThreadApprovalCards {
+  readonly statuses: ReadonlyMap<RuntimeRequestId, ThreadApprovalStatus>;
+  /** The discussed approval whose card stays open while the agent explains it. */
+  readonly discussing: ThreadPendingApproval | null;
+}
+
+/**
+ * Projects a thread's approval statuses, returning the previous result while nothing it shows
+ * changed, so timeline rows do not re-render on every streamed event.
+ */
+export function createApprovalCardsProjector() {
+  let previous: ThreadApprovalCards = { statuses: new Map(), discussing: null };
+  let previousItem: ThreadStructure["turnItems"][number] | undefined;
+  return (
+    projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "turnItems">,
+  ): ThreadApprovalCards => {
+    const statuses = deriveApprovalStatuses(projection);
+    const discussingId = [...statuses].find(([, status]) => status === "discussing")?.[0];
+    const request = projection.runtimeRequests.find((candidate) => candidate.id === discussingId);
+    const item =
+      request === undefined
+        ? undefined
+        : projection.turnItems.findLast(
+            (candidate) =>
+              candidate.type === "approval_request" && candidate.requestId === request.id,
+          );
+    const sameStatuses =
+      statuses.size === previous.statuses.size &&
+      [...statuses].every(([id, status]) => previous.statuses.get(id) === status);
+    const sameDiscussing = discussingId === previous.discussing?.requestId && item === previousItem;
+    if (sameStatuses && sameDiscussing) return previous;
+    previousItem = item;
+    previous = {
+      statuses: sameStatuses ? previous.statuses : statuses,
+      discussing:
+        request === undefined || !isApprovalRequest(request)
+          ? null
+          : sameDiscussing
+            ? previous.discussing
+            : threadApproval(request, item),
+    };
+    return previous;
+  };
+}
+
+function approvalStatus(
+  request: ApprovalRequest,
+  newest: boolean,
+  providerTurns: ThreadStructure["providerTurns"],
+): ThreadApprovalStatus {
+  switch (request.status) {
+    case "pending":
+      return "waiting";
+    case "expired":
+    case "cancelled":
+      return "cancelled";
+    case "resolved":
+      break;
+  }
+  if (request.discussed) {
+    const turn = providerTurns.find((candidate) => candidate.id === request.providerTurnId);
+    return newest && (turn?.status === "running" || turn?.status === "pending")
+      ? "discussing"
+      : "discussed";
+  }
+  switch (request.decision) {
+    case "accept":
+    case "acceptForSession":
+    case "acceptAlways":
+      return "approved";
+    case "decline":
+      return "declined";
+    case "cancel":
+    case undefined:
+      return "cancelled";
+  }
 }
 
 export const FULL_ACCESS_OVERRIDE_QUESTION = "Why am I being asked this?";
@@ -284,28 +430,16 @@ export function derivePendingThreadRequests(
       continue;
     }
 
-    if (request.kind === "auth_refresh" || request.kind === "dynamic_tool_call") continue;
-    const item = projection.turnItems.findLast(
-      (candidate) => candidate.type === "approval_request" && candidate.requestId === request.id,
+    if (!isApprovalRequest(request)) continue;
+    approvals.push(
+      threadApproval(
+        request,
+        projection.turnItems.findLast(
+          (candidate) =>
+            candidate.type === "approval_request" && candidate.requestId === request.id,
+        ),
+      ),
     );
-    approvals.push({
-      requestId: request.id,
-      requestKind: request.kind,
-      createdAt: DateTime.formatIso(request.createdAt),
-      ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
-      ...(item?.type === "approval_request" && item.reason ? { reason: item.reason } : {}),
-      ...(item?.type === "approval_request" && item.fullAccessOverride
-        ? { fullAccessOverride: item.fullAccessOverride }
-        : {}),
-      ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
-      ...(item?.type === "approval_request" && item.options !== undefined
-        ? { options: item.options }
-        : {}),
-      responseCapability: responseCapability === "live" ? "live" : "not_resumable",
-      ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
-        ? { supportsFeedback: true }
-        : {}),
-    });
   }
 
   return { approvals, userInputs };
