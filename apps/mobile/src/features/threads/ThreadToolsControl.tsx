@@ -244,12 +244,14 @@ function ThreadToolsSheetContent(props: {
                 for them, or press Stop.
               </AppText>
             ) : footer.kind === "unchanged" ? (
-              <>
-                <AppText className="text-sm text-foreground">Nothing changed</AppText>
-                <AppText className="text-xs text-foreground-muted">
-                  Reload anyway to pick up changed settings, skills or MCP servers.
-                </AppText>
-              </>
+              apply?.status === "applied" ? null : (
+                <>
+                  <AppText className="text-sm text-foreground">Nothing changed</AppText>
+                  <AppText className="text-xs text-foreground-muted">
+                    Reload anyway to pick up changed settings, skills or MCP servers.
+                  </AppText>
+                </>
+              )
             ) : (
               <>
                 <AppText className="text-sm text-foreground">{toolsChangedSummary(footer)}</AppText>
