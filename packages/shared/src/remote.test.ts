@@ -212,7 +212,10 @@ describe("remote", () => {
     const blankLooking = buildTrustedPairingInvite([
       entry("stacked", "Lap" + "\u0301".repeat(12) + "top"),
       entry("joined-stack", "Desk" + "\u0301\u200d".repeat(8) + "top"),
-      entry("accented", "Nguye\u0302\u0303n \u0e2a\u0e49\u0e21 \u0939\u093f\u0928\u094d\u0926\u0940"),
+      entry(
+        "accented",
+        "Nguye\u0302\u0303n \u0e2a\u0e49\u0e21 \u0939\u093f\u0928\u094d\u0926\u0940",
+      ),
       entry("marks-only", "\u0301\u0302\u0303"),
       entry("braille-blank", "\u2800\u2800"),
       entry("braille-prefix", "\u2800".repeat(64) + "Computer"),
