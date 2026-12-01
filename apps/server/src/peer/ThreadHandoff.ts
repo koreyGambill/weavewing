@@ -285,7 +285,7 @@ function workspaceNotice(input: {
     input.evidenceProblem,
     input.evidence === undefined || input.evidence.skipped.length === 0
       ? null
-      : `These evidence files already existed here and were kept as they were: ${listed(input.evidence.skipped)}.`,
+      : `These evidence files were already present when this attempt ran and were kept as they were: ${listed(input.evidence.skipped)}.`,
     input.evidence === undefined || input.evidence.filtered.length === 0
       ? null
       : `These evidence files were not copied: ${listed(input.evidence.filtered)}.`,
@@ -1117,6 +1117,12 @@ const make = Effect.gen(function* () {
       record.payload.evidenceSha256 === payload.evidenceSha256 &&
       record.payload.sessionId === payload.sessionId;
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    const launchKey = CommandId.make(`thread-handoff:${threadId}:workspace`);
+    const launchHash = yield* digest
+      .digest(Digest.sha256, new TextEncoder().encode(launchKey))
+      .pipe(Effect.mapError(unavailable));
+    // The name Xwing gives the environment this launch creates ends with this marker.
+    const launchMarker = `[t3 ${Hex.encode(launchHash).slice(0, 8)}]`;
     const changedFiles = () =>
       refused(
         "The destination already has this conversation with earlier files bound or copied there. The files changed here since, so this thread stays here. Fork it to continue with the newer files.",
@@ -1191,10 +1197,21 @@ const make = Effect.gen(function* () {
       return yield* publishBound(record);
     }
     if (shell?.worktreePath != null) {
-      // An attempt bound a checkout and stopped before recording it. Only this import's own
-      // binding is taken over; anything else is not this payload's checkout.
-      if (record === null || !samePayload || shell.branch !== record.plan.branch) {
-        return yield* changedFiles();
+      // An attempt bound a checkout and stopped before recording it. Only the binding this
+      // import's own launch made is taken over: its Xwing environment carries the launch's
+      // marker, and its checkout is the one bound. Any other checkout never had these files.
+      if (record === null || !samePayload) return yield* changedFiles();
+      const environment = shell.developmentEnvironment;
+      if (
+        shell.branch !== record.plan.branch ||
+        environment == null ||
+        environment.releasedAt !== undefined ||
+        !environment.name.endsWith(record.plan.environmentMarker) ||
+        environment.checkoutPath !== shell.worktreePath
+      ) {
+        return yield* refused(
+          "The destination thread is bound to a checkout this handoff did not make, so its files were not restored there. This thread stays here.",
+        );
       }
       const receipt: ThreadHandoffWorkspaceReceipt = {
         branch: shell.branch,
@@ -1211,10 +1228,6 @@ const make = Effect.gen(function* () {
 
     // Nothing is bound or published, so this payload imports, replacing any earlier one.
     const bundle = yield* takeBlob(workspace.bundle, "workspace bundle");
-    const launchKey = CommandId.make(`thread-handoff:${threadId}:workspace`);
-    const launchHash = yield* digest
-      .digest(Digest.sha256, new TextEncoder().encode(launchKey))
-      .pipe(Effect.mapError(unavailable));
     const plan = yield* transfer
       .import({
         repositoryPath: target.repositoryPath,
@@ -1244,6 +1257,7 @@ const make = Effect.gen(function* () {
         commit: plan.commit,
         restoreSnapshot: plan.restoreSnapshot,
         renamedFrom: plan.renamedFrom,
+        environmentMarker: launchMarker,
       },
       stage: "imported",
       notice: record?.notice ?? null,

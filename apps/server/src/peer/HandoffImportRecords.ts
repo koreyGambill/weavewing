@@ -44,6 +44,11 @@ const HandoffImportRecord = Schema.Struct({
     commit: Schema.String,
     restoreSnapshot: Schema.NullOr(Schema.String),
     renamedFrom: Schema.NullOr(Schema.String),
+    /**
+     * The marker that ends the name of the Xwing environment this import's launch creates, so a
+     * binding that launch made can be told from one chosen by hand.
+     */
+    environmentMarker: Schema.String,
   }),
   /**
    * `imported`: nothing is bound or published, so a changed payload may import again.

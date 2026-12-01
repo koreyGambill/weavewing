@@ -173,15 +173,40 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           { type: "file_change", fileName: "/Users/me/.xwing/envs/2112/weavewing/b.ts" },
           { type: "command_execution", input: "cat /Users/me/.xwing/envs/2090/weavewing/c.ts" },
           { type: "command_execution", input: "mkdir -p /tmp/evidence/other/work" },
+          {
+            type: "command_execution",
+            input: 'echo ok > "$HOME/evidence/weavewing/double-quoted/gate log.txt"',
+          },
+          {
+            type: "command_execution",
+            input: "pnpm lint | tee ~/evidence/weavewing/escaped\\ space/lint\\ log.txt",
+          },
+          {
+            type: "command_execution",
+            input: "cp report.md '/Users/me/evidence/weavewing/single quoted/'",
+          },
+          {
+            type: "command_execution",
+            input: "python3 -c \"open('/Users/me/evidence/weavewing/scripted/out.txt', 'w')\"",
+          },
+          {
+            type: "command_execution",
+            input: "cat > ~/evidence/weavewing/heredoc/notes.md <<'EOF'\nnotes\nEOF",
+          },
         ),
       });
       assert.deepStrictEqual(found, {
         evidenceFolders: [
           "sparkwing/release",
           "weavewing/copied-to",
+          "weavewing/double-quoted",
+          "weavewing/escaped space",
+          "weavewing/heredoc",
           "weavewing/mobile-parity",
           "weavewing/pc",
           "weavewing/redirected",
+          "weavewing/scripted",
+          "weavewing/single quoted",
         ],
         otherEnvironments: ["2064"],
       });
@@ -464,6 +489,41 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             yield* fileSystem.readDirectory(path.join(home, "evidence", "weavewing", "pc")),
             ["notes.md"],
           );
+        }),
+      ),
+    );
+
+    it.effect("fails, and claims no file, when a folder changes while files are copied", () =>
+      withHome(
+        ({ home, evidence, writeArchive }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const archive = yield* writeArchive(archiveOf([["weavewing/pc/notes.md", "notes\n"]]));
+            const staged = yield* evidence.stage(archive);
+
+            const error = yield* evidence.publish(staged).pipe(Effect.flip);
+
+            assert.strictEqual(
+              error._tag === "EvidenceArchiveError" && error.reason,
+              "folder-changed",
+            );
+            assert.deepStrictEqual(yield* fileSystem.readDirectory(path.join(home, "outside")), []);
+          }),
+        // The folder is swapped for a symlink just as its file is about to be written.
+        (real) => ({
+          ...real,
+          open: (file, options) =>
+            (file.includes(".t3-partial-")
+              ? Effect.gen(function* () {
+                  const folder = file.slice(0, file.lastIndexOf("/"));
+                  const outside = `${folder.slice(0, folder.indexOf("/evidence/"))}/outside`;
+                  yield* real.makeDirectory(outside, { recursive: true });
+                  yield* real.remove(folder, { recursive: true });
+                  yield* real.symlink(outside, folder);
+                })
+              : Effect.void
+            ).pipe(Effect.andThen(real.open(file, options))),
         }),
       ),
     );

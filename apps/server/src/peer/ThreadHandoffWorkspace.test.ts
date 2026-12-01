@@ -282,7 +282,20 @@ const fakeXwing = (
                     type: "thread.metadata-updated",
                     threadId: input.threadId,
                     occurredAt: DateTime.makeUnsafe(now),
-                    payload: { ...thread, branch: input.branch, worktreePath },
+                    payload: {
+                      ...thread,
+                      branch: input.branch,
+                      worktreePath,
+                      // Xwing names the environment a launch creates with the launch's marker.
+                      developmentEnvironment: {
+                        xwingEnvironmentId: "1",
+                        repositorySource: machines.boxRepo,
+                        checkoutPath: worktreePath,
+                        number: 1,
+                        name: `${input.title} [t3 ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`,
+                        selectedAt: DateTime.makeUnsafe(now),
+                      },
+                    },
                   },
                 ],
               })
@@ -583,6 +596,22 @@ const runningTurn = {
   },
 };
 
+/** Binds the destination thread as `thread` describes, as a person choosing a checkout would. */
+const rebind = (box: Context.Context<EventSink.EventSinkV2>, thread: OrchestrationV2AppThread) =>
+  Context.get(box, EventSink.EventSinkV2)
+    .write({
+      events: [
+        {
+          id: EventId.make(`rebind:${thread.id}:${thread.worktreePath}`),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: DateTime.makeUnsafe(now),
+          payload: thread,
+        },
+      ],
+    })
+    .pipe(Effect.orDie);
+
 const laptopEvidenceOf = (machines: Machines) => `${machines.laptopHome}/evidence/weavewing/pc`;
 const boxEvidenceOf = (machines: Machines) => `${machines.boxHome}/evidence/weavewing/pc`;
 
@@ -815,13 +844,15 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const machines = yield* makeMachines;
       const path = yield* Path.Path;
       const launches: Array<{ branch: string; worktreePath: string }> = [];
-      const { peer } = yield* serveBox(machines, workspaceCapable, launches, {
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, launches, {
         interrupt: { afterBind: 1 },
       });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched);
       yield* laptopSide.move().pipe(Effect.flip);
       assert.deepStrictEqual(dispatched, []);
+      const [entry] = yield* boxThreads(box).listActiveShellIndex();
+      const { thread: ownBinding } = yield* boxThreads(box).getThreadProjection(entry!.id);
 
       yield* write(path.join(machines.laptopRepo, "README.md"), "hello, edited again\n");
       const refusal = yield* laptopSide.move().pipe(Effect.flip);
@@ -829,6 +860,15 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.deepStrictEqual(dispatched, []);
 
       yield* write(path.join(machines.laptopRepo, "README.md"), "hello, edited\n");
+      // Someone picks another checkout of the same branch by hand: the snapshot never went there.
+      const elsewhere = path.join(machines.root, "box", "by-hand");
+      yield* git(machines.boxRepo, "worktree", "add", "--quiet", "--detach", elsewhere, "HEAD");
+      yield* rebind(box, { ...ownBinding, worktreePath: elsewhere, developmentEnvironment: null });
+      const byHand = yield* laptopSide.move().pipe(Effect.flip);
+      assert.include(byHand.message, "did not make");
+      assert.deepStrictEqual(dispatched, []);
+
+      yield* rebind(box, ownBinding);
       const moved = yield* laptopSide.move();
       assert.isTrue(moved.continuation!.sourceArchived);
       assert.strictEqual(moved.continuation!.workspace?.worktreePath, launches[0]!.worktreePath);

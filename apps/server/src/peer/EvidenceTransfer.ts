@@ -62,12 +62,14 @@ const SEGMENT = String.raw`[^\s/'"\x60$;|&<>()*?{}\[\]\\]+`;
 
 export class EvidenceArchiveError extends Schema.TaggedError<EvidenceArchiveError>()(
   "EvidenceArchiveError",
-  { reason: Schema.Literals(["malformed", "unsafe-path", "too-many-files"]) },
+  { reason: Schema.Literals(["malformed", "unsafe-path", "too-many-files", "folder-changed"]) },
 ) {
   override get message(): string {
     switch (this.reason) {
       case "unsafe-path":
         return "The evidence archive named a path outside the evidence folder or inside a repository's internals, so nothing was merged.";
+      case "folder-changed":
+        return "A folder inside the evidence folder changed while files were being copied into it, so copying stopped. Files copied before that are complete.";
       case "too-many-files":
         return `The evidence archive holds more than ${EVIDENCE_ARCHIVE_MAX_FILES} files, so nothing was merged.`;
       case "malformed":
@@ -98,28 +100,131 @@ const excludedFileReason = (name: string) =>
 
 const neverCarried = (segment: string) => NEVER_CARRIED_SEGMENTS.has(segment.toLowerCase());
 
-// Splits a shell command into the simple commands its operators join.
-const COMMAND_SEPARATORS = /&&|\|\||[;|\n]/;
-const REDIRECT_TARGET = /\d?>>?\s*([^\s;&|<>]+)/g;
-const REDIRECTION = /\d?(?:<<?|>>?)&?\s*\S*/g;
+type ShellToken =
+  | { readonly kind: "word"; readonly text: string }
+  | { readonly kind: "operator"; readonly text: string };
 
-const unquote = (word: string) => word.replace(/^(['"])(.*)\1$/, "$2");
+const SHELL_OPERATORS = ["&&", "||", ">>", ">&", "<<", ";", "|", "&", ">", "<"];
+const COMMAND_SEPARATORS = new Set(["&&", "||", ";", "|", "&"]);
+// Programs that run a script of their own, whose writes a reading of the command cannot see.
+const SCRIPT_RUNNERS = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "python",
+  "python3",
+  "node",
+  "perl",
+  "ruby",
+  "eval",
+  "xargs",
+]);
+// Words before a program that leave the program in charge of what it writes.
+const PROGRAM_PREFIXES = new Set(["sudo", "command", "nice", "time"]);
 
-/** The paths a shell command writes: redirection targets, `tee`, `mkdir`, and `cp` or `mv` destinations. */
-function commandWriteTargets(command: string): ReadonlyArray<string> {
+/**
+ * A command's words and operators with POSIX quoting and backslash escapes applied, or null when
+ * its quoting does not close. Expansions such as `$HOME` stay as written.
+ */
+function shellTokens(command: string): ReadonlyArray<ShellToken> | null {
+  const tokens: Array<ShellToken> = [];
+  let word = "";
+  let inWord = false;
+  const flush = () => {
+    if (inWord) tokens.push({ kind: "word", text: word });
+    word = "";
+    inWord = false;
+  };
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index]!;
+    if (char === "\\") {
+      if (index + 1 >= command.length) return null;
+      const next = command[++index]!;
+      if (next !== "\n") {
+        word += next;
+        inWord = true;
+      }
+    } else if (char === "'") {
+      const end = command.indexOf("'", index + 1);
+      if (end === -1) return null;
+      word += command.slice(index + 1, end);
+      inWord = true;
+      index = end;
+    } else if (char === '"') {
+      let cursor = index + 1;
+      for (; cursor < command.length && command[cursor] !== '"'; cursor++) {
+        const inner = command[cursor]!;
+        if (inner === "\\" && '"\\$`\n'.includes(command[cursor + 1] ?? "")) {
+          cursor++;
+          if (command[cursor] !== "\n") word += command[cursor];
+        } else {
+          word += inner;
+        }
+      }
+      if (cursor >= command.length) return null;
+      inWord = true;
+      index = cursor;
+    } else if (/\s/.test(char)) {
+      flush();
+      if (char === "\n") tokens.push({ kind: "operator", text: ";" });
+    } else {
+      // A file descriptor number directly before a redirection belongs to it, as in `2>`.
+      const descriptor = inWord ? null : /^\d+(?=[<>])/.exec(command.slice(index));
+      const at = index + (descriptor?.[0].length ?? 0);
+      const operator = SHELL_OPERATORS.find((candidate) => command.startsWith(candidate, at));
+      if (operator === undefined) {
+        word += char;
+        inWord = true;
+        continue;
+      }
+      flush();
+      tokens.push({ kind: "operator", text: operator });
+      index = at + operator.length - 1;
+    }
+  }
+  flush();
+  return tokens;
+}
+
+/**
+ * The paths a shell command writes: redirection targets, `tee`, `mkdir`, and `cp` or `mv`
+ * destinations. Null when the command runs a script, substitutes a command, or does not parse, so
+ * no reading of it can be trusted.
+ */
+function commandWriteTargets(command: string): ReadonlyArray<string> | null {
+  if (/\$\(|`/.test(command)) return null;
+  const tokens = shellTokens(command);
+  if (tokens === null || tokens.some((token) => token.kind === "operator" && token.text === "<<")) {
+    return null;
+  }
   const targets: Array<string> = [];
-  for (const segment of command.split(COMMAND_SEPARATORS)) {
-    for (const [, target] of segment.matchAll(REDIRECT_TARGET)) targets.push(unquote(target!));
-    const words = segment
-      .replace(REDIRECTION, " ")
-      .trim()
-      .split(/\s+/)
-      .map(unquote)
-      .filter((word) => word !== "");
+  const segments: Array<Array<ShellToken>> = [[]];
+  for (const token of tokens) {
+    if (token.kind === "operator" && COMMAND_SEPARATORS.has(token.text)) segments.push([]);
+    else segments.at(-1)!.push(token);
+  }
+  for (const segment of segments) {
+    const words: Array<string> = [];
+    for (let index = 0; index < segment.length; index++) {
+      const token = segment[index]!;
+      if (token.kind === "word") {
+        words.push(token.text);
+        continue;
+      }
+      const operand = segment[index + 1];
+      if (operand?.kind !== "word") continue;
+      index++;
+      if (token.text === ">" || token.text === ">>") targets.push(operand.text);
+    }
     let start = 0;
-    while (start < words.length && (words[start] === "sudo" || /^\w+=/.test(words[start]!)))
+    while (
+      start < words.length &&
+      (PROGRAM_PREFIXES.has(words[start]!) || /^\w+=/.test(words[start]!))
+    ) {
       start++;
+    }
     const [program, ...rest] = words.slice(start);
+    if (program !== undefined && SCRIPT_RUNNERS.has(program)) return null;
     const operands = rest.filter((word) => !word.startsWith("-"));
     if (program === "tee" || program === "mkdir") targets.push(...operands);
     else if ((program === "cp" || program === "mv") && operands.length >= 2) {
@@ -140,22 +245,13 @@ export function threadOutsideWrites(input: {
   readonly ownEnvironments: ReadonlyArray<string>;
 }): ThreadOutsideWrites {
   const home = `(?:~|\\$HOME|\\$\\{HOME\\}|${escapeRegExp(input.home.replace(/\/+$/, ""))})`;
-  const evidence = new RegExp(`^${home}/${EVIDENCE_ROOT_NAME}/(${SEGMENT})/(${SEGMENT})`);
+  const evidence = new RegExp(`^${home}/${EVIDENCE_ROOT_NAME}/([^/]+)/([^/]+)`);
   const environment = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/`);
-  const written = input.items.flatMap(({ item }) =>
-    item.type === "file_change"
-      ? [
-          item.fileName,
-          ...(item.changes ?? []).flatMap((change) => [change.path, change.oldPath ?? ""]),
-        ]
-      : item.type === "command_execution"
-        ? commandWriteTargets(item.input.slice(0, COMMAND_TEXT_MAX))
-        : [],
-  );
+  // Every evidence path a command names, for commands no reading can be trusted on.
+  const named = new RegExp(`${home}/${EVIDENCE_ROOT_NAME}/(${SEGMENT})/(${SEGMENT})`, "g");
   const folders = new Set<string>();
   const environments = new Set<string>();
-  for (const path of written) {
-    const [, project, work] = evidence.exec(path) ?? [];
+  const addFolder = (project: string | undefined, work: string | undefined) => {
     if (
       project !== undefined &&
       work !== undefined &&
@@ -164,8 +260,30 @@ export function threadOutsideWrites(input: {
     ) {
       folders.add(`${project}/${work}`);
     }
+  };
+  const addWritten = (path: string) => {
+    const [, project, work] = evidence.exec(path) ?? [];
+    addFolder(project, work);
     const id = environment.exec(path)?.[1];
     if (id !== undefined) environments.add(id);
+  };
+  for (const { item } of input.items) {
+    if (item.type === "file_change") {
+      addWritten(item.fileName);
+      for (const change of item.changes ?? []) {
+        addWritten(change.path);
+        if (change.oldPath !== undefined) addWritten(change.oldPath);
+      }
+    } else if (item.type === "command_execution") {
+      const command = item.input.slice(0, COMMAND_TEXT_MAX);
+      const targets = commandWriteTargets(command);
+      // Missing a folder the thread wrote is worse than carrying one it only named.
+      if (targets === null) {
+        for (const [, project, work] of command.matchAll(named)) addFolder(project, work);
+      } else {
+        for (const target of targets) addWritten(target);
+      }
+    }
   }
   for (const own of input.ownEnvironments) environments.delete(own);
   return { evidenceFolders: [...folders].sort(), otherEnvironments: [...environments].sort() };
@@ -231,7 +349,7 @@ export class EvidenceTransfer extends Context.Service<
       staged: StagedEvidence,
     ) => Effect.Effect<
       { readonly merged: number; readonly skipped: ReadonlyArray<string> },
-      PlatformError.PlatformError
+      EvidenceArchiveError | PlatformError.PlatformError
     >;
   }
 >()("t3/peer/EvidenceTransfer") {}
@@ -573,6 +691,8 @@ const make = Effect.gen(function* () {
       yield* fileSystem.makeDirectory(evidenceRoot, { recursive: true });
       const root = yield* fileSystem.realPath(evidenceRoot);
       const skipped = [...staged.skipped];
+      const folderChanged = () =>
+        Effect.fail(new EvidenceArchiveError({ reason: "folder-changed" }));
       let merged = 0;
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -581,7 +701,6 @@ const make = Effect.gen(function* () {
           for (const entry of staged.entries) {
             const relative = entry.segments.join("/");
             let folder = root;
-            let safe = true;
             for (const segment of entry.segments.slice(0, -1)) {
               folder = path.join(folder, segment);
               yield* fileSystem.makeDirectory(folder).pipe(
@@ -591,14 +710,7 @@ const make = Effect.gen(function* () {
                 ),
               );
               // A folder swapped for a symlink since staging is never written through.
-              if (!(yield* isRealDirectory(folder))) {
-                safe = false;
-                break;
-              }
-            }
-            if (!safe) {
-              skipped.push(relative);
-              continue;
+              if (!(yield* isRealDirectory(folder))) return yield* folderChanged();
             }
             const target = path.join(folder, entry.segments.at(-1)!);
             // A fixed-length name, so any name the archive may carry still fits beside it.
@@ -628,15 +740,21 @@ const make = Effect.gen(function* () {
               }).pipe(
                 // The folder must still be where it was made, not a symlink swapped in since.
                 Effect.andThen(fileSystem.realPath(folder)),
-                Effect.flatMap((real) =>
-                  real === folder
-                    ? // A hard link appears only complete and never replaces a file that exists.
-                      fileSystem.link(partial, target).pipe(Effect.as(true))
-                    : Effect.succeed(false),
-                ),
-                Effect.catchIf(
-                  (error) => error.reason._tag === "AlreadyExists",
-                  () => Effect.succeed(false),
+                Effect.flatMap(
+                  (
+                    real,
+                  ): Effect.Effect<boolean, EvidenceArchiveError | PlatformError.PlatformError> =>
+                    real === folder
+                      ? // A hard link appears only complete and never replaces a file that exists.
+                        fileSystem.link(partial, target).pipe(
+                          Effect.as(true),
+                          // Only a file already at the target counts as kept.
+                          Effect.catchIf(
+                            (error) => error.reason._tag === "AlreadyExists",
+                            () => Effect.succeed(false),
+                          ),
+                        )
+                      : folderChanged(),
                 ),
                 Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
               ),
