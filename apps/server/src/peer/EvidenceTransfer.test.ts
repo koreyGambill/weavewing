@@ -39,7 +39,9 @@ const withHome = <A, E>(
   body: (input: {
     readonly home: string;
     readonly evidence: EvidenceTransfer.EvidenceTransfer["Service"];
-    readonly writeArchive: (bytes: Uint8Array) => Effect.Effect<string, PlatformError.PlatformError>;
+    readonly writeArchive: (
+      bytes: Uint8Array,
+    ) => Effect.Effect<string, PlatformError.PlatformError>;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
 ) =>
   Effect.gen(function* () {
@@ -144,34 +146,32 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       ),
     );
 
-    for (const [name, entry] of [
+    it.effect.each([
       ["a parent segment", "weavewing/../../escaped.txt"],
       ["an absolute path", "/tmp/escaped.txt"],
       ["a bare file name", "escaped.txt"],
-    ] as const) {
-      it.effect(`refuses an archive naming ${name} before writing anything`, () =>
-        withHome(({ home, evidence, writeArchive }) =>
-          Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const archive = yield* writeArchive(
-              archiveOf([
-                ["weavewing/pc/first.md", "written only if every entry is safe\n"],
-                [entry, "outside\n"],
-              ]),
-            );
+    ] as const)("refuses an archive naming %s before writing anything", ([, entry]) =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const archive = yield* writeArchive(
+            archiveOf([
+              ["weavewing/pc/first.md", "written only if every entry is safe\n"],
+              [entry, "outside\n"],
+            ]),
+          );
 
-            const error = yield* evidence.merge(archive).pipe(Effect.flip);
+          const error = yield* evidence.merge(archive).pipe(Effect.flip);
 
-            assert.strictEqual(error._tag, "EvidenceArchiveError");
-            assert.isFalse(
-              yield* fileSystem.exists(path.join(home, "evidence", "weavewing", "pc", "first.md")),
-            );
-            assert.isFalse(yield* fileSystem.exists(path.join(home, "escaped.txt")));
-          }),
-        ),
-      );
-    }
+          assert.strictEqual(error._tag, "EvidenceArchiveError");
+          assert.isFalse(
+            yield* fileSystem.exists(path.join(home, "evidence", "weavewing", "pc", "first.md")),
+          );
+          assert.isFalse(yield* fileSystem.exists(path.join(home, "escaped.txt")));
+        }),
+      ),
+    );
 
     it.effect("refuses to write through a symlinked folder that leaves the evidence folder", () =>
       withHome(({ home, evidence, writeArchive }) =>

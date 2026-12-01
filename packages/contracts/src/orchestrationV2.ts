@@ -4522,7 +4522,9 @@ export const ThreadHandoffWorkspace = Schema.Struct({
     }),
   ),
   /** Other Xwing environments the thread edited on the source, which stay there. */
-  otherEnvironments: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+  otherEnvironments: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
+  ),
 });
 export type ThreadHandoffWorkspace = typeof ThreadHandoffWorkspace.Type;
 

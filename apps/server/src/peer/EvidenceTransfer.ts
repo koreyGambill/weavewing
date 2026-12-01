@@ -172,8 +172,9 @@ const make = Effect.gen(function* () {
   const walk = Effect.fn("EvidenceTransfer.walk")(function* (relative: string) {
     const files: Array<{ relative: string; sizeBytes: number }> = [];
     const filtered: Array<string> = [];
-    const visit = (current: string): Effect.Effect<void, PlatformError.PlatformError> =>
-      Effect.gen(function* () {
+    // One call per directory, all inside walk's span.
+    const visit: (current: string) => Effect.Effect<void, PlatformError.PlatformError> =
+      Effect.fnUntraced(function* (current: string) {
         for (const name of (yield* fileSystem.readDirectory(
           path.join(evidenceRoot, current),
         )).sort()) {

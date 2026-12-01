@@ -354,118 +354,118 @@ const make = Effect.gen(function* () {
   const launchGuarded: WorktreeMcpService["Service"]["launchIntoXwingEnvironment"] = Effect.fn(
     "WorktreeMcpService.launchGuarded",
   )(function* (input) {
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const prepared = yield* restore(
-            environmentLifecycle.prepareLaunch({
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const prepared = yield* restore(
+          environmentLifecycle.prepareLaunch({
+            projectId: input.projectId,
+            launchKey: input.launchKey,
+            title: input.title,
+            branch: input.branch,
+            baseRef: input.baseCommit,
+            startFromOrigin: false,
+            baseIsCommit: true,
+          }),
+        ).pipe(asOperationFailed("Unable to create the Xwing environment"));
+        const hold = { threadId: input.threadId, period: input.launchKey };
+        // Only a failure proven to precede the binding's commit may remove the environment.
+        let bindAttempted = false;
+        let bindRefused = false;
+        const bound = yield* Effect.gen(function* () {
+          const workspace = yield* developmentEnvironments
+            .resolveLaunchWorkspace({
               projectId: input.projectId,
-              launchKey: input.launchKey,
-              title: input.title,
-              branch: input.branch,
-              baseRef: input.baseCommit,
-              startFromOrigin: false,
-              baseIsCommit: true,
-            }),
-          ).pipe(asOperationFailed("Unable to create the Xwing environment"));
-          const hold = { threadId: input.threadId, period: input.launchKey };
-          // Only a failure proven to precede the binding's commit may remove the environment.
-          let bindAttempted = false;
-          let bindRefused = false;
-          const bound = yield* Effect.gen(function* () {
-            const workspace = yield* developmentEnvironments
-              .resolveLaunchWorkspace({
-                projectId: input.projectId,
-                xwingEnvironmentId: prepared.xwingEnvironmentId,
+              xwingEnvironmentId: prepared.xwingEnvironmentId,
+            })
+            .pipe(asOperationFailed("Unable to resolve the Xwing environment's checkout"));
+          if (input.restoreSnapshot !== undefined) {
+            yield* workspaceTransfer
+              .restoreSnapshot({
+                worktreePath: workspace.workspaceStrategy.worktreePath,
+                snapshot: input.restoreSnapshot,
               })
-              .pipe(asOperationFailed("Unable to resolve the Xwing environment's checkout"));
-            if (input.restoreSnapshot !== undefined) {
-              yield* workspaceTransfer
-                .restoreSnapshot({
-                  worktreePath: workspace.workspaceStrategy.worktreePath,
-                  snapshot: input.restoreSnapshot,
-                })
-                .pipe(asOperationFailed("Unable to restore the handed-off edits"));
-            }
-            yield* recheckUnbound(input.threadId, "Xwing environment");
-            bindAttempted = true;
-            const dispatched = yield* developmentEnvironments
-              .bindLaunch(
-                {
-                  xwingEnvironmentId: prepared.xwingEnvironmentId,
-                  threadId: input.threadId,
-                  commandId: input.launchKey,
-                  title: input.title,
-                },
-                threadManagement.dispatch({
-                  type: "thread.workspace.select",
-                  commandId: input.launchKey,
-                  threadId: input.threadId,
-                  expected: {
-                    projectId: input.projectId,
-                    worktreePath: null,
-                    xwingEnvironmentId: input.expectedXwingEnvironmentId,
-                  },
-                  worktreePath: workspace.workspaceStrategy.worktreePath,
-                  branch: workspace.workspaceStrategy.branch ?? input.branch,
-                  developmentEnvironment: workspace.developmentEnvironment,
-                  ...input.binding,
-                }),
-              )
-              .pipe(
-                Effect.tapError((error) =>
-                  Effect.sync(() => {
-                    bindRefused =
-                      error._tag === "DevelopmentEnvironmentCheckoutUnavailableError" ||
-                      error._tag === "OrchestratorWorkspaceSelectionRejectedError" ||
-                      dispatchWasNotAccepted(error);
-                  }),
-                ),
-                asBindFailure("Xwing environment"),
-              );
-            return { workspace, dispatched };
-          }).pipe(
-            Effect.catchCauseIf(
-              (cause) => prepared.created && !Cause.hasInterruptsOnly(cause),
-              (cause) => {
-                if (!bindAttempted || bindRefused) {
-                  return environmentLifecycle
-                    .discardLaunch({
-                      xwingEnvironmentId: prepared.xwingEnvironmentId,
-                      hold,
-                      newBranch: prepared.newBranch,
-                    })
-                    .pipe(Effect.andThen(Effect.failCause(cause)));
-                }
-                const original = Cause.squash(cause);
-                const kept = `The thread may already be bound to it, so Xwing environment ${prepared.xwingEnvironmentId} and its hold were kept; check the thread before cleaning the environment up.`;
-                return Effect.logWarning("Kept the Xwing environment of an ambiguous handoff", {
-                  threadId: input.threadId,
-                  xwingEnvironmentId: prepared.xwingEnvironmentId,
-                }).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      isWorktreeMcpFailure(original)
-                        ? failure(original.code, `${original.message} ${kept}`)
-                        : failure("operation_failed", `${errorMessage(original)} ${kept}`),
-                    ),
-                  ),
-                );
+              .pipe(asOperationFailed("Unable to restore the handed-off edits"));
+          }
+          yield* recheckUnbound(input.threadId, "Xwing environment");
+          bindAttempted = true;
+          const dispatched = yield* developmentEnvironments
+            .bindLaunch(
+              {
+                xwingEnvironmentId: prepared.xwingEnvironmentId,
+                threadId: input.threadId,
+                commandId: input.launchKey,
+                title: input.title,
               },
-            ),
-          );
-          const worktreePath = bound.workspace.workspaceStrategy.worktreePath;
-          yield* vcsStatusBroadcaster
-            .refreshStatus(worktreePath)
-            .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
-          return {
-            worktreePath,
-            branch: bound.workspace.workspaceStrategy.branch ?? input.branch,
-            xwingEnvironmentId: prepared.xwingEnvironmentId,
-            dispatched: bound.dispatched,
-          };
-        }),
-      );
-    });
+              threadManagement.dispatch({
+                type: "thread.workspace.select",
+                commandId: input.launchKey,
+                threadId: input.threadId,
+                expected: {
+                  projectId: input.projectId,
+                  worktreePath: null,
+                  xwingEnvironmentId: input.expectedXwingEnvironmentId,
+                },
+                worktreePath: workspace.workspaceStrategy.worktreePath,
+                branch: workspace.workspaceStrategy.branch ?? input.branch,
+                developmentEnvironment: workspace.developmentEnvironment,
+                ...input.binding,
+              }),
+            )
+            .pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  bindRefused =
+                    error._tag === "DevelopmentEnvironmentCheckoutUnavailableError" ||
+                    error._tag === "OrchestratorWorkspaceSelectionRejectedError" ||
+                    dispatchWasNotAccepted(error);
+                }),
+              ),
+              asBindFailure("Xwing environment"),
+            );
+          return { workspace, dispatched };
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => prepared.created && !Cause.hasInterruptsOnly(cause),
+            (cause) => {
+              if (!bindAttempted || bindRefused) {
+                return environmentLifecycle
+                  .discardLaunch({
+                    xwingEnvironmentId: prepared.xwingEnvironmentId,
+                    hold,
+                    newBranch: prepared.newBranch,
+                  })
+                  .pipe(Effect.andThen(Effect.failCause(cause)));
+              }
+              const original = Cause.squash(cause);
+              const kept = `The thread may already be bound to it, so Xwing environment ${prepared.xwingEnvironmentId} and its hold were kept; check the thread before cleaning the environment up.`;
+              return Effect.logWarning("Kept the Xwing environment of an ambiguous handoff", {
+                threadId: input.threadId,
+                xwingEnvironmentId: prepared.xwingEnvironmentId,
+              }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    isWorktreeMcpFailure(original)
+                      ? failure(original.code, `${original.message} ${kept}`)
+                      : failure("operation_failed", `${errorMessage(original)} ${kept}`),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        const worktreePath = bound.workspace.workspaceStrategy.worktreePath;
+        yield* vcsStatusBroadcaster
+          .refreshStatus(worktreePath)
+          .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
+        return {
+          worktreePath,
+          branch: bound.workspace.workspaceStrategy.branch ?? input.branch,
+          xwingEnvironmentId: prepared.xwingEnvironmentId,
+          dispatched: bound.dispatched,
+        };
+      }),
+    );
+  });
 
   const launchIntoXwingEnvironment: WorktreeMcpService["Service"]["launchIntoXwingEnvironment"] =
     Effect.fn("WorktreeMcpService.launchIntoXwingEnvironment")(function* (input) {

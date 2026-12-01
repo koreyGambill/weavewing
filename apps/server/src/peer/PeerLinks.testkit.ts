@@ -60,11 +60,9 @@ export const descriptorOf = (
 });
 
 /**
- * The environment a link points at, as it runs: its descriptor, MCP OAuth,
- * and `/mcp` with `tools` behind the real client authenticator, on a real
- * socket, plus any other `routes` it serves. The descriptor can be swapped, as
- * when its address comes to answer as another environment, and every bearer
- * it receives is recorded.
+ * The environment a link points at, as it runs: its descriptor, MCP OAuth, `/mcp` with `tools`
+ * behind the real client authenticator, and any other `routes`, on a real socket. The descriptor
+ * can be swapped, as when its address answers as another environment; every bearer is recorded.
  */
 export const servePeer = <E, R, RE = never, RR = never>(
   initial: ExecutionEnvironmentDescriptor,

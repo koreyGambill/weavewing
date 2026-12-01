@@ -488,9 +488,7 @@ const make = Effect.gen(function* () {
     const status = yield* HttpBody.file(file).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.flatMap((body) =>
-        httpClient.execute(
-          HttpClientRequest.post(url.href).pipe(HttpClientRequest.setBody(body)),
-        ),
+        httpClient.execute(HttpClientRequest.post(url.href).pipe(HttpClientRequest.setBody(body))),
       ),
       // The link's token is in the path, so it goes only where the destination issued it.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
@@ -742,8 +740,7 @@ const make = Effect.gen(function* () {
               ? "Only the conversation moved. This thread's files stay on this machine."
               : null);
           return {
-            sequence:
-              archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
+            sequence: archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
             targetThreadId: target.threadId,
             continuation: {
               environmentId: target.environmentId,
@@ -1110,7 +1107,9 @@ const make = Effect.gen(function* () {
               return { targetThreadId: threadId, sequence: yield* latest };
             }
             // A retry after a lost answer echoes the checkout the first attempt bound.
-            const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+            const shell = yield* threads
+              .getThreadShell(threadId)
+              .pipe(Effect.mapError(unavailable));
             const evidenceReceipt = yield* mergeEvidence(workspace);
             const receipt: ThreadHandoffWorkspaceReceipt = {
               branch: shell?.branch ?? "",

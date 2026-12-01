@@ -135,7 +135,10 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
         <View className="gap-3">
           <Text>
             {result
-              ? handoffResultSummary(result, presentation?.entry.target.label ?? result.environmentLabel)
+              ? handoffResultSummary(
+                  result,
+                  presentation?.entry.target.label ?? result.environmentLabel,
+                )
               : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments and the provider session stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </Text>
           {result ? (
@@ -180,7 +183,9 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
                 })
               ) : (
                 <>
-                  <Text accessibilityRole="alert">Conversation only: {conversationOnly.reason}</Text>
+                  <Text accessibilityRole="alert">
+                    Conversation only: {conversationOnly.reason}
+                  </Text>
                   <Button
                     label={`Continue on ${conversationOnly.label} with the conversation only`}
                     disabled={pending !== null}

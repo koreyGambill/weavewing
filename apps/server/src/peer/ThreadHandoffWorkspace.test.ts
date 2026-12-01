@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the test computes the sha256 a sender would declare.
-import * as NodeHash from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 
 import { NodeHttpServer } from "@effect/platform-node";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -75,7 +75,7 @@ const layerGit = WorkspaceTransfer.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-" })),
   Layer.provideMerge(VcsProcess.layer),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
@@ -310,7 +310,7 @@ const serveBox = (
             Layer.provide(NodeServices.layer),
           ),
         ),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
         Layer.fresh,
       ),
     );
@@ -464,7 +464,7 @@ const laptopHandoff = (
           ),
         ),
         Layer.provide(Layer.succeed(HostProcess.HomeDirectory, machines.laptopHome)),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
         Layer.fresh,
       ),
     );
@@ -664,7 +664,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
       const handoff = Context.get(box, ThreadHandoff.ThreadHandoff);
       const bytes = new TextEncoder().encode("not the bundle that was announced");
-      const sha256 = NodeHash.createHash("sha256").update(bytes).digest("hex");
+      const sha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
       const issued = yield* blobs.issueUpload({ sizeBytes: bytes.byteLength, sha256 });
       yield* blobs.receive({
         token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
