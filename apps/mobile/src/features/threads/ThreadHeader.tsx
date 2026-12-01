@@ -34,6 +34,7 @@ import { ThreadNoteSheet } from "./ThreadNoteSheet";
 import { ThreadChecklistSheet } from "./checklist/ThreadChecklistSheet";
 import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 import { ThreadIndexSheet, type ThreadIndexView } from "./thread-index/ThreadIndexSheet";
+import { ThreadLineageSheet } from "./lineage/ThreadLineageSheet";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -66,7 +67,14 @@ export function ThreadHeader(props: {
   );
   const recent = useRecentChats({ exclude: props.thread });
   const [openSheet, setOpenSheet] = useState<
-    MessageMarkKind | ThreadIndexView | "details" | "note" | "checklist" | "automations" | null
+    | MessageMarkKind
+    | ThreadIndexView
+    | "details"
+    | "note"
+    | "checklist"
+    | "automations"
+    | "lineage"
+    | null
   >(null);
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
     .capabilities;
@@ -171,6 +179,12 @@ export function ThreadHeader(props: {
           onPress: () => setOpenSheet("artifacts"),
         },
         { id: "links", title: "Links", icon: "link", onPress: () => setOpenSheet("links") },
+        {
+          id: "lineage",
+          title: "Lineage",
+          icon: "point.3.connected.trianglepath.dotted",
+          onPress: () => setOpenSheet("lineage"),
+        },
       );
     }
     if (supportsThreadAutomations(capabilities?.eventTriggers, props.thread.lineage)) {
@@ -265,6 +279,13 @@ export function ThreadHeader(props: {
             view={openSheet}
             threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
             workspaceRoot={props.threadCwd ?? null}
+            onClose={() => setOpenSheet(null)}
+          />
+        ) : null
+      ) : openSheet === "lineage" ? (
+        props.hasSavedThread ? (
+          <ThreadLineageSheet
+            threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
             onClose={() => setOpenSheet(null)}
           />
         ) : null
