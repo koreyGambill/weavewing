@@ -223,7 +223,11 @@ function LinkList(props: {
   const [chosenService, setChosenService] = useState<string | null>(null);
   const [order, setOrder] = useState<LinkOrder>("newest");
   if (view.kind !== "ready") return <ReadState state={view} noun="links" read={read} />;
-  const { rows: links, services, service } = linkIndex(view.version, {
+  const {
+    rows: links,
+    services,
+    service,
+  } = linkIndex(view.version, {
     filter,
     service: chosenService,
     order,

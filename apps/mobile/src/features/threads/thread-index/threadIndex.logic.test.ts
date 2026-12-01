@@ -215,7 +215,7 @@ describe("linkDetailsCopyText", () => {
         mark({
           url: "https://example.com/guide",
           service: "Docs",
-          description: "Install guide",
+          description: "  Install\n  guide  ",
           timestamp: "2026-01-02T14:05:09.123Z",
         }),
       ],

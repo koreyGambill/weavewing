@@ -108,5 +108,6 @@ export function linkDetailsCopyText(row: ThreadLinkRow): string {
   const date = new Date(row.timestamp);
   const iso = Number.isNaN(date.getTime()) ? null : date.toISOString();
   const time = iso === null ? row.timestamp : `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-  return [time, row.service, row.url, row.description].filter(Boolean).join(" ");
+  const description = row.description.replace(/\s+/g, " ").trim();
+  return [time, row.service, row.url, description].filter(Boolean).join(" ");
 }
