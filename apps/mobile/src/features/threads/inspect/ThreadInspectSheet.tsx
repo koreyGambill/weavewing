@@ -15,6 +15,8 @@ import { useThreadInsights } from "../../../state/thread-insights";
 import { SheetNote as Note } from "../SheetNote";
 import { useMessageTimeFormatter } from "../useMessageTimeFormatter";
 import { answerArtifactView } from "../waiting/answerArtifact.logic";
+import { ThreadContextList } from "./ThreadContextList";
+import { ThreadDefaultContextList } from "./ThreadDefaultContextList";
 import {
   answerMatchesSelection,
   effectiveRunSelection,
@@ -36,6 +38,8 @@ import {
 const SECTIONS = [
   { value: "loads", label: "Loads" },
   { value: "tokens", label: "Tokens" },
+  { value: "context", label: "Context" },
+  { value: "default", label: "Default context" },
 ] as const satisfies ReadonlyArray<{ value: InspectSection; label: string }>;
 
 type InspectItem =
@@ -50,17 +54,61 @@ type InspectItem =
   | { readonly kind: "turn"; readonly key: string; readonly row: UsageRow };
 
 /**
- * What a saved thread's runs loaded and how many tokens they reported, for the latest run, one
- * chosen run, or every run. Read-only: every server string is shown as plain text.
+ * What a saved thread's runs loaded, how many tokens they reported, what entered their
+ * context and what its provider is expected to load by default. Read-only: every server string
+ * is shown as plain text.
  */
 export function ThreadInspectSheet(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onClose: () => void;
 }) {
-  const insets = useSafeAreaInsets();
   const [section, setSection] = useState<InspectSection>("loads");
   const [selection, setSelection] = useState<InspectRunSelection>(LATEST_RUN);
   const [choosingRun, setChoosingRun] = useState(false);
+  const sections = (
+    <InspectSections
+      selected={section}
+      onSelect={(next) => {
+        setChoosingRun(false);
+        setSection(next);
+      }}
+    />
+  );
+  // Each tab owns its query, so a hidden tab reads nothing.
+  return (
+    <Sheet title="Inspect" onClose={props.onClose}>
+      {section === "context" ? (
+        <ThreadContextList threadRef={props.threadRef} sections={sections} />
+      ) : section === "default" ? (
+        <ThreadDefaultContextList threadRef={props.threadRef} sections={sections} />
+      ) : (
+        <InspectActivity
+          threadRef={props.threadRef}
+          section={section}
+          sections={sections}
+          selection={selection}
+          onSelect={setSelection}
+          choosingRun={choosingRun}
+          onChoosingRun={setChoosingRun}
+        />
+      )}
+    </Sheet>
+  );
+}
+
+function InspectActivity(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly section: Exclude<InspectSection, "context" | "default">;
+  readonly sections: ReactNode;
+  readonly selection: InspectRunSelection;
+  readonly onSelect: (selection: InspectRunSelection) => void;
+  readonly choosingRun: boolean;
+  readonly onChoosingRun: (choosing: boolean) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { section, selection, choosingRun } = props;
+  const setSelection = props.onSelect;
+  const setChoosingRun = props.onChoosingRun;
   const effective = effectiveRunSelection(section, selection);
   const read = useThreadInsights(props.threadRef, insightsRequest(effective));
   const view = answerArtifactView(read);
@@ -118,96 +166,88 @@ export function ThreadInspectSheet(props: {
   }
 
   return (
-    <Sheet title="Inspect" onClose={props.onClose}>
-      <LegendList
-        // A fresh scroll view lets iOS apply the adjusted header inset at the top.
-        key={showRunChoices ? "runs" : "activity"}
-        renderScrollComponent={NativeScrollView}
-        data={items}
-        keyExtractor={(item) => item.key}
-        getItemType={(item) => item.kind}
-        estimatedItemSize={72}
-        recycleItems={false}
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 8,
-          paddingBottom: Math.max(20, insets.bottom),
-        }}
-        ListHeaderComponent={
-          <View className="gap-2 pb-2">
-            <InspectSections
-              selected={section}
-              onSelect={(next) => {
+    <LegendList
+      // A fresh scroll view lets iOS apply the adjusted header inset at the top.
+      key={showRunChoices ? "runs" : "activity"}
+      renderScrollComponent={NativeScrollView}
+      data={items}
+      keyExtractor={(item) => item.key}
+      getItemType={(item) => item.kind}
+      estimatedItemSize={72}
+      recycleItems={false}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: Math.max(20, insets.bottom),
+      }}
+      ListHeaderComponent={
+        <View className="gap-2 pb-2">
+          {props.sections}
+          <InspectControls
+            selection={effective}
+            answer={answer}
+            showRunChoices={showRunChoices}
+            canChooseRun={canChooseRun}
+            refreshing={read.isPending}
+            canRefresh={view.kind !== "denied" && view.kind !== "older-server"}
+            onToggleRuns={() => setChoosingRun(!showRunChoices)}
+            onRefresh={read.refresh}
+          />
+          {status}
+          {!showRunChoices && shown && shown.runs.length > 0 ? (
+            section === "loads" ? (
+              <LoadsSummary loads={shown.loads.length} />
+            ) : (
+              <TokensSummary usage={usage} allRuns={effective.kind === "all"} />
+            )
+          ) : null}
+        </View>
+      }
+      ListFooterComponent={
+        !showRunChoices && shown && shown.runs.length > 0 ? (
+          <Text className="px-1 pt-3 font-sans text-xs text-foreground-muted">
+            {section === "loads"
+              ? `Loads include failed requests. An inferred shell read does not prove the whole file reached the model, and provider instruction loads may be missing. Output measures tool-result text, not file size or billed input. ${shown.estimateMethod}`
+              : "Provider-reported main-agent totals. Local commands are excluded and missing usage stays unknown. Cache reads are part of input and reasoning is part of output; other input and output are subagent or compaction usage reported separately."}
+          </Text>
+        ) : null
+      }
+      extraData={selectedKey}
+      renderItem={({ item }) => {
+        if (item.kind === "run") {
+          const selected = item.key === selectedKey;
+          const started = item.startedAt ? `Started ${time(item.startedAt)}` : null;
+          return (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={started ? `${item.title}, ${started}` : item.title}
+              className="min-h-11 flex-row items-center gap-2 border-b border-border-subtle px-1 py-2 active:opacity-70"
+              onPress={() => {
                 setChoosingRun(false);
-                setSection(next);
+                setSelection(item.selection);
               }}
-            />
-            <InspectControls
-              selection={effective}
-              answer={answer}
-              showRunChoices={showRunChoices}
-              canChooseRun={canChooseRun}
-              refreshing={read.isPending}
-              canRefresh={view.kind !== "denied" && view.kind !== "older-server"}
-              onToggleRuns={() => setChoosingRun(!showRunChoices)}
-              onRefresh={read.refresh}
-            />
-            {status}
-            {!showRunChoices && shown && shown.runs.length > 0 ? (
-              section === "loads" ? (
-                <LoadsSummary loads={shown.loads.length} />
-              ) : (
-                <TokensSummary usage={usage} allRuns={effective.kind === "all"} />
-              )
-            ) : null}
-          </View>
-        }
-        ListFooterComponent={
-          !showRunChoices && shown && shown.runs.length > 0 ? (
-            <Text className="px-1 pt-3 font-sans text-xs text-foreground-muted">
-              {section === "loads"
-                ? `Loads include failed requests. An inferred shell read does not prove the whole file reached the model, and provider instruction loads may be missing. Output measures tool-result text, not file size or billed input. ${shown.estimateMethod}`
-                : "Provider-reported main-agent totals. Local commands are excluded and missing usage stays unknown. Cache reads are part of input and reasoning is part of output; other input and output are subagent or compaction usage reported separately."}
-            </Text>
-          ) : null
-        }
-        extraData={selectedKey}
-        renderItem={({ item }) => {
-          if (item.kind === "run") {
-            const selected = item.key === selectedKey;
-            const started = item.startedAt ? `Started ${time(item.startedAt)}` : null;
-            return (
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
-                accessibilityLabel={started ? `${item.title}, ${started}` : item.title}
-                className="min-h-11 flex-row items-center gap-2 border-b border-border-subtle px-1 py-2 active:opacity-70"
-                onPress={() => {
-                  setChoosingRun(false);
-                  setSelection(item.selection);
-                }}
-              >
-                <View className="min-w-0 flex-1">
-                  <Text className="font-t3-medium text-sm text-foreground">{item.title}</Text>
-                  {started ? (
-                    <Text className="font-sans text-xs text-foreground-muted">{started}</Text>
-                  ) : null}
-                </View>
-                {selected ? (
-                  <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
+            >
+              <View className="min-w-0 flex-1">
+                <Text className="font-t3-medium text-sm text-foreground">{item.title}</Text>
+                {started ? (
+                  <Text className="font-sans text-xs text-foreground-muted">{started}</Text>
                 ) : null}
-              </Pressable>
-            );
-          }
-          return item.kind === "load" ? (
-            <LoadRowView row={item.row} time={time} />
-          ) : (
-            <TurnRowView row={item.row} time={time} />
+              </View>
+              {selected ? (
+                <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
+              ) : null}
+            </Pressable>
           );
-        }}
-      />
-    </Sheet>
+        }
+        return item.kind === "load" ? (
+          <LoadRowView row={item.row} time={time} />
+        ) : (
+          <TurnRowView row={item.row} time={time} />
+        );
+      }}
+    />
   );
 }
 
@@ -216,7 +256,8 @@ function InspectSections(props: {
   readonly onSelect: (section: InspectSection) => void;
 }) {
   return (
-    <View accessibilityRole="tablist" className="flex-row rounded-full bg-subtle">
+    // Two per row so four labels stay whole on a narrow phone; a label wraps at large text sizes.
+    <View accessibilityRole="tablist" className="flex-row flex-wrap rounded-2xl bg-subtle">
       {SECTIONS.map(({ value, label }) => {
         const selected = value === props.selected;
         return (
@@ -226,15 +267,16 @@ function InspectSections(props: {
             accessibilityLabel={label}
             accessibilityState={{ selected }}
             className={cn(
-              "min-h-11 flex-1 items-center justify-center rounded-full active:opacity-70",
+              "min-h-11 w-[50%] items-center justify-center rounded-2xl px-2 py-1.5 active:opacity-70",
               selected && "bg-subtle-strong",
             )}
             onPress={() => props.onSelect(value)}
           >
             <Text
-              className={
-                selected ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted"
-              }
+              className={cn(
+                "text-center",
+                selected ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted",
+              )}
             >
               {label}
             </Text>

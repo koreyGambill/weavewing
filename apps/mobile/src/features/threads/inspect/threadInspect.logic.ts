@@ -6,7 +6,7 @@ import type {
   ThreadUsagePoint,
 } from "@t3tools/contracts";
 
-export type InspectSection = "loads" | "tokens";
+export type InspectSection = "loads" | "tokens" | "context" | "default";
 
 /** Which runs the sheet inspects. A run id stays tagged so it can never read as Latest or All. */
 export type InspectRunSelection =
@@ -102,7 +102,7 @@ export interface LoadRow {
   readonly output: string | null;
 }
 
-const LOAD_KIND_LABELS: Record<ThreadLoadEvent["kind"], string> = {
+export const LOAD_KIND_LABELS: Record<ThreadLoadEvent["kind"], string> = {
   file: "File",
   skill: "Skill",
   instructions: "Instructions",
