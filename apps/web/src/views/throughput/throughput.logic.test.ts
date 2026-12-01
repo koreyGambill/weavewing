@@ -48,13 +48,13 @@ function summary(overrides: Partial<ThroughputSummary> = {}): ThroughputSummary 
 describe("throughputHeadline", () => {
   it("says when the machine is over its cores and how much ran outside the scheduler", () => {
     expect(throughputHeadline(summary())).toBe(
-      "This machine is over its cores: load 18 on 16, 71% of busy CPU outside the scheduler.",
+      "This machine is over its cores: load 18.4 on 16, 71% of busy CPU outside the scheduler.",
     );
   });
 
   it("leaves out the share it could not measure rather than showing zero", () => {
     expect(throughputHeadline(summary({ scheduler: missing("Sparkwing is not installed.") }))).toBe(
-      "This machine is over its cores: load 18 on 16.",
+      "This machine is over its cores: load 18.4 on 16.",
     );
     expect(throughputHeadline(summary({ machine: missing("Windows reports no load.") }))).toBe(
       "Machine load is not measured: Windows reports no load.",
