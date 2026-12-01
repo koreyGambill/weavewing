@@ -49,9 +49,7 @@ it("totals only counted items and summarises the rest apart", () => {
   );
   expect(view.total).toBe("~2,012 tokens");
   expect(view.totalDetail).toBe("2.4 KB · Estimate");
-  expect(view.notCounted).toBe(
-    "Not in the total: 1 item, 4.0 KB, that load on demand or are not read.",
-  );
+  expect(view.notCounted).toBe("Excluded from the total · 1 item · 4.0 KB");
   expect(view.categories.map((category) => category.text)).toEqual([
     "T3 instructions ~512 · 2.0 KB",
     "T3 tools ~1,500 · 400 B",
@@ -107,7 +105,7 @@ it("keeps the last turn comparison and reported prompt apart from the estimate",
     }),
   );
   expect(view.lastTurn?.comparison).toBe(
-    "T3's text matches · 1 file differs · Claude doesn't report which instruction files it loaded",
+    "Same T3 instruction size as the preview · 1 file status differs · No instruction file report for that turn",
   );
   expect(view.startingPrompt).toBeNull();
   expect(view.rows.find((row) => row.key.endsWith("AGENTS.md"))).toMatchObject({

@@ -201,11 +201,11 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
       ? null
       : [
           injectedBytes === lastTurn.injectedBytes
-            ? "T3's text matches"
-            : `T3's text differs by ${formatBytes(Math.abs(injectedBytes - lastTurn.injectedBytes))}`,
-          attention > 0 ? plural(attention, "file differs", "files differ") : null,
+            ? "Same T3 instruction size as the preview"
+            : `T3 instruction size differs by ${formatBytes(Math.abs(injectedBytes - lastTurn.injectedBytes))}`,
+          attention > 0 ? plural(attention, "file status differs", "file statuses differ") : null,
           !lastTurn.reportsFiles && preview.filesSupported
-            ? `${provider} doesn't report which instruction files it loaded`
+            ? "No instruction file report for that turn"
             : null,
         ]
           .filter(Boolean)
@@ -237,7 +237,7 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
     notCounted:
       skipped.length === 0
         ? null
-        : `Not in the total: ${plural(skipped.length, "item", "items")}, ${formatBytes(sumBytes(skipped))}, that load on demand or are not read.`,
+        : `Excluded from the total · ${plural(skipped.length, "item", "items")} · ${formatBytes(sumBytes(skipped))}`,
     lastTurn:
       lastTurn === null || comparison === null
         ? null

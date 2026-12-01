@@ -151,7 +151,7 @@ function DefaultContextSummary(props: {
         <Text className="font-sans text-xs text-foreground-secondary">
           {view.lastTurn
             ? `Last captured turn ${props.time(view.lastTurn.capturedAt)} · ${view.lastTurn.model || "Model unknown"} · ${view.lastTurn.comparison}`
-            : "No turn captured yet, so every status here is expected."}
+            : "No turn captured yet."}
         </Text>
         {view.startingPrompt ? (
           <Text className="font-sans text-xs text-foreground-secondary">{view.startingPrompt}</Text>

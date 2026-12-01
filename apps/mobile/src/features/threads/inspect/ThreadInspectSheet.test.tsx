@@ -640,14 +640,12 @@ it("totals counted items only and lists every item as inert text by category", a
   const text = sheet.text();
   expect(text).toContain("Claude · sample-model");
   expect(sheet.find("Estimated total ~1,512 tokens, 5.9 KB · Estimate")).not.toBeNull();
-  expect(text).toContain("Not in the total: 1 item, 8.8 KB, that load on demand or are not read.");
-  expect(text).toContain("Last captured turn 10:02 · sample-model · T3's text matches");
+  expect(text).toContain("Excluded from the total · 1 item · 8.8 KB");
+  expect(text).toContain("Last captured turn 10:02 · sample-model · Same T3 instruction size");
   expect(text.indexOf("T3 instructions")).toBeLessThan(text.indexOf("Instruction files"));
   expect(text).toContain("/work/sample/AGENTS.md");
   expect(text).toContain("Project · Session start · 3.9 KB · Loaded last turn");
-  expect(text).toContain(
-    "Not counted · Loads on demand through tool search · On demand · 8.8 KB",
-  );
+  expect(text).toContain("Not counted · Loads on demand through tool search · On demand · 8.8 KB");
   expect(text).toContain("<b>Thread context</b>");
   expect(sheet.container.querySelector("b")).toBeNull();
   expect(text).toContain("Not visible to T3: Built-in tools. The provider adds them.");
