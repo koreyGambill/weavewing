@@ -158,11 +158,8 @@ export interface IncomingWorkspace {
  * `restoreSnapshot`, when set, is restored in that new checkout as uncommitted edits.
  */
 export interface WorkspaceImportPlan {
-  readonly checkout:
-    /** The branch does not exist; the checkout creates it at `commit`, naming it when null. */
-    | { readonly kind: "new-branch"; readonly branch: string | null }
-    /** The branch exists at `commit` and no checkout uses it. */
-    | { readonly kind: "existing-branch"; readonly branch: string };
+  /** A branch that does not exist yet; the checkout creates it at `commit`, naming it when null. */
+  readonly checkout: { readonly kind: "new-branch"; readonly branch: string | null };
   readonly commit: string;
   readonly restoreSnapshot: string | null;
   /** The incoming branch name when the import used a new suffixed name instead. */
@@ -195,8 +192,8 @@ export class WorkspaceTransfer extends Context.Service<
     }) => Effect.Effect<CapturedWorkspace, CaptureFailure, Scope.Scope>;
     /**
      * Verifies a received bundle, fetches it with fsck into `refs/t3/handoff-in/<threadId>` only,
-     * and decides which branch a new checkout uses without moving any branch. A name in use or
-     * at another commit gives way to `<branch>-from-<peerLabel>-<short sha>`.
+     * and names a new branch for a new checkout without touching any existing branch. A name that
+     * already exists gives way to `<branch>-from-<peerLabel>-<short sha>`.
      */
     readonly import: (input: {
       readonly repositoryPath: string;
@@ -279,10 +276,16 @@ function batchRecords(bytes: Uint8Array): ReadonlyArray<{
   return records;
 }
 
-const isLfsPointer = (content: Uint8Array) =>
-  LFS_VERSION_LINES.has(
-    (new TextDecoder().decode(content).trim().split("\n", 1)[0] ?? "").replace(/\r$/, ""),
-  );
+// Git LFS accepts extension records (`ext-<n>-<name> ...`) before the version line.
+const isLfsPointer = (content: Uint8Array) => {
+  const lines = new TextDecoder()
+    .decode(content)
+    .trim()
+    .split("\n")
+    .map((line) => line.replace(/\r$/, ""));
+  const version = lines.find((line) => !/^ext-\d-\w+ /.test(line));
+  return version !== undefined && LFS_VERSION_LINES.has(version);
+};
 
 const reportedPaths = (paths: ReadonlyArray<string>) => paths.slice(0, REPORTED_PATHS_MAX);
 
@@ -590,28 +593,9 @@ const make = Effect.gen(function* () {
     return checked.exitCode === 0 && checked.stdout.trim() === branch;
   });
 
-  const isCheckedOut = Effect.fn("WorkspaceTransfer.isCheckedOut")(function* (
-    cwd: string,
-    branch: string,
-  ) {
-    const listed = yield* run(cwd, "worktrees", ["worktree", "list", "--porcelain", "-z"]);
-    return listed.split("\0").includes(`branch refs/heads/${branch}`);
-  });
-
-  /**
-   * Plans one branch name without writing anything: an absent branch is created by the new
-   * checkout, and an unused branch already at `commit` is reused. Null means other work holds it.
-   */
-  const placeBranch = Effect.fn("WorkspaceTransfer.placeBranch")(function* (
-    cwd: string,
-    branch: string,
-    commit: string,
-  ) {
-    const current = yield* resolveCommit(cwd, `refs/heads/${branch}`);
-    if (current === null) return { kind: "new-branch", branch } as const;
-    if (current !== commit || (yield* isCheckedOut(cwd, branch))) return null;
-    return { kind: "existing-branch", branch } as const;
-  });
+  /** Whether `branch` is free: the import never reuses or moves an existing branch. */
+  const branchAbsent = (cwd: string, branch: string) =>
+    resolveCommit(cwd, `refs/heads/${branch}`).pipe(Effect.map((current) => current === null));
 
   const fetchPrerequisites = Effect.fn("WorkspaceTransfer.fetchPrerequisites")(function* (
     cwd: string,
@@ -747,10 +731,9 @@ const make = Effect.gen(function* () {
       } satisfies WorkspaceImportPlan;
     }
 
-    const placed = yield* placeBranch(cwd, workspace.branch, commit);
-    if (placed !== null) {
+    if (yield* branchAbsent(cwd, workspace.branch)) {
       return {
-        checkout: placed,
+        checkout: { kind: "new-branch", branch: workspace.branch },
         commit,
         restoreSnapshot,
         renamedFrom: null,
@@ -761,12 +744,11 @@ const make = Effect.gen(function* () {
     if (!(yield* validBranch(cwd, renamed))) {
       return yield* new WorkspaceImportError({ reason: "invalid-branch" });
     }
-    const retried = yield* placeBranch(cwd, renamed, commit);
-    if (retried === null) {
+    if (!(yield* branchAbsent(cwd, renamed))) {
       return yield* new WorkspaceImportError({ reason: "branch-conflict", branch: renamed });
     }
     return {
-      checkout: retried,
+      checkout: { kind: "new-branch", branch: renamed },
       commit,
       restoreSnapshot,
       renamedFrom: workspace.branch,

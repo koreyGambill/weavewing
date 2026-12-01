@@ -158,6 +158,7 @@ const LFS_POINTERS = [
   `version https://git-lfs.github.com/spec/v1\n${LFS_POINTER_BODY}`,
   ` \n\tversion https://hawser.github.com/spec/v1\r\n${LFS_POINTER_BODY}`,
   `version http://git-media.io/v/2\n${LFS_POINTER_BODY}`,
+  `ext-0-foo sha256:${"0".repeat(64)}\nversion https://git-lfs.github.com/spec/v1\n${LFS_POINTER_BODY}`,
 ];
 
 /** Every ref outside this thread's incoming ref, with its target, plus whether FETCH_HEAD exists. */
@@ -491,20 +492,6 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
       }),
     );
 
-    it.effect("reuses an unused branch already at the incoming base", () =>
-      Effect.gen(function* () {
-        const { source, destination } = yield* makeMachines;
-        const head = yield* editFeature(source);
-        const captured = yield* capture(source);
-        yield* importInto(destination, captured, null);
-        yield* git(destination, "branch", "feature", head);
-
-        const plan = yield* importInto(destination, captured, "feature");
-        assert.deepStrictEqual(plan.checkout, { kind: "existing-branch", branch: "feature" });
-        assert.strictEqual(yield* git(destination, "rev-parse", "feature"), head);
-      }),
-    );
-
     it.effect("never moves a branch behind the incoming work", () =>
       Effect.gen(function* () {
         const { source, destination, base } = yield* makeMachines;
@@ -521,12 +508,16 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
       }),
     );
 
-    it.effect("leaves a branch alone while a paused rebase holds it", () =>
+    it.effect("names a new branch when a paused rebase holds one at the incoming base", () =>
       Effect.gen(function* () {
-        const { source, destination, base, root } = yield* makeMachines;
+        const { source, destination, root } = yield* makeMachines;
         const path = yield* Path.Path;
+        const head = yield* editFeature(source);
+        const captured = yield* capture(source);
+        // Bring the incoming base here, then hold a branch at exactly that commit.
+        yield* importInto(destination, captured, null);
         const rebasing = path.join(root, "rebasing");
-        yield* git(destination, "branch", "feature", base);
+        yield* git(destination, "branch", "feature", head);
         yield* git(destination, "worktree", "add", "--quiet", rebasing, "feature");
         // A todo of only `break` stops at once, leaving the worktree detached mid-rebase.
         yield* git(
@@ -538,16 +529,29 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           "HEAD",
         );
         assert.include(yield* git(destination, "worktree", "list", "--porcelain"), "detached");
-        yield* editFeature(source);
-        const captured = yield* capture(source);
 
         const plan = yield* importInto(destination, captured, "feature");
+        assert.deepStrictEqual(plan.checkout, {
+          kind: "new-branch",
+          branch: `feature-from-work-laptop-${captured.tip.slice(0, 7)}`,
+        });
         assert.strictEqual(plan.renamedFrom, "feature");
-        assert.strictEqual(yield* git(destination, "rev-parse", "feature"), base);
+        assert.strictEqual(yield* git(destination, "rev-parse", "feature"), head);
+        assert.isTrue(
+          yield* exists(
+            yield* git(
+              rebasing,
+              "rev-parse",
+              "--path-format=absolute",
+              "--git-path",
+              "rebase-merge",
+            ),
+          ),
+        );
       }),
     );
 
-    it.effect("imports a diverged branch under a new name and reuses that name on retry", () =>
+    it.effect("imports a diverged branch under a new name and never reuses that name", () =>
       Effect.gen(function* () {
         const { source, destination } = yield* makeMachines;
         yield* git(destination, "switch", "--quiet", "-c", "feature");
@@ -564,8 +568,8 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         assert.strictEqual(yield* git(destination, "rev-parse", "feature"), diverged);
 
         yield* git(destination, "branch", renamed, head);
-        const retried = yield* importInto(destination, captured, "feature");
-        assert.deepStrictEqual(retried.checkout, { kind: "existing-branch", branch: renamed });
+        const retried = yield* Effect.exit(importInto(destination, captured, "feature"));
+        assert.strictEqual(failureReason(retried), "branch-conflict");
       }),
     );
 
