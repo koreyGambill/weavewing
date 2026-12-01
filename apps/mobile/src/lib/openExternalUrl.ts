@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { Linking } from "react-native";
+import { canOpenMarkdownExternalUrl } from "./markdownExternalUrl";
 
 const ExternalUrlTarget = Schema.Literals([
   "file-preview",
@@ -47,7 +48,7 @@ export async function tryOpenExternalUrl(url: string, target: ExternalUrlTarget)
   // Chat and question Markdown can reach the external opener through the pull-request fallback.
   if (
     (target === "markdown-link" || target === "pull-request") &&
-    !/^(?:https?:\/\/|mailto:)/i.test(url)
+    !canOpenMarkdownExternalUrl(url)
   ) {
     return false;
   }

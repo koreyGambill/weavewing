@@ -1,4 +1,5 @@
 import type { ThreadArtifactMetadata, ThreadId, ThreadMark } from "@t3tools/contracts";
+import { canOpenMarkdownExternalUrl } from "../../../lib/markdownExternalUrl";
 
 /** Every word of the filter appears somewhere in the row's fields, ignoring case. */
 function matchesFilter(fields: ReadonlyArray<string | undefined>, filter: string): boolean {
@@ -42,8 +43,6 @@ export interface ThreadLinkRow {
   readonly target: ThreadLinkTarget;
 }
 
-const OPENABLE_URL = /^(?:https?:\/\/|mailto:)/i;
-
 function threadLinkRow(mark: ThreadMark): ThreadLinkRow {
   return {
     url: mark.url,
@@ -53,7 +52,7 @@ function threadLinkRow(mark: ThreadMark): ThreadLinkRow {
     timestamp: mark.timestamp,
     target: mark.contextSource
       ? { kind: "thread", threadId: mark.contextSource.threadId }
-      : mark.link === undefined && OPENABLE_URL.test(mark.url)
+      : mark.link === undefined && canOpenMarkdownExternalUrl(mark.url)
         ? { kind: "web" }
         : { kind: "copy" },
   };

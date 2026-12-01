@@ -36,8 +36,22 @@ const harness = vi.hoisted(() => ({
   copy: vi.fn(),
   openThread: vi.fn(),
   alert: vi.fn(),
+  focused: true,
+  onBlur: null as (() => void) | null,
 }));
 
+vi.mock("@react-navigation/native", () => {
+  const navigation = {
+    isFocused: () => harness.focused,
+    addListener: (_event: string, callback: () => void) => {
+      harness.onBlur = callback;
+      return () => {
+        harness.onBlur = null;
+      };
+    },
+  };
+  return { useNavigation: () => navigation };
+});
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -61,10 +75,16 @@ vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../../components/ui/Button", () => ({
-  Button: (props: { label: string; accessibilityLabel?: string; onPress: () => void }) => (
+  Button: (props: {
+    label: string;
+    accessibilityLabel?: string;
+    onPress: () => void;
+    loading?: boolean;
+  }) => (
     <button
       type="button"
       aria-label={props.accessibilityLabel ?? props.label}
+      disabled={props.loading}
       onClick={props.onPress}
     >
       {props.label}
@@ -93,8 +113,11 @@ vi.mock("../../../components/ui/SearchField", () => ({
   ),
 }));
 vi.mock("../../../components/ui/Sheet", () => ({
-  Sheet: (props: { title: string; children?: ReactNode }) => (
-    <section aria-label={props.title}>{props.children}</section>
+  Sheet: (props: { title: string; children?: ReactNode; onClose: () => void }) => (
+    <section aria-label={props.title}>
+      <button type="button" aria-label="Native dismissal" onClick={props.onClose} />
+      {props.children}
+    </section>
   ),
 }));
 vi.mock("../../../components/ui/Dialog", () => ({ alert: harness.alert }));
@@ -103,13 +126,6 @@ vi.mock("../../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: harness.ope
 vi.mock("../../../state/thread-index", () => ({
   useThreadArtifactList: () => harness.artifacts,
   useThreadLinkMarks: () => harness.links,
-}));
-vi.mock("../../inbox/inboxDismissal", () => ({
-  createInboxDismissal: () => ({
-    arm: (run: () => void) => run(),
-    complete: (run: () => void) => run(),
-    dispose: () => {},
-  }),
 }));
 vi.mock("../useOpenLinkedThread", () => ({ useOpenLinkedThread: () => harness.openThread }));
 vi.mock("../waiting/AnswerArtifact", () => ({
@@ -130,16 +146,24 @@ beforeEach(() => {
   harness.copy.mockClear();
   harness.openThread.mockClear();
   harness.alert.mockClear();
+  harness.focused = true;
 });
 
 async function render(view: ThreadIndexView, onClose = vi.fn()) {
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <ThreadIndexSheet view={view} threadRef={threadRef} workspaceRoot={null} onClose={onClose} />,
-    ),
-  );
+  const rerender = () =>
+    act(async () =>
+      root.render(
+        <ThreadIndexSheet
+          view={view}
+          threadRef={threadRef}
+          workspaceRoot={null}
+          onClose={onClose}
+        />,
+      ),
+    );
+  await rerender();
   const press = (label: string) =>
     act(async () => {
       const node = container.querySelector(`[aria-label="${label}"]`);
@@ -150,6 +174,7 @@ async function render(view: ThreadIndexView, onClose = vi.fn()) {
     container,
     press,
     onClose,
+    rerender,
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
   };
 }
@@ -179,21 +204,62 @@ it("copies a link it cannot open instead of handing it to the system", async () 
   expect(sheet.container.querySelector('[aria-label="javascript:alert(1): Open link"]')).toBeNull();
 });
 
-it("closes the sheet before opening a link's source thread on the same environment", async () => {
+it("opens the first link's source thread once after the sheet closes", async () => {
+  vi.useFakeTimers();
+  harness.links = ready([
+    mark({
+      name: "Earlier thread",
+      contextSource: { threadId: ThreadId.make("source-thread"), runId: RunId.make("run-1") },
+    }),
+    mark({
+      url: "https://example.com/b",
+      name: "Different thread",
+      contextSource: { threadId: ThreadId.make("different-thread"), runId: RunId.make("run-2") },
+    }),
+  ]);
+  try {
+    await using sheet = await render("links");
+    await sheet.press("Open Earlier thread");
+    await sheet.press("Open Different thread");
+    expect(harness.openThread).not.toHaveBeenCalled();
+    await sheet.press("Native dismissal");
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(sheet.onClose).toHaveBeenCalledOnce();
+    expect(harness.openThread).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      threadId: "source-thread",
+    });
+    expect(harness.openUrl).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("cancels a pending link when the source loses focus before dismissal", async () => {
+  vi.useFakeTimers();
   harness.links = ready([
     mark({
       name: "Earlier thread",
       contextSource: { threadId: ThreadId.make("source-thread"), runId: RunId.make("run-1") },
     }),
   ]);
-  await using sheet = await render("links");
-  await sheet.press("Open Earlier thread");
-  expect(sheet.onClose).toHaveBeenCalledOnce();
-  expect(harness.openThread).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    threadId: "source-thread",
-  });
-  expect(harness.openUrl).not.toHaveBeenCalled();
+  try {
+    await using sheet = await render("links");
+    await sheet.press("Open Earlier thread");
+    harness.focused = false;
+    harness.onBlur?.();
+    harness.focused = true;
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    await sheet.press("Native dismissal");
+    expect(sheet.onClose).toHaveBeenCalledOnce();
+    expect(harness.openThread).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("tells the user when the system cannot open a link", async () => {
@@ -280,6 +346,10 @@ it("offers a retry after a failed read", async () => {
   harness.links = { ...ready(null), failure: new Error("Socket closed"), error: "Socket closed" };
   await using sheet = await render("links");
   expect(sheet.container.textContent).toContain("Could not load links. Socket closed");
+  await sheet.press("Try again");
+  expect(harness.links.refresh).toHaveBeenCalledOnce();
+  harness.links = { ...harness.links, isPending: true };
+  await sheet.rerender();
   await sheet.press("Try again");
   expect(harness.links.refresh).toHaveBeenCalledOnce();
 });

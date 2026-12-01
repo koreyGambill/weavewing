@@ -1,4 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
+import { useNavigation } from "@react-navigation/native";
 import type { ScopedThreadRef, ThreadArtifactMetadata, ThreadId } from "@t3tools/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View, type TextInputInstance } from "react-native";
@@ -41,20 +42,37 @@ export function ThreadIndexSheet(props: {
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const [artifactId, setArtifactId] = useState<string | null>(null);
-  const [leavingTo, setLeavingTo] = useState<ThreadId | null>(null);
+  const [open, setOpen] = useState(true);
+  const pendingLink = useRef<{ target: ScopedThreadRef; cancelled: boolean } | null>(null);
   const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native dismissal fallback when the sheet unmounts
-  useEffect(() => dismissal.dispose, [dismissal]);
-  const finish = (threadId: ThreadId | null) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native blur can supersede a pending dismissal
+  useEffect(() => {
+    const cancelLink = () => {
+      if (pendingLink.current) pendingLink.current.cancelled = true;
+    };
+    const unsubscribe = navigation.addListener("blur", cancelLink);
+    return () => {
+      unsubscribe();
+      cancelLink();
+      dismissal.dispose();
+    };
+  }, [dismissal, navigation]);
+  const finish = () => {
+    const link = pendingLink.current;
     props.onClose();
-    if (threadId !== null)
-      openLinkedThread({ environmentId: props.threadRef.environmentId, threadId });
+    if (link && !link.cancelled && navigation.isFocused()) openLinkedThread(link.target);
   };
   const openThread = (threadId: ThreadId) => {
-    setLeavingTo(threadId);
-    dismissal.arm(() => finish(threadId));
+    if (pendingLink.current || !navigation.isFocused()) return;
+    pendingLink.current = {
+      target: { environmentId: props.threadRef.environmentId, threadId },
+      cancelled: false,
+    };
+    setOpen(false);
+    dismissal.arm(finish);
   };
   const closeArtifact = () => setArtifactId(null);
   const hidden = artifactId !== null;
@@ -68,8 +86,8 @@ export function ThreadIndexSheet(props: {
   return (
     <Sheet
       title={hidden ? "Artifact" : props.view === "artifacts" ? "Artifacts" : "Links"}
-      open={leavingTo === null}
-      onClose={() => dismissal.complete(() => finish(leavingTo))}
+      open={open}
+      onClose={() => dismissal.complete(finish)}
       {...(hidden ? { onBack: closeArtifact } : {})}
     >
       {/* Hidden, not unmounted, so the list keeps its read and filter behind an open artifact. */}
@@ -355,7 +373,7 @@ function Toolbar(props: {
 function ReadState(props: {
   readonly state: Exclude<AnswerArtifactView<unknown>, { readonly kind: "ready" }>;
   readonly noun: string;
-  readonly read: { readonly refresh: () => void };
+  readonly read: { readonly refresh: () => void; readonly isPending: boolean };
 }) {
   switch (props.state.kind) {
     case "loading":
@@ -369,12 +387,19 @@ function ReadState(props: {
         />
       );
     case "missing":
-      return <Note text="This thread is no longer on its server." onRetry={props.read.refresh} />;
+      return (
+        <Note
+          text="This thread is no longer on its server."
+          onRetry={props.read.refresh}
+          retrying={props.read.isPending}
+        />
+      );
     case "failed":
       return (
         <Note
           text={`Could not load ${props.noun}. ${props.state.message}`}
           onRetry={props.read.refresh}
+          retrying={props.read.isPending}
           danger
         />
       );
@@ -384,6 +409,7 @@ function ReadState(props: {
 function Note(props: {
   readonly text: string;
   readonly onRetry?: () => void;
+  readonly retrying?: boolean;
   readonly danger?: boolean;
 }) {
   return (
@@ -398,7 +424,9 @@ function Note(props: {
       >
         {props.text}
       </Text>
-      {props.onRetry ? <Button label="Try again" size="compact" onPress={props.onRetry} /> : null}
+      {props.onRetry ? (
+        <Button label="Try again" size="compact" onPress={props.onRetry} loading={props.retrying} />
+      ) : null}
     </View>
   );
 }
