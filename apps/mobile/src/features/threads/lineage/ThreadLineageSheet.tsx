@@ -24,6 +24,7 @@ import {
   PARENT_RELATION_LABELS,
   type LineageGroupId,
   type ThreadLineage,
+  type ThreadLineageOrigin,
 } from "./threadLineage.logic";
 
 type LineageItem =
@@ -77,13 +78,17 @@ function lineageItems(lineage: ThreadLineage, familyPending: boolean): LineageIt
  */
 export function ThreadLineageSheet(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly selectedThread?: ThreadLineageOrigin;
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const navigation = useDismissThenOpenThread(props.onClose, (target) =>
     readEnvironmentScope(target.environmentId, AuthOrchestrationReadScope),
   );
-  const { lineage, family, canRead, refresh } = useThreadLineage(props.threadRef);
+  const { lineage, family, canRead, refresh } = useThreadLineage(
+    props.threadRef,
+    props.selectedThread,
+  );
   const view = answerArtifactView(family);
   const denied = view.kind === "denied";
   const items = denied || !canRead ? [] : lineageItems(lineage, view.kind === "loading");

@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -98,10 +99,10 @@ beforeEach(() => {
   );
 });
 
-async function render() {
+async function render(selectedThread?: OrchestrationV2ThreadShell) {
   let latest: ReturnType<typeof useThreadLineage> | null = null;
   function Probe() {
-    latest = useThreadLineage(ref);
+    latest = useThreadLineage(ref, selectedThread);
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -147,6 +148,20 @@ it("shows an older host's shell children once its empty family read settles", as
   expect(view.value.family.isPending).toBe(false);
   expect(view.value.lineage.groups[0]?.threads.map((row) => row.id)).toEqual([
     ThreadId.make("shell-child"),
+  ]);
+  await view.unmount();
+});
+
+it("uses an archived fork's lineage to find its active parent and siblings", async () => {
+  setRows(HOME, [
+    makeRawThreadShell({ id: ThreadId.make("root"), title: "Parent" }),
+    fork("sibling", "root"),
+  ]);
+  const view = await render(fork("current", "root", { archivedAt: DateTime.makeUnsafe(0) }));
+  expect(view.value.lineage.parent?.title).toBe("Parent");
+  expect(view.value.lineage.parentRelation).toBe("fork");
+  expect(view.value.lineage.groups.map((group) => group.threads.map((row) => row.id))).toEqual([
+    [ThreadId.make("sibling")],
   ]);
   await view.unmount();
 });

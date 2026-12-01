@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 type LineageParentRelation = "fork" | "side-chat" | "subagent" | "context";
 type LineageBranchKind = "fork" | "side-chat";
 export type LineageGroupId = "side-chats" | "forks" | "siblings";
+export type ThreadLineageOrigin = Pick<OrchestrationV2ThreadShell, "lineage" | "forkedFrom">;
 
 interface LineageGroup {
   readonly id: LineageGroupId;
@@ -22,13 +23,13 @@ export interface ThreadLineage {
 }
 
 /** A fork from a run names its source thread there; anything else uses its lineage parent. */
-function lineageParentThreadId(thread: OrchestrationV2ThreadShell): ThreadId | null {
+function lineageParentThreadId(thread: ThreadLineageOrigin): ThreadId | null {
   return thread.forkedFrom?.type === "run"
     ? thread.forkedFrom.threadId
     : thread.lineage.parentThreadId;
 }
 
-function parentRelation(thread: OrchestrationV2ThreadShell): LineageParentRelation {
+function parentRelation(thread: ThreadLineageOrigin): LineageParentRelation {
   if (thread.lineage.relationshipToParent === "subagent") return "subagent";
   if (thread.lineage.contextArchive !== undefined) return "context";
   if (thread.lineage.sideChat === true) return "side-chat";
@@ -71,6 +72,7 @@ function newestFirst(left: OrchestrationV2ThreadShell, right: OrchestrationV2Thr
  */
 export function deriveThreadLineage(input: {
   readonly threadId: ThreadId;
+  readonly selectedThread?: ThreadLineageOrigin | undefined;
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly isHidden: (threadId: ThreadId) => boolean;
 }): ThreadLineage {
@@ -78,7 +80,7 @@ export function deriveThreadLineage(input: {
   for (const thread of input.threads) {
     if (!byId.has(thread.id)) byId.set(thread.id, thread);
   }
-  const current = byId.get(input.threadId) ?? null;
+  const current = byId.get(input.threadId) ?? input.selectedThread ?? null;
   const parentThreadId = current === null ? null : lineageParentThreadId(current);
   const parentHidden = parentThreadId !== null && input.isHidden(parentThreadId);
 

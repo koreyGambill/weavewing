@@ -286,6 +286,7 @@ export function ThreadHeader(props: {
         props.hasSavedThread ? (
           <ThreadLineageSheet
             threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
+            selectedThread={props.thread}
             onClose={() => setOpenSheet(null)}
           />
         ) : null

@@ -2,6 +2,7 @@ import { useNavigation } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { use, useEffect, useRef, useState } from "react";
 
+import { isAppActive, subscribeAppState } from "../../lib/appState";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import { ThreadHostRouteFocus } from "./thread-host-route-focus";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -27,8 +28,12 @@ export function useDismissThenOpenThread(
       if (pending.current) pending.current.cancelled = true;
     };
     const unsubscribe = routeFocus.addListener("blur", cancel);
+    const unsubscribeAppState = subscribeAppState(() => {
+      if (!isAppActive()) cancel();
+    });
     return () => {
       unsubscribe();
+      unsubscribeAppState();
       cancel();
       dismissal.dispose();
     };
@@ -40,6 +45,7 @@ export function useDismissThenOpenThread(
       link &&
       !link.cancelled &&
       routeFocus.isFocused() &&
+      isAppActive() &&
       canOpenThread?.(link.target) !== false
     ) {
       openLinkedThread(link.target);
@@ -48,7 +54,14 @@ export function useDismissThenOpenThread(
   return {
     open,
     openThread: (target: ScopedThreadRef) => {
-      if (pending.current || !routeFocus.isFocused() || canOpenThread?.(target) === false) return;
+      if (
+        pending.current ||
+        !routeFocus.isFocused() ||
+        !isAppActive() ||
+        canOpenThread?.(target) === false
+      ) {
+        return;
+      }
       pending.current = { target, cancelled: false };
       setOpen(false);
       dismissal.arm(finish);

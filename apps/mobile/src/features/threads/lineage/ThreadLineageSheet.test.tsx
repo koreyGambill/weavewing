@@ -32,6 +32,8 @@ const harness = vi.hoisted(() => ({
   openThread: vi.fn(),
   readScope: true,
   focused: true,
+  appActive: true,
+  onAppState: null as (() => void) | null,
   onBlur: null as (() => void) | null,
 }));
 
@@ -98,6 +100,15 @@ vi.mock("../../../components/ui/Sheet", () => ({
 vi.mock("../ThreadGlyph", () => ({ ThreadGlyph: () => null }));
 vi.mock("../../../state/thread-lineage", () => ({ useThreadLineage: () => harness.read }));
 vi.mock("../../../state/session", () => ({ readEnvironmentScope: () => harness.readScope }));
+vi.mock("../../../lib/appState", () => ({
+  isAppActive: () => harness.appActive,
+  subscribeAppState: (listener: () => void) => {
+    harness.onAppState = listener;
+    return () => {
+      harness.onAppState = null;
+    };
+  },
+}));
 vi.mock("../useOpenLinkedThread", () => ({ useOpenLinkedThread: () => harness.openThread }));
 
 import { ThreadLineageSheet } from "./ThreadLineageSheet";
@@ -149,6 +160,7 @@ beforeEach(() => {
   harness.refresh.mockClear();
   harness.openThread.mockClear();
   harness.focused = true;
+  harness.appActive = true;
 });
 
 async function render(hostFocus: ContextType<typeof ThreadHostRouteFocus> = null) {
@@ -234,6 +246,19 @@ it("cancels the open when the screen loses focus before the sheet closes", async
   await using sheet = await render();
   await sheet.press("Open side, Side chat");
   await act(async () => harness.onBlur?.());
+  await sheet.press("Native dismissal");
+  expect(sheet.onClose).toHaveBeenCalledOnce();
+  expect(harness.openThread).not.toHaveBeenCalled();
+});
+
+it("cancels a queued open when the app goes inactive and returns before dismissal", async () => {
+  await using sheet = await render();
+  await sheet.press("Open side, Side chat");
+  expect(sheet.open()).toBe(false);
+  harness.appActive = false;
+  await act(async () => harness.onAppState?.());
+  harness.appActive = true;
+  await act(async () => harness.onAppState?.());
   await sheet.press("Native dismissal");
   expect(sheet.onClose).toHaveBeenCalledOnce();
   expect(harness.openThread).not.toHaveBeenCalled();
