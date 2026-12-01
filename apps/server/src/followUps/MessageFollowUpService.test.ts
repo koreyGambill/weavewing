@@ -332,11 +332,14 @@ it.effect("sets, reschedules and cancels a reminder on one bookmark only", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("raises a due reminder once, without the message text, then clears it", () =>
+it.effect("raises a generic due reminder even when the thread title comes from the message", () =>
   Effect.gen(function* () {
     yield* seed;
     const events = yield* inbox;
     const saved = yield* update("t1", "m1", "flag", { todo: false });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET title = ${saved!.excerpt}
+      WHERE thread_id = 't1'`;
     const fence = yield* update("t2", "m3", "flag", { todo: false });
     yield* update("t1", "m1", "remind", { bookmarkId: saved!.id!, remindAt: yield* inHours(1) });
     yield* update("t2", "m3", "remind", { bookmarkId: fence!.id!, remindAt: yield* inHours(2) });
@@ -351,7 +354,7 @@ it.effect("raises a due reminder once, without the message text, then clears it"
     assert.strictEqual(due?.threadId, "t1");
     assert.strictEqual(due?.severity, "warning");
     assert.strictEqual(due?.title, "Reminder: saved message");
-    assert.strictEqual(due?.body, "In Building Weavewing");
+    assert.isUndefined(due?.body);
 
     // The next event is the later reminder, so the first was cleared rather than raised again.
     yield* TestClock.adjust("1 hour");

@@ -130,23 +130,20 @@ const make = Effect.gen(function* () {
       readonly threadId: string;
       readonly messageId: string;
       readonly remindAt: string;
-      readonly threadTitle: string;
       readonly projectId: string;
     }>`SELECT f.bookmark_id AS "bookmarkId", f.thread_id AS "threadId", f.message_id AS "messageId",
-        f.remind_at AS "remindAt", t.title AS "threadTitle", t.project_id AS "projectId"
+        f.remind_at AS "remindAt", t.project_id AS "projectId"
       FROM message_bookmarks f
       JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
       WHERE ${live} AND julianday(f.remind_at) <= julianday(${now})
       ORDER BY f.remind_at LIMIT ${REMINDER_BATCH}`;
     let retry = due.length === REMINDER_BATCH;
     for (const reminder of due) {
-      const threadTitle = reminder.threadTitle.trim();
-      // The message's own text stays out: OS alerts show the title and body.
+      // A thread title may repeat the saved message. Keep OS alert text generic.
       const raised = yield* notifications
         .raise({
           severity: "warning",
           title: "Reminder: saved message",
-          body: threadTitle === "" ? undefined : `In ${threadTitle.slice(0, 200)}`,
           source: {
             kind: "bookmark",
             bookmarkId: reminder.bookmarkId,
