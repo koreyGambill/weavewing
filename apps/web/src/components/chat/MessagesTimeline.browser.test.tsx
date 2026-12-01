@@ -1380,6 +1380,7 @@ describe("MessagesTimeline messages", () => {
         );
         await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
         await click(group());
+        await vi.waitFor(() => expect(group().getAttribute("aria-expanded")).toBe("false"));
       }
     }
     const header = () => {
