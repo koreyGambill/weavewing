@@ -200,7 +200,7 @@ describe("the eval's Codex home", () => {
     using live = scratch();
     NodeFS.writeFileSync(NodePath.join(evalHome.dir, "auth.json"), "eval");
     NodeFS.writeFileSync(NodePath.join(live.dir, "auth.json"), "live");
-    expect(codexHome(evalHome.dir, live.dir)).toBe(evalHome.dir);
+    expect(codexHome(evalHome.dir, [live.dir])).toBe(NodeFS.realpathSync(evalHome.dir));
     expect(NodeFS.readFileSync(NodePath.join(evalHome.dir, "auth.json"), "utf8")).toBe("eval");
     expect(NodeFS.readFileSync(NodePath.join(live.dir, "auth.json"), "utf8")).toBe("live");
     expect(NodeFS.readdirSync(live.dir)).toEqual(["auth.json"]);
@@ -209,15 +209,39 @@ describe("the eval's Codex home", () => {
   it("asks for a one-time login when the eval home has none", () => {
     using evalHome = scratch();
     using live = scratch();
-    expect(() => codexHome(evalHome.dir, live.dir)).toThrow(
-      `CODEX_HOME=${evalHome.dir} codex login`,
+    expect(() => codexHome(evalHome.dir, [live.dir])).toThrow(
+      `CODEX_HOME=${NodeFS.realpathSync(evalHome.dir)} codex login`,
     );
   });
 
   it("refuses the live Codex home", () => {
     using live = scratch();
     NodeFS.writeFileSync(NodePath.join(live.dir, "auth.json"), "live");
-    expect(() => codexHome(live.dir, live.dir)).toThrow(/is your live one/);
+    expect(() => codexHome(live.dir, [live.dir])).toThrow(/live Codex login/);
+  });
+
+  it("refuses an eval home that links to the live home or its login", () => {
+    using live = scratch();
+    using evalHome = scratch();
+    NodeFS.writeFileSync(NodePath.join(live.dir, "auth.json"), "live");
+    const linkedHome = NodePath.join(evalHome.dir, "home-link");
+    NodeFS.symlinkSync(live.dir, linkedHome);
+    expect(() => codexHome(linkedHome, [live.dir])).toThrow(/live Codex login/);
+    const linkedLogin = NodePath.join(evalHome.dir, "own-home");
+    NodeFS.mkdirSync(linkedLogin);
+    NodeFS.symlinkSync(
+      NodePath.join(live.dir, "auth.json"),
+      NodePath.join(linkedLogin, "auth.json"),
+    );
+    expect(() => codexHome(linkedLogin, [live.dir])).toThrow(/live Codex login/);
+  });
+
+  it("resolves a relative eval home to the absolute path Codex receives", () => {
+    using live = scratch();
+    using evalHome = scratch();
+    NodeFS.writeFileSync(NodePath.join(evalHome.dir, "auth.json"), "eval");
+    const relative = NodePath.relative(process.cwd(), evalHome.dir);
+    expect(NodePath.isAbsolute(codexHome(relative, [live.dir]))).toBe(true);
   });
 });
 

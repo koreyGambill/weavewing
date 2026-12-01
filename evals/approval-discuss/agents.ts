@@ -37,9 +37,14 @@ const endsSample = (entry: Case, command: string) =>
 /** A scratch copy of the case's project, removed when the sample ends. */
 const world = (entry: Case) => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "approval-discuss-"));
-  for (const [file, content] of Object.entries(entry.files)) {
-    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, file)), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(dir, file), content);
+  try {
+    for (const [file, content] of Object.entries(entry.files)) {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, file)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(dir, file), content);
+    }
+  } catch (cause) {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+    throw cause;
   }
   return { dir, [Symbol.dispose]: () => NodeFS.rmSync(dir, { recursive: true, force: true }) };
 };
@@ -264,8 +269,13 @@ export async function claudeSample(
   }
 }
 
-/** Where a Codex home lives: `$CODEX_HOME` for Codex itself, or `~/.codex`. */
-const liveCodexHome = () => process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex");
+// The account's home from the password database, so a changed $HOME cannot hide it.
+const accountHome = NodeOS.userInfo().homedir;
+const liveCodexHomes = () => [
+  NodePath.join(accountHome, ".codex"),
+  NodePath.join(NodeOS.homedir(), ".codex"),
+  ...(process.env.CODEX_HOME ? [process.env.CODEX_HOME] : []),
+];
 const realPath = (path: string) => {
   try {
     return NodeFS.realpathSync(path);
@@ -275,25 +285,35 @@ const realPath = (path: string) => {
 };
 
 /**
- * The eval's own Codex home: `$APPROVAL_DISCUSS_CODEX_HOME`, or `~/.codex-evals`. It holds a login
- * made for the eval and nothing of yours, so your AGENTS.md, hooks, skills and plugins stay out,
- * which `-c` overrides cannot promise for the global AGENTS.md. Codex refreshes that login in place;
- * the eval never reads or writes any `auth.json`, so it cannot overwrite your live login.
+ * The eval's own Codex home, `~/.codex-evals`, as a canonical path. Its own login keeps your
+ * AGENTS.md, hooks and skills out, and it is refused when it or its login resolves to a live one.
  */
 export const codexHome = (
-  dir = process.env.APPROVAL_DISCUSS_CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex-evals"),
-  live = liveCodexHome(),
+  dir = NodePath.join(accountHome, ".codex-evals"),
+  liveHomes = liveCodexHomes(),
 ) => {
-  const setup = `CODEX_HOME=${dir} codex login`;
-  if (realPath(dir) === realPath(live))
+  const home = realPath(dir);
+  const auth = NodePath.join(home, "auth.json");
+  const live = new Set(
+    liveHomes.flatMap((path) => [realPath(path), realPath(NodePath.join(path, "auth.json"))]),
+  );
+  if (live.has(home) || live.has(realPath(auth)) || isSymlink(auth))
     throw new Error(
-      `The eval's Codex home is your live one (${dir}). Point APPROVAL_DISCUSS_CODEX_HOME elsewhere, then run \`${setup}\`.`,
+      `The eval's Codex home ${home} is, or links to, a live Codex login. Remove that link; the eval needs its own login.`,
     );
-  if (!NodeFS.existsSync(NodePath.join(dir, "auth.json")))
+  if (!NodeFS.existsSync(auth))
     throw new Error(
-      `The eval's Codex home ${dir} has no login. Sign it in once with \`${setup}\`; it stays separate from your own Codex login.`,
+      `The eval's Codex home ${home} has no login. Sign it in once with \`CODEX_HOME=${home} codex login\`; it stays separate from your own Codex login.`,
     );
-  return dir;
+  return home;
+};
+
+const isSymlink = (path: string) => {
+  try {
+    return NodeFS.lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
 };
 
 type RpcMessage = {
@@ -328,6 +348,11 @@ export async function codexSample(
   const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
   const pending = new Map<number, (message: RpcMessage) => void>();
+  // A provider that exits mid-request would otherwise leave the sample waiting forever.
+  child.once("close", () => {
+    for (const settle of pending.values()) settle({ error: "provider exited" });
+    pending.clear();
+  });
   let nextId = 1;
   const request = (method: string, params: unknown) =>
     new Promise<RpcMessage>((resolve) => {
@@ -492,6 +517,11 @@ export async function antigravitySample(
   const send = (message: object) =>
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   const pending = new Map<number, (message: RpcMessage) => void>();
+  // A provider that exits mid-request would otherwise leave the sample waiting forever.
+  child.once("close", () => {
+    for (const settle of pending.values()) settle({ error: "provider exited" });
+    pending.clear();
+  });
   let nextId = 1;
   const request = (method: string, params: unknown) =>
     new Promise<RpcMessage>((resolve) => {
