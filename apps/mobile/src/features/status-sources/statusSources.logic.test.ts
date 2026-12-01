@@ -319,11 +319,12 @@ describe("statusSourceEditInput", () => {
     const credentialedHttp = withConfig({ hasCredentials: true });
     const draft = { ...statusSourceEditDraft(credentialedHttp), name: "Renamed" };
     expect(draft).toMatchObject({ target: "", headers: "" });
-    expect(statusSourceEditInput(credentialedHttp, { ...draft, target: "  ", headers: " \n " }))
-      .toEqual({
-        kind: "save",
-        input: { id: "ci", name: "Renamed", kind: "http-health", icon: "activity" },
-      });
+    expect(
+      statusSourceEditInput(credentialedHttp, { ...draft, target: "  ", headers: " \n " }),
+    ).toEqual({
+      kind: "save",
+      input: { id: "ci", name: "Renamed", kind: "http-health", icon: "activity" },
+    });
   });
 
   it("replaces the URL and every header, or clears headers with an empty object", () => {
@@ -394,8 +395,9 @@ describe("statusSourceEditInput", () => {
         headers: '{"X-Fixture-Token": "fake-token-a"}',
       };
       const result = statusSourceEditInput(other, draft);
-      expect(result.kind === "save" && ("target" in result.input || "headers" in result.input))
-        .toBe(false);
+      expect(
+        result.kind === "save" && ("target" in result.input || "headers" in result.input),
+      ).toBe(false);
     }
   });
 

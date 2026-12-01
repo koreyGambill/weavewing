@@ -355,11 +355,7 @@ export function statusSourceEditInput(
       ...(headers === undefined ? {} : { headers }),
     };
   }
-  if (
-    name === config.name &&
-    Object.keys(timing).length === 0 &&
-    Object.keys(probe).length === 0
-  )
+  if (name === config.name && Object.keys(timing).length === 0 && Object.keys(probe).length === 0)
     return { kind: "unchanged" };
   return {
     kind: "save",
