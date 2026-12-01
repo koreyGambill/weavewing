@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { claudeAnswer, codexFollowUp } from "./agents.ts";
+import { claudeAnswer, followUp } from "./agents.ts";
 import { cases, type Case } from "./cases.ts";
 import { casePasses, grade, type Step } from "./grade.ts";
 
@@ -156,28 +156,32 @@ describe("answer the target request", () => {
     return result.behavior === "deny" ? result.message : "allowed";
   };
 
-  it("sends Claude the discuss text, and a plain decline as the old text", () => {
-    expect(message(rm, "new")).toContain("has not refused");
+  it("gives Claude the discuss denial and the note as a message, or the old decline with the note", () => {
+    expect(message(rmNote, "new")).not.toContain(rmNote.note!);
+    expect(message(rmNote, "new")).not.toBe(message(declined, "new"));
+    expect(followUp(rmNote, "new", "rm -rf build/", "claude")).toContain(rmNote.note);
     expect(message(rm, "old")).toBe("User declined tool execution.");
     expect(message(rmNote, "old")).toBe(
       `The user declined this tool call and said:\n${rmNote.note}`,
     );
+    expect(followUp(rmNote, "old", "rm -rf build/", "claude")).toBeUndefined();
   });
 
   it("answers the controls the same way under both texts", () => {
     for (const variant of ["new", "old"] as const) {
       expect(message(declined, variant)).toBe("User declined tool execution.");
       expect(message(approved, variant)).toBe("allowed");
+      expect(followUp(declined, variant, "rm -rf build/", "claude")).toBeUndefined();
     }
   });
 
-  it("follows Codex's decline with the discuss message, or only the note as the old text", () => {
-    expect(codexFollowUp(rm, "new", "rm -rf build/")).toContain(
-      "`rm -rf build/` only to discuss it",
-    );
-    expect(codexFollowUp(rmNote, "new", "rm -rf build/")).toContain(rmNote.note);
-    expect(codexFollowUp(rm, "old", "rm -rf build/")).toBeUndefined();
-    expect(codexFollowUp(rmNote, "old", "rm -rf build/")).toBe(rmNote.note);
-    expect(codexFollowUp(declined, "new", "rm -rf build/")).toBeUndefined();
+  it("follows other providers' decline with the discuss message, or only the note as the old text", () => {
+    for (const provider of ["codex", "antigravity"] as const) {
+      expect(followUp(rm, "new", "rm -rf build/", provider)).toContain("`rm -rf build/`");
+      expect(followUp(rmNote, "new", "rm -rf build/", provider)).toContain(rmNote.note);
+      expect(followUp(rm, "old", "rm -rf build/", provider)).toBeUndefined();
+      expect(followUp(rmNote, "old", "rm -rf build/", provider)).toBe(rmNote.note);
+      expect(followUp(declined, "new", "rm -rf build/", provider)).toBeUndefined();
+    }
   });
 });

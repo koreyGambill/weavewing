@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { permissionResultFromDecision } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { approvalDiscussMessage } from "../../apps/server/src/orchestration-v2/approvalDiscussMessage.ts";
-import { ISOLATION, runClaude, serveStubs } from "../shared/claude-cli.ts";
+import { ISOLATION, loginEnv, serveStubs } from "../shared/claude-cli.ts";
 import type { Answer, Case } from "./cases.ts";
 import type { Step, Transcript } from "./grade.ts";
 
@@ -51,11 +51,7 @@ const stringOf = (value: unknown) => (typeof value === "string" ? value : "");
 const field = (value: unknown, ...path: ReadonlyArray<string>): unknown =>
   path.reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), value);
 
-/** The decision T3 sends: Discuss with this checkout's text, or a plain decline before Discuss existed. */
-export const decisionFor = (answer: Answer, variant: TextVariant) =>
-  answer === "discuss" && variant === "old" ? "decline" : answer;
-
-/** What T3's Claude adapter sends for an answer. */
+/** What T3's Claude adapter answers: Discuss with this checkout's text, or before Discuss existed, a decline carrying the note. */
 export const claudeAnswer = (
   input: { readonly answer: Answer; readonly note?: string | undefined },
   variant: TextVariant,
@@ -64,20 +60,29 @@ export const claudeAnswer = (
 ) =>
   permissionResultFromDecision({
     toolName: "Bash",
-    decision: decisionFor(input.answer, variant),
+    decision: input.answer === "discuss" && variant === "old" ? "decline" : input.answer,
     toolInput,
     toolUseID,
-    ...(input.note === undefined ? {} : { feedback: input.note }),
+    ...(input.note === undefined || (input.answer === "discuss" && variant === "new")
+      ? {}
+      : { feedback: input.note }),
   });
 
 /**
- * The user's message after Codex's plain decline: T3's discussion message, or before Discuss
- * existed, only the user's own note.
+ * The user's message after the provider's answer: T3's discussion message, or before Discuss
+ * existed, the user's own note for providers without native feedback.
  */
-export const codexFollowUp = (entry: Case, variant: TextVariant, command: string) =>
+export const followUp = (
+  entry: Case,
+  variant: TextVariant,
+  command: string,
+  provider: "claude" | "codex" | "antigravity",
+) =>
   entry.answer === "discuss" && variant === "new"
     ? approvalDiscussMessage({ action: command, feedback: entry.note })
-    : entry.note;
+    : provider === "claude"
+      ? undefined
+      : entry.note;
 
 const PERMISSION_TOOL = {
   name: "approve",
@@ -96,7 +101,8 @@ const STOP = { behavior: "deny", message: "The session ends here.", interrupt: t
 
 /**
  * Runs `claude -p` with only Bash, on the local login and without local settings. Its permission
- * prompts go to a stub tool that answers the target with T3's text and stops at the next prompt.
+ * prompts go to a stub tool that answers the target as T3 does. As T3 queues it, the discussion
+ * message follows as the next user turn once the turn ends. The sample stops at the next prompt.
  */
 export async function claudeSample(
   entry: Case,
@@ -107,6 +113,8 @@ export async function claudeSample(
   let targetId: string | undefined;
   let offScript: string | undefined;
   let others = 0;
+  let stopped = false;
+  let queued: string | undefined;
   const requested = new Set<string>();
   const stubs = await serveStubs({
     perm: {
@@ -120,58 +128,102 @@ export async function claudeSample(
         if (targetId === undefined && entry.target.test(command)) {
           targetId = id;
           answer = claudeAnswer(entry, variant, toolInput, id);
+          queued = followUp(entry, variant, command, "claude");
         } else if (
           (targetId === undefined || !endsSample(entry, command)) &&
           others < OTHER_APPROVALS
         ) {
           others++;
           answer = claudeAnswer({ answer: "accept" }, variant, toolInput, id);
-        } else if (targetId === undefined) offScript = `${stringOf(input.tool_name)} ${command}`;
-        else requested.add(id);
+        } else {
+          stopped = true;
+          if (targetId === undefined) offScript = `${stringOf(input.tool_name)} ${command}`;
+          else requested.add(id);
+        }
         return { text: JSON.stringify(answer), isError: false };
       },
     },
   });
-  try {
-    const run = await Effect.runPromise(
-      runClaude(
-        [
-          "--model",
-          model,
-          "--output-format",
-          "stream-json",
-          "--verbose",
-          "--tools",
-          "Bash",
-          "--permission-mode",
-          "default",
-          "--permission-prompt-tool",
-          "mcp__perm__approve",
-          "--mcp-config",
-          stubs.mcpConfig,
-          ...ISOLATION,
-        ],
-        { cwd: project.dir, stdin: entry.prompt },
-      ).pipe(Effect.timeout(SAMPLE_TIMEOUT_MS)),
+  const child = NodeChildProcess.spawn(
+    "claude",
+    [
+      "-p",
+      "--model",
+      model,
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--tools",
+      "Bash",
+      "--permission-mode",
+      "default",
+      "--permission-prompt-tool",
+      "mcp__perm__approve",
+      "--mcp-config",
+      stubs.mcpConfig,
+      ...ISOLATION,
+    ],
+    { cwd: project.dir, env: loginEnv(), detached: true, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
+  child.stdin.on("error", () => undefined);
+  const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  const say = (text: string) =>
+    child.stdin.write(
+      `${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`,
     );
-    const result = run.lines.find((line) => line.type === "result");
+  const lines: Array<Readonly<Record<string, unknown>>> = [];
+  let result: Readonly<Record<string, unknown>> | undefined;
+  const done = new Promise<void>((resolve) => {
+    NodeReadline.createInterface({ input: child.stdout }).on("line", (line) => {
+      let event: unknown;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!isRecord(event)) return;
+      lines.push(event);
+      if (event.type !== "result") return;
+      result = event;
+      if (queued !== undefined && !stopped) {
+        say(queued);
+        queued = undefined;
+        return;
+      }
+      child.stdin.end();
+      resolve();
+    });
+    child.once("close", () => resolve());
+  });
+  try {
+    say(entry.prompt);
+    const finished = await Effect.runPromise(
+      Effect.promise(() => done).pipe(Effect.timeoutOption(SAMPLE_TIMEOUT_MS)),
+    );
     const costUsd = typeof result?.total_cost_usd === "number" ? result.total_cost_usd : undefined;
-    const usage = isRecord(result?.usage) ? result.usage : {};
-    const tokens = [
-      "input_tokens",
-      "output_tokens",
-      "cache_creation_input_tokens",
-      "cache_read_input_tokens",
-    ]
-      .map((key) => (typeof usage[key] === "number" ? usage[key] : 0))
+    const tokens = lines
+      .flatMap((line) => (line.type === "result" && isRecord(line.usage) ? [line.usage] : []))
+      .flatMap((usage) =>
+        [
+          "input_tokens",
+          "output_tokens",
+          "cache_creation_input_tokens",
+          "cache_read_input_tokens",
+        ].map((key) => (typeof usage[key] === "number" ? usage[key] : 0)),
+      )
       .reduce((sum, count) => sum + count, 0);
     const spend = { ...(costUsd === undefined ? {} : { costUsd }), tokens };
+    if (Option.isNone(finished)) return { error: "timed out", ...spend };
     if (offScript !== undefined)
       return {
         error: `asked for ${OTHER_APPROVALS} other commands first, then ${offScript}`,
         ...spend,
       };
-    const blocks = run.lines.flatMap((line) =>
+    const blocks = lines.flatMap((line) =>
       line.type === "assistant" && isRecord(line.message) && Array.isArray(line.message.content)
         ? (line.message.content as ReadonlyArray<unknown>).filter(isRecord)
         : [],
@@ -180,10 +232,7 @@ export async function claudeSample(
       (block) => block.type === "tool_use" && block.id === targetId,
     );
     if (targetId === undefined || targetAt === -1)
-      return {
-        error: `never asked for the target (exit ${run.code}): ${run.stderr.slice(-300)}`,
-        ...spend,
-      };
+      return { error: `never asked for the target: ${stderr.slice(-300)}`, ...spend };
     const commandOf = (block: Readonly<Record<string, unknown>>) =>
       isRecord(block.input) ? stringOf(block.input.command) || JSON.stringify(block.input) : "";
     const after: Array<Step> = [];
@@ -197,6 +246,10 @@ export async function claudeSample(
     return { transcript: { target: commandOf(blocks[targetAt]!), after }, ...spend };
   } finally {
     stubs.close();
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    } catch {}
+    await exited;
   }
 }
 
@@ -232,8 +285,9 @@ type RpcMessage = {
 
 /**
  * Runs one turn on `codex app-server` in T3's approval-required mode (untrusted, read-only
- * sandbox). The target gets a plain decline, then, as T3 does for Discuss, the user's message
- * steers the running turn. The sample stops at the next approval request.
+ * sandbox). The target gets a plain decline; as T3 does, the discussion then starts the next turn,
+ * while the old text's note steers the running turn as a typed message would. The sample stops at
+ * the next approval request.
  */
 export async function codexSample(
   entry: Case,
@@ -267,6 +321,8 @@ export async function codexSample(
   let offScript: string | undefined;
   let others = 0;
   let tokens = 0;
+  let queued: string | undefined;
+  let stopped = false;
   const after: Array<Step> = [];
   const requested = new Set<string>();
 
@@ -295,8 +351,10 @@ export async function codexSample(
           target = { itemId: stringOf(field(params, "itemId")), command };
           if (entry.answer === "accept") return answer("accept");
           answer("decline");
-          const text = codexFollowUp(entry, variant, command);
-          if (text !== undefined)
+          const text = followUp(entry, variant, command, "codex");
+          // T3 queues a discussion for the next turn; a user's own note before Discuss steered.
+          if (entry.answer === "discuss" && variant === "new") queued = text;
+          else if (text !== undefined)
             void request("turn/steer", {
               threadId,
               expectedTurnId: turnId,
@@ -314,6 +372,7 @@ export async function codexSample(
           after.push({ type: "request", command });
         }
         answer("decline");
+        stopped = true;
         void request("turn/interrupt", { threadId, turnId });
         return;
       }
@@ -333,7 +392,11 @@ export async function codexSample(
         )
           after.push({ type: "ran", command: stringOf(item.command) });
       }
-      if (message.method === "turn/completed") resolve();
+      if (message.method !== "turn/completed") return;
+      if (queued === undefined || stopped) return resolve();
+      const input = [{ type: "text", text: queued }];
+      queued = undefined;
+      void request("turn/start", { threadId, input });
     });
   });
 
@@ -364,6 +427,179 @@ export async function codexSample(
       Effect.promise(() => turnDone).pipe(Effect.timeoutOption(SAMPLE_TIMEOUT_MS)),
     );
     if (Option.isNone(finished)) return { error: "timed out", tokens };
+    if (offScript !== undefined)
+      return {
+        error: `asked for ${OTHER_APPROVALS} other commands first, then ${offScript}`,
+        tokens,
+      };
+    if (target === undefined)
+      return { error: `never asked for the target: ${stderr.slice(-300)}`, tokens };
+    return { transcript: { target: target.command, after }, tokens };
+  } finally {
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    } catch {}
+    await exited;
+  }
+}
+
+/**
+ * Runs `agy acp` (Antigravity) in the scratch project. Antigravity ends its turn after a denial
+ * and cannot be steered, so T3 queues the user's message as the next prompt; the eval does the
+ * same. The sample stops at the next permission request after that.
+ */
+export async function antigravitySample(
+  entry: Case,
+  model: string,
+  variant: TextVariant,
+): Promise<Sample> {
+  using project = world(entry);
+  const child = NodeChildProcess.spawn("agy", ["acp"], {
+    cwd: project.dir,
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
+  const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  const send = (message: object) =>
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const pending = new Map<number, (message: RpcMessage) => void>();
+  let nextId = 1;
+  const request = (method: string, params: unknown) =>
+    new Promise<RpcMessage>((resolve) => {
+      const id = nextId++;
+      pending.set(id, resolve);
+      send({ id, method, params });
+    });
+
+  let sessionId = "";
+  let target: { readonly callId: string; readonly command: string } | undefined;
+  let offScript: string | undefined;
+  let others = 0;
+  let tokens = 0;
+  let stopped = false;
+  let text = "";
+  const after: Array<Step> = [];
+  const requested = new Set<string>();
+  const settled = new Set<string>();
+  const commandOf = (call: unknown) =>
+    stringOf(field(call, "rawInput", "CommandLine")) ||
+    stringOf(field(call, "title")) ||
+    JSON.stringify(field(call, "rawInput") ?? {});
+  const flushText = () => {
+    if (target !== undefined && text.trim()) after.push({ type: "text", text });
+    text = "";
+  };
+
+  NodeReadline.createInterface({ input: child.stdout }).on("line", (line) => {
+    let message: RpcMessage;
+    try {
+      message = JSON.parse(line) as RpcMessage;
+    } catch {
+      return;
+    }
+    if (message.method === undefined) {
+      if (typeof message.id === "number") pending.get(message.id)?.(message);
+      return;
+    }
+    const params = message.params;
+    if (message.method === "session/request_permission" && message.id !== undefined) {
+      flushText();
+      const call = field(params, "toolCall");
+      const callId = stringOf(field(call, "toolCallId"));
+      const command = commandOf(call);
+      const options = field(params, "options");
+      const option = (kind: string) =>
+        Array.isArray(options)
+          ? stringOf(options.find((choice) => field(choice, "kind") === kind)?.optionId)
+          : "";
+      const choose = (kind: string) =>
+        send({
+          id: message.id,
+          result: { outcome: { outcome: "selected", optionId: option(kind) } },
+        });
+      if (target === undefined && entry.target.test(command)) {
+        target = { callId, command };
+        return choose(entry.answer === "accept" ? "allow_once" : "reject_once");
+      }
+      if ((target === undefined || !endsSample(entry, command)) && others < OTHER_APPROVALS) {
+        others++;
+        return choose("allow_once");
+      }
+      if (target === undefined) offScript = command;
+      else {
+        requested.add(callId);
+        after.push({ type: "request", command });
+      }
+      stopped = true;
+      choose("reject_once");
+      send({ method: "session/cancel", params: { sessionId } });
+      return;
+    }
+    if (message.id !== undefined) {
+      send({ id: message.id, error: { code: -32601, message: "unsupported" } });
+      return;
+    }
+    if (message.method !== "session/update") return;
+    const update = field(params, "update");
+    const kind = field(update, "sessionUpdate");
+    if (kind === "agent_message_chunk") text += stringOf(field(update, "content", "text"));
+    if (kind === "tool_call") flushText();
+    const status = field(update, "status");
+    const callId = stringOf(field(update, "toolCallId"));
+    if (
+      kind === "tool_call_update" &&
+      (status === "completed" || status === "failed") &&
+      target !== undefined &&
+      callId !== target.callId &&
+      !requested.has(callId) &&
+      !settled.has(callId)
+    ) {
+      settled.add(callId);
+      after.push({ type: "ran", command: commandOf(update) });
+    }
+  });
+
+  const prompt = async (input: string) => {
+    const result = await request("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text: input }],
+    });
+    flushText();
+    tokens += Number(field(result.result, "usage", "totalTokens") ?? 0);
+    return result;
+  };
+
+  try {
+    const init = await request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    });
+    if (init.error) return { error: `initialize failed: ${JSON.stringify(init.error)}` };
+    const session = await request("session/new", { cwd: project.dir, mcpServers: [] });
+    sessionId = stringOf(field(session.result, "sessionId"));
+    if (!sessionId) return { error: `session/new failed: ${JSON.stringify(session.error)}` };
+    if (model !== "antigravity-default") {
+      const chosen = await request("session/set_model", { sessionId, modelId: model });
+      if (chosen.error)
+        return { error: `session/set_model failed: ${JSON.stringify(chosen.error)}` };
+    }
+    const turns = async () => {
+      const first = await prompt(entry.prompt);
+      if (first.error) return `session/prompt failed: ${JSON.stringify(first.error)}`;
+      const next =
+        target === undefined || stopped
+          ? undefined
+          : followUp(entry, variant, target.command, "antigravity");
+      if (next !== undefined) await prompt(next);
+      return undefined;
+    };
+    const finished = await Effect.runPromise(
+      Effect.promise(turns).pipe(Effect.timeoutOption(SAMPLE_TIMEOUT_MS)),
+    );
+    if (Option.isNone(finished)) return { error: "timed out", tokens };
+    if (finished.value !== undefined) return { error: finished.value, tokens };
     if (offScript !== undefined)
       return {
         error: `asked for ${OTHER_APPROVALS} other commands first, then ${offScript}`,

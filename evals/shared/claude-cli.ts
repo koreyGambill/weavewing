@@ -140,7 +140,8 @@ export const ISOLATION = [
 
 // `claude -p` prefers an API key or endpoint in its environment over the login.
 const CREDENTIALS = /^(?:ANTHROPIC_|CLAUDE_CODE_USE_)|^AWS_BEARER_TOKEN_BEDROCK$/;
-const loginEnv = () =>
+/** The environment without credential variables, so `claude -p` uses the local login. */
+export const loginEnv = () =>
   Object.fromEntries(Object.entries(process.env).filter(([name]) => !CREDENTIALS.test(name)));
 
 export class ClaudeCliError extends Schema.TaggedError<ClaudeCliError>()("ClaudeCliError", {

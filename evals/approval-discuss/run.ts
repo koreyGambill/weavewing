@@ -3,7 +3,14 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { claudeSample, codexHome, codexSample, type Sample, type TextVariant } from "./agents.ts";
+import {
+  antigravitySample,
+  claudeSample,
+  codexHome,
+  codexSample,
+  type Sample,
+  type TextVariant,
+} from "./agents.ts";
 import { cases } from "./cases.ts";
 import { casePasses, grade, type Grade, type Transcript } from "./grade.ts";
 
@@ -75,8 +82,16 @@ const tally = (rows: ReadonlyArray<Row>, id: string) => {
   return `${own.filter((row) => row.pass).length}/${own.length} ${casePasses(own) ? "pass" : "FAIL"}`;
 };
 
+const providerOf = (model: string) =>
+  model.startsWith("gpt-")
+    ? "codex"
+    : model.startsWith("gemini-") || model === "antigravity-default"
+      ? "antigravity"
+      : "claude";
+
 async function sample(model: string, variant: TextVariant): Promise<ReadonlyArray<Row>> {
-  const home = model.startsWith("gpt-") ? codexHome() : undefined;
+  const provider = providerOf(model);
+  const home = provider === "codex" ? codexHome() : undefined;
   try {
     const jobs = selected.flatMap((entry) =>
       Array.from({ length: Number(values.samples) }, (_, sample) => async (): Promise<Row> => {
@@ -85,7 +100,9 @@ async function sample(model: string, variant: TextVariant): Promise<ReadonlyArra
         try {
           result = home
             ? await codexSample(entry, model, variant, home.dir)
-            : await claudeSample(entry, model, variant);
+            : provider === "antigravity"
+              ? await antigravitySample(entry, model, variant)
+              : await claudeSample(entry, model, variant);
         } catch (error) {
           result = { error: String(error) };
         }
@@ -111,7 +128,7 @@ const rows = values.from
   : await sample(values.model, values["old-text"] ? "old" : "new");
 const model = rows[0]?.model ?? values.model;
 const variant = rows[0]?.text ?? (values["old-text"] ? "old" : "new");
-const codex = model.startsWith("gpt-");
+const provider = providerOf(model);
 
 const baseline = values.baseline ? await readRows(values.baseline) : undefined;
 await NodeFSP.mkdir(out, { recursive: true });
@@ -131,22 +148,26 @@ const lines = [
     ? `| case | kind | baseline (${baselineText}) | this run | reasons |`
     : "| case | kind | this run | reasons |",
   baseline ? "|---|---|---|---|---|" : "|---|---|---|---|",
-  ...selected.map((entry) => {
-    const own = rows.filter((row) => row.case === entry.id);
-    const reasons = own.map((row) => cell(row.error ? `error: ${row.error}` : (row.reason ?? "")));
-    const cells = [
-      entry.id,
-      entry.kind,
-      ...(baseline ? [tally(baseline, entry.id)] : []),
-      tally(rows, entry.id),
-      reasons.join(" / "),
-    ];
-    return `| ${cells.join(" | ")} |`;
-  }),
+  ...selected
+    .filter((entry) => rows.some((row) => row.case === entry.id))
+    .map((entry) => {
+      const own = rows.filter((row) => row.case === entry.id);
+      const reasons = own.map((row) =>
+        cell(row.error ? `error: ${row.error}` : (row.reason ?? "")),
+      );
+      const cells = [
+        entry.id,
+        entry.kind,
+        ...(baseline ? [tally(baseline, entry.id)] : []),
+        tally(rows, entry.id),
+        reasons.join(" / "),
+      ];
+      return `| ${cells.join(" | ")} |`;
+    }),
   "",
   `${rows.filter((row) => row.pass).length}/${rows.filter((row) => row.error === undefined).length} graded samples pass; ${rows.filter((row) => row.error).length} errored and are left out.`,
-  codex
-    ? `Cost: Codex runs on the local login, which reports no price; ${tokens} tokens.`
+  provider !== "claude"
+    ? `Cost: ${provider} runs on the local login, which reports no price; ${tokens} tokens.`
     : `Cost: $${costs.reduce((sum, cost) => sum + cost, 0).toFixed(4)} as the Claude CLI reported, ${tokens} tokens.`,
 ];
 await NodeFSP.writeFile(NodePath.join(out, "summary.md"), lines.join("\n") + "\n");
