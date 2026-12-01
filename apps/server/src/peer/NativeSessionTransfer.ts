@@ -208,8 +208,9 @@ const make = Effect.gen(function* () {
   ) {
     const found: Array<string> = [];
     const suffixes = [`-${nativeId}.jsonl`, `-${nativeId}.jsonl.zst`];
-    const walk = (directory: string, depth: number): Effect.Effect<void> =>
-      Effect.gen(function* () {
+    // Untraced because codexRollouts already owns the span.
+    const walk: (directory: string, depth: number) => Effect.Effect<void> = Effect.fnUntraced(
+      function* (directory, depth) {
         for (const entry of yield* listOrEmpty(directory)) {
           const entryPath = path.join(directory, entry);
           if (entry.startsWith("rollout-") && suffixes.some((suffix) => entry.endsWith(suffix))) {
@@ -218,7 +219,8 @@ const make = Effect.gen(function* () {
             yield* walk(entryPath, depth + 1);
           }
         }
-      });
+      },
+    );
     yield* walk(path.join(home, "sessions"), 0);
     return found;
   });
