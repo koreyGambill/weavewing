@@ -459,14 +459,16 @@ Over a link paired with full access, the thread's work goes with it:
   The source checkout is left exactly as it was. Ignored folders such as `.t3/`
   stay behind.
 - **Evidence folders.** Each `~/evidence/<project>/<work>/` folder the thread's
-  commands or edits named is copied to the same place on the destination.
+  edits or commands wrote to is copied to the same place on the destination,
+  once the checkout is in place. A folder it only read stays behind.
   Files the destination already has are kept as they are. Database copies
   (`*.sqlite*`, `*.db`, `*-wal`, `*-shm`), app builds (`*.ipa`, `*.dmg`,
   `*.app`, `*.apk`, `*.aab`), files that usually hold credentials (`.env`,
   `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*.p12`, `.npmrc`,
   `.netrc`), `.git` and `.t3` folders, files over 25 MiB and anything past
   10,000 files stay behind, and the destination thread lists them. Symlinks
-  are never followed.
+  are never followed, and a file with more than one name (a hard link) stays
+  behind.
 
 The destination thread names any other Xwing environments the thread edited;
 those stay on the source machine.
@@ -499,8 +501,8 @@ confirms it checked out the files that were sent. When the checkout fails, the
 destination keeps the conversation and says what went wrong, and the source
 stays open with its files; continuing again resumes the checkout on the same
 destination thread. Once the destination has checked out the files, it refuses
-a later handoff of the same conversation with changed files, so newer edits are
-never left behind on an archived thread.
+a later handoff of the same conversation with changed files or evidence, so
+newer work is never left behind on an archived thread.
 Open the archived thread to see where it went, or restore it to continue the
 original thread. To bring newer messages back, use **Continue on another
 machine** on the destination thread and pick the original machine. That needs a
