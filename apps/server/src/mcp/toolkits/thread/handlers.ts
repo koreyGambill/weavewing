@@ -362,6 +362,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                       ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
                       ...(input.stopFirst === true ? { stopFirst: true } : {}),
                       ...(input.workspace === "skip" ? { workspace: "skip" as const } : {}),
+                      ...(input.nativeSession === "skip" ? { nativeSession: "skip" as const } : {}),
                     })
                     .pipe(
                       Effect.catchTags({

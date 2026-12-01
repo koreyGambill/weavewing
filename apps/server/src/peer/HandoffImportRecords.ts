@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  ProviderDriverKind,
   ThreadHandoffEvidenceReceipt,
   ThreadHandoffWorkspaceReceipt,
   type ThreadId,
@@ -26,6 +27,10 @@ const HandoffPayload = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   snapshot: Schema.Boolean,
   evidenceSha256: Schema.NullOr(Schema.String),
+  /** A digest of the provider session sent, or null when none was. */
+  nativeSessionSha256: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   sessionId: Schema.String,
 });
 export type HandoffPayload = typeof HandoffPayload.Type;
@@ -58,6 +63,16 @@ const HandoffImportRecord = Schema.Struct({
   stage: Schema.Literals(["imported", "bound", "complete"]),
   receipt: Schema.optionalKey(ThreadHandoffWorkspaceReceipt),
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  /**
+   * The provider session's one import attempt: the driver the next turn resumes, or null and why
+   * the thread continues from text. Absent until the checkout is bound and the attempt ran.
+   */
+  nativeSession: Schema.optionalKey(
+    Schema.Struct({
+      receipt: Schema.NullOr(Schema.Struct({ driver: ProviderDriverKind })),
+      problem: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** The notice the thread shows for this import, kept with the outcome it describes. */
   notice: Schema.NullOr(Notice),
 });

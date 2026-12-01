@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ProviderDriverKind,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -25,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import { QaPaused } from "../evidence/QaPaused.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { NATIVE_SESSION_DRIVERS } from "../peer/NativeSessionTransfer.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -323,6 +325,9 @@ export const make = Effect.gen(function* () {
       peerLinks: true,
       threadHandoff: true,
       threadHandoffWorkspace: true,
+      threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
+        ProviderDriverKind.make(driver),
+      ),
       mcpModeLimitHeader: true,
       linkFence: true,
       mcpApprovalCodes: true,

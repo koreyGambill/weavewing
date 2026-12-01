@@ -4476,6 +4476,11 @@ export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
    * is refused with the reason, so nothing is left behind silently. Older servers ignore it.
    */
   workspace: Schema.optionalKey(Schema.Literal("skip")),
+  /**
+   * `skip` leaves the provider's native session here, so the destination continues from the
+   * conversation text. Older servers ignore it.
+   */
+  nativeSession: Schema.optionalKey(Schema.Literal("skip")),
 });
 export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
 
@@ -4503,6 +4508,47 @@ const ThreadHandoffPathList = Schema.Array(Schema.String).check(
   Schema.isMaxLength(HANDOFF_LISTED_PATHS_MAX),
 );
 
+const HANDOFF_NATIVE_SESSION_FILES_MAX = 500;
+
+/**
+ * What a carried provider session file is: the session's own transcript, a subagent's transcript
+ * or metadata, or a tool result the transcript refers to. The destination derives each file's
+ * place from its role.
+ */
+export const ThreadHandoffNativeSessionFileRole = Schema.Literals([
+  "transcript",
+  "subagent",
+  "tool-result",
+]);
+export type ThreadHandoffNativeSessionFileRole = typeof ThreadHandoffNativeSessionFileRole.Type;
+
+/**
+ * A provider's native session that travels with a workspace, so the destination resumes it with
+ * its tool calls and reasoning. Files carry a role and, where the provider's own name matters, a
+ * single file name the destination checks; never a path.
+ */
+export const ThreadHandoffNativeSession = Schema.Struct({
+  driver: ProviderDriverKind,
+  /** The source's instance, which the destination uses when it has a usable one of that id. */
+  providerInstanceId: ProviderInstanceId,
+  nativeId: TrimmedNonEmptyString,
+  /** The model the source thread used, kept when the destination switches to this driver. */
+  model: TrimmedNonEmptyString,
+  files: Schema.Array(
+    Schema.Struct({
+      role: ThreadHandoffNativeSessionFileRole,
+      name: Schema.optionalKey(TrimmedNonEmptyString),
+      blob: ThreadHandoffBlob,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(HANDOFF_NATIVE_SESSION_FILES_MAX)),
+});
+export type ThreadHandoffNativeSession = typeof ThreadHandoffNativeSession.Type;
+
+/** The native session a destination imported, or null when the thread continues from text. */
+const ThreadHandoffNativeSessionReceipt = Schema.NullOr(
+  Schema.Struct({ driver: ProviderDriverKind }),
+);
+
 /**
  * The workspace a source sends with a handoff: a Git bundle of its branch, with uncommitted edits
  * as a snapshot commit, and an archive of the evidence folders the thread wrote to.
@@ -4525,6 +4571,7 @@ export const ThreadHandoffWorkspace = Schema.Struct({
   otherEnvironments: Schema.optionalKey(
     Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
   ),
+  nativeSession: Schema.optionalKey(ThreadHandoffNativeSession),
 });
 export type ThreadHandoffWorkspace = typeof ThreadHandoffWorkspace.Type;
 
@@ -4559,6 +4606,8 @@ const ThreadHandoffResult = Schema.Struct({
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
   /** Why the source stayed open, or what did not move with the conversation. */
   notice: Schema.optionalKey(Schema.String),
+  /** The provider session the destination resumes, or null when it continues from text. */
+  nativeSession: Schema.optionalKey(ThreadHandoffNativeSessionReceipt),
 });
 export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
 
@@ -4566,6 +4615,15 @@ export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
 export const ThreadHandoffWorkspaceRequest = Schema.Struct({
   blobs: Schema.Array(Schema.Struct({ sizeBytes: NonNegativeInt, sha256: Schema.String })).check(
     Schema.isMaxLength(2),
+  ),
+  /** The native session's files, sent only to a destination that lists the driver. */
+  nativeSession: Schema.optionalKey(
+    Schema.Struct({
+      driver: ProviderDriverKind,
+      files: Schema.Array(
+        Schema.Struct({ sizeBytes: NonNegativeInt, sha256: Schema.String }),
+      ).check(Schema.isMinLength(1), Schema.isMaxLength(HANDOFF_NATIVE_SESSION_FILES_MAX)),
+    }),
   ),
 });
 
@@ -4580,6 +4638,17 @@ export const ThreadHandoffAcceptance = Schema.Struct({
     Schema.Union([
       Schema.Struct({
         uploads: Schema.Array(Schema.Struct({ blobId: Schema.String, relativeUrl: Schema.String })),
+        /** Upload links for the native session's files, or why it continues from text. */
+        nativeSession: Schema.optionalKey(
+          Schema.Union([
+            Schema.Struct({
+              uploads: Schema.Array(
+                Schema.Struct({ blobId: Schema.String, relativeUrl: Schema.String }),
+              ),
+            }),
+            Schema.Struct({ refused: Schema.String }),
+          ]),
+        ),
       }),
       Schema.Struct({ refused: Schema.String }),
     ]),
@@ -4593,6 +4662,8 @@ export const ThreadTransferTarget = Schema.Struct({
   /** The destination's echo of a sent workspace; older servers omit it. */
   workspace: Schema.optionalKey(Schema.NullOr(ThreadHandoffWorkspaceReceipt)),
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  /** Answers a sent native session: what the next turn resumes, or null for text history. */
+  nativeSession: Schema.optionalKey(ThreadHandoffNativeSessionReceipt),
 });
 
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({

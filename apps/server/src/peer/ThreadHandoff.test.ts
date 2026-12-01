@@ -21,6 +21,7 @@ import {
   ThreadTransferTarget,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -49,6 +52,7 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
+import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 
@@ -146,6 +150,10 @@ const layerFor = (options?: {
         Layer.mock(HandoffBlobs.HandoffBlobs)({}),
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
+        Layer.mock(NativeSessionTransfer.NativeSessionTransfer)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        IdAllocator.layer,
+        ThreadCommandExecutor.layer,
         FetchHttpClient.layer,
         NodeServices.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({

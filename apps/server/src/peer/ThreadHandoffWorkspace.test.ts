@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test computes the sha256 a sender would declare.
+// @effect-diagnostics nodeBuiltinImport:off -- the test computes the sha256 a sender would declare, and compresses a Codex rollout.
 import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
 
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
@@ -16,12 +17,14 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   ThreadId,
   TurnItemId,
   WorktreeMcpFailure,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -45,8 +48,11 @@ import * as NotificationService from "../notifications/NotificationService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
+import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
@@ -61,6 +67,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
+import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -71,8 +78,13 @@ const now = "2026-11-30T10:00:00.000Z";
 const provider = ProviderInstanceId.make("codex");
 const projectId = ProjectId.make("example");
 const sourceThreadId = ThreadId.make("thread:on-laptop");
+const claudeInstance = ProviderInstanceId.make("claudeAgent");
+const nativeDrivers = [ProviderDriverKind.make("claudeAgent"), ProviderDriverKind.make("codex")];
 const laptop = descriptorOf("laptop", "Laptop", { threadHandoffWorkspace: true });
-const workspaceCapable = descriptorOf("box", "Box", { threadHandoffWorkspace: true });
+const workspaceCapable = descriptorOf("box", "Box", {
+  threadHandoffWorkspace: true,
+  threadHandoffNativeSessions: nativeDrivers,
+});
 const olderBox = descriptorOf("box", "Box");
 
 const layerGit = WorkspaceTransfer.layer.pipe(
@@ -152,7 +164,20 @@ const makeMachines = Effect.gen(function* () {
     EvidenceTransfer.EVIDENCE_FILE_MAX_BYTES + 1,
   );
   yield* write(path.join(boxHome, "evidence", "weavewing", "pc", "README.md"), "the box's notes\n");
-  return { root, laptopRepo, boxRepo, laptopHome, boxHome };
+  // Each machine's provider homes, which its settings name for the Claude and Codex instances.
+  const providerHomes = (machine: string) => ({
+    claude: path.join(root, machine, "claude"),
+    codex: path.join(root, machine, "codex"),
+  });
+  return {
+    root,
+    laptopRepo,
+    boxRepo,
+    laptopHome,
+    boxHome,
+    laptopProviders: providerHomes("laptop"),
+    boxProviders: providerHomes("box"),
+  };
 });
 
 type Machines = Effect.Success<typeof makeMachines>;
@@ -168,7 +193,11 @@ const projectAt = (workspaceRoot: string) => ({
   deletedAt: null,
 });
 
-const identityMocks = (workspaceRoot: string, worktreeProvider: "xwing" | "t3" = "xwing") =>
+const identityMocks = (
+  workspaceRoot: string,
+  providerHomes: { readonly claude: string; readonly codex: string },
+  worktreeProvider: "xwing" | "t3" = "xwing",
+) =>
   Layer.mergeAll(
     Layer.mock(ProjectService.ProjectService)({
       getById: () => Effect.succeedSome(projectAt(workspaceRoot)),
@@ -186,20 +215,45 @@ const identityMocks = (workspaceRoot: string, worktreeProvider: "xwing" | "t3" =
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({ getTranscriptByteFloor: () => Effect.succeed(0) }),
     Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [claudeInstance]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            config: { homePath: providerHomes.claude },
+          },
+          [provider]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: providerHomes.codex },
+          },
+        },
+      }),
       worktreeProvider: Effect.succeed(worktreeProvider),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed([
-        {
-          instanceId: provider,
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-        } as ServerProvider,
-      ]),
+      getProviders: Effect.succeed(
+        [provider, claudeInstance].map(
+          (instanceId) =>
+            ({
+              instanceId,
+              driver: ProviderDriverKind.make(instanceId),
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+            }) as ServerProvider,
+        ),
+      ),
     }),
   );
+
+/** What a machine's handoff needs beyond the thread store, Git and the link. */
+const layerSessionImport = Layer.mergeAll(
+  NativeSessionTransfer.layer,
+  IdAllocator.layer,
+  ThreadCommandExecutor.layer,
+  // Sessions in these tests have no live process.
+  Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+);
 
 /** A machine's event store and projections, with thread reads served from them. */
 const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
@@ -368,8 +422,9 @@ const serveBox = (
           ),
         ),
         Layer.provide(Layer.merge(EvidenceTransfer.layer, HandoffImportRecords.layer)),
+        Layer.provide(layerSessionImport),
         Layer.provideMerge(layerGit),
-        Layer.provide(identityMocks(machines.boxRepo, worktreeProvider)),
+        Layer.provide(identityMocks(machines.boxRepo, machines.boxProviders, worktreeProvider)),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(PeerLinks.PeerLinks)({}),
@@ -413,22 +468,51 @@ const serveBox = (
     return { peer, box };
   });
 
-/** A laptop thread in its own checkout whose agent wrote evidence and edited another environment. */
-const sourceThreadEvents = (machines: Machines) => {
+/** The native provider session a laptop thread runs on, when a test gives it one. */
+interface SourceSession {
+  readonly instanceId: ProviderInstanceId;
+  readonly nativeId: string;
+  readonly model: string;
+}
+
+/**
+ * A laptop thread in its own checkout whose agent wrote evidence and edited another environment,
+ * and, with `session`, whose turns ran in that native provider session.
+ */
+const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
   const at = DateTime.makeUnsafe(now);
+  const providerThread =
+    session === undefined
+      ? undefined
+      : importedProviderThread({
+          id: IdAllocator.derive.providerThread({
+            driver: ProviderDriverKind.make(session.instanceId),
+            providerInstanceId: session.instanceId,
+            nativeThreadId: session.nativeId,
+          }),
+          appThreadId: sourceThreadId,
+          driver: ProviderDriverKind.make(session.instanceId),
+          providerInstanceId: session.instanceId,
+          nativeThreadId: session.nativeId,
+          createdAt: at,
+          updatedAt: at,
+        });
   const thread: OrchestrationV2AppThread = {
     id: sourceThreadId,
     projectId,
     title: "Ship the handoff",
-    providerInstanceId: provider,
-    modelSelection: { instanceId: provider, model: "gpt-5.4" },
+    providerInstanceId: session?.instanceId ?? provider,
+    modelSelection: {
+      instanceId: session?.instanceId ?? provider,
+      model: session?.model ?? "gpt-5.4",
+    },
     runtimeMode: "approval-required",
     interactionMode: "default",
     branch: "feature",
     worktreePath: machines.laptopRepo,
     linkedPullRequest: null,
     branchPullRequest: null,
-    activeProviderThreadId: null,
+    activeProviderThreadId: providerThread?.id ?? null,
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: sourceThreadId },
     forkedFrom: null,
     createdBy: "user",
@@ -504,6 +588,19 @@ const sourceThreadEvents = (machines: Machines) => {
       index: 3,
       message: { role: "assistant", text: "Verified and recorded.", createdAt: now },
     }),
+    ...(providerThread === undefined
+      ? []
+      : [
+          {
+            id: EventId.make("laptop:provider-thread"),
+            type: "provider-thread.updated" as const,
+            threadId: sourceThreadId,
+            driver: providerThread.driver,
+            providerInstanceId: providerThread.providerInstanceId,
+            occurredAt: at,
+            payload: providerThread,
+          },
+        ]),
   ];
 };
 
@@ -517,7 +614,11 @@ const laptopHandoff = (
   peer: Effect.Success<ReturnType<typeof servePeer>>,
   access: "full-access" | "auto",
   dispatched: Array<OrchestrationV2ServerCommand>,
-  options: { readonly loseReceipts?: number; readonly running?: boolean } = {},
+  options: {
+    readonly loseReceipts?: number;
+    readonly running?: boolean;
+    readonly session?: SourceSession;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -545,8 +646,9 @@ const laptopHandoff = (
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(layerThreads(dispatched)),
         Layer.provide(EvidenceTransfer.layer),
+        Layer.provide(layerSessionImport),
         Layer.provideMerge(layerGit),
-        Layer.provide(identityMocks(machines.laptopRepo)),
+        Layer.provide(identityMocks(machines.laptopRepo, machines.laptopProviders)),
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(PeerLinks.PeerLinks, Context.get(linking, PeerLinks.PeerLinks)),
@@ -569,14 +671,20 @@ const laptopHandoff = (
     yield* Context.get(context, EventSink.EventSinkV2)
       .write({
         events: [
-          ...sourceThreadEvents(machines),
+          ...sourceThreadEvents(machines, options.session),
           ...(options.running === true ? [runningTurn] : []),
         ],
       })
       .pipe(Effect.orDie);
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
-      move: (request: { readonly workspace?: "skip"; readonly stopFirst?: true } = {}) =>
+      move: (
+        request: {
+          readonly workspace?: "skip";
+          readonly stopFirst?: true;
+          readonly nativeSession?: "skip";
+        } = {},
+      ) =>
         Context.get(context, ThreadHandoff.ThreadHandoff).move({
           threadId: sourceThreadId,
           destination: workspaceCapable.environmentId,
@@ -657,6 +765,67 @@ const read = (file: string) =>
 
 const boxThreads = (box: Context.Context<ProjectionStore.ProjectionStoreV2>) =>
   Context.get(box, ProjectionStore.ProjectionStoreV2);
+
+const claudeSessionId = "5f0e2a4c-1b3d-4e5f-8a6b-7c8d9e0f1a2b";
+const codexThreadId = "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b";
+const claudeFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
+
+/** A Claude transcript in Claude Code's shape: a summary, then a user turn and a tool call. */
+const claudeTranscript = (sessionId: string, cwd: string) =>
+  [
+    { type: "summary", summary: "Ship the handoff", leafUuid: "a1" },
+    {
+      parentUuid: null,
+      isSidechain: false,
+      cwd,
+      sessionId,
+      type: "user",
+      message: { role: "user", content: `Read ${cwd}/README.md` },
+      uuid: "u1",
+    },
+    {
+      parentUuid: "u1",
+      isSidechain: false,
+      cwd,
+      sessionId,
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_1",
+            name: "Read",
+            input: { file_path: `${cwd}/README.md` },
+          },
+        ],
+      },
+      uuid: "a1",
+    },
+  ]
+    .map((record) => JSON.stringify(record))
+    .join("\n") + "\n";
+
+/** A Codex rollout in Codex's shape: its session record, then one user message. */
+const codexRollout = (id: string, cwd: string) =>
+  [
+    {
+      timestamp: now,
+      type: "session_meta",
+      payload: { id, timestamp: now, cwd, originator: "codex_cli_rs", cli_version: "0.169.1" },
+    },
+    {
+      timestamp: now,
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "Ship it" }],
+      },
+    },
+  ]
+    .map((record) => JSON.stringify(record))
+    .join("\n") + "\n";
 
 // Real sockets and Git subprocesses, so these run on the wall clock.
 it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
@@ -1179,6 +1348,264 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         .pipe(Effect.flip);
       assert.include(belowFullAccess.message, "full access");
       assert.strictEqual(yield* boxThreads(box).countThreads(), 0);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+  it.effect(
+    "carries a Claude session into the destination checkout's folder, ready to resume there",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const launches: Array<{ branch: string; worktreePath: string }> = [];
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
+        const sessionFolder = path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+        );
+        yield* write(
+          path.join(sessionFolder, `${claudeSessionId}.jsonl`),
+          claudeTranscript(claudeSessionId, machines.laptopRepo),
+        );
+        yield* write(
+          path.join(sessionFolder, claudeSessionId, "subagents", "agent-a1.jsonl"),
+          `${JSON.stringify({ isSidechain: true, agentId: "a1", sessionId: claudeSessionId, cwd: machines.laptopRepo, type: "user" })}\n`,
+        );
+        yield* write(
+          path.join(sessionFolder, claudeSessionId, "subagents", "agent-a1.meta.json"),
+          `{"agentType":"general-purpose"}`,
+        );
+        yield* write(
+          path.join(sessionFolder, claudeSessionId, "tool-results", "bktqhoth2.txt"),
+          "a long tool result\n",
+        );
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+          session: {
+            instanceId: claudeInstance,
+            nativeId: claudeSessionId,
+            model: "claude-opus-5-5",
+          },
+        });
+
+        const moved = yield* laptopSide.move();
+
+        const checkout = launches[0]!.worktreePath;
+        const landed = path.join(machines.boxProviders.claude, "projects", claudeFolder(checkout));
+        const records = (yield* read(path.join(landed, `${claudeSessionId}.jsonl`)))
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => JSON.parse(line) as Record<string, unknown>);
+        assert.deepStrictEqual(
+          records.map((record) => record.cwd),
+          [undefined, checkout, checkout],
+        );
+        assert.isTrue(records.slice(1).every((record) => record.sessionId === claudeSessionId));
+        // Paths inside the conversation are history, so they keep the laptop's checkout.
+        assert.include(JSON.stringify(records[1]!.message), machines.laptopRepo);
+        const subagent = JSON.parse(
+          yield* read(path.join(landed, claudeSessionId, "subagents", "agent-a1.jsonl")),
+        ) as Record<string, unknown>;
+        assert.strictEqual(subagent.cwd, checkout);
+        assert.strictEqual(
+          yield* read(path.join(landed, claudeSessionId, "subagents", "agent-a1.meta.json")),
+          `{"agentType":"general-purpose"}`,
+        );
+        assert.strictEqual(
+          yield* read(path.join(landed, claudeSessionId, "tool-results", "bktqhoth2.txt")),
+          "a long tool result\n",
+        );
+        const mode = (yield* fileSystem.stat(path.join(landed, `${claudeSessionId}.jsonl`))).mode;
+        assert.strictEqual(mode & 0o777, 0o600);
+
+        assert.deepStrictEqual(moved.continuation!.nativeSession, {
+          driver: ProviderDriverKind.make("claudeAgent"),
+        });
+        assert.isTrue(moved.continuation!.sourceArchived);
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        assert.deepStrictEqual(target.thread.modelSelection, {
+          instanceId: claudeInstance,
+          model: "claude-opus-5-5",
+        });
+        const active = target.providerThreads.find(
+          ({ id }) => id === target.thread.activeProviderThreadId,
+        );
+        assert.deepStrictEqual(active?.nativeThreadRef, {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          nativeId: claudeSessionId,
+          strength: "strong",
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("carries a compressed Codex rollout into the dated sessions folder", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
+      const name = `rollout-2026-11-30T10-00-00-${codexThreadId}.jsonl`;
+      const rollout = codexRollout(codexThreadId, machines.laptopRepo);
+      const dated = path.join(machines.laptopProviders.codex, "sessions", "2026", "11", "30");
+      yield* fileSystem.makeDirectory(dated, { recursive: true });
+      yield* fileSystem.writeFile(
+        path.join(dated, `${name}.zst`),
+        NodeZlib.zstdCompressSync(new TextEncoder().encode(rollout)),
+      );
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        session: { instanceId: provider, nativeId: codexThreadId, model: "gpt-5.4" },
+      });
+
+      const moved = yield* laptopSide.move();
+
+      const checkout = launches[0]!.worktreePath;
+      const lines = (yield* read(
+        path.join(machines.boxProviders.codex, "sessions", "2026", "11", "30", name),
+      )).split("\n");
+      const meta = JSON.parse(lines[0]!) as { payload: { id: string; cwd: string } };
+      assert.strictEqual(meta.payload.id, codexThreadId);
+      assert.strictEqual(meta.payload.cwd, checkout);
+      assert.strictEqual(lines[1], rollout.split("\n")[1]);
+      assert.deepStrictEqual(moved.continuation!.nativeSession, {
+        driver: ProviderDriverKind.make("codex"),
+      });
+      const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+      const active = target.providerThreads.find(
+        ({ id }) => id === target.thread.activeProviderThreadId,
+      );
+      assert.strictEqual(active?.nativeThreadRef?.nativeId, codexThreadId);
+      assert.strictEqual(active?.providerInstanceId, provider);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("archives with text history when the destination already has the session", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
+      yield* write(
+        path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+          `${claudeSessionId}.jsonl`,
+        ),
+        claudeTranscript(claudeSessionId, machines.laptopRepo),
+      );
+      const existing = path.join(
+        machines.boxProviders.claude,
+        "projects",
+        "-elsewhere",
+        `${claudeSessionId}.jsonl`,
+      );
+      yield* write(existing, "the box's own copy\n");
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        session: {
+          instanceId: claudeInstance,
+          nativeId: claudeSessionId,
+          model: "claude-opus-5-5",
+        },
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isNull(moved.continuation!.nativeSession);
+      assert.isTrue(moved.continuation!.sourceArchived);
+      assert.strictEqual(yield* read(existing), "the box's own copy\n");
+      const fileSystem = yield* FileSystem.FileSystem;
+      assert.isFalse(
+        yield* fileSystem.exists(
+          path.join(
+            machines.boxProviders.claude,
+            "projects",
+            claudeFolder(launches[0]!.worktreePath),
+          ),
+        ),
+      );
+      const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+      assert.isNull(target.thread.activeProviderThreadId);
+      const notice = target.visibleTurnItems
+        .map(({ item }) => item)
+        .find((item) => item.type === "system_notice");
+      assert.include(
+        notice?.type === "system_notice" ? notice.message : "",
+        "The Claude session could not be restored here: Claude here already has this session.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("leaves the provider session here when asked to", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      yield* write(
+        path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+          `${claudeSessionId}.jsonl`,
+        ),
+        claudeTranscript(claudeSessionId, machines.laptopRepo),
+      );
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        session: {
+          instanceId: claudeInstance,
+          nativeId: claudeSessionId,
+          model: "claude-opus-5-5",
+        },
+      });
+
+      const moved = yield* laptopSide.move({ nativeSession: "skip" });
+
+      assert.notProperty(moved.continuation!, "nativeSession");
+      assert.isTrue(moved.continuation!.sourceArchived);
+      assert.isFalse(yield* fileSystem.exists(path.join(machines.boxProviders.claude, "projects")));
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("declines a provider session over the size limit and still takes the files", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const handoff = Context.get(box, ThreadHandoff.ThreadHandoff);
+      const conversation = {
+        projectId,
+        title: "Ship the handoff",
+        messages: [{ role: "user" as const, text: "Continue", createdAt: now }],
+      };
+      const sender = { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" };
+      const link = { sessionId: "laptop-session", label: "Laptop", access: "full-access" } as const;
+      const blob = { sizeBytes: 10, sha256: "a".repeat(64) };
+
+      const answer = yield* handoff.check(conversation, sender, link, {
+        blobs: [blob],
+        nativeSession: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          files: [
+            {
+              sizeBytes: NativeSessionTransfer.NATIVE_SESSION_FILE_MAX_BYTES + 1,
+              sha256: blob.sha256,
+            },
+          ],
+        },
+      });
+
+      const workspace = answer.workspace;
+      assert.isTrue(workspace !== undefined && "uploads" in workspace);
+      if (workspace === undefined || !("uploads" in workspace)) return;
+      assert.strictEqual(workspace.uploads.length, 1);
+      assert.deepStrictEqual(workspace.nativeSession, {
+        refused: "The provider session is larger than this machine takes.",
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 });

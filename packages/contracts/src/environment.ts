@@ -8,6 +8,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderDriverKind } from "./providerInstance.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
 
 export const ORCHESTRATION_PROTOCOL_VERSION = 2;
@@ -219,6 +220,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Receives a handed-off thread's branch, uncommitted edits and evidence folders. Older
       servers would drop the workspace, so a source carries one only when this is set. */
   threadHandoffWorkspace: Schema.optionalKey(Schema.Boolean),
+  /** Drivers whose native session a handed-off workspace can carry here, so the next turn
+      resumes it. A source sends a session only for a driver listed. */
+  threadHandoffNativeSessions: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */

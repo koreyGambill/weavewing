@@ -95,6 +95,9 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import * as ThreadHandoff from "./peer/ThreadHandoff.ts";
 import * as EvidenceTransfer from "./peer/EvidenceTransfer.ts";
+import * as NativeSessionTransfer from "./peer/NativeSessionTransfer.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HandoffImportRecords from "./peer/HandoffImportRecords.ts";
 import * as WorkspaceTransfer from "./peer/WorkspaceTransfer.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
@@ -977,7 +980,15 @@ const layerMakeRoutes = Layer.mergeAll(
     ThreadHandoff.layer.pipe(
       Layer.provide(RuntimeLayer.layerEventSink),
       Layer.provide(
-        Layer.mergeAll(WorkspaceTransfer.layer, EvidenceTransfer.layer, HandoffImportRecords.layer),
+        Layer.mergeAll(
+          WorkspaceTransfer.layer,
+          EvidenceTransfer.layer,
+          HandoffImportRecords.layer,
+          NativeSessionTransfer.layer,
+          // Memoized, so the native session import takes the same thread locks as commands.
+          ThreadCommandExecutor.layer,
+          IdAllocator.layer,
+        ),
       ),
     ),
   ),
