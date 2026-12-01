@@ -339,7 +339,11 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       try {
         $null = Probe-Update 'mark-update' @() 5 20
         $desktop.markerAt = $at
-      } catch { Add-Content -LiteralPath $log -Value (@{ operation = 'mark-update'; error = $_.Exception.Message; at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress) }
+      } catch {
+        $details.markerError = $_.Exception.Message
+        # A log write over the WSL share can fail during the same trouble; it must not skip a relaunch.
+        try { Add-Content -LiteralPath $log -Value (@{ operation = 'mark-update'; error = $details.markerError; at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress) } catch {}
+      }
     }
     function Read-UpdateTail($path) {
       $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction SilentlyContinue

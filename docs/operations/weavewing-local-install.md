@@ -34,7 +34,10 @@ live in the maintainer's private notes. See
    keeps the verified build cache for the next attempt.
 3. `--plan-only` reports whether the change needs a full shell replacement or the fast web/server path.
    Shared contracts, migrations, dependencies and shell changes force the full path. `--full` forces it.
-4. When the maintainer is ready for a restart, run from that same clean revision:
+4. Before activating, quit Weavewing on other machines connected to this PC over SSH, or disconnect
+   their SSH environment for it. Their SSH launch can still start a server if the handoff outruns the
+   marker described in step 6. Then, when the maintainer is ready for a restart, run from that same
+   clean revision:
 
    ```sh
    vp run desktop:update-local --activate /absolute/path/to/prepared-output --notify-thread <thread-id>
