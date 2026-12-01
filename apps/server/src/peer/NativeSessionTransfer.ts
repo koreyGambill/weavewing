@@ -3,10 +3,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
 import type { ThreadHandoffNativeSessionFileRole } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -25,22 +28,36 @@ export const NATIVE_SESSION_FILE_MAX_BYTES = 64 * 1024 * 1024;
 /** Mirrors the wire limit on a session's files. */
 export const NATIVE_SESSION_FILES_MAX = 500;
 
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Lowercase only: providers write lowercase ids, and a case variant could name a local session.
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // One path segment Claude itself would write, such as `agent-a9dc7.jsonl` or `bktqhoth2.txt`.
 const SIDECAR_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const CODEX_ROLLOUT_NAME =
-  /^rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
-// Claude Code shortens longer project folder names with a hash this code does not reproduce.
-const CLAUDE_PROJECT_NAME_MAX = 200;
+  /^rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
 const CLAUDE_SIDECAR_FOLDERS = [
   { folder: "subagents", role: "subagent" },
   { folder: "tool-results", role: "tool-result" },
 ] as const;
+/**
+ * Claude records that set the session's permissions, worktree or agent, or describe the source's
+ * requests, which must not apply on another machine. File-history records point at backups that
+ * stay on the source; resuming reads the message chain, which never links to them.
+ */
+const CLAUDE_DROPPED_RECORDS: ReadonlySet<unknown> = new Set([
+  "permission-mode",
+  "worktree-state",
+  "agent-setting",
+  "api-request-shape",
+  "file-history-snapshot",
+  "file-history-delta",
+]);
+// Claude Code shortens a longer project folder name and appends a hash of the path.
+const CLAUDE_PROJECT_NAME_MAX = 200;
 
 export class NativeSessionImportError extends Schema.TaggedError<NativeSessionImportError>()(
   "NativeSessionImportError",
   {
-    reason: Schema.Literals(["invalid", "exists", "unsupported", "write-failed"]),
+    reason: Schema.Literals(["invalid", "exists", "write-failed"]),
     detail: Schema.String,
   },
 ) {
@@ -63,12 +80,19 @@ export interface CollectedNativeSession {
   >;
 }
 
+/** What an install created, so a session that cannot be bound can be removed again. */
+export interface InstalledNativeSession {
+  readonly files: ReadonlyArray<string>;
+  /** Folders the install made, deepest first. */
+  readonly directories: ReadonlyArray<string>;
+}
+
 export class NativeSessionTransfer extends Context.Service<
   NativeSessionTransfer,
   {
     /**
      * Finds a session's files in the provider's home here, or says why it stays. A compressed
-     * Codex rollout is decompressed into this call's scope.
+     * Codex rollout is decompressed into this call's scope. Symlinks are never followed.
      */
     readonly collect: (input: {
       readonly driver: NativeSessionDriver;
@@ -82,10 +106,9 @@ export class NativeSessionTransfer extends Context.Service<
       Scope.Scope
     >;
     /**
-     * Checks a session from another machine and writes it into the provider's home here, under
-     * the folder that `worktreePath` names. Every path comes from this machine: the home, the
-     * checkout and the validated id. Refuses an id the home already holds, and writes nothing
-     * then. The records' working directory becomes `worktreePath`.
+     * Writes a session from another machine under the folder `worktreePath` names, at paths this
+     * machine derives. Refuses an id the home holds in any letter case, writing nothing. Drops
+     * records that would set permissions or instructions; moves the working directory.
      */
     readonly install: (input: {
       readonly driver: NativeSessionDriver;
@@ -93,36 +116,49 @@ export class NativeSessionTransfer extends Context.Service<
       readonly nativeId: string;
       readonly worktreePath: string;
       readonly files: ReadonlyArray<NativeSessionFile>;
-    }) => Effect.Effect<void, NativeSessionImportError>;
+    }) => Effect.Effect<InstalledNativeSession, NativeSessionImportError>;
+    /** Removes what an install created; anything written there since stays. */
+    readonly uninstall: (installed: InstalledNativeSession) => Effect.Effect<void>;
   }
 >()("t3/peer/NativeSessionTransfer") {}
 
 const invalid = (detail: string) => new NativeSessionImportError({ reason: "invalid", detail });
 const isImportError = Schema.is(NativeSessionImportError);
+const exists = (detail: string) => new NativeSessionImportError({ reason: "exists", detail });
 
-/** The folder Claude Code keeps a checkout's sessions in, under its `projects` folder. */
-const claudeProjectFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
+/** The folder Claude Code keeps a checkout's sessions in, from its canonical path. */
+function claudeProjectFolder(canonicalCwd: string) {
+  const name = canonicalCwd.replace(/[^a-zA-Z0-9]/g, "-");
+  if (name.length <= CLAUDE_PROJECT_NAME_MAX) return name;
+  let hash = 0;
+  for (let index = 0; index < canonicalCwd.length; index++) {
+    hash = (hash << 5) - hash + canonicalCwd.charCodeAt(index);
+    hash |= 0;
+  }
+  return `${name.slice(0, CLAUDE_PROJECT_NAME_MAX)}-${Math.abs(hash).toString(36)}`;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const parseRecord = (line: string) => {
   try {
     const value: unknown = JSON.parse(line);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
+    return isObject(value) ? value : undefined;
   } catch {
     return undefined;
   }
 };
 
 /**
- * A Claude transcript with every record's working directory moved to `cwd`. Each line must be a
- * JSON object, and every session id it names must be `nativeId`. Message content is history, so
- * paths inside it stay as they were.
+ * A Claude transcript with every record's working directory moved to `cwd` and the records in
+ * `CLAUDE_DROPPED_RECORDS` left out. Each line must be a JSON object, and every session id it
+ * names must be `nativeId`. Message content is history, so paths inside it stay as they were.
  */
 function rewriteClaudeTranscript(text: string, nativeId: string, cwd: string, what: string) {
   let named = false;
-  const lines = text.split("\n").map((line, index) => {
-    if (line.trim() === "") return line;
+  const lines = text.split("\n").flatMap((line, index) => {
+    if (line.trim() === "") return [line];
     const record = parseRecord(line);
     if (record === undefined)
       throw invalid(`Line ${index + 1} of the ${what} is not a JSON object.`);
@@ -132,46 +168,96 @@ function rewriteClaudeTranscript(text: string, nativeId: string, cwd: string, wh
       }
       named = true;
     }
-    return typeof record.cwd === "string" ? JSON.stringify({ ...record, cwd }) : line;
+    if (CLAUDE_DROPPED_RECORDS.has(record.type)) return [];
+    return [typeof record.cwd === "string" ? JSON.stringify({ ...record, cwd }) : line];
   });
   if (!named) throw invalid(`The ${what} names no session.`);
   return lines.join("\n");
 }
 
-/** A Codex rollout whose session record names `nativeId`, with its working directory moved. */
+/** Why a rollout cannot be carried as its own session, from its session record, or null. */
+function codexSessionProblem(meta: Record<string, unknown>, nativeId: string) {
+  if (meta.id !== nativeId) return "The rollout belongs to another session.";
+  // A fork's history starts in its parent's rollout, which does not travel.
+  if (meta.history_base != null) return "The rollout continues another session.";
+  return null;
+}
+
+/**
+ * A Codex rollout for `nativeId` with its working directory moved, applied thread settings left
+ * out, and developer and base instructions removed, so the session runs on this machine's
+ * settings. A fork of another session is refused.
+ */
 function rewriteCodexRollout(text: string, nativeId: string, cwd: string) {
   let meta = false;
-  const lines = text.split("\n").map((line, index) => {
-    if (line.trim() === "") return line;
+  const lines = text.split("\n").flatMap((line, index) => {
+    if (line.trim() === "") return [line];
     const record = parseRecord(line);
     if (record === undefined)
       throw invalid(`Line ${index + 1} of the rollout is not a JSON object.`);
-    if (record.type !== "session_meta") return line;
     const payload = record.payload;
-    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-      throw invalid("The rollout's session record has no payload.");
+    if (
+      record.type === "thread_settings_applied" ||
+      (isObject(payload) && payload.type === "thread_settings_applied")
+    ) {
+      return [];
     }
-    if ((payload as Record<string, unknown>).id !== nativeId) {
-      throw invalid("The rollout belongs to another session.");
+    if (record.type === "session_meta") {
+      if (!isObject(payload)) throw invalid("The rollout's session record has no payload.");
+      const problem = codexSessionProblem(payload, nativeId);
+      if (problem !== null) throw invalid(problem);
+      meta = true;
+      const { base_instructions: _base, ...kept } = payload;
+      return [JSON.stringify({ ...record, payload: { ...kept, cwd } })];
     }
-    meta = true;
-    return JSON.stringify({ ...record, payload: { ...payload, cwd } });
+    const mode = isObject(payload) ? payload.collaboration_mode : undefined;
+    if (
+      isObject(payload) &&
+      isObject(mode) &&
+      isObject(mode.settings) &&
+      "developer_instructions" in mode.settings
+    ) {
+      const { developer_instructions: _instructions, ...settings } = mode.settings;
+      return [
+        JSON.stringify({
+          ...record,
+          payload: { ...payload, collaboration_mode: { ...mode, settings } },
+        }),
+      ];
+    }
+    return [line];
   });
   if (!meta) throw invalid("The rollout has no session record.");
   return lines.join("\n");
 }
 
+/** Whether `year`-`month`-`day` is a real calendar day no later than `now`'s. */
+function isPastDay(year: string, month: string, day: string, now: DateTime.Utc) {
+  const named = `${year}-${month}-${day}`;
+  const date = DateTime.make(`${named}T00:00:00Z`);
+  return (
+    Option.isSome(date) &&
+    // A date past the month's end rolls over, so it no longer reads the same.
+    DateTime.formatIsoDateUtc(date.value) === named &&
+    // A rollout is named in local time, so its day may run ahead of UTC.
+    DateTime.isLessThanOrEqualTo(date.value, DateTime.add(now, { days: 1 }))
+  );
+}
+
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
 
-  const exists = (file: string) => fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
+  const pathExists = (file: string) =>
+    fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
   const listOrEmpty = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): Array<string> => []));
-  const isFile = (file: string) =>
-    fileSystem.stat(file).pipe(
-      Effect.map((info) => info.type === "File"),
-      Effect.orElseSucceed(() => false),
+  /** The entry's own type, never what a symlink points at. */
+  const entryType = (file: string) =>
+    fileSystem.lstat(file).pipe(
+      Effect.map((info) => info.type),
+      Effect.orElseSucceed(() => undefined),
     );
 
   const sha256File = (file: string) =>
@@ -183,37 +269,59 @@ const make = Effect.gen(function* () {
       Effect.map((hash) => hash.digest("hex")),
     );
 
-  /** The Claude transcripts with this id, in the cwd's folder first. */
-  const claudeTranscripts = Effect.fn("NativeSessionTransfer.claudeTranscripts")(function* (
-    home: string,
-    nativeId: string,
-    cwd: string | null,
+  /** The path Claude Code names a checkout by: symlinks resolved, and NFC on macOS. */
+  const canonicalCheckout = Effect.fn("NativeSessionTransfer.canonicalCheckout")(function* (
+    cwd: string,
   ) {
-    const projects = path.join(home, "projects");
-    const preferred = cwd === null ? null : claudeProjectFolder(cwd);
-    const found: Array<string> = [];
-    for (const folder of yield* listOrEmpty(projects)) {
-      const transcript = path.join(projects, folder, `${nativeId}.jsonl`);
-      if (!(yield* exists(transcript))) continue;
-      if (folder === preferred) found.unshift(transcript);
-      else found.push(transcript);
-    }
-    return found;
+    const resolved =
+      platform === "linux"
+        ? cwd
+        : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+    return platform === "darwin" ? resolved.normalize("NFC") : resolved;
   });
 
-  /** The Codex rollouts for this id under `sessions`, at any depth Codex uses. */
+  /**
+   * Claude transcripts and session folders for this id in any project folder, compared without
+   * letter case. The cwd's own folder comes first.
+   */
+  const claudeSessions = Effect.fn("NativeSessionTransfer.claudeSessions")(function* (
+    home: string,
+    nativeId: string,
+    preferredFolder: string | null,
+  ) {
+    const projects = path.join(home, "projects");
+    const transcriptName = `${nativeId.toLowerCase()}.jsonl`;
+    const transcripts: Array<string> = [];
+    let folders = 0;
+    for (const folder of yield* listOrEmpty(projects)) {
+      for (const entry of yield* listOrEmpty(path.join(projects, folder))) {
+        const lower = entry.toLowerCase();
+        if (lower === nativeId.toLowerCase()) folders += 1;
+        if (lower !== transcriptName) continue;
+        const transcript = path.join(projects, folder, entry);
+        if (folder === preferredFolder) transcripts.unshift(transcript);
+        else transcripts.push(transcript);
+      }
+    }
+    return { transcripts, folders };
+  });
+
+  /** The Codex rollouts for this id under `sessions`, at any depth Codex uses, in any case. */
   const codexRollouts = Effect.fn("NativeSessionTransfer.codexRollouts")(function* (
     home: string,
     nativeId: string,
   ) {
     const found: Array<string> = [];
-    const suffixes = [`-${nativeId}.jsonl`, `-${nativeId}.jsonl.zst`];
+    const suffixes = [`-${nativeId}.jsonl`, `-${nativeId}.jsonl.zst`].map((suffix) =>
+      suffix.toLowerCase(),
+    );
     // Untraced because codexRollouts already owns the span.
     const walk: (directory: string, depth: number) => Effect.Effect<void> = Effect.fnUntraced(
       function* (directory, depth) {
         for (const entry of yield* listOrEmpty(directory)) {
           const entryPath = path.join(directory, entry);
-          if (entry.startsWith("rollout-") && suffixes.some((suffix) => entry.endsWith(suffix))) {
+          const lower = entry.toLowerCase();
+          if (lower.startsWith("rollout-") && suffixes.some((suffix) => lower.endsWith(suffix))) {
             found.push(entryPath);
           } else if (depth < 3 && /^\d+$/.test(entry)) {
             yield* walk(entryPath, depth + 1);
@@ -231,18 +339,27 @@ const make = Effect.gen(function* () {
     if (!SESSION_ID.test(input.nativeId)) return { skipped: "its session id is not a UUID" };
     const files: Array<NativeSessionFile> = [];
     if (input.driver === "claudeAgent") {
-      const transcripts = yield* claudeTranscripts(input.home, input.nativeId, input.cwd);
+      const preferred = claudeProjectFolder(yield* canonicalCheckout(input.cwd));
+      const { transcripts } = yield* claudeSessions(input.home, input.nativeId, preferred);
       const transcript = transcripts[0];
-      if (transcript === undefined) return { skipped: "its transcript was not found" };
+      if (
+        transcript === undefined ||
+        path.basename(transcript) !== `${input.nativeId}.jsonl` ||
+        (yield* entryType(transcript)) !== "File"
+      ) {
+        return { skipped: "its transcript was not found" };
+      }
       // Copies in other folders leave the session Claude resumes ambiguous, so its own is used.
       files.push({ role: "transcript", path: transcript });
       const sessionFolder = path.join(path.dirname(transcript), input.nativeId);
       for (const { folder, role } of CLAUDE_SIDECAR_FOLDERS) {
         const directory = path.join(sessionFolder, folder);
+        if ((yield* entryType(directory)) !== "Directory") continue;
         for (const name of (yield* listOrEmpty(directory)).toSorted()) {
           const file = path.join(directory, name);
-          if (SIDECAR_NAME.test(name) && (yield* isFile(file)))
+          if (SIDECAR_NAME.test(name) && (yield* entryType(file)) === "File") {
             files.push({ role, name, path: file });
+          }
         }
       }
     } else {
@@ -253,6 +370,7 @@ const make = Effect.gen(function* () {
           skipped: rollouts.length === 0 ? "its rollout was not found" : "it has several rollouts",
         };
       }
+      if ((yield* entryType(rollout)) !== "File") return { skipped: "its rollout was not found" };
       const name = path.basename(rollout).replace(/\.zst$/, "");
       if (!CODEX_ROLLOUT_NAME.test(name)) return { skipped: "its rollout has an unexpected name" };
       let plain = rollout;
@@ -275,6 +393,13 @@ const make = Effect.gen(function* () {
         }
         yield* fileSystem.writeFile(plain, decompressed, { mode: 0o600 });
       }
+      const firstLine = (yield* fileSystem.readFileString(plain)).split("\n", 1)[0] ?? "";
+      const meta = parseRecord(firstLine);
+      const problem =
+        meta?.type === "session_meta" && isObject(meta.payload)
+          ? codexSessionProblem(meta.payload, input.nativeId)
+          : "The rollout has no session record.";
+      if (problem !== null) return { skipped: problem };
       files.push({ role: "transcript", name, path: plain });
     }
     if (files.length > NATIVE_SESSION_FILES_MAX) return { skipped: "it has too many files" };
@@ -331,49 +456,34 @@ const make = Effect.gen(function* () {
       if (transcript === undefined || match === null || input.files.length !== 1) {
         return yield* invalid("A Codex session is one rollout with Codex's own name.");
       }
-      if (match[4]?.toLowerCase() !== input.nativeId.toLowerCase()) {
+      const [year, month, day, id] = [match[1]!, match[2]!, match[3]!, match[4]!];
+      if (id !== input.nativeId) {
         return yield* invalid("The rollout's name belongs to another session.");
       }
-      const sessions = path.join(input.home, "sessions");
+      if (!isPastDay(year, month, day, yield* DateTime.now)) {
+        return yield* invalid("The rollout's name has a date that is not a real past day.");
+      }
       if ((yield* codexRollouts(input.home, input.nativeId)).length > 0) {
-        return yield* new NativeSessionImportError({
-          reason: "exists",
-          detail: "Codex here already has this session.",
-        });
+        return yield* exists("Codex here already has this session.");
       }
       const text = yield* read(transcript);
       const contents = yield* rewrite(() =>
         rewriteCodexRollout(text, input.nativeId, input.worktreePath),
       );
       return [
-        {
-          path: path.join(sessions, match[1]!, match[2]!, match[3]!, transcript.name!),
-          contents,
-        },
+        { path: path.join(input.home, "sessions", year, month, day, transcript.name!), contents },
       ];
     }
 
-    const folder = claudeProjectFolder(input.worktreePath);
-    if (folder.length > CLAUDE_PROJECT_NAME_MAX) {
-      return yield* new NativeSessionImportError({
-        reason: "unsupported",
-        detail: "The checkout's path is too long for Claude's project folder.",
-      });
-    }
-    if ((yield* claudeTranscripts(input.home, input.nativeId, null)).length > 0) {
-      return yield* new NativeSessionImportError({
-        reason: "exists",
-        detail: "Claude here already has this session.",
-      });
-    }
-    const projectFolder = path.join(input.home, "projects", folder);
+    const cwd = yield* canonicalCheckout(input.worktreePath);
+    const existing = yield* claudeSessions(input.home, input.nativeId, null);
+    if (existing.transcripts.length > 0)
+      return yield* exists("Claude here already has this session.");
+    if (existing.folders > 0)
+      return yield* exists("Claude here already has files for this session.");
+    const projectFolder = path.join(input.home, "projects", claudeProjectFolder(cwd));
     const sessionFolder = path.join(projectFolder, input.nativeId);
-    if (yield* exists(sessionFolder)) {
-      return yield* new NativeSessionImportError({
-        reason: "exists",
-        detail: "Claude here already has files for this session.",
-      });
-    }
+    const transcriptPath = path.join(projectFolder, `${input.nativeId}.jsonl`);
     const planned: Array<{ readonly path: string; readonly contents: string | Uint8Array }> = [];
     const names = new Set<string>();
     for (const file of input.files) {
@@ -381,9 +491,9 @@ const make = Effect.gen(function* () {
         if (file.name !== undefined) return yield* invalid("A Claude transcript has no name.");
         const text = yield* read(file);
         planned.push({
-          path: path.join(projectFolder, `${input.nativeId}.jsonl`),
+          path: transcriptPath,
           contents: yield* rewrite(() =>
-            rewriteClaudeTranscript(text, input.nativeId, input.worktreePath, "transcript"),
+            rewriteClaudeTranscript(text, input.nativeId, cwd, "transcript"),
           ),
         });
         continue;
@@ -393,19 +503,16 @@ const make = Effect.gen(function* () {
         return yield* invalid("A session file has a name Claude would not write.");
       }
       const target = path.join(sessionFolder, sidecar.folder, file.name);
-      if (names.has(target)) return yield* invalid("Two session files have the same name.");
-      names.add(target);
+      if (names.has(target.toLowerCase())) {
+        return yield* invalid("Two session files have the same name.");
+      }
+      names.add(target.toLowerCase());
       if (file.role === "subagent" && file.name.endsWith(".jsonl")) {
         const text = yield* read(file);
         planned.push({
           path: target,
           contents: yield* rewrite(() =>
-            rewriteClaudeTranscript(
-              text,
-              input.nativeId,
-              input.worktreePath,
-              "subagent transcript",
-            ),
+            rewriteClaudeTranscript(text, input.nativeId, cwd, "subagent transcript"),
           ),
         });
       } else {
@@ -418,11 +525,25 @@ const make = Effect.gen(function* () {
       }
     }
     // The transcript goes last, so a resume never finds it without the files it refers to.
-    const transcriptPath = path.join(projectFolder, `${input.nativeId}.jsonl`);
     return [
       ...planned.filter((file) => file.path !== transcriptPath),
       ...planned.filter((file) => file.path === transcriptPath),
     ];
+  });
+
+  const uninstall: NativeSessionTransfer["Service"]["uninstall"] = Effect.fn(
+    "NativeSessionTransfer.uninstall",
+  )(function* (installed) {
+    for (const file of installed.files) {
+      yield* fileSystem.remove(file, { force: true }).pipe(Effect.ignore);
+    }
+    // Only an empty folder goes, so one that gained other files since stays.
+    for (const directory of installed.directories) {
+      const entries = yield* listOrEmpty(directory);
+      if (entries.length === 0) {
+        yield* fileSystem.remove(directory, { recursive: true }).pipe(Effect.ignore);
+      }
+    }
   });
 
   const install: NativeSessionTransfer["Service"]["install"] = Effect.fn(
@@ -430,16 +551,33 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const files = yield* plan(input);
     const written: Array<string> = [];
+    const created: Array<string> = [];
     const failed = () =>
       new NativeSessionImportError({
         reason: "write-failed",
         detail: "The session could not be written into the provider's folder.",
       });
+    /** Makes `directory` and records each folder it had to create, outermost first. */
+    const makeDirectory = Effect.fn("NativeSessionTransfer.makeDirectory")(function* (
+      directory: string,
+    ) {
+      const missing: Array<string> = [];
+      for (let current = directory; !(yield* pathExists(current));) {
+        missing.unshift(current);
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      for (const folder of missing) {
+        yield* fileSystem.makeDirectory(folder, { mode: 0o700 });
+        created.push(folder);
+      }
+    });
     const writeOne = Effect.fn("NativeSessionTransfer.writeOne")(function* (file: {
       readonly path: string;
       readonly contents: string | Uint8Array;
     }) {
-      yield* fileSystem.makeDirectory(path.dirname(file.path), { recursive: true, mode: 0o700 });
+      yield* makeDirectory(path.dirname(file.path));
       const partial = `${file.path}.${NodeCrypto.randomBytes(6).toString("hex")}.part`;
       const bytes =
         typeof file.contents === "string" ? new TextEncoder().encode(file.contents) : file.contents;
@@ -452,17 +590,15 @@ const make = Effect.gen(function* () {
         );
       written.push(file.path);
     });
+    const installed = () => ({ files: [...written], directories: created.toReversed() });
     yield* Effect.forEach(files, writeOne, { discard: true }).pipe(
       Effect.mapError(failed),
-      Effect.tapError(() =>
-        Effect.forEach(written, (file) =>
-          fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
-        ),
-      ),
+      Effect.tapError(() => uninstall(installed())),
     );
+    return installed();
   });
 
-  return NativeSessionTransfer.of({ collect, install });
+  return NativeSessionTransfer.of({ collect, install, uninstall });
 });
 
 export const layer = Layer.effect(NativeSessionTransfer, make);
