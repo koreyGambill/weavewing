@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- streaming sha256 and zstd have no Effect API.
+// @effect-diagnostics nodeBuiltinImport:off -- random file names and zstd have no Effect API.
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
@@ -14,7 +14,6 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
 /** The drivers whose native session a handoff carries and this build can import. */
 export const NATIVE_SESSION_DRIVERS = ["claudeAgent", "codex"] as const;
@@ -162,9 +161,7 @@ export interface NativeSessionFile {
 }
 
 export interface CollectedNativeSession {
-  readonly files: ReadonlyArray<
-    NativeSessionFile & { readonly sizeBytes: number; readonly sha256: string }
-  >;
+  readonly files: ReadonlyArray<NativeSessionFile>;
 }
 
 /** What an install created, so a session that cannot be bound can be removed again. */
@@ -410,15 +407,6 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
-  const sha256File = (file: string) =>
-    fileSystem.stream(file).pipe(
-      Stream.runFold(
-        () => NodeCrypto.createHash("sha256"),
-        (hash, chunk) => hash.update(chunk),
-      ),
-      Effect.map((hash) => hash.digest("hex")),
-    );
-
   /** The path Claude Code names a checkout by: symlinks resolved, and NFC on macOS. */
   const canonicalCheckout = Effect.fn("NativeSessionTransfer.canonicalCheckout")(function* (
     cwd: string,
@@ -588,7 +576,6 @@ const make = Effect.gen(function* () {
       yield* fileSystem.writeFileString(copy, kept, { mode: 0o600 });
       files[index] = { ...file, path: copy };
     }
-    const described: Array<CollectedNativeSession["files"][number]> = [];
     let total = 0;
     for (const file of files) {
       const sizeBytes = Number((yield* fileSystem.stat(file.path)).size);
@@ -596,9 +583,8 @@ const make = Effect.gen(function* () {
       if (sizeBytes > NATIVE_SESSION_FILE_MAX_BYTES || total > NATIVE_SESSION_MAX_BYTES) {
         return { skipped: "it is too large" };
       }
-      described.push({ ...file, sizeBytes, sha256: yield* sha256File(file.path) });
     }
-    return { files: described };
+    return { files };
   });
 
   /** The files to write, each with its contents and final path, or why the session is refused. */

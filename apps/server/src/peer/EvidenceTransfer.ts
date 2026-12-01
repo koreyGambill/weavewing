@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a streaming sha256 of the archive has no Effect API.
+// @effect-diagnostics nodeBuiltinImport:off -- random temporary names have no Effect API.
 import * as NodeCrypto from "node:crypto";
 
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
@@ -20,7 +20,7 @@ export const EVIDENCE_FILE_MAX_BYTES = 25 * 1024 * 1024;
 /** The most files one archive carries; the sender leaves the rest out and lists them. */
 export const EVIDENCE_ARCHIVE_MAX_FILES = 10_000;
 /** The archive travels through the same upload route as the bundle, so it has the same cap. */
-const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
+export const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
 /** Database copies can hold real user data, and app builds are signed; neither travels. */
 const EVIDENCE_EXCLUDED_FILE_PATTERNS: ReadonlyArray<RegExp> = [
   /\.sqlite/i,
@@ -317,8 +317,6 @@ export const listedPaths = (paths: ReadonlyArray<string>) =>
 /** A packed archive in the caller's scope, with the evidence paths it left out and why. */
 export interface PackedEvidence {
   readonly path: string;
-  readonly sizeBytes: number;
-  readonly sha256: string;
   readonly files: number;
   readonly filtered: ReadonlyArray<string>;
 }
@@ -541,21 +539,11 @@ const make = Effect.gen(function* () {
 
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-evidence-" });
       const archivePath = path.join(directory, "evidence.bin");
-      const hash = NodeCrypto.createHash("sha256");
-      let sizeBytes = 0;
       let written = 0;
       yield* Effect.scoped(
         Effect.gen(function* () {
           const out = yield* fileSystem.open(archivePath, { flag: "wx", mode: 0o600 });
-          const write = (bytes: Uint8Array) =>
-            out.writeAll(bytes).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  hash.update(bytes);
-                  sizeBytes += bytes.byteLength;
-                }),
-              ),
-            );
+          const write = (bytes: Uint8Array) => out.writeAll(bytes);
           yield* write(ARCHIVE_MAGIC);
           for (const file of archived) {
             const bytes = yield* readListed(path.join(root, file.relative), file);
@@ -574,8 +562,6 @@ const make = Effect.gen(function* () {
       if (written === 0) return null;
       return {
         path: archivePath,
-        sizeBytes,
-        sha256: hash.digest("hex"),
         files: written,
         filtered,
       } satisfies PackedEvidence;

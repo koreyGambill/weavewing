@@ -15,6 +15,16 @@ export interface ImportedHistoryMessage {
   readonly createdAt: string;
 }
 
+/** The turn item an imported message becomes, so an importer can tell whether it was written. */
+export function importedTurnItemId(input: {
+  readonly threadId: ThreadId;
+  readonly index: number;
+  readonly prefix: string;
+}) {
+  const suffix = String(input.index).padStart(6, "0");
+  return TurnItemId.make(`${input.prefix}:turn-item:${input.threadId}:${suffix}`);
+}
+
 export function importedMessageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
@@ -24,7 +34,7 @@ export function importedMessageEvents(input: {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
   const messageId = MessageId.make(`${input.threadId}:${suffix}`);
-  const turnItemId = TurnItemId.make(`${input.prefix}:turn-item:${input.threadId}:${suffix}`);
+  const turnItemId = importedTurnItemId(input);
   const at = DateTime.makeUnsafe(input.message.createdAt);
   const common = {
     id: turnItemId,

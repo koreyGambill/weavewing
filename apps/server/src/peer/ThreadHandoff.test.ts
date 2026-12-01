@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the test names a conversation as its sender would.
+import * as NodeHash from "node:crypto";
+import * as NodeZlib from "node:zlib";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -36,11 +40,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -114,6 +121,24 @@ const input = {
   ],
 } as const;
 
+/** What a linked server sends for `messages` in place of them: their hash and count. */
+const historyOf = (messages: ReadonlyArray<unknown>) => ({
+  sha256: NodeHash.createHash("sha256").update(JSON.stringify(messages)).digest("hex"),
+  messageCount: messages.length,
+});
+/** A conversation as a linked server checks it, without its messages. */
+const linked = <C extends { readonly messages: ReadonlyArray<unknown> }>({
+  messages,
+  ...rest
+}: C) => ({ ...rest, history: historyOf(messages) });
+/** A destination that takes handoff blobs, so the conversation travels as one. */
+const blobCapable = {
+  repositoryIdentity: true,
+  forkAwareRepositoryIdentity: true,
+  threadHandoffWorkspace: true,
+} as const;
+const historyLink = { blobId: "history-blob", relativeUrl: "/api/handoff-blobs/history-token" };
+
 type ThreadManagementMocks = Partial<
   Pick<
     ThreadManagement.ThreadManagementService["Service"],
@@ -143,6 +168,10 @@ const layerFor = (options?: {
   readonly peerCapabilities?: PeerLinks.ResolvedPeerLink["capabilities"];
   readonly settings?: Partial<ServerSettingsValue>;
   readonly providers?: ReadonlyArray<ServerProvider>;
+  /** Uploads that reached the destination, by address, with the bytes that travelled. */
+  readonly uploads?: Array<{ readonly url: string; readonly bytes: Uint8Array }>;
+  /** Fails the event write with this 1-based number, as a stop between two commits would. */
+  readonly failWrite?: number;
 }) =>
   ThreadHandoff.layer.pipe(
     Layer.provide(
@@ -150,16 +179,38 @@ const layerFor = (options?: {
         Effect.gen(function* () {
           const projections = yield* ProjectionStore.ProjectionStoreV2;
           const sink = yield* EventSink.EventSinkV2;
-          return Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
-            getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
-            ensureLegacyTranscript: () => Effect.void,
-            ...options?.threads?.(sink, projections),
-          });
+          return Layer.merge(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
+              getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
+              ensureLegacyTranscript: () => Effect.void,
+              ...options?.threads?.(sink, projections),
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              getTranscriptByteFloor: () => Effect.succeed(0),
+              getTurnItem: (input) => projections.getTurnItem(input).pipe(Effect.orDie),
+            }),
+          );
         }),
       ),
     ),
-    Layer.provideMerge(EventSink.layer),
+    Layer.provideMerge(
+      Layer.effect(
+        EventSink.EventSinkV2,
+        Effect.map(EventSink.EventSinkV2, (sink) => {
+          let writes = 0;
+          return {
+            ...sink,
+            write: (input) =>
+              ++writes === options?.failWrite
+                ? Effect.fail(
+                    new EventSink.EventSinkWriteError({ eventCount: input.events.length }),
+                  )
+                : sink.write(input),
+          };
+        }),
+      ).pipe(Layer.provideMerge(EventSink.layer)),
+    ),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provide(Sqlite.layerMemory),
     Layer.provide(NodeCrypto.layer),
@@ -202,7 +253,11 @@ const layerFor = (options?: {
         // Conversation-only handoffs never touch files.
         options?.transfer ?? Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({}),
         Layer.mock(EvidenceTransfer.EvidenceTransfer)({}),
-        Layer.mock(HandoffBlobs.HandoffBlobs)({}),
+        HandoffBlobs.layer.pipe(
+          Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
         Layer.mock(NativeSessionTransfer.NativeSessionTransfer)({}),
@@ -210,11 +265,20 @@ const layerFor = (options?: {
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
-        FetchHttpClient.layer,
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const chunks =
+                request.body._tag === "Stream"
+                  ? yield* Stream.runCollect(Stream.orDie(request.body.stream))
+                  : [];
+              options?.uploads?.push({ url: request.url, bytes: Buffer.concat(chunks) });
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+            }),
+          ),
+        ),
         NodeServices.layer,
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getTranscriptByteFloor: () => Effect.succeed(0),
-        }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
@@ -271,6 +335,28 @@ it.effect("imports portable dialogue once and fences retries to the sending link
   }).pipe(Effect.provide(layerFor())),
 );
 
+it.effect("finishes an import cut short between its chunks when the handoff is retried", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const messages = Array.from({ length: 1_200 }, (_, index) => ({
+      role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+      text: `message ${index}`,
+      createdAt: now,
+    }));
+    const long = { ...input, messages };
+
+    // The thread and the first chunk commit; the second chunk does not.
+    yield* handoff.receive(long, source, origin, "plan").pipe(Effect.flip);
+    const { targetThreadId } = yield* handoff.receive(long, source, origin, "plan");
+
+    const projection = yield* projections.getThreadProjection(targetThreadId);
+    expect(
+      projection.visibleTurnItems.map(({ item }) => ("text" in item ? item.text : item.type)),
+    ).toEqual(messages.map(({ text }) => text));
+  }).pipe(Effect.provide(layerFor({ failWrite: 3 }))),
+);
+
 /** Claude as this Mac's registry reports it: installed, signed in, and set to no runtime modes. */
 const claudeHere = (auth: ServerProvider["auth"]): ServerProvider => ({
   ...buildServerProvider({
@@ -312,7 +398,7 @@ it.effect("keeps the source thread's provider and model when the project has no 
 it.effect("names why each provider it could use is refused", () =>
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
-    const failure = yield* handoff.check(fromClaude, source, origin).pipe(Effect.flip);
+    const failure = yield* handoff.check(linked(fromClaude), source, origin).pipe(Effect.flip);
     expect(failure.message).toBe(
       "No provider here can continue this thread: the thread's provider, Claude, is signed out here; the project has no default; this machine has no default. Set an available default provider for the destination project.",
     );
@@ -329,7 +415,7 @@ it.effect("names why each provider it could use is refused", () =>
 it.effect("skips a project default whose model is hidden here", () =>
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
-    const failure = yield* handoff.check(input, source, origin).pipe(Effect.flip);
+    const failure = yield* handoff.check(linked(input), source, origin).pipe(Effect.flip);
     expect(failure.message).toContain(
       "the project's default, opus, is a hidden model; this machine has no default.",
     );
@@ -353,9 +439,17 @@ it.effect("skips a project default whose model is hidden here", () =>
 
 it.effect("archives only after the linked server accepts the conversation", () => {
   const archives: OrchestrationV2ServerCommand[] = [];
+  const uploads: Array<{ readonly url: string; readonly bytes: Uint8Array }> = [];
   let reachable = false;
   const remoteThread = ThreadId.make("arrived");
+  const conversation = {
+    title: source.title,
+    history: historyOf(input.messages),
+    modelSelection: project.defaultModelSelection,
+  };
   const layer = layerFor({
+    peerCapabilities: blobCapable,
+    uploads,
     threads: () => ({
       dispatch: (command) =>
         Effect.sync(() => {
@@ -365,14 +459,27 @@ it.effect("archives only after the linked server accepts the conversation", () =
     }),
     call: (request) =>
       Effect.gen(function* () {
+        if (request.tool === "t3_thread_handoff_check") {
+          expect(request.arguments).toMatchObject({ projectId: project.id, conversation });
+          expect(request.arguments).not.toHaveProperty("workspace");
+          return { accepted: true, history: historyLink } as typeof request.success.Type;
+        }
         expect(request.tool).toBe("t3_thread_handoff_receive");
         expect(request.arguments).not.toHaveProperty("workspace");
-        expect(request.arguments).toMatchObject({
+        // The messages travel only in the upload; the call names them.
+        expect(request.arguments).not.toHaveProperty("conversation.messages");
+        const upload = uploads.at(-1)!;
+        expect(upload.url).toBe(`http://laptop.test${historyLink.relativeUrl}`);
+        expect(JSON.parse(NodeZlib.zstdDecompressSync(upload.bytes).toString("utf8"))).toEqual(
+          input.messages,
+        );
+        expect(request.arguments).toEqual({
           projectId: project.id,
-          conversation: {
-            title: source.title,
-            messages: input.messages,
-            modelSelection: project.defaultModelSelection,
+          conversation,
+          history: {
+            blobId: historyLink.blobId,
+            sizeBytes: upload.bytes.byteLength,
+            sha256: NodeHash.createHash("sha256").update(upload.bytes).digest("hex"),
           },
         });
         expect(archives).toEqual([]);
@@ -985,14 +1092,15 @@ it.effect("checks an incoming conversation without importing it", () =>
     const sink = yield* EventSink.EventSinkV2;
     const other = { ...input, title: "Not imported yet" };
     const before = yield* sink.latestSequence();
-    expect(yield* handoff.check(other, source, origin)).toEqual({ accepted: true });
+    expect(yield* handoff.check(linked(other), source, origin)).toEqual({ accepted: true });
     expect(yield* sink.latestSequence()).toBe(before);
 
+    // Received inline, it is the conversation a linked server names by its messages' hash.
     yield* handoff.receive(other, source, origin, "plan");
-    expect(yield* handoff.check(other, source, origin)).toEqual({ accepted: true });
+    expect(yield* handoff.check(linked(other), source, origin)).toEqual({ accepted: true });
 
     const otherLink = yield* handoff
-      .check(other, source, { ...origin, sessionId: "other" })
+      .check(linked(other), source, { ...origin, sessionId: "other" })
       .pipe(Effect.flip);
     expect(otherLink.message).toBe(
       "This conversation was already imported and is unavailable to this link.",
@@ -1011,7 +1119,7 @@ const fullAccess = { ...origin, access: "full-access" } as const;
 const conversationFor = (repository: RepositoryIdentity) => ({
   repository,
   title: input.title,
-  messages: input.messages,
+  history: historyOf(input.messages),
 });
 /** Projects that `create` adds, which later listings return; the first `failures` creates fail. */
 const recordingCreate = (
@@ -1518,6 +1626,7 @@ it.effect("asks the destination to add the project before handing off to it", ()
       dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
     }),
     repository: incoming,
+    peerCapabilities: blobCapable,
     call: (request) =>
       Effect.sync(() => {
         requests.push({ tool: request.tool, arguments: request.arguments });
@@ -1525,7 +1634,7 @@ it.effect("asks the destination to add the project before handing off to it", ()
           request.tool === "t3_project_list"
             ? { projects: [], nextCursor: null }
             : request.tool === "t3_thread_handoff_check"
-              ? { accepted: true, projectId: ProjectId.make("added") }
+              ? { accepted: true, projectId: ProjectId.make("added"), history: historyLink }
               : { sequence: 1, targetThreadId: ThreadId.make("arrived") }
         ) as typeof request.success.Type;
       }),
@@ -1540,6 +1649,7 @@ it.effect("asks the destination to add the project before handing off to it", ()
         tool: "t3_thread_handoff_check",
         arguments: { repository: incoming, conversation: { title: source.title } },
       },
+      { tool: "t3_thread_handoff_check", arguments: { projectId: "added" } },
       { tool: "t3_thread_handoff_receive", arguments: { projectId: "added" } },
     ]);
   }).pipe(Effect.provide(layer));

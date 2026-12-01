@@ -57,7 +57,10 @@ import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
-import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
+import {
+  type ImportedHistoryMessage,
+  importedMessageEvents,
+} from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -231,7 +234,6 @@ const identityMocks = (
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () => Effect.succeed(identity),
     }),
-    Layer.mock(Orchestrator.OrchestratorV2)({ getTranscriptByteFloor: () => Effect.succeed(0) }),
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
@@ -301,7 +303,11 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const sink = yield* EventSink.EventSinkV2;
-      return Layer.mock(ThreadManagement.ThreadManagementService)({
+      const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
+        getTranscriptByteFloor: () => Effect.succeed(0),
+        getTurnItem: (input) => projections.getTurnItem(input).pipe(Effect.orDie),
+      });
+      const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
         getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
         ensureLegacyTranscript: () => Effect.void,
@@ -323,6 +329,7 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
             return { sequence: 1, storedEvents: [] };
           }),
       });
+      return Layer.merge(orchestrator, threads);
     }),
   ).pipe(
     Layer.provideMerge(EventSink.layer),
@@ -458,6 +465,8 @@ const serveBox = (
     readonly interrupt?: { afterAttach?: number; afterBind: number };
     /** This machine's own link back to the source, which the notice's pull calls name. */
     readonly linkedBackTo?: EnvironmentId;
+    /** Each upload's bytes as they arrived on the route. */
+    readonly received?: Array<Array<Uint8Array>>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -522,12 +531,24 @@ const serveBox = (
       ),
       Layer.provide(Layer.succeedContext(box)),
     );
+    const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
+    const recording = HandoffBlobs.HandoffBlobs.of({
+      ...blobs,
+      receive: (input) => {
+        const chunks: Array<Uint8Array> = [];
+        options.received?.push(chunks);
+        return blobs.receive({
+          ...input,
+          body: input.body.pipe(Stream.tap((chunk) => Effect.sync(() => chunks.push(chunk)))),
+        });
+      },
+    });
     const routes = ServerHttp.layerHandoffBlobUploadRoute.pipe(
-      Layer.provide(Layer.succeedContext(box)),
+      Layer.provide(Layer.succeedContext(Context.add(box, HandoffBlobs.HandoffBlobs, recording))),
     );
     // The upload route reads the service per request, from the server's own context.
     const peer = yield* servePeer(descriptor, tools, routes).pipe(
-      Effect.provideService(HandoffBlobs.HandoffBlobs, Context.get(box, HandoffBlobs.HandoffBlobs)),
+      Effect.provideService(HandoffBlobs.HandoffBlobs, recording),
     );
     return { peer, box };
   });
@@ -760,6 +781,8 @@ const laptopHandoff = (
     /** Uploads after this many fail to connect, as a link that drops mid-handoff would. */
     readonly uploadsBeforeFailure?: number;
     readonly identity?: RepositoryIdentity;
+    /** Messages the thread holds after its own, as a long conversation would. */
+    readonly laterMessages?: ReadonlyArray<ImportedHistoryMessage>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -812,7 +835,13 @@ const laptopHandoff = (
               ServerEnvironment.ServerEnvironment,
               Context.get(linking, ServerEnvironment.ServerEnvironment),
             ),
-            Layer.mock(HandoffBlobs.HandoffBlobs)({}),
+            HandoffBlobs.layer.pipe(
+              Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-laptop-" }),
+              ),
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
+            ),
             Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
             Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
             Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
@@ -828,6 +857,14 @@ const laptopHandoff = (
       .write({
         events: [
           ...sourceThreadEvents(machines, options.session),
+          ...(options.laterMessages ?? []).flatMap((message, index) =>
+            importedMessageEvents({
+              prefix: "laptop-later",
+              threadId: sourceThreadId,
+              index: index + 10,
+              message,
+            }),
+          ),
           ...(options.running === true ? [runningTurn] : []),
         ],
       })
@@ -987,6 +1024,18 @@ const codexRollout = (id: string, cwd: string) =>
  * The notice a box writes when the laptop's handoff names `otherEnvironments`, with the box linked
  * back to `linkedBackTo` when it is set.
  */
+/** A conversation as a linked server checks it: its messages named by hash, not sent. */
+const linkedConversation = <C extends { readonly messages: ReadonlyArray<unknown> }>({
+  messages,
+  ...rest
+}: C) => ({
+  ...rest,
+  history: {
+    sha256: NodeCrypto.createHash("sha256").update(JSON.stringify(messages)).digest("hex"),
+    messageCount: messages.length,
+  },
+});
+
 const noticeFor = Effect.fn("test.noticeFor")(function* (
   otherEnvironments: ReadonlyArray<string>,
   linkedBackTo: EnvironmentId | undefined,
@@ -1006,10 +1055,11 @@ const noticeFor = Effect.fn("test.noticeFor")(function* (
     remote: "origin",
     sourceThreadId,
   });
-  const bytes = yield* fileSystem.readFile(captured.bundlePath);
+  const packed = yield* blobs.pack(fileSystem.stream(captured.bundlePath));
+  const bytes = yield* fileSystem.readFile(packed.path);
   const issued = yield* blobs.issueUpload({
-    sizeBytes: captured.sizeBytes,
-    sha256: captured.sha256,
+    sizeBytes: packed.sizeBytes,
+    sha256: packed.sha256,
     owner: "laptop-session",
   });
   yield* blobs.receive({
@@ -1027,7 +1077,7 @@ const noticeFor = Effect.fn("test.noticeFor")(function* (
     { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
     "default",
     {
-      bundle: { blobId: issued.blobId, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
+      bundle: { blobId: issued.blobId, sizeBytes: packed.sizeBytes, sha256: packed.sha256 },
       tip: captured.tip,
       branch: "feature",
       snapshot: captured.snapshot,
@@ -1513,7 +1563,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       yield* handoff.receive(conversation, sender, link, "default");
 
       const refusal = yield* handoff
-        .check(conversation, sender, link, { blobs: [] })
+        .check(linkedConversation(conversation), sender, link, { blobs: [] })
         .pipe(Effect.flip);
 
       assert.include(refusal.message, "Fork this thread");
@@ -1764,13 +1814,43 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("carries a conversation past the inline limits and lands every message", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+      // More messages and bytes than a tool call carried inline: 2,500 and about 1.6 MiB.
+      const laterMessages = Array.from({ length: 2_500 }, (_, index) => ({
+        role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        text: `message ${index} ${"x".repeat(640)}`,
+        createdAt: now,
+      }));
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        laterMessages,
+      });
+
+      const moved = yield* laptopSide.move({ workspace: "skip" });
+
+      const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+      const landed = target.visibleTurnItems.flatMap(({ item }) =>
+        item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [],
+      );
+      assert.deepStrictEqual(landed, [
+        "Record the verification",
+        "Verified and recorded.",
+        ...laterMessages.map(({ text }) => text),
+      ]);
+      assert.isTrue(moved.continuation?.sourceArchived);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("carries a compressed Codex rollout into the dated sessions folder", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
       const path = yield* Path.Path;
       const fileSystem = yield* FileSystem.FileSystem;
       const launches: Array<{ branch: string; worktreePath: string }> = [];
-      const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
+      const received: Array<Array<Uint8Array>> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, launches, { received });
       const name = `rollout-2026-11-30T10-00-00-${codexThreadId}.jsonl`;
       const rollout = codexRollout(codexThreadId, machines.laptopRepo);
       const dated = path.join(machines.laptopProviders.codex, "sessions", "2026", "11", "30");
@@ -1797,6 +1877,17 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.deepStrictEqual(moved.continuation!.nativeSession, {
         driver: ProviderDriverKind.make("codex"),
       });
+      // Every blob travelled as zstd, the rollout among them, smaller than its text.
+      const uploads = received.map((chunks) => Buffer.concat(chunks));
+      assert.strictEqual(uploads.length, 4);
+      for (const upload of uploads) {
+        assert.deepStrictEqual([...upload.subarray(0, 4)], [0x28, 0xb5, 0x2f, 0xfd]);
+      }
+      const sent = uploads.find((upload) =>
+        NodeZlib.zstdDecompressSync(upload).toString("utf8").includes('"session_meta"'),
+      );
+      assert.isDefined(sent);
+      assert.isBelow(sent!.byteLength, new TextEncoder().encode(rollout).byteLength);
       const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
       const active = target.providerThreads.find(
         ({ id }) => id === target.thread.activeProviderThreadId,
@@ -1849,8 +1940,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     },
     {
       name: "its files fail to upload",
-      // The bundle and the evidence archive arrive; the session's files do not.
-      options: { uploadsBeforeFailure: 2 },
+      // The bundle, the evidence archive and the conversation arrive; the session's files do not.
+      options: { uploadsBeforeFailure: 3 },
       boxHasSession: false,
       notice: "The Claude session stayed here: its files could not be sent.",
     },
@@ -1980,7 +2071,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const link = { sessionId: "laptop-session", label: "Laptop", access: "full-access" } as const;
       const blob = { sizeBytes: 10, sha256: "a".repeat(64) };
 
-      const answer = yield* handoff.check(conversation, sender, link, {
+      const answer = yield* handoff.check(linkedConversation(conversation), sender, link, {
         blobs: [blob],
         nativeSession: {
           driver: ProviderDriverKind.make("claudeAgent"),

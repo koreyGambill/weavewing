@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a streaming sha256 of the bundle file has no Effect API.
-import * as NodeCrypto from "node:crypto";
-
 import type { GitCommandError, VcsError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,7 +8,6 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -149,8 +145,6 @@ export interface CapturedWorkspace {
   /** The branch the remote's HEAD names, when this repository records it. */
   readonly defaultBranch: string | null;
   readonly bundlePath: string;
-  readonly sizeBytes: number;
-  readonly sha256: string;
 }
 
 /** The descriptor a source sends with its bundle. */
@@ -363,15 +357,6 @@ const make = Effect.gen(function* () {
     );
 
   const scratchDirectory = fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" });
-
-  const sha256File = (file: string) =>
-    fileSystem.stream(file).pipe(
-      Stream.runFold(
-        () => NodeCrypto.createHash("sha256"),
-        (hash, chunk) => hash.update(chunk),
-      ),
-      Effect.map((hash) => hash.digest("hex")),
-    );
 
   /**
    * Runs Git in the source checkout without its hooks or fsmonitor, which a handoff must not
@@ -701,8 +686,6 @@ const make = Effect.gen(function* () {
         snapshot,
         ...(yield* remoteRefsOf(source, input.remote)),
         bundlePath,
-        sizeBytes,
-        sha256: yield* sha256File(bundlePath),
       } satisfies CapturedWorkspace;
     },
   );

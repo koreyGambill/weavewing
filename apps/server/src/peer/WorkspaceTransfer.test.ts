@@ -94,7 +94,7 @@ const capture = (cwd: string, sourceThreadId = "thread:source") =>
     const path = yield* Path.Path;
     const captured = yield* transfer.capture({ cwd, remote: "origin", sourceThreadId });
     // Keep the bundle past the capture's scope, as an upload would.
-    const kept = path.join(path.dirname(cwd), `${captured.sha256}.bundle`);
+    const kept = path.join(path.dirname(cwd), `${captured.tip}.bundle`);
     yield* fileSystem.copyFile(captured.bundlePath, kept);
     return { ...captured, bundlePath: kept };
   }).pipe(Effect.scoped);

@@ -525,6 +525,8 @@ const handoffBlobStatus: Record<HandoffBlobs.HandoffBlobError["reason"], number>
   missing: 404,
   "signing-key": 500,
   quota: 429,
+  "too-large": 413,
+  corrupt: 400,
 };
 
 /** A failure's kind only: the request and its errors can carry the upload token. */

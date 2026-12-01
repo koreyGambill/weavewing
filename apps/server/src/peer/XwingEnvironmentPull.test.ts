@@ -526,7 +526,13 @@ const boxPull = (
                   })),
                 ),
             }),
-            Layer.mock(HandoffBlobs.HandoffBlobs)({}),
+            HandoffBlobs.layer.pipe(
+              Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-xwing-pull-blobs-" }),
+              ),
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
+            ),
             Layer.succeed(PeerLinks.PeerLinks, Context.get(linking, PeerLinks.PeerLinks)),
             Layer.succeed(
               PeerMcpClient.PeerMcpClient,

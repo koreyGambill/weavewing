@@ -244,10 +244,11 @@ const make = Effect.gen(function* () {
           remote: repositoryGroupingRemoteOf(identity),
           sourceThreadId: `xwing-pull:${found.id}:${repository.name}`,
         });
+        const packed = yield* blobs.pack(fileSystem.stream(captured.bundlePath));
         const offered = yield* blobs.offer({
-          file: captured.bundlePath,
-          sizeBytes: captured.sizeBytes,
-          sha256: captured.sha256,
+          file: packed.path,
+          sizeBytes: packed.sizeBytes,
+          sha256: packed.sha256,
           owner,
         });
         return {
@@ -259,8 +260,8 @@ const make = Effect.gen(function* () {
             snapshot: captured.snapshot,
             download: {
               relativeUrl: offered.relativeUrl,
-              sizeBytes: captured.sizeBytes,
-              sha256: captured.sha256,
+              sizeBytes: packed.sizeBytes,
+              sha256: packed.sha256,
             },
           },
         } satisfies XwingEnvironmentCapturedRepository;
@@ -317,7 +318,10 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Downloads one offered bundle from the machine that offered it, checking its size and hash. */
+  /**
+   * Downloads one offered bundle from the machine that offered it, checking the size and hash of
+   * its compressed bytes, and returns the path of the bundle decompressed within its size limit.
+   */
   const download = Effect.fn("XwingEnvironmentPull.download")(function* (
     peerUrl: string,
     offered: NonNullable<XwingEnvironmentCapturedRepository["workspace"]>["download"],
@@ -342,7 +346,7 @@ const make = Effect.gen(function* () {
       return yield* failed("an invalid size or hash");
     }
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-pull-" });
-    const target = path.join(directory, "workspace.bundle");
+    const target = path.join(directory, "workspace.bundle.zst");
     const hash = NodeCrypto.createHash("sha256");
     let received = 0;
     yield* Effect.gen(function* () {
@@ -374,7 +378,9 @@ const make = Effect.gen(function* () {
     if (hash.digest("hex") !== offered.sha256) {
       return yield* failed("not the sha256 it was offered with");
     }
-    return target;
+    return yield* blobs
+      .unpack(target, WorkspaceTransfer.WORKSPACE_BUNDLE_MAX_BYTES)
+      .pipe(Effect.mapError(() => failed("not a bundle within the size limit")));
   });
 
   /**

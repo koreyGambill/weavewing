@@ -1,6 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a streaming sha256 of the upload has no Effect API.
+// @effect-diagnostics nodeBuiltinImport:off -- streaming sha256 and zstd have no Effect API.
 import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
 
+import * as NodeStream from "@effect/platform-node/NodeStream";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -54,6 +57,8 @@ export class HandoffBlobError extends Schema.TaggedError<HandoffBlobError>()("Ha
     "missing",
     "signing-key",
     "quota",
+    "too-large",
+    "corrupt",
   ]),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -75,6 +80,10 @@ export class HandoffBlobError extends Schema.TaggedError<HandoffBlobError>()("Ha
         return "The handoff upload signing key could not be loaded.";
       case "quota":
         return `This link already has ${HANDOFF_STAGED_BYTES_PER_LINK} bytes of handoff uploads waiting. Finish or let them expire, then try again.`;
+      case "too-large":
+        return "The handoff blob decompresses to more bytes than this machine takes for it.";
+      case "corrupt":
+        return "The handoff blob is not valid zstd data.";
     }
   }
 }
@@ -86,11 +95,22 @@ export interface HandoffBlobRef {
   readonly sha256: string;
 }
 
+/** A file compressed for sending, in the caller's scope, with the size and hash that travel. */
+export interface PackedBlob {
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+}
+
 /**
  * Moves files between linked machines: those a linked machine pushes for a handoff, and those it
  * downloads from here for a pull. Each link is signed, expires, is bound to one blob, and works
  * once. Staged blobs live in a private directory under server state until a handoff takes them, a
  * download sends them, or a sweep removes them.
+ *
+ * Every blob travels zstd-compressed: `pack` compresses on the sending side, and `take` or
+ * `unpack` decompresses on the receiving side. A link's size and sha256 cover the compressed bytes
+ * that travel; the cap a receiver passes covers the decompressed bytes it writes.
  */
 export class HandoffBlobs extends Context.Service<
   HandoffBlobs,
@@ -114,11 +134,29 @@ export class HandoffBlobs extends Context.Service<
       readonly body: Stream.Stream<Uint8Array, E>;
     }) => Effect.Effect<void, HandoffBlobError | PlatformError.PlatformError | E>;
     /**
-     * Takes a staged blob for use, so no other handoff can take it, after checking it against
-     * `blob`. Returns its path, which is removed when the caller's scope closes.
+     * Takes a staged blob for use, so no other handoff can take it, after checking its compressed
+     * bytes against `blob`. Returns the path of its decompressed bytes, refused past `maxBytes`,
+     * which is removed when the caller's scope closes.
      */
     readonly take: (
       blob: HandoffBlobRef,
+      maxBytes: number,
+    ) => Effect.Effect<string, HandoffBlobError | PlatformError.PlatformError, Scope.Scope>;
+    /** Compresses `source` into a file in the caller's scope, ready to upload or offer. */
+    readonly pack: <E>(
+      source: Stream.Stream<Uint8Array, E>,
+    ) => Effect.Effect<
+      PackedBlob,
+      E | PlatformError.PlatformError | Cause.UnknownError,
+      Scope.Scope
+    >;
+    /**
+     * Decompresses a received blob beside it, refusing it once it passes `maxBytes`, before the
+     * rest is written. The decompressed file is removed when the caller's scope closes.
+     */
+    readonly unpack: (
+      file: string,
+      maxBytes: number,
     ) => Effect.Effect<string, HandoffBlobError | PlatformError.PlatformError, Scope.Scope>;
     /**
      * Stages a copy of `file` for `owner` to download once with a GET of `relativeUrl`. The copy
@@ -345,39 +383,95 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const take: HandoffBlobs["Service"]["take"] = Effect.fn("HandoffBlobs.take")(function* (blob) {
-    if (!BLOB_ID.test(blob.blobId)) return yield* fail("missing");
-    reserved.delete(blob.blobId);
-    const suffix = yield* random.uuidV4().pipe(Effect.orDie);
-    const held = `${stagedPath(blob.blobId)}.taken-${instance}-${suffix}`;
-    const taken = yield* Effect.acquireRelease(
-      Effect.sync(() => active.add(held)).pipe(
-        Effect.andThen(fileSystem.rename(stagedPath(blob.blobId), held)),
-        Effect.as(held),
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.fail(fail("missing")),
-        ),
-        Effect.tapError(() => Effect.sync(() => active.delete(held))),
-      ),
-      (file) =>
+  const removeWhenDone = (file: string) =>
+    Effect.acquireRelease(
+      Effect.sync(() => active.add(file)),
+      () =>
         fileSystem
           .remove(file, { force: true })
           .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(file)))),
     );
-    if (Number((yield* fileSystem.stat(taken)).size) !== blob.sizeBytes) {
-      return yield* fail("size-mismatch");
-    }
-    const digest = yield* fileSystem.stream(taken).pipe(
-      Stream.runFold(
-        () => NodeCrypto.createHash("sha256"),
-        (hash, chunk) => hash.update(chunk),
+
+  const pack: HandoffBlobs["Service"]["pack"] = Effect.fn("HandoffBlobs.pack")(function* <E>(
+    source: Stream.Stream<Uint8Array, E>,
+  ) {
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-pack-" });
+    const target = path.join(directory, "blob.zst");
+    const hash = NodeCrypto.createHash("sha256");
+    let sizeBytes = 0;
+    yield* Stream.run(
+      source.pipe(
+        NodeStream.pipeThroughSimple(() => NodeZlib.createZstdCompress()),
+        Stream.tap((chunk) =>
+          Effect.sync(() => {
+            hash.update(chunk);
+            sizeBytes += chunk.byteLength;
+          }),
+        ),
       ),
-      Effect.map((hash) => hash.digest("hex")),
+      fileSystem.sink(target, { flag: "wx", mode: 0o600 }),
     );
-    if (digest !== blob.sha256) return yield* fail("hash-mismatch");
-    return taken;
+    return { path: target, sizeBytes, sha256: hash.digest("hex") } satisfies PackedBlob;
   });
+
+  const unpack: HandoffBlobs["Service"]["unpack"] = Effect.fn("HandoffBlobs.unpack")(
+    function* (file, maxBytes) {
+      const target = `${file}.plain`;
+      yield* removeWhenDone(target);
+      let written = 0;
+      yield* Stream.run(
+        fileSystem.stream(file).pipe(
+          NodeStream.pipeThroughDuplex({
+            evaluate: () => NodeZlib.createZstdDecompress(),
+            onError: () => fail("corrupt"),
+          }),
+          // Counted before each chunk is written, so a blob past its cap stops there.
+          Stream.mapEffect((chunk) => {
+            written += chunk.byteLength;
+            return written > maxBytes ? Effect.fail(fail("too-large")) : Effect.succeed(chunk);
+          }),
+        ),
+        fileSystem.sink(target, { flag: "wx", mode: 0o600 }),
+      );
+      return target;
+    },
+  );
+
+  const take: HandoffBlobs["Service"]["take"] = Effect.fn("HandoffBlobs.take")(
+    function* (blob, maxBytes) {
+      if (!BLOB_ID.test(blob.blobId)) return yield* fail("missing");
+      reserved.delete(blob.blobId);
+      const suffix = yield* random.uuidV4().pipe(Effect.orDie);
+      const held = `${stagedPath(blob.blobId)}.taken-${instance}-${suffix}`;
+      const taken = yield* Effect.acquireRelease(
+        Effect.sync(() => active.add(held)).pipe(
+          Effect.andThen(fileSystem.rename(stagedPath(blob.blobId), held)),
+          Effect.as(held),
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.fail(fail("missing")),
+          ),
+          Effect.tapError(() => Effect.sync(() => active.delete(held))),
+        ),
+        (file) =>
+          fileSystem
+            .remove(file, { force: true })
+            .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(file)))),
+      );
+      if (Number((yield* fileSystem.stat(taken)).size) !== blob.sizeBytes) {
+        return yield* fail("size-mismatch");
+      }
+      const digest = yield* fileSystem.stream(taken).pipe(
+        Stream.runFold(
+          () => NodeCrypto.createHash("sha256"),
+          (hash, chunk) => hash.update(chunk),
+        ),
+        Effect.map((hash) => hash.digest("hex")),
+      );
+      if (digest !== blob.sha256) return yield* fail("hash-mismatch");
+      return yield* unpack(taken, maxBytes);
+    },
+  );
 
   const offer: HandoffBlobs["Service"]["offer"] = Effect.fn("HandoffBlobs.offer")(
     function* (input) {
@@ -441,7 +535,7 @@ const make = Effect.gen(function* () {
   yield* sweepNow;
   yield* Effect.forkScoped(sweepNow.pipe(Effect.repeat(Schedule.spaced(SWEEP_INTERVAL_MS))));
 
-  return HandoffBlobs.of({ issueUpload, receive, take, offer, serve });
+  return HandoffBlobs.of({ issueUpload, receive, take, pack, unpack, offer, serve });
 });
 
 export const layer = Layer.effect(HandoffBlobs, make);

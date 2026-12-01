@@ -4490,34 +4490,64 @@ export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
 });
 export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
 
+/** One message of a handed-off conversation. */
+export const ThreadHandoffMessage = Schema.Struct({
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type ThreadHandoffMessage = typeof ThreadHandoffMessage.Type;
+
+/** A conversation sent inline, as `t3_thread_transfer` carries it for peers without blobs. */
 export const ThreadHandoffConversation = Schema.Struct({
   title: Schema.String,
-  messages: Schema.Array(
-    Schema.Struct({
-      role: Schema.Literals(["user", "assistant"]),
-      text: Schema.String,
-      createdAt: IsoDateTime,
-    }),
-  ).check(Schema.isMaxLength(2_000)),
+  messages: Schema.Array(ThreadHandoffMessage).check(Schema.isMaxLength(2_000)),
 });
 export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
 
+/**
+ * A conversation's messages, which travel as a handoff blob holding their JSON array. Its
+ * `sha256` covers that JSON before compression and names the conversation, so a retry of the
+ * same messages imports it once.
+ */
+export const ThreadHandoffHistory = Schema.Struct({
+  sha256: TrimmedNonEmptyString,
+  messageCount: NonNegativeInt,
+});
+export type ThreadHandoffHistory = typeof ThreadHandoffHistory.Type;
+
 /** A conversation as linked servers send it, outside the schema agents see. */
 export const ThreadHandoffLinkedConversation = Schema.Struct({
-  ...ThreadHandoffConversation.fields,
+  title: Schema.String,
+  history: ThreadHandoffHistory,
   /**
    * The source thread's provider instance and model, which the destination keeps when that
-   * instance is usable there. Older servers omit it.
+   * instance is usable there.
    */
   modelSelection: Schema.optionalKey(ModelSelection),
 });
 export type ThreadHandoffLinkedConversation = typeof ThreadHandoffLinkedConversation.Type;
 
-/** A file staged on the destination through a handoff upload link. */
-const ThreadHandoffBlob = Schema.Struct({
+/**
+ * A file staged on the destination through a handoff upload link. Every blob travels
+ * zstd-compressed; `sizeBytes` and `sha256` cover the compressed bytes.
+ */
+export const ThreadHandoffBlob = Schema.Struct({
   blobId: TrimmedNonEmptyString,
   sizeBytes: NonNegativeInt,
   sha256: TrimmedNonEmptyString,
+});
+export type ThreadHandoffBlob = typeof ThreadHandoffBlob.Type;
+
+/** The compressed size and hash of a blob a source asks to upload. */
+export const ThreadHandoffBlobRequest = Schema.Struct({
+  sizeBytes: NonNegativeInt,
+  sha256: Schema.String,
+});
+
+const ThreadHandoffUploadLink = Schema.Struct({
+  blobId: Schema.String,
+  relativeUrl: Schema.String,
 });
 
 const HANDOFF_LISTED_PATHS_MAX = 200;
@@ -4630,40 +4660,37 @@ export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
 
 /** Asks the destination for upload links, or with no blobs, whether it would take a workspace. */
 export const ThreadHandoffWorkspaceRequest = Schema.Struct({
-  blobs: Schema.Array(Schema.Struct({ sizeBytes: NonNegativeInt, sha256: Schema.String })).check(
-    Schema.isMaxLength(2),
-  ),
+  blobs: Schema.Array(ThreadHandoffBlobRequest).check(Schema.isMaxLength(2)),
   /** The native session's files, sent only to a destination that lists the driver. */
   nativeSession: Schema.optionalKey(
     Schema.Struct({
       driver: ProviderDriverKind,
-      files: Schema.Array(
-        Schema.Struct({ sizeBytes: NonNegativeInt, sha256: Schema.String }),
-      ).check(Schema.isMinLength(1), Schema.isMaxLength(HANDOFF_NATIVE_SESSION_FILES_MAX)),
+      files: Schema.Array(ThreadHandoffBlobRequest).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(HANDOFF_NATIVE_SESSION_FILES_MAX),
+      ),
     }),
   ),
 });
 
 /**
  * A receiving server's answer to `t3_thread_handoff_check`: it would import the conversation now,
- * and only this answer confirms. `workspace` gives upload links in request order, or why not.
- * `projectId` names the project a check given a repository found, registered or cloned.
+ * and only this answer confirms. `history` is the upload link for the conversation's messages
+ * when asked for. `workspace` gives upload links in request order, or why not. `projectId` names
+ * the project a check given a repository found, registered or cloned.
  */
 export const ThreadHandoffAcceptance = Schema.Struct({
   accepted: Schema.Literal(true),
   projectId: Schema.optionalKey(ProjectId),
+  history: Schema.optionalKey(ThreadHandoffUploadLink),
   workspace: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({
-        uploads: Schema.Array(Schema.Struct({ blobId: Schema.String, relativeUrl: Schema.String })),
+        uploads: Schema.Array(ThreadHandoffUploadLink),
         /** Upload links for the native session's files, or why it continues from text. */
         nativeSession: Schema.optionalKey(
           Schema.Union([
-            Schema.Struct({
-              uploads: Schema.Array(
-                Schema.Struct({ blobId: Schema.String, relativeUrl: Schema.String }),
-              ),
-            }),
+            Schema.Struct({ uploads: Schema.Array(ThreadHandoffUploadLink) }),
             Schema.Struct({ refused: Schema.String }),
           ]),
         ),

@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test computes the sha256 a sender would declare.
+// @effect-diagnostics nodeBuiltinImport:off -- the test compresses and hashes what a sender would.
 import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
 
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -64,7 +65,9 @@ const layerVanishingEntries = HandoffBlobs.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
-const bytes = new TextEncoder().encode("bundle bytes");
+const plain = new TextEncoder().encode("bundle bytes");
+// What travels: the sender's zstd of the file.
+const bytes = new Uint8Array(NodeZlib.zstdCompressSync(plain));
 const sha256 = (data: Uint8Array) => NodeCrypto.createHash("sha256").update(data).digest("hex");
 
 const tokenOf = (relativeUrl: string) =>
@@ -98,11 +101,11 @@ const upload = (token: string, body: Uint8Array, contentLength?: string) =>
     Effect.flatMap((blobs) => uploadWith(blobs, token, body, contentLength)),
   );
 
-const take = (blob: HandoffBlobs.HandoffBlobRef) =>
+const take = (blob: HandoffBlobs.HandoffBlobRef, maxBytes = 1024) =>
   Effect.gen(function* () {
     const blobs = yield* HandoffBlobs.HandoffBlobs;
     const fileSystem = yield* FileSystem.FileSystem;
-    return yield* fileSystem.readFile(yield* blobs.take(blob));
+    return yield* fileSystem.readFile(yield* blobs.take(blob, maxBytes));
   }).pipe(Effect.scoped);
 
 const refOf = (issued: { readonly blobId: string }, data: Uint8Array = bytes) => ({
@@ -134,20 +137,82 @@ it.effect("caps the bytes one link may have waiting until a handoff takes them",
     yield* large("desktop-link");
     // Taking one releases its share, even when the take finds nothing staged.
     yield* blobs
-      .take({ blobId: issued[0]!.blobId, sizeBytes: 200 * 1024 * 1024, sha256: "a".repeat(64) })
+      .take(
+        { blobId: issued[0]!.blobId, sizeBytes: 200 * 1024 * 1024, sha256: "a".repeat(64) },
+        1024,
+      )
       .pipe(Effect.scoped, Effect.exit);
     yield* large("laptop-link");
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("stages an upload that exactly one handoff can take", () =>
+it.effect("stages an upload that exactly one handoff can take, decompressed", () =>
   Effect.gen(function* () {
     const issued = yield* issue();
     yield* upload(issued.token, bytes, String(bytes.byteLength));
 
-    assert.deepStrictEqual(yield* take(refOf(issued)), bytes);
+    assert.deepStrictEqual(yield* take(refOf(issued)), plain);
     assert.strictEqual(failureReason(yield* Effect.exit(take(refOf(issued)))), "missing");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses a blob that decompresses past its cap before writing the rest", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const staging = yield* stagingDirectory;
+    // A few kilobytes on the wire that would expand to 128 MiB of zeros.
+    const bomb = new Uint8Array(NodeZlib.zstdCompressSync(Buffer.alloc(128 * 1024 * 1024)));
+    assert.isBelow(bomb.byteLength, 64 * 1024);
+    const issued = yield* issue(bomb);
+    yield* upload(issued.token, bomb);
+    const cap = 1024 * 1024;
+    let largestWritten = 0;
+    const exit = yield* Effect.gen(function* () {
+      const blobs = yield* HandoffBlobs.HandoffBlobs;
+      return yield* blobs.take(refOf(issued, bomb), cap);
+    }).pipe(
+      Effect.onExit(() =>
+        Effect.gen(function* () {
+          for (const entry of yield* fileSystem.readDirectory(staging)) {
+            const info = yield* fileSystem.stat(path.join(staging, entry));
+            largestWritten = Math.max(largestWritten, Number(info.size));
+          }
+        }),
+      ),
+      Effect.scoped,
+      Effect.exit,
+    );
+
+    assert.strictEqual(failureReason(exit), "too-large");
+    assert.isAtMost(largestWritten, cap);
+    assert.deepStrictEqual(yield* fileSystem.readDirectory(staging), []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses a blob that is not zstd data", () =>
+  Effect.gen(function* () {
+    const issued = yield* issue(plain);
+    yield* upload(issued.token, plain);
+    assert.strictEqual(failureReason(yield* Effect.exit(take(refOf(issued, plain)))), "corrupt");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("packs what a receiver takes back unchanged", () =>
+  Effect.gen(function* () {
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const text = new TextEncoder().encode("a transcript line\n".repeat(10_000));
+    const packed = yield* blobs.pack(Stream.make(text.subarray(0, 100), text.subarray(100)));
+    const wire = yield* fileSystem.readFile(packed.path);
+    assert.strictEqual(packed.sizeBytes, wire.byteLength);
+    assert.strictEqual(packed.sha256, sha256(wire));
+    assert.isBelow(packed.sizeBytes, text.byteLength / 10);
+
+    const issued = yield* issueWith(blobs, wire);
+    yield* uploadWith(blobs, issued.token, wire);
+    assert.deepStrictEqual(yield* take(refOf(issued, wire), text.byteLength), text);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("refuses a reused, forged or expired upload link", () =>
@@ -207,7 +272,7 @@ it.effect("refuses an upload whose size or hash differs from its link", () =>
     );
 
     const swapped = yield* issue();
-    const other = new TextEncoder().encode("bundle BYTES");
+    const other = bytes.map((byte, index) => (index === bytes.length - 1 ? byte ^ 1 : byte));
     assert.strictEqual(
       failureReason(yield* Effect.exit(upload(swapped.token, other))),
       "hash-mismatch",
@@ -239,10 +304,10 @@ it.effect("sweeps blobs no handoff took within the hour but keeps one in use", (
 
     yield* Effect.gen(function* () {
       const blobs = yield* HandoffBlobs.HandoffBlobs;
-      const held = yield* blobs.take(refOf(inUse));
+      const held = yield* blobs.take(refOf(inUse), 1024);
       yield* TestClock.setTime(stagedAt + 61 * 60_000);
       yield* issue();
-      assert.deepStrictEqual(yield* fileSystem.readFile(held), bytes);
+      assert.deepStrictEqual(yield* fileSystem.readFile(held), plain);
     }).pipe(Effect.scoped);
 
     assert.strictEqual(failureReason(yield* Effect.exit(take(refOf(unused)))), "missing");
@@ -266,7 +331,7 @@ it.effect("sweeps files an earlier server process left behind", () =>
     yield* TestClock.adjust("16 minutes");
     yield* issue();
     for (const file of abandoned) assert.isFalse(yield* fileSystem.exists(file));
-    assert.deepStrictEqual(yield* take(refOf(kept)), bytes);
+    assert.deepStrictEqual(yield* take(refOf(kept)), plain);
   }).pipe(Effect.provide(layer)),
 );
 

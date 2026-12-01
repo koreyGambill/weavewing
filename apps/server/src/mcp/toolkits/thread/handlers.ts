@@ -440,7 +440,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return Option.isNone(handoff)
           ? yield* unavailable()
           : yield* handoff.value.receive(
-              { projectId: input.projectId, ...input.conversation },
+              { projectId: input.projectId, ...input.conversation, historyBlob: input.history },
               sender.thread,
               sender.origin,
               interactionMode,
@@ -462,7 +462,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return Option.isNone(handoff)
           ? yield* unavailable()
           : yield* handoff.value.check(
-              { ...project, ...input.conversation },
+              {
+                ...project,
+                ...input.conversation,
+                ...(input.history !== undefined && { historyUpload: input.history }),
+              },
               sender.thread,
               sender.origin,
               input.workspace,

@@ -15,6 +15,11 @@ import {
   type ProviderInteractionMode,
   resolveProjectProviderInstanceEnabled,
   ThreadHandoffAcceptance,
+  type ThreadHandoffBlob,
+  type ThreadHandoffBlobRequest,
+  type ThreadHandoffConversation,
+  type ThreadHandoffHistory,
+  ThreadHandoffMessage,
   ThreadTransferTarget,
   type ThreadHandoffLinkedConversation,
   type ThreadHandoffEvidenceReceipt,
@@ -23,6 +28,7 @@ import {
   type ThreadHandoffWorkspaceReceipt,
   type ThreadHandoffWorkspaceRequest,
   type OrchestrationV2ThreadTransferCommand,
+  type ModelSelection,
   type PeerLink,
   type RepositoryIdentity,
   repositoryGroupingKeyOf,
@@ -59,7 +65,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
+import { importedMessageEvents, importedTurnItemId } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -86,8 +92,18 @@ import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjec
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
-const MAX_HISTORY_BYTES = 1024 * 1024;
-const MAX_HISTORY_MESSAGES = 2000;
+/** The most a conversation's messages may hold as a handoff blob, counted decompressed. */
+const HISTORY_MAX_BYTES = 64 * 1024 * 1024;
+const HISTORY_MAX_MESSAGES = 50_000;
+/** The caps of a conversation sent inline, to a destination that cannot take handoff blobs. */
+const INLINE_HISTORY_MAX_BYTES = 1024 * 1024;
+const INLINE_HISTORY_MAX_MESSAGES = 2000;
+/** Messages per write, so importing a long conversation never holds the database for long. */
+const IMPORT_CHUNK_MESSAGES = 500;
+const IMPORT_PREFIX = "thread-handoff";
+const INLINE_TOO_LARGE =
+  "This conversation is too large for the other machine's older version. Update it there, then try again.";
+const TOO_LARGE = `This conversation is too large to hand off: it holds more than ${HISTORY_MAX_MESSAGES} messages or ${HISTORY_MAX_BYTES / (1024 * 1024)} MiB of text.`;
 const STOP_SETTLE_WAIT = "10 seconds";
 const STOP_REASON = "Stopped to continue on another machine";
 const STOP_PROGRESS_EVENTS: ReadonlySet<string> = new Set([
@@ -169,11 +185,26 @@ type TransferDestination = Pick<
   OrchestrationV2ThreadTransferCommand,
   "threadId" | "destination" | "projectId" | "stopFirst" | "workspace" | "nativeSession"
 >;
-type IncomingConversation = ThreadHandoffLinkedConversation & { readonly projectId: ProjectId };
-/** A conversation to check, for a project here or for the repository it should land in. */
-type CheckedConversation =
-  | IncomingConversation
-  | (ThreadHandoffLinkedConversation & { readonly repository: RepositoryIdentity });
+type HandoffMessages = ReadonlyArray<ThreadHandoffMessage>;
+/** A conversation that lands in a project here, before its messages are read. */
+type AdmittedConversation = ThreadHandoffLinkedConversation & { readonly projectId: ProjectId };
+/**
+ * A conversation arriving for a project here: from a linked server with its messages in a staged
+ * blob, or through `t3_thread_transfer` with them inline.
+ */
+type IncomingConversation =
+  | (AdmittedConversation & { readonly historyBlob: ThreadHandoffBlob })
+  | (ThreadHandoffConversation & {
+      readonly projectId: ProjectId;
+      readonly modelSelection?: ModelSelection;
+    });
+/**
+ * A conversation to check, for a project here or for the repository it should land in, and the
+ * compressed size and hash of its messages when the source asks for their upload link.
+ */
+type CheckedConversation = ThreadHandoffLinkedConversation & {
+  readonly historyUpload?: typeof ThreadHandoffBlobRequest.Type;
+} & ({ readonly projectId: ProjectId } | { readonly repository: RepositoryIdentity });
 type Selection = { readonly instanceId: ProviderInstanceId; readonly model: string };
 
 export class ThreadHandoff extends Context.Service<
@@ -268,17 +299,21 @@ function nativeSessionIdentity(session: ThreadHandoffNativeSession) {
   );
 }
 
-function importIdentity(input: IncomingConversation, source: OrchestrationV2LinkedSender) {
+function importIdentity(input: AdmittedConversation, source: OrchestrationV2LinkedSender) {
   return new TextEncoder().encode(
     JSON.stringify([
       source.environmentId,
       source.threadId,
       input.projectId,
       input.title,
-      input.messages,
+      input.history.sha256,
     ]),
   );
 }
+
+const MessagesJson = Schema.fromJsonString(Schema.Array(ThreadHandoffMessage));
+const encodeMessages = Schema.encodeEffect(MessagesJson);
+const decodeMessages = Schema.decodeUnknownEffect(MessagesJson);
 
 function isChildThread(thread: OrchestrationV2AppThread) {
   return thread.lineage.parentThreadId !== null && thread.lineage.relationshipToParent !== "fork";
@@ -302,12 +337,8 @@ function questionsStopLeaves(projection: OrchestrationV2ThreadProjection) {
   );
 }
 
-function historyFits(messages: IncomingConversation["messages"]) {
-  return (
-    messages.length <= MAX_HISTORY_MESSAGES &&
-    Buffer.byteLength(JSON.stringify(messages)) <= MAX_HISTORY_BYTES
-  );
-}
+const hasValidTimestamps = (messages: HandoffMessages) =>
+  messages.every((message) => Option.isSome(DateTime.make(message.createdAt)));
 
 /** The Xwing environments a thread's own checkout belongs to, which its other edits exclude. */
 function ownEnvironments(thread: OrchestrationV2AppThread) {
@@ -514,7 +545,11 @@ const usableHere = (
   projectId: ProjectId,
 ) => unusableHere(provider, currentSettings, projectId) === null;
 
-/** Why this machine would not take a provider session of this shape, or null when it would. */
+/**
+ * Why this machine would not take a provider session of this shape, or null when it would. The
+ * sizes are compressed, so this refuses only what is surely too large; `take` enforces the caps
+ * on the decompressed files.
+ */
 function nativeSessionRefusal(
   request: NonNullable<(typeof ThreadHandoffWorkspaceRequest.Type)["nativeSession"]>,
 ) {
@@ -562,6 +597,27 @@ const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<ThreadId>();
   const checkoutLocks = yield* KeyedLock.make<string>();
 
+  /** The messages' JSON and what names them, or a refusal past the caps for how they travel. */
+  const describeHistory = Effect.fn("ThreadHandoff.describeHistory")(function* (
+    messages: HandoffMessages,
+    inline: boolean,
+  ) {
+    const json = new TextEncoder().encode(
+      yield* encodeMessages(messages).pipe(Effect.mapError(unavailable)),
+    );
+    const [maxMessages, maxBytes] = inline
+      ? [INLINE_HISTORY_MAX_MESSAGES, INLINE_HISTORY_MAX_BYTES]
+      : [HISTORY_MAX_MESSAGES, HISTORY_MAX_BYTES];
+    if (messages.length > maxMessages || json.byteLength > maxBytes) {
+      return yield* refused(inline ? INLINE_TOO_LARGE : TOO_LARGE);
+    }
+    const hash = yield* digest.digest(Digest.sha256, json).pipe(Effect.mapError(unavailable));
+    return {
+      json,
+      history: { sha256: Hex.encode(hash), messageCount: messages.length },
+    };
+  });
+
   /** Where an instance here keeps its native sessions, as its own provider process sees it. */
   const sessionHome = (instanceId: ProviderInstanceId) =>
     instances.getInstance(instanceId).pipe(Effect.map((instance) => instance?.nativeSessionHome));
@@ -573,7 +629,7 @@ const make = Effect.gen(function* () {
   const destinationProject = Effect.fn("ThreadHandoff.destinationProject")(function* (
     input: TransferDestination,
     thread: OrchestrationV2AppThread,
-    messages: IncomingConversation["messages"],
+    history: ThreadHandoffHistory,
     here: EnvironmentId,
   ) {
     if (input.projectId !== undefined) return input.projectId;
@@ -608,7 +664,7 @@ const make = Effect.gen(function* () {
       here,
       projectId: thread.projectId,
       thread,
-      messages,
+      history,
     });
     const prepared = yield* peer.call({
       ...receiver,
@@ -706,7 +762,7 @@ const make = Effect.gen(function* () {
     readonly here: EnvironmentId;
     readonly projectId: ProjectId;
     readonly thread: OrchestrationV2AppThread;
-    readonly messages: IncomingConversation["messages"];
+    readonly history: ThreadHandoffHistory;
   }) =>
     ({
       environmentId: input.destination,
@@ -716,7 +772,7 @@ const make = Effect.gen(function* () {
         projectId: input.projectId,
         conversation: {
           title: input.thread.title,
-          messages: input.messages,
+          history: input.history,
           modelSelection: {
             instanceId: input.thread.modelSelection.instanceId,
             model: input.thread.modelSelection.model,
@@ -747,6 +803,7 @@ const make = Effect.gen(function* () {
   const planWorkspace = Effect.fn("ThreadHandoff.planWorkspace")(function* (
     thread: OrchestrationV2AppThread,
     link: PeerLink,
+    resolved: PeerLinks.ResolvedPeerLink,
   ) {
     const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
     if (Option.isNone(project)) return yield* refused("This thread's project is unavailable.");
@@ -762,9 +819,6 @@ const make = Effect.gen(function* () {
         `The link to ${link.label} is not paired with full access, which carrying files needs.`,
       );
     }
-    const resolved = yield* links
-      .resolve(link.environmentId)
-      .pipe(Effect.mapError((error) => refused(error.message)));
     if (resolved.capabilities.threadHandoffWorkspace !== true) {
       return yield* conversationOnly(
         `${link.label} runs an older version that cannot receive files.`,
@@ -776,7 +830,6 @@ const make = Effect.gen(function* () {
     return {
       checkout,
       remote,
-      peerUrl: resolved.url,
       nativeDrivers: resolved.capabilities.threadHandoffNativeSessions ?? [],
     };
   });
@@ -833,9 +886,34 @@ const make = Effect.gen(function* () {
     if (status < 200 || status >= 300) return yield* failed(`HTTP ${status}`);
   });
 
+  /** Compresses a file this handoff sends; the copy stays in the caller's scope. */
+  const packFile = (file: string) =>
+    blobs
+      .pack(fileSystem.stream(file))
+      .pipe(
+        Effect.mapError(() =>
+          refused("This thread's files could not be compressed for the handoff. Try again."),
+        ),
+      );
+
+  /** Uploads the conversation's packed messages through the link the destination issued. */
+  const sendHistory = Effect.fn("ThreadHandoff.sendHistory")(function* (
+    link: (typeof ThreadHandoffAcceptance.Type)["history"],
+    history: HandoffBlobs.PackedBlob,
+    peerUrl: string,
+    label: string,
+  ) {
+    if (link === undefined) {
+      return yield* refused(`${label} did not offer to take the conversation.`);
+    }
+    yield* upload(peerUrl, link.relativeUrl, history.path, label);
+    return { blobId: link.blobId, sizeBytes: history.sizeBytes, sha256: history.sha256 };
+  });
+
   /**
-   * Captures the checkout and evidence, uploads them through links the destination issues, and
-   * returns the descriptor the handoff carries. The bundle stays in this call's scope.
+   * Captures the checkout and evidence, and uploads them and the conversation's packed messages
+   * compressed through links the destination issues. Returns the descriptor the handoff carries,
+   * and the conversation's blob. The bundle stays in this call's scope.
    */
   const sendWorkspace = Effect.fn("ThreadHandoff.sendWorkspace")(function* (
     plan: Effect.Success<ReturnType<typeof planWorkspace>>,
@@ -845,6 +923,8 @@ const make = Effect.gen(function* () {
     ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>,
     label: string,
     candidate: NativeCandidate | null,
+    peerUrl: string,
+    history: HandoffBlobs.PackedBlob,
   ) {
     const { thread } = projection;
     const captured = yield* transfer
@@ -862,20 +942,22 @@ const make = Effect.gen(function* () {
           refused("This thread's evidence folders could not be read for the handoff."),
         ),
       );
-    const files = [
-      { path: captured.bundlePath, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
-      ...(packed === null ? [] : [packed]),
-    ];
+    const files = yield* Effect.forEach(
+      [captured.bundlePath, ...(packed === null ? [] : [packed.path])],
+      packFile,
+    );
     const collected =
       candidate === null ? null : yield* collectNativeSession(candidate, projection, plan.checkout);
     const native = collected === null || "skipped" in collected ? null : collected;
     let nativeProblem = collected !== null && "skipped" in collected ? collected.skipped : null;
+    const nativeFiles =
+      native === null ? [] : yield* Effect.forEach(native.files, (file) => packFile(file.path));
     const answer = yield* ask({
       blobs: files.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
       ...(native !== null && {
         nativeSession: {
           driver: ProviderDriverKind.make(native.driver),
-          files: native.files.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
+          files: nativeFiles.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
         },
       }),
     });
@@ -888,8 +970,10 @@ const make = Effect.gen(function* () {
       return yield* refused(`${label} answered with the wrong number of upload links.`);
     }
     for (const [index, file] of files.entries()) {
-      yield* upload(plan.peerUrl, uploads[index]!.relativeUrl, file.path, label);
+      yield* upload(peerUrl, uploads[index]!.relativeUrl, file.path, label);
     }
+    // Before the session's files, which may fail without failing the handoff.
+    const historyBlob = yield* sendHistory(answer.history, history, peerUrl, label);
     const blobOf = (index: number) => ({
       blobId: uploads[index]!.blobId,
       sizeBytes: files[index]!.sizeBytes,
@@ -901,9 +985,9 @@ const make = Effect.gen(function* () {
     let nativeSession: ThreadHandoffNativeSession | undefined;
     if (native !== null && nativeUploads !== undefined && "uploads" in nativeUploads) {
       const sent =
-        nativeUploads.uploads.length === native.files.length &&
-        (yield* Effect.forEach(native.files, (file, index) =>
-          upload(plan.peerUrl, nativeUploads.uploads[index]!.relativeUrl, file.path, label),
+        nativeUploads.uploads.length === nativeFiles.length &&
+        (yield* Effect.forEach(nativeFiles, (file, index) =>
+          upload(peerUrl, nativeUploads.uploads[index]!.relativeUrl, file.path, label),
         ).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -926,8 +1010,8 @@ const make = Effect.gen(function* () {
           ...(file.name !== undefined && { name: file.name }),
           blob: {
             blobId: nativeUploads.uploads[index]!.blobId,
-            sizeBytes: file.sizeBytes,
-            sha256: file.sha256,
+            sizeBytes: nativeFiles[index]!.sizeBytes,
+            sha256: nativeFiles[index]!.sha256,
           },
         })),
       };
@@ -964,6 +1048,7 @@ const make = Effect.gen(function* () {
     return {
       workspace,
       native: candidate === null ? null : { driver: candidate.driver, problem: nativeProblem },
+      historyBlob,
     };
   });
 
@@ -982,12 +1067,16 @@ const make = Effect.gen(function* () {
           }
           const label = link.value.label;
           yield* threads.ensureLegacyTranscript(input.threadId).pipe(Effect.mapError(unavailable));
+          // Tool output never travels, but the snapshot below holds all of it.
           const byteFloor = yield* orchestrator
-            .getTranscriptByteFloor(input.threadId, MAX_HISTORY_BYTES)
+            .getTranscriptByteFloor(input.threadId, HISTORY_MAX_BYTES)
             .pipe(Effect.mapError(unavailable));
-          if (byteFloor > MAX_HISTORY_BYTES) {
-            return yield* refused("This conversation is too large to hand off.");
-          }
+          if (byteFloor > HISTORY_MAX_BYTES) return yield* refused(TOO_LARGE);
+          const resolved = yield* links
+            .resolve(input.destination)
+            .pipe(Effect.mapError((error) => refused(error.message)));
+          // A destination without handoff blobs takes the conversation inline, under smaller caps.
+          const inline = resolved.capabilities.threadHandoffWorkspace !== true;
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
           let projectId: ProjectId | undefined;
           let stopped = false;
@@ -997,8 +1086,7 @@ const make = Effect.gen(function* () {
           const workspacePlan =
             input.workspace === "skip" || !active
               ? null
-              : yield* planWorkspace(projection.thread, link.value);
-          const stoppingMessages = historyMessages(projection);
+              : yield* planWorkspace(projection.thread, link.value, resolved);
           const stoppable =
             input.stopFirst === true &&
             active &&
@@ -1008,15 +1096,16 @@ const make = Effect.gen(function* () {
           if (stoppable && threadHasHeldQueuedRun(projection)) {
             return yield* queuedWork();
           }
-          if ((stoppable || workspacePlan !== null) && historyFits(stoppingMessages)) {
+          if (stoppable || workspacePlan !== null) {
             // Confirm the destination would take it first, so a refused handoff stops nothing.
-            projectId = yield* destinationProject(input, projection.thread, stoppingMessages, here);
+            const { history } = yield* describeHistory(historyMessages(projection), inline);
+            projectId = yield* destinationProject(input, projection.thread, history, here);
             const { conversation, ...receiver } = receiverCall({
               destination: input.destination,
               here,
               projectId,
               thread: projection.thread,
-              messages: stoppingMessages,
+              history,
             });
             const acceptance = yield* peer
               .call({
@@ -1091,31 +1180,45 @@ const make = Effect.gen(function* () {
           }
 
           const messages = historyMessages(projection);
-          if (!historyFits(messages))
-            return yield* refused("This conversation is too large to hand off.");
-          projectId ??= yield* destinationProject(input, thread, messages, here);
+          const { json, history } = yield* describeHistory(messages, inline).pipe(
+            Effect.mapError((error) => (stopped ? afterStop(error) : error)),
+          );
+          projectId ??= yield* destinationProject(input, thread, history, here);
           const { conversation, ...receiver } = receiverCall({
             destination: input.destination,
             here,
             projectId,
             thread,
-            messages,
+            history,
           });
+          // The messages travel as one more blob, so their size never rides in a tool call.
+          const packedHistory = inline
+            ? null
+            : yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
+          const ask = (workspace?: typeof ThreadHandoffWorkspaceRequest.Type) =>
+            peer.call({
+              ...receiver,
+              tool: "t3_thread_handoff_check",
+              arguments: {
+                ...conversation,
+                ...(packedHistory !== null && {
+                  history: { sizeBytes: packedHistory.sizeBytes, sha256: packedHistory.sha256 },
+                }),
+                ...(workspace !== undefined && { workspace }),
+              },
+              success: ThreadHandoffAcceptance,
+            });
           const sending =
-            workspacePlan === null
+            workspacePlan === null || packedHistory === null
               ? null
               : yield* sendWorkspace(
                   workspacePlan,
                   projection,
-                  (request) =>
-                    peer.call({
-                      ...receiver,
-                      tool: "t3_thread_handoff_check",
-                      arguments: { ...conversation, workspace: request },
-                      success: ThreadHandoffAcceptance,
-                    }),
+                  ask,
                   label,
                   candidate,
+                  resolved.url,
+                  packedHistory,
                 ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           let sent = sending?.workspace ?? null;
           let native =
@@ -1136,33 +1239,35 @@ const make = Effect.gen(function* () {
               };
             }
           }
-          // Linked servers receive through the linked-only tool, which carries the thread's model;
-          // older destinations get the agent tool's shape, without it.
-          const linkedReceive =
-            sent !== null ||
-            (yield* links.resolve(input.destination).pipe(
-              Effect.map(
-                ({ capabilities }) =>
-                  capabilities.threadHandoffWorkspace === true ||
-                  capabilities.forkAwareRepositoryIdentity === true,
-              ),
-              Effect.mapError((error) => refused(error.message)),
-            ));
-          const { modelSelection: _model, ...olderConversation } = conversation.conversation;
+          const historyBlob =
+            packedHistory === null
+              ? null
+              : sending !== null
+                ? sending.historyBlob
+                : yield* ask().pipe(
+                    Effect.flatMap((answer) =>
+                      sendHistory(answer.history, packedHistory, resolved.url, label),
+                    ),
+                    Effect.mapError((error) => (stopped ? afterStop(error) : error)),
+                  );
           const landed = yield* peer
             .call({
               ...receiver,
-              ...(linkedReceive
+              ...(historyBlob !== null
                 ? {
                     tool: "t3_thread_handoff_receive",
-                    arguments: { ...conversation, ...(sent !== null && { workspace: sent }) },
+                    arguments: {
+                      ...conversation,
+                      history: historyBlob,
+                      ...(sent !== null && { workspace: sent }),
+                    },
                   }
                 : {
                     tool: "t3_thread_transfer",
                     arguments: {
                       action: "handoff",
                       projectId: conversation.projectId,
-                      conversation: olderConversation,
+                      conversation: { title: thread.title, messages },
                     },
                   }),
               success: ThreadTransferTarget,
@@ -1225,26 +1330,60 @@ const make = Effect.gen(function* () {
 
   /** The thread an incoming conversation imports as, once its shape is acceptable. */
   const incomingThreadId = Effect.fn("ThreadHandoff.incomingThreadId")(function* (
-    input: IncomingConversation,
+    input: AdmittedConversation,
     source: OrchestrationV2LinkedSender,
   ) {
     if (source.environmentId === (yield* environment.getEnvironmentId)) {
       return yield* refused("The source must be another environment.");
     }
-    if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt)))) {
-      return yield* refused("Each imported message needs a valid timestamp.");
-    }
-    if (!historyFits(input.messages))
-      return yield* refused("This conversation is too large to hand off.");
+    if (input.history.messageCount > HISTORY_MAX_MESSAGES) return yield* refused(TOO_LARGE);
     const hash = yield* digest
       .digest(Digest.sha256, importIdentity(input, source))
       .pipe(Effect.mapError(unavailable));
     return ThreadId.make(`thread:handoff:${Hex.encode(hash)}`);
   });
 
+  /** An incoming conversation as admission sees it, naming inline messages as a blob would. */
+  const admissionOf = Effect.fn("ThreadHandoff.admissionOf")(function* (
+    input: IncomingConversation,
+  ) {
+    const { projectId, title, modelSelection } = input;
+    const named = { projectId, title, ...(modelSelection !== undefined && { modelSelection }) };
+    if (!("messages" in input)) return { ...named, history: input.history };
+    if (!hasValidTimestamps(input.messages)) {
+      return yield* refused("Each imported message needs a valid timestamp.");
+    }
+    const { history } = yield* describeHistory(input.messages, true);
+    return { ...named, history };
+  });
+
+  /**
+   * The messages of an incoming conversation: inline, or read from its staged blob, which must be
+   * exactly what the source named before anything is imported.
+   */
+  const incomingMessages = Effect.fn("ThreadHandoff.incomingMessages")(function* (
+    input: IncomingConversation,
+  ) {
+    if ("messages" in input) return input.messages;
+    const notIntact = () =>
+      refused("The conversation did not arrive intact, so nothing was imported.");
+    const file = yield* takeBlob(input.historyBlob, "conversation", HISTORY_MAX_BYTES);
+    const json = yield* fileSystem.readFile(file).pipe(Effect.mapError(unavailable));
+    const hash = yield* digest.digest(Digest.sha256, json).pipe(Effect.mapError(unavailable));
+    if (Hex.encode(hash) !== input.history.sha256) return yield* notIntact();
+    const messages = yield* decodeMessages(new TextDecoder().decode(json)).pipe(
+      Effect.mapError(notIntact),
+    );
+    if (messages.length !== input.history.messageCount) return yield* notIntact();
+    if (!hasValidTimestamps(messages)) {
+      return yield* refused("Each imported message needs a valid timestamp.");
+    }
+    return messages;
+  });
+
   /** Whether this link already imported the conversation, or the model a new import uses. */
   const admit = Effect.fn("ThreadHandoff.admit")(function* (
-    input: IncomingConversation,
+    input: AdmittedConversation,
     threadId: ThreadId,
     origin: OrchestrationV2LinkOrigin,
   ) {
@@ -1527,7 +1666,7 @@ const make = Effect.gen(function* () {
       "repository" in checked ? yield* localProject(checked.repository, origin) : checked.projectId;
     const input = {
       title: checked.title,
-      messages: checked.messages,
+      history: checked.history,
       ...(checked.modelSelection === undefined ? {} : { modelSelection: checked.modelSelection }),
       projectId,
     };
@@ -1535,7 +1674,20 @@ const make = Effect.gen(function* () {
     const named = "repository" in checked ? { projectId } : {};
     const threadId = yield* incomingThreadId(input, source);
     const admitted = yield* admit(input, threadId, origin);
-    if (workspace === undefined) return { accepted: true, ...named } as const;
+    const issue = (blob: typeof ThreadHandoffBlobRequest.Type) =>
+      blobs.issueUpload({ ...blob, owner: origin.sessionId }).pipe(
+        Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
+        Effect.mapError((error) => refused(error.message)),
+      );
+    // Issued only once the rest is accepted, so a refusal leaves no upload reserved.
+    const historyLink = Effect.gen(function* () {
+      return checked.historyUpload === undefined
+        ? {}
+        : { history: yield* issue(checked.historyUpload) };
+    });
+    if (workspace === undefined) {
+      return { accepted: true, ...named, ...(yield* historyLink) } as const;
+    }
     const target = yield* workspaceTarget(input.projectId, origin);
     if ("refused" in target) {
       return { accepted: true, ...named, workspace: { refused: target.refused } } as const;
@@ -1547,14 +1699,9 @@ const make = Effect.gen(function* () {
     ) {
       return yield* conversationOnlyImported();
     }
-    const issue = (blob: { readonly sizeBytes: number; readonly sha256: string }) =>
-      blobs.issueUpload({ ...blob, owner: origin.sessionId }).pipe(
-        Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
-        Effect.mapError((error) => refused(error.message)),
-      );
     const uploads = yield* Effect.forEach(workspace.blobs, issue);
     if (workspace.nativeSession === undefined) {
-      return { accepted: true, ...named, workspace: { uploads } } as const;
+      return { accepted: true, ...named, ...(yield* historyLink), workspace: { uploads } } as const;
     }
     const nativeRefusal = nativeSessionRefusal(workspace.nativeSession);
     // The session is optional, so links it cannot have, such as over the link's quota, refuse
@@ -1566,12 +1713,17 @@ const make = Effect.gen(function* () {
             Effect.map((nativeUploads) => ({ uploads: nativeUploads })),
             Effect.catch((error) => Effect.succeed({ refused: error.message })),
           );
-    return { accepted: true, ...named, workspace: { uploads, nativeSession } } as const;
+    return {
+      accepted: true,
+      ...named,
+      ...(yield* historyLink),
+      workspace: { uploads, nativeSession },
+    } as const;
   });
 
-  const takeBlob = (blob: ThreadHandoffWorkspace["bundle"], what: string) =>
+  const takeBlob = (blob: ThreadHandoffBlob, what: string, maxBytes: number) =>
     blobs
-      .take(blob)
+      .take(blob, maxBytes)
       .pipe(
         Effect.mapError((error) =>
           refused(`The ${what} did not arrive intact, so nothing was imported. ${error.message}`),
@@ -1583,7 +1735,11 @@ const make = Effect.gen(function* () {
     workspace: ThreadHandoffWorkspace,
   ) {
     if (workspace.evidence === undefined) return undefined;
-    const archive = yield* takeBlob(workspace.evidence.archive, "evidence archive");
+    const archive = yield* takeBlob(
+      workspace.evidence.archive,
+      "evidence archive",
+      EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_BYTES,
+    );
     return yield* evidence
       .stage(archive)
       .pipe(
@@ -1685,7 +1841,7 @@ const make = Effect.gen(function* () {
         return yield* notRestored(`the ${label} provider's folder is unknown here.`);
       }
       const files = yield* Effect.forEach(nativeSession.files, (file) =>
-        blobs.take(file.blob).pipe(
+        blobs.take(file.blob, NativeSessionTransfer.NATIVE_SESSION_FILE_MAX_BYTES).pipe(
           Effect.map((staged) => ({
             role: file.role,
             ...(file.name !== undefined && { name: file.name }),
@@ -1774,10 +1930,49 @@ const make = Effect.gen(function* () {
     return yield* attempt.pipe(Effect.catch(() => notRestored("it could not be saved.")));
   });
 
+  /** Whether the message at `index` of an imported conversation was written. */
+  const importedMessageWritten = (threadId: ThreadId, index: number) =>
+    orchestrator
+      .getTurnItem({
+        threadId,
+        itemId: importedTurnItemId({ prefix: IMPORT_PREFIX, threadId, index }),
+      })
+      .pipe(
+        Effect.map((item) => item !== null),
+        Effect.mapError(unavailable),
+      );
+
+  /**
+   * Writes a conversation's messages in chunks, skipping those an interrupted import already
+   * wrote. Each chunk commits whole and in order, so a chunk whose last message is there is done.
+   */
+  const writeMessages = Effect.fn("ThreadHandoff.writeMessages")(function* (
+    threadId: ThreadId,
+    messages: HandoffMessages,
+  ) {
+    for (let start = 0; start < messages.length; start += IMPORT_CHUNK_MESSAGES) {
+      const chunk = messages.slice(start, start + IMPORT_CHUNK_MESSAGES);
+      if (yield* importedMessageWritten(threadId, start + chunk.length - 1)) continue;
+      yield* sink
+        .write({
+          events: chunk.flatMap((message, offset) =>
+            importedMessageEvents({
+              prefix: IMPORT_PREFIX,
+              threadId,
+              index: start + offset,
+              message,
+            }),
+          ),
+        })
+        .pipe(Effect.mapError(unavailable));
+    }
+  });
+
   const createThread = Effect.fn("ThreadHandoff.createThread")(function* (input: {
-    readonly conversation: IncomingConversation;
+    readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
     readonly selection: Selection;
+    readonly messages: HandoffMessages;
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
@@ -1828,12 +2023,10 @@ const make = Effect.gen(function* () {
             occurredAt: now,
             payload: thread,
           },
-          ...conversation.messages.flatMap((message, index) =>
-            importedMessageEvents({ prefix: "thread-handoff", threadId, index, message }),
-          ),
         ],
       })
       .pipe(Effect.mapError(unavailable));
+    yield* writeMessages(threadId, input.messages);
   });
 
   /** Shows a notice on the thread; a later notice for the same thread replaces it. */
@@ -1884,9 +2077,10 @@ const make = Effect.gen(function* () {
    * complete import with the same payload replays its outcome.
    */
   const receiveWithWorkspace = Effect.fn("ThreadHandoff.receiveWithWorkspace")(function* (input: {
-    readonly conversation: IncomingConversation;
+    readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
-    readonly selection: Selection | null;
+    /** What a new thread starts with, or null when this link already imported it. */
+    readonly created: { readonly selection: Selection; readonly messages: HandoffMessages } | null;
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
@@ -1940,11 +2134,11 @@ const make = Effect.gen(function* () {
       refused(
         "The destination already has this conversation with earlier files bound or copied there. The files changed here since, so this thread stays here. Fork it to continue with the newer files.",
       );
-    if (record === null && input.selection === null) return yield* conversationOnlyImported();
+    if (record === null && input.created === null) return yield* conversationOnlyImported();
     if (record !== null && (record.stage !== "imported" || shell?.worktreePath != null)) {
       if (!samePayload) return yield* changedFiles();
     }
-    const noticeOrdinal = conversation.messages.length + 1;
+    const noticeOrdinal = conversation.history.messageCount + 1;
     /** What the receipt says of a sent session; a checkout that never bound restores none. */
     /** What the receipt says of the session: one an earlier attempt bound counts, sent or not. */
     const nativeReceipt = (next: HandoffImportRecords.HandoffImportRecord) =>
@@ -2094,7 +2288,11 @@ const make = Effect.gen(function* () {
     }
 
     // Nothing is bound or published, so this payload imports, replacing any earlier one.
-    const bundle = yield* takeBlob(workspace.bundle, "workspace bundle");
+    const bundle = yield* takeBlob(
+      workspace.bundle,
+      "workspace bundle",
+      WorkspaceTransfer.WORKSPACE_BUNDLE_MAX_BYTES,
+    );
     const plan = yield* transfer
       .import({
         repositoryPath: target.repositoryPath,
@@ -2131,8 +2329,8 @@ const make = Effect.gen(function* () {
     };
     // The record owns everything written from here on, so a retry finds it.
     yield* records.write(threadId, imported).pipe(Effect.mapError(unavailable));
-    if (input.selection !== null) {
-      yield* createThread({ ...input, selection: input.selection, branch: plan.checkout.branch });
+    if (input.created !== null) {
+      yield* createThread({ ...input, ...input.created, branch: plan.checkout.branch });
     }
     const launched = yield* worktrees
       .launchIntoXwingEnvironment({
@@ -2194,35 +2392,36 @@ const make = Effect.gen(function* () {
     interactionMode: ProviderInteractionMode,
     workspace?: ThreadHandoffWorkspace,
   ) {
-    const threadId = yield* incomingThreadId(input, source);
+    const conversation = yield* admissionOf(input);
+    const threadId = yield* incomingThreadId(conversation, source);
     return yield* locks.withLock(
       threadId,
       Effect.scoped(
         Effect.gen(function* () {
-          const admitted = yield* admit(input, threadId, origin);
+          const admitted = yield* admit(conversation, threadId, origin);
           const target =
             workspace === undefined ? null : yield* workspaceTarget(input.projectId, origin);
           if (target !== null && "refused" in target) return yield* refused(target.refused);
+          // Read before anything is written, so messages that did not arrive whole import nothing.
+          const created = admitted.imported
+            ? null
+            : { selection: admitted.selection, messages: yield* incomingMessages(input) };
+          // An import cut short between chunks finishes its messages on the retry.
+          const { messageCount } = conversation.history;
+          if (
+            admitted.imported &&
+            messageCount > 0 &&
+            !(yield* importedMessageWritten(threadId, messageCount - 1))
+          ) {
+            yield* writeMessages(threadId, yield* incomingMessages(input));
+          }
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
-          const common = {
-            conversation: input,
-            threadId,
-            source,
-            origin,
-            interactionMode,
-          };
+          const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
-            if (!admitted.imported) {
-              yield* createThread({ ...common, selection: admitted.selection, branch: null });
-            }
+            if (created !== null) yield* createThread({ ...common, ...created, branch: null });
             return { targetThreadId: threadId, sequence: yield* latest };
           }
-          const applied = yield* receiveWithWorkspace({
-            ...common,
-            selection: admitted.imported ? null : admitted.selection,
-            workspace,
-            target,
-          });
+          const applied = yield* receiveWithWorkspace({ ...common, created, workspace, target });
           return { targetThreadId: threadId, sequence: yield* latest, ...applied };
         }),
       ),
