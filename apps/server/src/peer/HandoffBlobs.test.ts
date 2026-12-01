@@ -344,3 +344,35 @@ it.effect("keeps upload and download links apart", () =>
     );
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("removes an offered copy once its download link expires", () =>
+  Effect.gen(function* () {
+    const offered = yield* offer();
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const staging = yield* stagingDirectory;
+    const [copy] = yield* fileSystem.readDirectory(staging);
+    const written = Option.getOrThrow((yield* fileSystem.stat(path.join(staging, copy!))).mtime);
+
+    // Past the link's ten minutes and the sweep interval, but well inside a staged hour.
+    yield* TestClock.setTime(written.getTime() + 16 * 60_000);
+    yield* issue();
+    assert.notInclude(yield* fileSystem.readDirectory(staging), copy);
+    assert.strictEqual(failureReason(yield* Effect.exit(download(offered.token))), "invalid-token");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sweeps what an earlier process left behind as soon as it starts", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const staging = path.join(config.stateDir, "handoff-blobs");
+    yield* fileSystem.makeDirectory(staging, { recursive: true });
+    const abandoned = path.join(staging, "00000000-0000-4000-8000-000000000002.part-0123abcd");
+    yield* fileSystem.writeFileString(abandoned, "left behind");
+
+    yield* Layer.build(HandoffBlobs.layer.pipe(Layer.fresh));
+    assert.isFalse(yield* fileSystem.exists(abandoned));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);

@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -191,15 +192,27 @@ const make = Effect.gen(function* () {
       );
       if (Option.isNone(info)) continue;
       const modified = Option.getOrUndefined(info.value.mtime);
+      // An offered copy is useless once its download link has expired.
+      const lifetime =
+        entry.startsWith("out-") && owner === undefined ? UPLOAD_URL_TTL_MS : STAGED_TTL_MS;
       if (
         (owner !== undefined && owner !== instance) ||
-        (modified !== undefined && modified.getTime() + STAGED_TTL_MS <= now)
+        (modified !== undefined && modified.getTime() + lifetime <= now)
       ) {
         yield* fileSystem.remove(file, { force: true });
         removed++;
       }
     }
     if (removed > 0) yield* Effect.logInfo("Removed expired handoff blobs.", { removed });
+  });
+
+  // Sweeps may overlap: each removal tolerates a file another sweep already took.
+  const sweepNow = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    yield* ensureStaging.pipe(
+      Effect.andThen(sweep(now)),
+      Effect.catch((cause) => Effect.logWarning("Could not sweep handoff blobs.", { cause })),
+    );
   });
 
   /** Holds `sizeBytes` of `owner`'s cap for a new blob, and names the blob. */
@@ -225,10 +238,7 @@ const make = Effect.gen(function* () {
     if (owned + input.sizeBytes > HANDOFF_STAGED_BYTES_PER_LINK) return yield* fail("quota");
     if (lastSweep === undefined || now - lastSweep >= SWEEP_INTERVAL_MS) {
       lastSweep = now;
-      yield* ensureStaging.pipe(
-        Effect.andThen(sweep(now)),
-        Effect.catch((cause) => Effect.logWarning("Could not sweep handoff blobs.", { cause })),
-      );
+      yield* sweepNow;
     }
     const blobId = yield* random.uuidV4().pipe(Effect.orDie);
     const expiresAt = now + UPLOAD_URL_TTL_MS;
@@ -372,6 +382,8 @@ const make = Effect.gen(function* () {
   const offer: HandoffBlobs["Service"]["offer"] = Effect.fn("HandoffBlobs.offer")(
     function* (input) {
       const { blobId, expiresAt } = yield* reserve(input);
+      // The copy stops counting toward the cap when its link expires, as the sweep removes it then.
+      reserved.set(blobId, { owner: input.owner, sizeBytes: input.sizeBytes, until: expiresAt });
       const target = offeredPath(blobId);
       const partPath = `${target}.part-${instance}`;
       active.add(partPath);
@@ -424,6 +436,10 @@ const make = Effect.gen(function* () {
       };
     },
   );
+
+  // Abandoned files go at startup and on a timer, not only when the next link is issued.
+  yield* sweepNow;
+  yield* Effect.forkScoped(sweepNow.pipe(Effect.repeat(Schedule.spaced(SWEEP_INTERVAL_MS))));
 
   return HandoffBlobs.of({ issueUpload, receive, take, offer, serve });
 });
