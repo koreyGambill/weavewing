@@ -460,9 +460,13 @@ const commandShimPath = (home: string) => NodePath.join(home, "command", "weavew
 const fileSha256 = (file: string) =>
   NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
 
-/** The runtime the home's weavewing command runs, read from the `app=` line the desktop writes. */
+/**
+ * The runtime the home's weavewing command runs, read from the `app=` line the desktop writes, or
+ * null when there is none or SSH would skip it for lacking the execute bit.
+ */
 function commandTarget(home: string) {
   try {
+    if ((NodeFS.statSync(commandShimPath(home)).mode & 0o111) === 0) return null;
     const content = NodeFS.readFileSync(commandShimPath(home), "utf8");
     return /^app='((?:[^']|'"'"')*)'$/m.exec(content)?.[1]?.replaceAll(`'"'"'`, "'") ?? null;
   } catch {
@@ -488,15 +492,6 @@ export function snapshotCommandShim(home: string, directory: string, expectedSha
   return { existed };
 }
 
-/** Records the command as this activation published it, so a rollback undoes only that. */
-function recordPublishedCommand(home: string, directory: string) {
-  if (!NodeFS.existsSync(NodePath.join(directory, "snapshot.json"))) return;
-  NodeFS.writeFileSync(
-    NodePath.join(directory, "published.json"),
-    JSON.stringify({ sha256: fileSha256(commandShimPath(home)) }),
-  );
-}
-
 /**
  * Checks that the home's weavewing command runs the activated runtime, publishing it once more if
  * not; the desktop publishes it only after its backend answers, which can trail the health check.
@@ -504,7 +499,6 @@ function recordPublishedCommand(home: string, directory: string) {
 export async function verifyCommandShim(
   home: string,
   digest: string,
-  directory: string,
   publish: () => Promise<unknown>,
 ) {
   const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "t3");
@@ -518,27 +512,21 @@ export async function verifyCommandShim(
   }
   const target = commandTarget(home);
   const matches = target === expected;
-  if (matches) recordPublishedCommand(home, directory);
   return { matches, retried, expected, target, ...(publishError ? { publishError } : {}) };
 }
 
 /**
  * Puts back the command {@link snapshotCommandShim} saved, or removes one that did not exist, but
- * only while the command is one this activation published, as expected or as a probe read it back;
- * any other is left alone.
+ * only while the command is byte for byte the one this activation publishes; any other, such as a
+ * wrapper someone wrote meanwhile, is left alone.
  */
 export function restoreCommandShim(home: string, directory: string) {
   const record = NodePath.join(directory, "snapshot.json");
   if (!NodeFS.existsSync(record)) return { restored: false };
   const { existed, expectedSha256 } = JSON.parse(NodeFS.readFileSync(record, "utf8"));
-  const published = NodePath.join(directory, "published.json");
-  const observedSha256 = NodeFS.existsSync(published)
-    ? JSON.parse(NodeFS.readFileSync(published, "utf8")).sha256
-    : undefined;
   const shim = commandShimPath(home);
   const current = NodeFS.existsSync(shim) ? fileSha256(shim) : null;
-  if (current === null || (current !== expectedSha256 && current !== observedSha256))
-    return { restored: false, changed: true };
+  if (current === null || current !== expectedSha256) return { restored: false, changed: true };
   if (!existed) {
     NodeFS.rmSync(shim, { force: true });
     return { restored: true, existed };
@@ -929,16 +917,12 @@ async function worker(mode: string, configFile: string, extra: string[]) {
       config.commandSha256,
     );
   if (mode === "verify-command")
-    return verifyCommandShim(
-      config.wslHome,
-      config.digest,
-      NodePath.join(config.output, "command-rollback"),
-      () =>
-        run("bash", [NodePath.join(config.output, "command-publish.sh")], {
-          stdio: "pipe",
-          timeout: 15_000,
-          env: { ...process.env, HOME: NodePath.dirname(config.wslHome) },
-        }),
+    return verifyCommandShim(config.wslHome, config.digest, () =>
+      run("bash", [NodePath.join(config.output, "command-publish.sh")], {
+        stdio: "pipe",
+        timeout: 15_000,
+        env: { ...process.env, HOME: NodePath.dirname(config.wslHome) },
+      }),
     );
   if (mode === "restore-command")
     return restoreCommandShim(config.wslHome, NodePath.join(config.output, "command-rollback"));
@@ -948,11 +932,7 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     return stopLocalRuntime(config.wslHome, extra[0]!, config.environmentId);
   }
   if (mode === "health") {
-    const health = await runtimeHealth(config.wslHome, extra[0]!, config.environmentId);
-    // A rollback undoes the command only while it is the one this activation published.
-    if (extra[0] === config.digest && health.commandMatches)
-      recordPublishedCommand(config.wslHome, NodePath.join(config.output, "command-rollback"));
-    return health;
+    return runtimeHealth(config.wslHome, extra[0]!, config.environmentId);
   }
   if (mode === "stopped") {
     try {

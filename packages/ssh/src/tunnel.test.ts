@@ -1741,6 +1741,28 @@ describe("SSH launch on a host running the desktop app", () => {
     }),
   );
 
+  it.effect.each([
+    ["is still starting", { serviceServing: true }],
+    ["is being updated", { marker: { startedAt: 0, expiresAt: 60_000 } }],
+  ] as const)(
+    "reports a missing release while the app's server %s, then attaches once it is ready",
+    ([, busy]) =>
+      Effect.gen(function* () {
+        const host = { archive: true, archiveMissing: true, desktopApp: "running" } as const;
+        const first = runLauncher(yield* captureLauncherFor(unpublished), {
+          ...host,
+          ...busy,
+          readyAt: 5_000,
+          allowFailure: true,
+        });
+        assert.equal(first.status, 1);
+        assert.include(first.stderr, "t3-ssh: release-not-found");
+
+        const retry = runLauncher(yield* captureLauncherFor(unpublished), { ...host, readyAt: 0 });
+        assert.deepEqual(retry.output, { remotePort: 4888, serverKind: "external" });
+      }),
+  );
+
   it.effect(
     "pairs with this version, and explains its failure, once the app's server is gone",
     () =>

@@ -834,6 +834,8 @@ it("publishes the update marker SSH launches wait on", () => {
   }
 });
 
+const sha256 = (content: string) => NodeCrypto.createHash("sha256").update(content).digest("hex");
+
 const commandFor = (home: string, digest: string) =>
   `#!/bin/sh\napp='${home}/wsl-runtime/sha256-${digest}/t3'\nexec "$app" "$@"\n`;
 
@@ -861,12 +863,16 @@ it.each([
   ["the command it had", '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n'],
 ] as const)("rolls the WSL command back to %s", async (_name, previous) => {
   using fixture = commandFixture(previous);
-  expect(snapshotCommandShim(fixture.home, fixture.saved)).toEqual({ existed: previous !== null });
+  const published = commandFor(fixture.home, "new");
+  expect(snapshotCommandShim(fixture.home, fixture.saved, sha256(published))).toEqual({
+    existed: previous !== null,
+  });
   // The candidate desktop pointed the command at its runtime once that was healthy.
-  fixture.write(commandFor(fixture.home, "new"));
-  expect(
-    await verifyCommandShim(fixture.home, "new", fixture.saved, () => Promise.resolve()),
-  ).toMatchObject({ matches: true, retried: false });
+  fixture.write(published);
+  expect(await verifyCommandShim(fixture.home, "new", () => Promise.resolve())).toMatchObject({
+    matches: true,
+    retried: false,
+  });
 
   expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: true });
 
@@ -897,15 +903,20 @@ it("rolls back a command published before any probe read it back", async () => {
 });
 
 it.each([
-  ["a custom command written after the activation published its own", true],
-  ["a command the activation never published", false],
-] as const)("leaves %s when rolling back", async (_name, published) => {
+  [
+    "a custom command written after the activation published its own",
+    '#!/bin/sh\nexec /opt/custom/t3 "$@"\n',
+  ],
+  // It names the candidate runtime, so a check of the `app=` line alone would take it for ours.
+  [
+    "a wrapper around the candidate runtime that the activation never wrote",
+    (home: string) => `#!/bin/sh\nset -e\n${commandFor(home, "new")}`,
+  ],
+] as const)("leaves %s when rolling back", async (_name, content) => {
   using fixture = commandFixture(null);
-  snapshotCommandShim(fixture.home, fixture.saved);
+  snapshotCommandShim(fixture.home, fixture.saved, sha256(commandFor(fixture.home, "new")));
   fixture.write(commandFor(fixture.home, "new"));
-  if (published)
-    await verifyCommandShim(fixture.home, "new", fixture.saved, () => Promise.resolve());
-  const custom = '#!/bin/sh\nexec /opt/custom/t3 "$@"\n';
+  const custom = typeof content === "string" ? content : content(fixture.home);
   fixture.write(custom);
 
   expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: false });
@@ -914,7 +925,7 @@ it.each([
 });
 
 it.each([
-  ["publishes the command once more and records it", true],
+  ["publishes the command once more", true],
   ["reports a command still on the previous runtime", false],
 ] as const)("when the WSL command misses the activated runtime, %s", async (_name, publishes) => {
   using fixture = commandFixture(null);
@@ -922,7 +933,7 @@ it.each([
   fixture.write(commandFor(fixture.home, "old"));
   let publishCount = 0;
 
-  const result = await verifyCommandShim(fixture.home, "new", fixture.saved, async () => {
+  const result = await verifyCommandShim(fixture.home, "new", async () => {
     publishCount += 1;
     if (publishes) fixture.write(commandFor(fixture.home, "new"));
   });
@@ -933,8 +944,16 @@ it.each([
     retried: true,
     target: NodePath.join(fixture.home, "wsl-runtime", `sha256-${publishes ? "new" : "old"}`, "t3"),
   });
-  // Only a command this activation published is one a rollback may undo.
-  expect(NodeFS.existsSync(NodePath.join(fixture.saved, "published.json"))).toBe(publishes);
+});
+
+it("does not count a command SSH would skip for lacking the execute bit", async () => {
+  using fixture = commandFixture(null);
+  fixture.write(commandFor(fixture.home, "new"));
+  NodeFS.chmodSync(fixture.shim, 0o644);
+
+  const result = await verifyCommandShim(fixture.home, "new", () => Promise.resolve());
+
+  expect(result).toMatchObject({ matches: false, retried: true, target: null });
 });
 
 it("leaves the WSL command alone when no snapshot was taken", () => {
