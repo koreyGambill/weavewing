@@ -446,6 +446,55 @@ it.effect("never sends a link's token to an address that stops answering as that
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+/** Records `link`'s address as the port just below `peer`'s, where it ran before it restarted. */
+const movedFrom = (a: Effect.Success<ReturnType<typeof makeA>>, peer: ServedPeer) => {
+  const before = new URL(peer.url);
+  before.port = String(Number(before.port) - 1);
+  return a.sql`
+    UPDATE peer_environment_links SET urls_json = ${JSON.stringify([before.origin])}
+  `.pipe(Effect.as(before.origin));
+};
+
+it.live("follows a peer that restarted on a nearby port and keeps its new address", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+
+      yield* movedFrom(a, b);
+      expect(yield* probe(a)).toMatchObject({ caller: `Linked environment · ${laptop.label}` });
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).urls).toEqual([b.url]);
+
+      yield* movedFrom(a, b);
+      expect((yield* a.links.list).map((link) => [link.status, link.urls])).toEqual([
+        ["reachable", [b.url]],
+      ]);
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).urls).toEqual([b.url]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("never sends a link's token to a nearby port that answers as another environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+
+      const before = yield* movedFrom(a, b);
+      yield* Ref.set(b.descriptor, descriptorOf("environment-impostor", "Impostor"));
+      yield* Ref.set(b.bearers, []);
+      const failed = yield* probe(a).pipe(Effect.flip);
+      expect(failed.message).toContain(`Box did not answer at ${before} or a port near it.`);
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).urls).toEqual([before]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("lists a peer asleep at every address as unreachable within one probe budget", () =>
   Effect.scoped(
     Effect.gen(function* () {
