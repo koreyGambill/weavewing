@@ -44,18 +44,25 @@ function ArtifactBrowser(props: {
   readonly artifactId: string;
   readonly workspaceRoot: string | null;
 }) {
-  // Unset while the latest version is shown; `latest` is the one seen when leaving it.
-  const [chosen, setChosen] = useState<{ readonly version: number; readonly latest: number }>();
-  const read = useAnswerArtifact(props.threadRef, props.artifactId, chosen?.version);
-  const view = artifactVersionView(read, chosen?.version ?? null);
-  const latest = chosen?.latest ?? (view.kind === "ready" ? view.version.version : null);
-  const nav = artifactVersionNav(chosen?.version ?? null, latest);
-  const show = (version: number | null) =>
-    setChosen(version === null || latest === null ? undefined : { version, latest });
-  const controls = nav ? <VersionControls nav={nav} onShow={show} /> : null;
+  // Keep the last known latest version when a new read has yet to settle.
+  const [chosen, setChosen] = useState<{
+    readonly version: number | null;
+    readonly latest: number;
+  }>();
+  const version = chosen?.version ?? null;
+  const read = useAnswerArtifact(props.threadRef, props.artifactId, version ?? undefined);
+  const view = artifactVersionView(read, version);
+  const latest =
+    version === null && view.kind === "ready" ? view.version.version : (chosen?.latest ?? null);
+  const nav = artifactVersionNav(version, latest);
+  const show = (next: number | null) => {
+    if (latest !== null) setChosen({ version: next, latest });
+  };
+  let body: ReactNode;
   switch (view.kind) {
     case "loading":
-      return <Note text="Loading…" controls={controls} />;
+      body = <Note text="Loading…" />;
+      break;
     case "denied":
       return <Note text="This device can no longer read this thread." />;
     case "older-server":
@@ -63,46 +70,54 @@ function ArtifactBrowser(props: {
         <Note text="This environment's server is too old to open artifacts here. Update it, or open the artifact on web or desktop." />
       );
     case "missing":
-      return chosen === undefined ? (
-        <Note text="This artifact is no longer in the thread." onRetry={read.refresh} />
-      ) : (
+      body = (
         <Note
-          text={`Version ${chosen.version} of this artifact could not be found.`}
+          text={
+            version === null
+              ? "This artifact is no longer in the thread."
+              : `Version ${version} of this artifact could not be found.`
+          }
           onRetry={read.refresh}
-          controls={controls}
         />
       );
+      break;
     case "failed":
-      return (
-        <Note
-          text={`Could not load the artifact. ${view.message}`}
-          onRetry={read.refresh}
-          controls={controls}
-          danger
-        />
+      body = (
+        <Note text={`Could not load the artifact. ${view.message}`} onRetry={read.refresh} danger />
       );
+      break;
     case "ready":
-      return (
+      body = (
         <ArtifactVersion
           version={view.version}
-          controls={controls}
+          showVersionLabel={nav === null}
           threadRef={props.threadRef}
           workspaceRoot={props.workspaceRoot}
         />
       );
+      break;
   }
+  return (
+    <View className="gap-3">
+      {nav ? <VersionControls nav={nav} latestKnown={view.kind === "ready"} onShow={show} /> : null}
+      {body}
+    </View>
+  );
 }
 
 function VersionControls(props: {
   readonly nav: ArtifactVersionNav;
+  readonly latestKnown: boolean;
   readonly onShow: (version: number | null) => void;
 }) {
   const { nav } = props;
   return (
-    <View className="gap-2">
+    <View className="gap-2 px-1">
       <Text className="font-sans text-xs text-foreground-muted">
         {nav.isLatest
-          ? `Version ${nav.current}, the latest`
+          ? props.latestKnown
+            ? `Version ${nav.current}, the latest`
+            : "Latest version"
           : `Version ${nav.current} of ${nav.latest}`}
       </Text>
       <View className="flex-row flex-wrap gap-2">
@@ -138,8 +153,7 @@ function VersionControls(props: {
 
 function ArtifactVersion(props: {
   readonly version: ThreadArtifactVersion;
-  /** Replaces the plain version label when the artifact has more than one version. */
-  readonly controls: ReactNode;
+  readonly showVersionLabel: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
 }) {
@@ -160,9 +174,9 @@ function ArtifactVersion(props: {
         <Text selectable className="font-t3-bold text-base text-foreground">
           {version.title}
         </Text>
-        {props.controls ?? (
+        {props.showVersionLabel ? (
           <Text className="font-sans text-xs text-foreground-muted">Version {version.version}</Text>
-        )}
+        ) : null}
       </View>
       {version.format === "html" ? (
         <ArtifactHtmlView
@@ -219,11 +233,9 @@ function Note(props: {
   readonly text: string;
   readonly onRetry?: () => void;
   readonly danger?: boolean;
-  readonly controls?: ReactNode;
 }) {
   return (
     <View className="items-start gap-2 px-1">
-      {props.controls}
       <Text
         selectable
         className={

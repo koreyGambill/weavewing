@@ -120,7 +120,8 @@ async function render(artifactId: string) {
 }
 
 it("opens on the latest version and steps one version at a time", async () => {
-  harness.serve = serveVersions({ plan: 3 });
+  const latest = { plan: 3 };
+  harness.serve = serveVersions(latest);
   await using view = await render("plan");
   expect(view.lastRead()).toEqual({ artifactId: "plan", version: undefined });
   expect(view.container.textContent).toContain("Version 3, the latest");
@@ -136,9 +137,11 @@ it("opens on the latest version and steps one version at a time", async () => {
 
   await view.press("Show newer version");
   expect(view.lastRead()).toEqual({ artifactId: "plan", version: 2 });
+  latest.plan = 4;
   await view.press("Show newer version");
   expect(view.lastRead()).toEqual({ artifactId: "plan", version: undefined });
-  expect(view.container.textContent).toContain("plan body, version 3");
+  expect(view.container.textContent).toContain("plan body, version 4");
+  expect(view.container.textContent).toContain("Version 4, the latest");
 });
 
 it("recovers from a missing earlier version without leaving the artifact", async () => {
@@ -154,6 +157,30 @@ it("recovers from a missing earlier version without leaving the artifact", async
   await view.press("Show latest version");
   expect(view.lastRead()).toEqual({ artifactId: "plan", version: undefined });
   expect(view.container.textContent).toContain("plan body, version 3");
+});
+
+it("keeps one version control row mounted during recovery and loading", async () => {
+  const versions = serveVersions({ plan: 3 }, [2]);
+  let returning = false;
+  const loading = { ...ready(null), isPending: true };
+  harness.serve = (id, version) =>
+    version === 1 || (version === undefined && returning) ? loading : versions(id, version);
+  await using view = await render("plan");
+  const older = view.control("Show older version");
+  const latest = view.control("Show latest version");
+
+  await view.press("Show older version");
+  expect(view.container.textContent).toContain("could not be found");
+  expect(view.control("Show older version")).toBe(older);
+  await view.press("Show older version");
+  expect(view.container.textContent).toContain("Loading");
+  expect(view.control("Show older version")).toBe(older);
+
+  returning = true;
+  await view.press("Show latest version");
+  expect(view.container.textContent).toContain("Loading");
+  expect(view.container.textContent).not.toContain("Version 3, the latest");
+  expect(view.control("Show latest version")).toBe(latest);
 });
 
 it("does not label another version's content as the chosen one", async () => {
