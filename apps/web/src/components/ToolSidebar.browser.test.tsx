@@ -1049,7 +1049,7 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
   );
   await using _app = stack;
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Details" })).toBeVisible();
-  expect(panel.getByRole("heading", { name: "Throughput" }).query()).toBeNull();
+  await expect.element(panel.getByRole("region", { name: "Details" })).toBeVisible();
+  expect(panel.getByRole("region", { name: "Throughput" }).query()).toBeNull();
   expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
 });
