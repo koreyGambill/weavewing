@@ -28,6 +28,11 @@ export const HANDOFF_BLOB_ROUTE_PREFIX = "/api/handoff-blobs";
 /** The most bytes one link may have issued or staged at once, so repeated checks cannot fill a disk. */
 const HANDOFF_STAGED_BYTES_PER_LINK = 1024 * 1024 * 1024;
 const UPLOAD_URL_TTL_MS = 10 * 60_000;
+/**
+ * The largest window, as a power of two, a received frame may ask the decoder to hold: 8 MiB.
+ * `pack`'s default level uses 2 MiB, and the limit keeps a crafted frame from demanding more.
+ */
+const DECODER_WINDOW_LOG_MAX = 23;
 // A staged blob waits this long for the handoff that consumes it before the sweep removes it.
 const STAGED_TTL_MS = 60 * 60_000;
 const SWEEP_INTERVAL_MS = 15 * 60_000;
@@ -418,7 +423,10 @@ const make = Effect.gen(function* () {
       yield* Stream.run(
         fileSystem.stream(file).pipe(
           NodeStream.pipeThroughDuplex({
-            evaluate: () => NodeZlib.createZstdDecompress(),
+            evaluate: () =>
+              NodeZlib.createZstdDecompress({
+                params: { [NodeZlib.constants.ZSTD_d_windowLogMax]: DECODER_WINDOW_LOG_MAX },
+              }),
             onError: () => fail("corrupt"),
           }),
           // Counted before each chunk is written, so a blob past its cap stops there.

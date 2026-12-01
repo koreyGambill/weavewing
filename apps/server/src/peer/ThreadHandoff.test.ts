@@ -170,8 +170,6 @@ const layerFor = (options?: {
   readonly providers?: ReadonlyArray<ServerProvider>;
   /** Uploads that reached the destination, by address, with the bytes that travelled. */
   readonly uploads?: Array<{ readonly url: string; readonly bytes: Uint8Array }>;
-  /** Fails the event write with this 1-based number, as a stop between two commits would. */
-  readonly failWrite?: number;
 }) =>
   ThreadHandoff.layer.pipe(
     Layer.provide(
@@ -188,29 +186,12 @@ const layerFor = (options?: {
             }),
             Layer.mock(Orchestrator.OrchestratorV2)({
               getTranscriptByteFloor: () => Effect.succeed(0),
-              getTurnItem: (input) => projections.getTurnItem(input).pipe(Effect.orDie),
             }),
           );
         }),
       ),
     ),
-    Layer.provideMerge(
-      Layer.effect(
-        EventSink.EventSinkV2,
-        Effect.map(EventSink.EventSinkV2, (sink) => {
-          let writes = 0;
-          return {
-            ...sink,
-            write: (input) =>
-              ++writes === options?.failWrite
-                ? Effect.fail(
-                    new EventSink.EventSinkWriteError({ eventCount: input.events.length }),
-                  )
-                : sink.write(input),
-          };
-        }),
-      ).pipe(Layer.provideMerge(EventSink.layer)),
-    ),
+    Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provide(Sqlite.layerMemory),
     Layer.provide(NodeCryptoLayer.layer),
@@ -333,28 +314,6 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       .pipe(Effect.flip);
     expect(otherLink.code).toBe("invalid_request");
   }).pipe(Effect.provide(layerFor())),
-);
-
-it.effect("finishes an import cut short between its chunks when the handoff is retried", () =>
-  Effect.gen(function* () {
-    const handoff = yield* ThreadHandoff.ThreadHandoff;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const messages = Array.from({ length: 1_200 }, (_, index) => ({
-      role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
-      text: `message ${index}`,
-      createdAt: now,
-    }));
-    const long = { ...input, messages };
-
-    // The thread and the first chunk commit; the second chunk does not.
-    yield* handoff.receive(long, source, origin, "plan").pipe(Effect.flip);
-    const { targetThreadId } = yield* handoff.receive(long, source, origin, "plan");
-
-    const projection = yield* projections.getThreadProjection(targetThreadId);
-    expect(
-      projection.visibleTurnItems.map(({ item }) => ("text" in item ? item.text : item.type)),
-    ).toEqual(messages.map(({ text }) => text));
-  }).pipe(Effect.provide(layerFor({ failWrite: 3 }))),
 );
 
 /** Claude as this Mac's registry reports it: installed, signed in, and set to no runtime modes. */

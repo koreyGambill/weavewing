@@ -449,8 +449,9 @@ keeps its provider and model when the destination has that provider set up,
 signed in and turned on for the project; otherwise it takes the project's
 default provider, then the machine's. When none of those can run it, the
 handoff is refused with the reason for each. Attachments and turn checkpoints
-stay on the source machine. A thread with more than 50,000 messages, or more
-than 64 MiB of message text or tool output, is too large to hand off.
+stay on the source machine. A thread with more than 12,500 messages, more than
+16 MiB of message text or more than 64 MiB of tool output is too large to hand
+off.
 
 When the destination has no project for the repository, it adds one before the
 source stops or sends anything, as long as the link is paired with full access:

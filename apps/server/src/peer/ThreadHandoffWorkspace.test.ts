@@ -305,7 +305,6 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
       const sink = yield* EventSink.EventSinkV2;
       const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
         getTranscriptByteFloor: () => Effect.succeed(0),
-        getTurnItem: (input) => projections.getTurnItem(input).pipe(Effect.orDie),
       });
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
@@ -1024,6 +1023,28 @@ const codexRollout = (id: string, cwd: string) =>
  * The notice a box writes when the laptop's handoff names `otherEnvironments`, with the box linked
  * back to `linkedBackTo` when it is set.
  */
+/** Compresses `plain` and stages it on `box` as a sender's upload would. */
+const stageOn = Effect.fn("test.stageOn")(function* (
+  box: Context.Context<HandoffBlobs.HandoffBlobs>,
+  plain: Uint8Array,
+) {
+  const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const packed = yield* blobs.pack(Stream.succeed(plain));
+  const bytes = yield* fileSystem.readFile(packed.path);
+  const issued = yield* blobs.issueUpload({
+    sizeBytes: packed.sizeBytes,
+    sha256: packed.sha256,
+    owner: "laptop-session",
+  });
+  yield* blobs.receive({
+    token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
+    contentLength: String(bytes.byteLength),
+    body: Stream.succeed(bytes),
+  });
+  return { blobId: issued.blobId, sizeBytes: packed.sizeBytes, sha256: packed.sha256 };
+});
+
 /** A conversation as a linked server checks it: its messages named by hash, not sent. */
 const linkedConversation = <C extends { readonly messages: ReadonlyArray<unknown> }>({
   messages,
@@ -2054,6 +2075,94 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.notProperty(moved.continuation!, "nativeSession");
       assert.isTrue(moved.continuation!.sourceArchived);
       assert.isFalse(yield* fileSystem.exists(path.join(machines.boxProviders.claude, "projects")));
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses a conversation holding more messages than it declares, while counting", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const message = JSON.stringify({
+        role: "user",
+        text: "Continue, [and] {so}",
+        createdAt: now,
+      });
+      // Three messages where two are declared, then bytes no decoder would accept.
+      const json = new TextEncoder().encode(`[${message},${message},${message},not json`);
+      const historyBlob = yield* stageOn(box, json);
+      const sha256 = NodeCrypto.createHash("sha256").update(json).digest("hex");
+
+      const refusal = yield* Context.get(box, ThreadHandoff.ThreadHandoff)
+        .receive(
+          {
+            projectId,
+            title: "Ship the handoff",
+            history: { sha256, messageCount: 2 },
+            historyBlob,
+          },
+          { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+          { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+          "default",
+        )
+        .pipe(Effect.flip);
+
+      assert.include(refusal.message, "more messages than it declared");
+      assert.strictEqual(yield* boxThreads(box).countThreads(), 0);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses a provider session past its total budget while decompressing it", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const captured = yield* Context.get(box, WorkspaceTransfer.WorkspaceTransfer).capture({
+        cwd: machines.laptopRepo,
+        remote: "origin",
+        sourceThreadId,
+      });
+      const bundle = yield* stageOn(box, yield* fileSystem.readFile(captured.bundlePath));
+      // Each file is under the per-file limit; together they pass the session's 100 MiB.
+      const transcript = yield* stageOn(box, new Uint8Array(60 * 1024 * 1024).fill(0x61));
+      const sidecar = yield* stageOn(box, new Uint8Array(45 * 1024 * 1024).fill(0x61));
+
+      const landed = yield* Context.get(box, ThreadHandoff.ThreadHandoff).receive(
+        {
+          projectId,
+          title: "Ship the handoff",
+          messages: [{ role: "user", text: "Continue", createdAt: now }],
+        },
+        { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+        { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+        "default",
+        {
+          bundle,
+          tip: captured.tip,
+          branch: "feature",
+          snapshot: captured.snapshot,
+          nativeSession: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: claudeInstance,
+            nativeId: claudeSessionId,
+            model: "opus",
+            files: [
+              { role: "transcript", blob: transcript },
+              { role: "subagent", name: "agent-a.jsonl", blob: sidecar },
+            ],
+          },
+        },
+      );
+
+      assert.strictEqual(landed.nativeSession, null);
+      const notice = (yield* boxThreads(box).getThreadProjection(
+        landed.targetThreadId,
+      )).visibleTurnItems
+        .map(({ item }) => item)
+        .find((item) => item.type === "system_notice");
+      assert.include(
+        notice?.type === "system_notice" ? notice.message : "",
+        "its files are larger than this machine takes.",
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

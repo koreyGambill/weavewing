@@ -190,6 +190,25 @@ it.effect("refuses a blob that decompresses past its cap before writing the rest
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("refuses a frame that asks the decoder for a window past its limit", () =>
+  Effect.gen(function* () {
+    // Sparse bytes over 16 MiB, compressed with a 32 MiB window the frame then declares.
+    const wide = Buffer.alloc(16 * 1024 * 1024);
+    for (let index = 0; index < wide.length; index += 4096) wide[index] = index % 251;
+    const frame = new Uint8Array(
+      NodeZlib.zstdCompressSync(wide, {
+        params: { [NodeZlib.constants.ZSTD_c_windowLog]: 25 },
+      }),
+    );
+    const issued = yield* issue(frame);
+    yield* upload(issued.token, frame);
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(take(refOf(issued, frame), wide.length))),
+      "corrupt",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("refuses a blob that is not zstd data", () =>
   Effect.gen(function* () {
     const issued = yield* issue(plain);

@@ -65,7 +65,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import { importedMessageEvents, importedTurnItemId } from "../orchestration-v2/importedHistory.ts";
+import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -92,18 +92,21 @@ import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjec
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
-/** The most a conversation's messages may hold as a handoff blob, counted decompressed. */
-const HISTORY_MAX_BYTES = 64 * 1024 * 1024;
-const HISTORY_MAX_MESSAGES = 50_000;
+/**
+ * The most a conversation's messages may hold as a handoff blob, counted decompressed. The import
+ * writes them in one transaction, which these caps keep short.
+ */
+const HISTORY_MAX_BYTES = 16 * 1024 * 1024;
+const HISTORY_MAX_MESSAGES = 12_500;
+/** Tool output never travels, but reading the thread for a handoff loads all of it. */
+const TOOL_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
 /** The caps of a conversation sent inline, to a destination that cannot take handoff blobs. */
 const INLINE_HISTORY_MAX_BYTES = 1024 * 1024;
 const INLINE_HISTORY_MAX_MESSAGES = 2000;
-/** Messages per write, so importing a long conversation never holds the database for long. */
-const IMPORT_CHUNK_MESSAGES = 500;
-const IMPORT_PREFIX = "thread-handoff";
 const INLINE_TOO_LARGE =
   "This conversation is too large for the other machine's older version. Update it there, then try again.";
-const TOO_LARGE = `This conversation is too large to hand off: it holds more than ${HISTORY_MAX_MESSAGES.toLocaleString("en-US")} messages, or more than ${HISTORY_MAX_BYTES / (1024 * 1024)} MiB of message text or tool output.`;
+const TOO_LARGE = `This conversation is too large to hand off: it holds more than ${HISTORY_MAX_MESSAGES.toLocaleString("en-US")} messages, or more than ${HISTORY_MAX_BYTES / (1024 * 1024)} MiB of message text.`;
+const TOO_MUCH_TOOL_OUTPUT = `This thread holds more than ${TOOL_OUTPUT_MAX_BYTES / (1024 * 1024)} MiB of tool output, too much to read for a handoff.`;
 const STOP_SETTLE_WAIT = "10 seconds";
 const STOP_REASON = "Stopped to continue on another machine";
 const STOP_PROGRESS_EVENTS: ReadonlySet<string> = new Set([
@@ -335,6 +338,38 @@ function questionsStopLeaves(projection: OrchestrationV2ThreadProjection) {
       request.kind === "user_input" &&
       request.responseCapability.type === "message",
   );
+}
+
+/**
+ * Whether a JSON array holds more than `limit` values, scanning its bytes only until it knows.
+ * Multibyte UTF-8 never contains these ASCII bytes, so the scan is safe on raw bytes.
+ */
+function arrayRecordsPast(json: Uint8Array, limit: number) {
+  let depth = 0;
+  let records = 0;
+  let inString = false;
+  let expectingValue = false;
+  for (let index = 0; index < json.length; index++) {
+    const byte = json[index]!;
+    if (inString) {
+      if (byte === 0x5c) index++;
+      else if (byte === 0x22) inString = false;
+      continue;
+    }
+    // Whitespace: space, tab, newline, carriage return.
+    if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) continue;
+    if (depth === 1 && expectingValue && byte !== 0x5d) {
+      if (++records > limit) return true;
+      expectingValue = false;
+    }
+    if (byte === 0x22) inString = true;
+    else if (byte === 0x7b || byte === 0x5b) {
+      depth++;
+      if (depth === 1) expectingValue = true;
+    } else if (byte === 0x7d || byte === 0x5d) depth--;
+    else if (byte === 0x2c && depth === 1) expectingValue = true;
+  }
+  return false;
 }
 
 const hasValidTimestamps = (messages: HandoffMessages) =>
@@ -1067,11 +1102,10 @@ const make = Effect.gen(function* () {
           }
           const label = link.value.label;
           yield* threads.ensureLegacyTranscript(input.threadId).pipe(Effect.mapError(unavailable));
-          // Tool output never travels, but the snapshot below holds all of it.
           const byteFloor = yield* orchestrator
-            .getTranscriptByteFloor(input.threadId, HISTORY_MAX_BYTES)
+            .getTranscriptByteFloor(input.threadId, TOOL_OUTPUT_MAX_BYTES)
             .pipe(Effect.mapError(unavailable));
-          if (byteFloor > HISTORY_MAX_BYTES) return yield* refused(TOO_LARGE);
+          if (byteFloor > TOOL_OUTPUT_MAX_BYTES) return yield* refused(TOO_MUCH_TOOL_OUTPUT);
           const resolved = yield* links
             .resolve(input.destination)
             .pipe(Effect.mapError((error) => refused(error.message)));
@@ -1371,6 +1405,13 @@ const make = Effect.gen(function* () {
     const json = yield* fileSystem.readFile(file).pipe(Effect.mapError(unavailable));
     const hash = yield* digest.digest(Digest.sha256, json).pipe(Effect.mapError(unavailable));
     if (Hex.encode(hash) !== input.history.sha256) return yield* notIntact();
+    // Counted before decoding, so a crafted array never becomes more objects than it declares.
+    const limit = Math.min(input.history.messageCount, HISTORY_MAX_MESSAGES);
+    if (arrayRecordsPast(json, limit)) {
+      return yield* refused(
+        "The conversation holds more messages than it declared, so nothing was imported.",
+      );
+    }
     const messages = yield* decodeMessages(new TextDecoder().decode(json)).pipe(
       Effect.mapError(notIntact),
     );
@@ -1840,16 +1881,30 @@ const make = Effect.gen(function* () {
       if (sessionsHome === undefined) {
         return yield* notRestored(`the ${label} provider's folder is unknown here.`);
       }
+      // Each file may use what the earlier ones left of the session's budget, so a session past
+      // it stops while decompressing.
+      let budget = NativeSessionTransfer.NATIVE_SESSION_MAX_BYTES;
       const files = yield* Effect.forEach(nativeSession.files, (file) =>
-        blobs.take(file.blob, NativeSessionTransfer.NATIVE_SESSION_FILE_MAX_BYTES).pipe(
-          Effect.map((staged) => ({
+        Effect.gen(function* () {
+          const staged = yield* blobs.take(
+            file.blob,
+            Math.min(NativeSessionTransfer.NATIVE_SESSION_FILE_MAX_BYTES, budget),
+          );
+          budget -= Number((yield* fileSystem.stat(staged)).size);
+          return {
             role: file.role,
             ...(file.name !== undefined && { name: file.name }),
             path: staged,
-          })),
-        ),
+          };
+        }),
       ).pipe(Effect.result);
-      if (files._tag === "Failure") return yield* notRestored("its files did not arrive intact.");
+      if (files._tag === "Failure") {
+        return yield* notRestored(
+          files.failure._tag === "HandoffBlobError" && files.failure.reason === "too-large"
+            ? "its files are larger than this machine takes."
+            : "its files did not arrive intact.",
+        );
+      }
       const installed = yield* natives
         .install({
           driver,
@@ -1930,44 +1985,6 @@ const make = Effect.gen(function* () {
     return yield* attempt.pipe(Effect.catch(() => notRestored("it could not be saved.")));
   });
 
-  /** Whether the message at `index` of an imported conversation was written. */
-  const importedMessageWritten = (threadId: ThreadId, index: number) =>
-    orchestrator
-      .getTurnItem({
-        threadId,
-        itemId: importedTurnItemId({ prefix: IMPORT_PREFIX, threadId, index }),
-      })
-      .pipe(
-        Effect.map((item) => item !== null),
-        Effect.mapError(unavailable),
-      );
-
-  /**
-   * Writes a conversation's messages in chunks, skipping those an interrupted import already
-   * wrote. Each chunk commits whole and in order, so a chunk whose last message is there is done.
-   */
-  const writeMessages = Effect.fn("ThreadHandoff.writeMessages")(function* (
-    threadId: ThreadId,
-    messages: HandoffMessages,
-  ) {
-    for (let start = 0; start < messages.length; start += IMPORT_CHUNK_MESSAGES) {
-      const chunk = messages.slice(start, start + IMPORT_CHUNK_MESSAGES);
-      if (yield* importedMessageWritten(threadId, start + chunk.length - 1)) continue;
-      yield* sink
-        .write({
-          events: chunk.flatMap((message, offset) =>
-            importedMessageEvents({
-              prefix: IMPORT_PREFIX,
-              threadId,
-              index: start + offset,
-              message,
-            }),
-          ),
-        })
-        .pipe(Effect.mapError(unavailable));
-    }
-  });
-
   const createThread = Effect.fn("ThreadHandoff.createThread")(function* (input: {
     readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
@@ -2023,10 +2040,12 @@ const make = Effect.gen(function* () {
             occurredAt: now,
             payload: thread,
           },
+          ...input.messages.flatMap((message, index) =>
+            importedMessageEvents({ prefix: "thread-handoff", threadId, index, message }),
+          ),
         ],
       })
       .pipe(Effect.mapError(unavailable));
-    yield* writeMessages(threadId, input.messages);
   });
 
   /** Shows a notice on the thread; a later notice for the same thread replaces it. */
@@ -2406,15 +2425,6 @@ const make = Effect.gen(function* () {
           const created = admitted.imported
             ? null
             : { selection: admitted.selection, messages: yield* incomingMessages(input) };
-          // An import cut short between chunks finishes its messages on the retry.
-          const { messageCount } = conversation.history;
-          if (
-            admitted.imported &&
-            messageCount > 0 &&
-            !(yield* importedMessageWritten(threadId, messageCount - 1))
-          ) {
-            yield* writeMessages(threadId, yield* incomingMessages(input));
-          }
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
           const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
