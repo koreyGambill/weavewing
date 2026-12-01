@@ -58,12 +58,39 @@ function threadLinkRow(mark: ThreadMark): ThreadLinkRow {
   };
 }
 
-/** The conversation's links after the filter, newest first. */
-export function visibleLinks(marks: ReadonlyArray<ThreadMark>, filter: string): ThreadLinkRow[] {
-  return marks
+export type LinkOrder = "newest" | "oldest";
+
+/**
+ * The conversation's links after the text filter, the service filter and the order, with every
+ * service among them once by name. The returned service is the one the rows are narrowed to, or
+ * null for all services; a chosen service no link has any more falls back to null.
+ */
+export function linkIndex(
+  marks: ReadonlyArray<ThreadMark>,
+  options: {
+    readonly filter: string;
+    readonly service: string | null;
+    readonly order: LinkOrder;
+  },
+) {
+  const services = [...new Set(marks.map((mark) => mark.service))].sort((left, right) =>
+    left.localeCompare(right),
+  );
+  const service =
+    options.service !== null && services.includes(options.service) ? options.service : null;
+  const rows = marks
     .map(threadLinkRow)
-    .filter((row) => matchesFilter([row.label, row.url, row.service, row.description], filter))
-    .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
+    .filter(
+      (row) =>
+        (service === null || row.service === service) &&
+        matchesFilter([row.label, row.url, row.service, row.description], options.filter),
+    )
+    .sort((left, right) =>
+      options.order === "newest"
+        ? right.timestamp.localeCompare(left.timestamp)
+        : left.timestamp.localeCompare(right.timestamp),
+    );
+  return { rows, services, service };
 }
 
 /** One line per link, its URL then its description, for pasting elsewhere. */
@@ -71,4 +98,15 @@ export function linksCopyText(rows: ReadonlyArray<ThreadLinkRow>): string {
   return rows
     .map((row) => (row.description ? `${row.url} ${row.description}` : row.url))
     .join("\n");
+}
+
+/**
+ * One link as `YYYY-MM-DD HH:mm UTC <service> <url>[ <description>]`. UTC keeps the copied text
+ * the same on every device; the shape matches web's link line with its UTC time and service.
+ */
+export function linkDetailsCopyText(row: ThreadLinkRow): string {
+  const date = new Date(row.timestamp);
+  const iso = Number.isNaN(date.getTime()) ? null : date.toISOString();
+  const time = iso === null ? row.timestamp : `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+  return [time, row.service, row.url, row.description].filter(Boolean).join(" ");
 }

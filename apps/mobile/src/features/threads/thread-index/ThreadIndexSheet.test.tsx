@@ -92,21 +92,31 @@ vi.mock("../../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
+vi.mock("../../../components/ui/ControlPill", () => ({
+  ControlPill: (props: { label?: string; accessibilityLabel?: string }) => (
+    <span aria-label={props.accessibilityLabel}>{props.label}</span>
+  ),
+}));
 vi.mock("../../../components/ui/Menu", () => ({
   Menu: (props: {
     title: string;
-    actions: ReadonlyArray<{ id: string; title: string }>;
+    actions: ReadonlyArray<{ id: string; title: string; state?: string }>;
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
-  }) =>
-    props.actions.map((action) => (
-      <button
-        key={action.id}
-        type="button"
-        aria-label={`${props.title}: ${action.title}`}
-        onClick={() => props.onPressAction({ nativeEvent: { event: action.id } })}
-      />
-    )),
+    children?: ReactNode;
+  }) => (
+    <>
+      {props.children}
+      {props.actions.map((action) => (
+        <button
+          key={action.id}
+          type="button"
+          aria-label={`${props.title}: ${action.title}`}
+          aria-checked={action.state === "on"}
+          onClick={() => props.onPressAction({ nativeEvent: { event: action.id } })}
+        />
+      ))}
+    </>
+  ),
 }));
 vi.mock("../../../components/ui/SearchField", () => ({
   SearchField: (props: { value: string; onChangeText: (value: string) => void }) => (
@@ -177,9 +187,22 @@ async function render(
       if (!(node instanceof HTMLElement)) throw new Error(`No control labelled ${label}`);
       node.click();
     });
+  const typeFilter = (text: string) =>
+    act(async () => {
+      const input = container.querySelector("input")!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const has = (label: string) => container.querySelector(`[aria-label="${label}"]`) !== null;
+  const checked = (label: string) =>
+    container.querySelector(`[aria-label="${label}"]`)?.getAttribute("aria-checked");
   return {
     container,
     press,
+    typeFilter,
+    has,
+    checked,
     onClose,
     rerender,
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
@@ -319,16 +342,152 @@ it("copies the shown links after a filter", async () => {
     mark({ url: "https://example.com/b" }),
   ]);
   await using sheet = await render("links");
-  const input = sheet.container.querySelector("input")!;
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setter.call(input, "design");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await sheet.typeFilter("design");
   await sheet.press("Copy shown");
   expect(harness.copy).toHaveBeenCalledWith("https://example.com/a Design notes", {
     target: "links",
   });
+});
+
+const serviceMarks = () => [
+  mark({ url: "https://example.com/1", service: "Docs", timestamp: "2026-01-01T00:00:00.000Z" }),
+  mark({
+    url: "https://example.com/2",
+    service: "Tracker",
+    description: "Release checklist",
+    timestamp: "2026-01-02T00:00:00.000Z",
+  }),
+  mark({
+    url: "https://example.com/3",
+    service: "Docs",
+    description: "Release notes",
+    timestamp: "2026-01-03T00:00:00.000Z",
+  }),
+  mark({
+    url: "https://example.com/4",
+    service: "Docs",
+    description: "Release plan",
+    timestamp: "2026-01-04T00:00:00.000Z",
+  }),
+  mark({ url: "https://example.com/5", service: "all", timestamp: "2026-01-05T00:00:00.000Z" }),
+];
+
+it("copies exactly the links a service and text filter show, in the chosen order", async () => {
+  harness.links = ready(serviceMarks());
+  await using sheet = await render("links");
+  expect(sheet.has("Service, All services")).toBe(true);
+  expect(sheet.has("Sort, Newest first")).toBe(true);
+  await sheet.press("Service: Docs");
+  await sheet.typeFilter("release");
+  expect(sheet.has("Service, Docs")).toBe(true);
+  expect(sheet.has("Open https://example.com/2")).toBe(false);
+  await sheet.press("Copy shown");
+  expect(harness.copy).toHaveBeenLastCalledWith(
+    "https://example.com/4 Release plan\nhttps://example.com/3 Release notes",
+    { target: "links" },
+  );
+  await sheet.press("Sort: Oldest first");
+  expect(sheet.has("Sort, Oldest first")).toBe(true);
+  await sheet.press("Copy shown");
+  expect(harness.copy).toHaveBeenLastCalledWith(
+    "https://example.com/3 Release notes\nhttps://example.com/4 Release plan",
+    { target: "links" },
+  );
+});
+
+it("keeps a service named all apart from All services", async () => {
+  harness.links = ready(serviceMarks());
+  await using sheet = await render("links");
+  await sheet.press("Service: all");
+  expect(sheet.has("Service, all")).toBe(true);
+  expect(sheet.checked("Service: all")).toBe("true");
+  expect(sheet.checked("Service: All services")).toBe("false");
+  await sheet.press("Copy shown");
+  expect(harness.copy).toHaveBeenLastCalledWith("https://example.com/5", { target: "links" });
+  await sheet.press("Service: All services");
+  expect(sheet.has("Service, All services")).toBe(true);
+  expect(sheet.has("Copy all")).toBe(true);
+});
+
+it("shows every service again when a refresh drops the chosen one", async () => {
+  harness.links = ready(serviceMarks());
+  await using sheet = await render("links");
+  await sheet.press("Service: Tracker");
+  expect(sheet.has("Open https://example.com/1")).toBe(false);
+  harness.links = ready(serviceMarks().filter((link) => link.service !== "Tracker"));
+  await sheet.rerender();
+  expect(sheet.has("Service, All services")).toBe(true);
+  expect(sheet.has("Service: Tracker")).toBe(false);
+  expect(sheet.has("Open https://example.com/1")).toBe(true);
+  expect(sheet.has("Copy all")).toBe(true);
+  harness.links = ready(serviceMarks());
+  await sheet.rerender();
+  expect(sheet.has("Service, All services")).toBe(true);
+  expect(sheet.has("Open https://example.com/1")).toBe(true);
+});
+
+it("copies one link with its UTC time, service and description", async () => {
+  harness.links = ready([
+    mark({
+      url: "https://example.com/guide",
+      service: "Docs",
+      description: "Install guide",
+      timestamp: "2026-01-02T14:05:09.123Z",
+    }),
+  ]);
+  await using sheet = await render("links");
+  await sheet.press("https://example.com/guide: Copy with details");
+  expect(harness.copy).toHaveBeenCalledExactlyOnceWith(
+    "2026-01-02 14:05 UTC Docs https://example.com/guide Install guide",
+    { target: "link details" },
+  );
+  await sheet.press("https://example.com/guide: Copy link");
+  expect(harness.copy).toHaveBeenLastCalledWith("https://example.com/guide", { target: "link" });
+});
+
+it("keeps custom schemes copy-only and thread links deferred under a service filter", async () => {
+  vi.useFakeTimers();
+  harness.links = ready([
+    mark({ url: "sample-app://open", service: "Tools" }),
+    mark({
+      url: "https://example.com/context",
+      name: "Earlier thread",
+      service: "Tools",
+      contextSource: { threadId: ThreadId.make("source-thread"), runId: RunId.make("run-1") },
+    }),
+    mark({ url: "https://example.com/other", service: "Web" }),
+  ]);
+  try {
+    await using sheet = await render("links");
+    await sheet.press("Service: Tools");
+    expect(sheet.has("sample-app://open: Open link")).toBe(false);
+    await sheet.press("sample-app://open: Copy with details");
+    expect(harness.copy).toHaveBeenLastCalledWith("2026-01-01 00:00 UTC Tools sample-app://open", {
+      target: "link details",
+    });
+    await sheet.press("Copy sample-app://open");
+    expect(harness.copy).toHaveBeenLastCalledWith("sample-app://open", { target: "link" });
+    await sheet.press("Open Earlier thread");
+    expect(harness.openThread).not.toHaveBeenCalled();
+    await sheet.press("Native dismissal");
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(harness.openThread).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      threadId: "source-thread",
+    });
+    expect(harness.openUrl).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("hides the link pickers while a thread has no links", async () => {
+  await using sheet = await render("links");
+  expect(sheet.has("Service, All services")).toBe(false);
+  expect(sheet.has("Sort, Newest first")).toBe(false);
+  expect(sheet.container.textContent).toContain("Links from the conversation appear here.");
 });
 
 it("opens an indexed artifact in the shared artifact viewer and returns to the list", async () => {

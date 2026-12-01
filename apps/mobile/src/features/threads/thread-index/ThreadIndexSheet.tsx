@@ -23,13 +23,23 @@ import { useOpenLinkedThread } from "../useOpenLinkedThread";
 import { AnswerArtifact } from "../waiting/AnswerArtifact";
 import { answerArtifactView, type AnswerArtifactView } from "../waiting/answerArtifact.logic";
 import {
+  linkDetailsCopyText,
+  linkIndex,
   linksCopyText,
   visibleArtifacts,
-  visibleLinks,
+  type LinkOrder,
   type ThreadLinkRow,
 } from "./threadIndex.logic";
 
 export type ThreadIndexView = "artifacts" | "links";
+
+// Service choices carry a prefix so a service named like the sentinel stays its own choice.
+const ALL_SERVICES = "all-services";
+const serviceChoiceId = (service: string) => `service:${service}`;
+const ORDER_TITLES: Record<LinkOrder, string> = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+};
 
 /**
  * A read-only index of one thread's artifacts or links. Opening an artifact shows its latest
@@ -210,9 +220,25 @@ function LinkList(props: {
   const read = useThreadLinkMarks(props.threadRef);
   const view = answerArtifactView(read);
   const [filter, setFilter] = useState("");
+  const [chosenService, setChosenService] = useState<string | null>(null);
+  const [order, setOrder] = useState<LinkOrder>("newest");
   if (view.kind !== "ready") return <ReadState state={view} noun="links" read={read} />;
-  const links = visibleLinks(view.version, filter);
-  const filtered = filter.trim() !== "";
+  const { rows: links, services, service } = linkIndex(view.version, {
+    filter,
+    service: chosenService,
+    order,
+  });
+  // A refresh dropped the chosen service; forget it so its return does not hide links again.
+  if (chosenService !== null && service === null) setChosenService(null);
+  const filtered = filter.trim() !== "" || service !== null;
+  const serviceTitle = service ?? "All services";
+  const chooseService = (id: string) => {
+    if (id === ALL_SERVICES) setChosenService(null);
+    else {
+      const next = services.find((name) => serviceChoiceId(name) === id);
+      if (next !== undefined) setChosenService(next);
+    }
+  };
   return (
     <>
       <Toolbar
@@ -221,6 +247,54 @@ function LinkList(props: {
         onFilter={setFilter}
         onRefresh={read.refresh}
         refreshing={read.isPending}
+        pickers={
+          view.version.length > 0 ? (
+            <>
+              <Menu
+                title="Service"
+                actions={[
+                  {
+                    id: ALL_SERVICES,
+                    title: "All services",
+                    ...(service === null ? { state: "on" as const } : {}),
+                  },
+                  ...services.map((name) => ({
+                    id: serviceChoiceId(name),
+                    title: name,
+                    ...(name === service ? { state: "on" as const } : {}),
+                  })),
+                ]}
+                onPressAction={({ nativeEvent }) => chooseService(nativeEvent.event)}
+              >
+                <ControlPill
+                  variant="pill"
+                  icon="line.3.horizontal.decrease"
+                  label={serviceTitle}
+                  accessibilityLabel={`Service, ${serviceTitle}`}
+                />
+              </Menu>
+              <Menu
+                title="Sort"
+                actions={(["newest", "oldest"] as const).map((id) => ({
+                  id,
+                  title: ORDER_TITLES[id],
+                  ...(id === order ? { state: "on" as const } : {}),
+                }))}
+                onPressAction={({ nativeEvent }) => {
+                  const next = nativeEvent.event;
+                  if (next === "newest" || next === "oldest") setOrder(next);
+                }}
+              >
+                <ControlPill
+                  variant="pill"
+                  icon={order === "newest" ? "arrow.down" : "arrow.up"}
+                  label={ORDER_TITLES[order]}
+                  accessibilityLabel={`Sort, ${ORDER_TITLES[order]}`}
+                />
+              </Menu>
+            </>
+          ) : null
+        }
       >
         {links.length > 0 ? (
           <Button
@@ -270,6 +344,7 @@ function LinkRow(props: {
           },
         ]),
     { id: "copy", title: "Copy link", image: "doc.on.doc" },
+    { id: "copy-details", title: "Copy with details", image: "doc.on.doc" },
     ...(link.description
       ? [{ id: "copy-description", title: "Copy description", image: "doc.on.doc" }]
       : []),
@@ -281,6 +356,8 @@ function LinkRow(props: {
       onAction={(id) => {
         if (id === "open") void open();
         else if (id === "copy") copy();
+        else if (id === "copy-details")
+          copyTextWithHaptic(linkDetailsCopyText(link), { target: "link details" });
         else if (id === "copy-description")
           copyTextWithHaptic(link.description, { target: "description" });
       }}
@@ -347,6 +424,8 @@ function Toolbar(props: {
   readonly onFilter: (filter: string) => void;
   readonly onRefresh: () => void;
   readonly refreshing: boolean;
+  /** Native menus that narrow or reorder the list, on their own row. */
+  readonly pickers?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const inputRef = useRef<TextInputInstance>(null);
@@ -362,6 +441,7 @@ function Toolbar(props: {
           onChangeText={props.onFilter}
         />
       )}
+      {props.pickers ? <View className="flex-row flex-wrap gap-2">{props.pickers}</View> : null}
       <View className="flex-row flex-wrap justify-end gap-2">
         {props.children}
         <Button

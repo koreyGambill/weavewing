@@ -211,8 +211,9 @@ under **Settings → Status sources**, also linked from the Status view.
 
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every
-shown link at once. On mobile, an open artifact starts on its latest version;
-**Older**, **Newer** and **Latest** step through its earlier versions. Answer the
+shown link at once. On mobile, a link's **Copy with details** copies its time in
+UTC, service, URL and description on one line, and an open artifact starts on its
+latest version; **Older**, **Newer** and **Latest** step through its earlier versions. Answer the
 questions in a Markdown artifact's latest version, tap **Save answers**, then
 **Add to composer** and send your message; earlier versions are read only.
 

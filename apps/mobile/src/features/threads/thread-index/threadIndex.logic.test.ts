@@ -7,7 +7,13 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { linksCopyText, visibleArtifacts, visibleLinks } from "./threadIndex.logic";
+import {
+  linkDetailsCopyText,
+  linkIndex,
+  linksCopyText,
+  visibleArtifacts,
+  type LinkOrder,
+} from "./threadIndex.logic";
 
 function artifact(
   overrides: Partial<typeof ThreadArtifactMetadata.Type>,
@@ -33,6 +39,18 @@ function mark(overrides: Partial<ThreadMark>): ThreadMark {
   } as ThreadMark;
 }
 
+function linkRows(
+  marks: ReadonlyArray<ThreadMark>,
+  filter: string,
+  options: { readonly service?: string | null; readonly order?: LinkOrder } = {},
+) {
+  return linkIndex(marks, {
+    filter,
+    service: options.service ?? null,
+    order: options.order ?? "newest",
+  }).rows;
+}
+
 describe("visibleArtifacts", () => {
   it("lists artifacts waiting on answers first, then the newest", () => {
     const rows = visibleArtifacts(
@@ -55,9 +73,9 @@ describe("visibleArtifacts", () => {
   });
 });
 
-describe("visibleLinks", () => {
+describe("linkIndex", () => {
   it("opens only http, https and mailto links and copies every other scheme", () => {
-    const rows = visibleLinks(
+    const rows = linkRows(
       [
         mark({ url: "https://example.com/a" }),
         mark({ url: "HTTP://example.com/b" }),
@@ -79,7 +97,7 @@ describe("visibleLinks", () => {
   });
 
   it("opens a context link as its source thread and copies an environment link", () => {
-    const [context, environment] = visibleLinks(
+    const [context, environment] = linkRows(
       [
         mark({
           url: "https://example.com/context",
@@ -115,18 +133,18 @@ describe("visibleLinks", () => {
         description: "Install guide",
       }),
     ];
-    expect(visibleLinks(marks, "").map((row) => row.url)).toEqual([
+    expect(linkRows(marks, "").map((row) => row.url)).toEqual([
       "https://example.com/new",
       "https://example.com/old",
     ]);
-    expect(visibleLinks(marks, "docs install").map((row) => row.url)).toEqual([
+    expect(linkRows(marks, "docs install").map((row) => row.url)).toEqual([
       "https://example.com/new",
     ]);
   });
 });
 
 it("copies one line per link with its description", () => {
-  const rows = visibleLinks(
+  const rows = linkRows(
     [
       mark({ url: "https://example.com/a", timestamp: "2026-01-02T00:00:00.000Z" }),
       mark({ url: "https://example.com/b", description: "Design notes" }),
@@ -134,4 +152,91 @@ it("copies one line per link with its description", () => {
     "",
   );
   expect(linksCopyText(rows)).toBe("https://example.com/a\nhttps://example.com/b Design notes");
+});
+
+describe("link service filter and order", () => {
+  const marks = [
+    mark({ url: "https://example.com/1", service: "Docs", timestamp: "2026-01-01T00:00:00.000Z" }),
+    mark({
+      url: "https://example.com/2",
+      service: "Tracker",
+      description: "Release checklist",
+      timestamp: "2026-01-02T00:00:00.000Z",
+    }),
+    mark({
+      url: "https://example.com/3",
+      service: "Docs",
+      description: "Release notes",
+      timestamp: "2026-01-03T00:00:00.000Z",
+    }),
+    mark({ url: "https://example.com/4", service: "all", timestamp: "2026-01-04T00:00:00.000Z" }),
+  ];
+
+  it("lists every service once, by name", () => {
+    expect(linkIndex(marks, { filter: "", service: null, order: "newest" }).services).toEqual([
+      "all",
+      "Docs",
+      "Tracker",
+    ]);
+  });
+
+  it("applies the service and the text filter together", () => {
+    expect(linkRows(marks, "release", { service: "Docs" }).map((row) => row.url)).toEqual([
+      "https://example.com/3",
+    ]);
+    expect(linkRows(marks, "release").map((row) => row.url)).toEqual([
+      "https://example.com/3",
+      "https://example.com/2",
+    ]);
+  });
+
+  it("treats a service named all as a service, not as every service", () => {
+    const index = linkIndex(marks, { filter: "", service: "all", order: "newest" });
+    expect(index.service).toBe("all");
+    expect(index.rows.map((row) => row.url)).toEqual(["https://example.com/4"]);
+  });
+
+  it("falls back to every service when no link has the chosen one", () => {
+    const index = linkIndex(marks, { filter: "", service: "Archive", order: "newest" });
+    expect(index.service).toBeNull();
+    expect(index.rows).toHaveLength(4);
+  });
+
+  it("sorts oldest first on request, after the filters", () => {
+    const rows = linkRows(marks, "", { service: "Docs", order: "oldest" });
+    expect(rows.map((row) => row.url)).toEqual(["https://example.com/1", "https://example.com/3"]);
+  });
+});
+
+describe("linkDetailsCopyText", () => {
+  it("copies the UTC time, service, URL and description on one line", () => {
+    const [row] = linkRows(
+      [
+        mark({
+          url: "https://example.com/guide",
+          service: "Docs",
+          description: "Install guide",
+          timestamp: "2026-01-02T14:05:09.123Z",
+        }),
+      ],
+      "",
+    );
+    expect(linkDetailsCopyText(row!)).toBe(
+      "2026-01-02 14:05 UTC Docs https://example.com/guide Install guide",
+    );
+  });
+
+  it("converts an offset time to UTC and leaves out an empty description", () => {
+    const [row] = linkRows(
+      [
+        mark({
+          url: "sample-app://open",
+          service: "Tools",
+          timestamp: "2026-01-02T23:30:00.000-02:00",
+        }),
+      ],
+      "",
+    );
+    expect(linkDetailsCopyText(row!)).toBe("2026-01-03 01:30 UTC Tools sample-app://open");
+  });
 });
