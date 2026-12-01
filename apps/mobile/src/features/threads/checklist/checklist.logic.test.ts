@@ -9,9 +9,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   checklistDraftBlocked,
   checklistDraftChange,
-  checklistTree,
+  checklistProgressLabel,
+  checklistRows,
   classifyChecklistError,
-  type ChecklistNode,
+  type ChecklistRowData,
 } from "./checklist.logic";
 
 const item = (id: string, overrides: Partial<ListItem> = {}): ListItem => ({
@@ -27,13 +28,12 @@ const item = (id: string, overrides: Partial<ListItem> = {}): ListItem => ({
   ...overrides,
 });
 
-const outline = (nodes: ReadonlyArray<ChecklistNode>): string[] =>
-  nodes.flatMap((node) => [
-    `${"  ".repeat(node.depth)}${node.item.id}${node.context ? " (context)" : ""}`,
-    ...outline(node.children),
-  ]);
+const outline = (nodes: ReadonlyArray<ChecklistRowData>): string[] =>
+  nodes.map(
+    (node) => `${"  ".repeat(node.depth)}${node.item.id}${node.context ? " (context)" : ""}`,
+  );
 
-describe("checklistTree", () => {
+describe("checklistRows", () => {
   const items = [
     item("root"),
     item("child", { parentId: "root", owner: "you" }),
@@ -42,7 +42,7 @@ describe("checklistTree", () => {
   ];
 
   it("nests items under their parents and shows an orphan as a root", () => {
-    expect(outline(checklistTree(items, { filter: "all", showClosed: true }))).toEqual([
+    expect(outline(checklistRows(items, { filter: "all", showClosed: true }))).toEqual([
       "root",
       "  child",
       "    grandchild",
@@ -51,7 +51,7 @@ describe("checklistTree", () => {
   });
 
   it("hides closed items unless asked", () => {
-    expect(outline(checklistTree(items, { filter: "all", showClosed: false }))).toEqual([
+    expect(outline(checklistRows(items, { filter: "all", showClosed: false }))).toEqual([
       "root",
       "  child",
       "orphan",
@@ -59,11 +59,11 @@ describe("checklistTree", () => {
   });
 
   it("keeps an unmatched ancestor as context for a matching item", () => {
-    expect(outline(checklistTree(items, { filter: "mine", showClosed: false }))).toEqual([
+    expect(outline(checklistRows(items, { filter: "mine", showClosed: false }))).toEqual([
       "root (context)",
       "  child",
     ]);
-    expect(outline(checklistTree(items, { filter: "agents", showClosed: true }))).toEqual([
+    expect(outline(checklistRows(items, { filter: "agents", showClosed: true }))).toEqual([
       "root",
       "  child (context)",
       "    grandchild",
@@ -73,7 +73,7 @@ describe("checklistTree", () => {
 
   it("stops at a parent cycle instead of recursing forever", () => {
     const cyclic = [item("a"), item("b", { parentId: "c" }), item("c", { parentId: "b" })];
-    expect(outline(checklistTree(cyclic, { filter: "all", showClosed: true }))).toEqual(["a"]);
+    expect(outline(checklistRows(cyclic, { filter: "all", showClosed: true }))).toEqual(["a"]);
   });
 });
 
@@ -124,6 +124,16 @@ describe("checklistDraftBlocked", () => {
     expect(checklistDraftBlocked({ kind: "edit", item: base }, [])).toContain("removed");
   });
 
+  it("blocks a sub-item when its parent has moved to grandchild depth", () => {
+    const child = item("child", { parentId: "root" });
+    const live = [
+      item("root"),
+      item("middle", { parentId: "root" }),
+      { ...child, parentId: "middle" },
+    ];
+    expect(checklistDraftBlocked({ kind: "add", parent: child }, live)).toContain("too deep");
+  });
+
   it("blocks adding under a parent that was removed", () => {
     expect(checklistDraftBlocked({ kind: "add", parent: base }, [])).toContain("removed");
     expect(checklistDraftBlocked({ kind: "add", parent: null }, [])).toBeNull();
@@ -133,7 +143,7 @@ describe("checklistDraftBlocked", () => {
 describe("classifyChecklistError", () => {
   it("names a revision conflict and a lost permission", () => {
     expect(
-      classifyChecklistError(new ThreadWorkspaceError({ code: "conflict", message: "Stale." }))
+      classifyChecklistError(new ThreadWorkspaceError({ code: "conflict", message: "Stale." }), 1)
         .kind,
     ).toBe("conflict");
     expect(
@@ -142,8 +152,18 @@ describe("classifyChecklistError", () => {
           message: "Denied.",
           requiredScope: AuthOrchestrationOperateScope,
         }),
+        1,
       ).kind,
     ).toBe("denied");
-    expect(classifyChecklistError(new Error("Disk full.")).message).toBe("Disk full.");
+    expect(classifyChecklistError(new Error("Disk full."), 1).message).toBe("Disk full.");
   });
+});
+
+it("counts done items without treating dropped items as completed", () => {
+  expect(
+    checklistProgressLabel([
+      item("done", { state: "done" }),
+      item("dropped", { state: "dropped" }),
+    ]),
+  ).toBe("1 of 2 done");
 });

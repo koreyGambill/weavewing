@@ -81,7 +81,7 @@ export async function saveChecklistDraft<A>(
   persist: (input: Omit<ThreadListUpdateInput, "threadId">) => Promise<A>,
 ): Promise<A | null> {
   const draft = drafts.get(key);
-  if (!draft || draft.saving) return null;
+  if (!draft || draft.saving || latest.revision < (draft.error?.retryAtRevision ?? 0)) return null;
   const blocked = checklistDraftBlocked(draft.target, latest.items);
   if (blocked !== null) {
     write(key, { ...draft, error: { kind: "conflict", message: blocked } });
@@ -97,7 +97,11 @@ export async function saveChecklistDraft<A>(
     return result;
   } catch (cause) {
     if (drafts.get(key) === saving)
-      write(key, { ...draft, saving: false, error: classifyChecklistError(cause) });
+      write(key, {
+        ...draft,
+        saving: false,
+        error: classifyChecklistError(cause, latest.revision),
+      });
     return null;
   }
 }

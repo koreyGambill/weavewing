@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   AuthOrchestrationReadScope,
   type ListItem,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../../components/RelativeTime";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -20,6 +22,7 @@ import { Notice } from "../../../components/ui/Notice";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Sheet } from "../../../components/ui/Sheet";
 import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { useEnvironmentScope } from "../../../state/session";
 import {
@@ -36,11 +39,13 @@ import {
   checklistDraftBlocked,
   checklistOwnerLabel,
   checklistProgressLabel,
-  checklistTree,
+  checklistRows,
+  checklistToggle,
   classifyChecklistError,
   isClosedChecklistItem,
   singleLineText,
-  type ChecklistNode,
+  type ChecklistRowData,
+  type ChecklistSaveError,
   type ChecklistOwnerFilter,
 } from "./checklist.logic";
 import {
@@ -95,7 +100,7 @@ function ChecklistContent(props: { readonly threadRef: ScopedThreadRef }) {
   const draft = useChecklistDraft(key);
   const view = answerArtifactView(read);
 
-  if (draft !== null && checklist !== null)
+  if (draft !== null && checklist !== null && view.kind !== "denied")
     return (
       <ChecklistEditor
         threadRef={threadRef}
@@ -103,6 +108,9 @@ function ChecklistContent(props: { readonly threadRef: ScopedThreadRef }) {
         draft={draft}
         checklist={checklist}
         canWrite={canWrite}
+        refreshing={read.isPending}
+        readError={read.error}
+        refresh={read.refresh}
       />
     );
   if (view.kind !== "ready" || checklist === null) {
@@ -139,13 +147,21 @@ function ChecklistList(props: {
   const [showClosed, setShowClosed] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const tree = checklistTree(checklist.items, { filter, showClosed });
+  const [error, setError] = useState<ChecklistSaveError | null>(null);
+  const writing = useRef(false);
+  const insets = useSafeAreaInsets();
+  const rows = checklistRows(checklist.items, { filter, showClosed });
   const closedCount = checklist.items.filter(isClosedChecklistItem).length;
   const progress = checklistProgressLabel(checklist.items);
+  const canMutate =
+    canWrite &&
+    !props.refreshing &&
+    pendingId === null &&
+    checklist.revision >= (error?.retryAtRevision ?? 0);
 
   const changeState = async (item: ListItem, state: ListItem["state"]) => {
-    if (!canWrite || pendingId !== null) return;
+    if (!canMutate || writing.current) return;
+    writing.current = true;
     setPendingId(item.id);
     setError(null);
     try {
@@ -154,81 +170,99 @@ function ChecklistList(props: {
         changes: [{ id: item.id, state }],
       });
     } catch (cause) {
-      setError(classifyChecklistError(cause).message);
+      setError(classifyChecklistError(cause, checklist.revision));
     }
+    writing.current = false;
     setPendingId(null);
   };
   const actions = {
-    toggle: (item: ListItem) => void changeState(item, item.state === "open" ? "done" : "open"),
+    toggle: (item: ListItem) => void changeState(item, checklistToggle(item).state),
     edit: (item: ListItem) => startChecklistDraft(props.draftKey, { kind: "edit", item }),
     addChild: (item: ListItem) =>
       startChecklistDraft(props.draftKey, { kind: "add", parent: item }),
   };
 
   return (
-    <FitSheet header={null} contentContainerClassName="gap-3 px-4 pt-2">
-      <SegmentedControl
-        role="tab"
-        size="compact"
-        selected={filter}
-        onSelect={setFilter}
-        options={CHECKLIST_FILTERS}
-      />
-      <View className="flex-row flex-wrap items-center gap-2">
-        <Text className="flex-1 text-xs text-foreground-muted" textRole="footnote">
-          {progress ?? ""}
-        </Text>
-        {closedCount > 0 ? (
-          <Button
-            label={showClosed ? "Hide closed" : `Show closed (${closedCount})`}
-            icon={showClosed ? "eye.slash" : "eye"}
+    <LegendList
+      renderScrollComponent={NativeScrollView}
+      data={rows}
+      keyExtractor={(row) => row.item.id}
+      recycleItems={false}
+      estimatedItemSize={52}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: Math.max(20, insets.bottom),
+      }}
+      ListHeaderComponent={
+        <View className="gap-3 pb-3">
+          <SegmentedControl
+            role="tab"
             size="compact"
-            onPress={() => setShowClosed(!showClosed)}
+            selected={filter}
+            onSelect={setFilter}
+            options={CHECKLIST_FILTERS}
           />
-        ) : null}
-        <Button
-          label="Refresh"
-          icon="arrow.clockwise"
-          size="compact"
-          loading={props.refreshing}
-          accessibilityLabel="Refresh checklist"
-          onPress={props.refresh}
-        />
-      </View>
-      {error ? <Notice tone="danger" icon="exclamationmark.triangle" message={error} /> : null}
-      {!canWrite ? (
-        <Notice message="Your access to this environment is read-only, so this checklist cannot be changed here." />
-      ) : null}
-      <View accessibilityRole="list">
-        {tree.map((node) => (
-          <ChecklistBranch
-            key={node.item.id}
-            node={node}
-            canWrite={canWrite}
-            pendingId={pendingId}
-            expanded={expanded}
-            onExpand={(id) => setExpanded(expanded === id ? null : id)}
-            actions={actions}
-          />
-        ))}
-      </View>
-      {tree.length > 0 ? null : (
+          <View className="flex-row flex-wrap items-center gap-2">
+            <Text className="flex-1 text-xs text-foreground-muted" textRole="footnote">
+              {progress ?? ""}
+            </Text>
+            {closedCount > 0 ? (
+              <Button
+                label={showClosed ? "Hide closed" : `Show closed (${closedCount})`}
+                icon={showClosed ? "eye.slash" : "eye"}
+                size="compact"
+                onPress={() => setShowClosed(!showClosed)}
+              />
+            ) : null}
+            <Button
+              label="Refresh"
+              icon="arrow.clockwise"
+              size="compact"
+              disabled={props.refreshing}
+              accessibilityLabel="Refresh checklist"
+              onPress={props.refresh}
+            />
+          </View>
+          {error ? (
+            <Notice tone="danger" icon="exclamationmark.triangle" message={error.message} />
+          ) : null}
+          {!canWrite ? (
+            <Notice message="Your access to this environment is read-only, so this checklist cannot be changed here." />
+          ) : null}
+        </View>
+      }
+      ListEmptyComponent={
         <Text className="px-1 py-2 text-sm text-foreground-muted">
           {checklist.items.length === 0
             ? "No checklist items yet. Agents add items as they plan their work."
             : "Nothing matches this filter."}
         </Text>
+      }
+      ListFooterComponent={
+        canWrite ? (
+          <View className="items-start pt-3">
+            <Button
+              label="Add item"
+              icon="plus"
+              disabled={!canMutate}
+              onPress={() => startChecklistDraft(props.draftKey, { kind: "add", parent: null })}
+            />
+          </View>
+        ) : null
+      }
+      renderItem={({ item }) => (
+        <ChecklistRow
+          node={item}
+          canWrite={canWrite}
+          canMutate={canMutate}
+          expanded={expanded}
+          onExpand={(id) => setExpanded(expanded === id ? null : id)}
+          actions={actions}
+        />
       )}
-      {canWrite ? (
-        <View className="items-start">
-          <Button
-            label="Add item"
-            icon="plus"
-            onPress={() => startChecklistDraft(props.draftKey, { kind: "add", parent: null })}
-          />
-        </View>
-      ) : null}
-    </FitSheet>
+    />
   );
 }
 
@@ -238,29 +272,10 @@ type RowActions = {
   readonly addChild: (item: ListItem) => void;
 };
 
-function ChecklistBranch(props: {
-  readonly node: ChecklistNode;
-  readonly canWrite: boolean;
-  readonly pendingId: string | null;
-  readonly expanded: string | null;
-  readonly onExpand: (id: string) => void;
-  readonly actions: RowActions;
-}) {
-  const { node } = props;
-  return (
-    <>
-      <ChecklistRow {...props} />
-      {node.children.map((child) => (
-        <ChecklistBranch key={child.item.id} {...props} node={child} />
-      ))}
-    </>
-  );
-}
-
 function ChecklistRow(props: {
-  readonly node: ChecklistNode;
+  readonly node: ChecklistRowData;
   readonly canWrite: boolean;
-  readonly pendingId: string | null;
+  readonly canMutate: boolean;
   readonly expanded: string | null;
   readonly onExpand: (id: string) => void;
   readonly actions: RowActions;
@@ -268,21 +283,32 @@ function ChecklistRow(props: {
   const { item, depth, context } = props.node;
   const closed = isClosedChecklistItem(item);
   const open = props.expanded === item.id;
-  const busy = props.pendingId !== null;
-  const toggleLabel = item.state === "open" ? "Mark done" : "Reopen";
+  const toggle = checklistToggle(item);
   const ownerLabel = checklistOwnerLabel(item.owner);
   const menuActions: MenuAction[] = [
     ...(props.canWrite
       ? [
           {
             id: "toggle",
-            title: toggleLabel,
-            image: item.state === "open" ? "checkmark.circle" : "arrow.uturn.backward",
-            ...(busy ? { attributes: { disabled: true } } : {}),
+            title: toggle.label,
+            image: toggle.icon,
+            attributes: { disabled: !props.canMutate },
           },
-          { id: "edit", title: "Edit", image: "square.and.pencil" },
+          {
+            id: "edit",
+            title: "Edit",
+            image: "square.and.pencil",
+            attributes: { disabled: !props.canMutate },
+          },
           ...(canNestUnder(depth)
-            ? [{ id: "add-child", title: "Add sub-item", image: "plus" }]
+            ? [
+                {
+                  id: "add-child",
+                  title: "Add sub-item",
+                  image: "plus",
+                  attributes: { disabled: !props.canMutate },
+                },
+              ]
             : []),
         ]
       : []),
@@ -297,9 +323,9 @@ function ChecklistRow(props: {
       <View className="flex-row items-center gap-1">
         <Pressable
           accessibilityRole="checkbox"
-          accessibilityState={{ checked: closed, disabled: !props.canWrite || busy }}
-          accessibilityLabel={`${toggleLabel}: ${item.text}`}
-          disabled={!props.canWrite || busy}
+          accessibilityState={{ checked: closed, disabled: !props.canMutate }}
+          accessibilityLabel={`${toggle.label}: ${item.text}`}
+          disabled={!props.canMutate}
           onPress={() => props.actions.toggle(item)}
           className="size-11 items-center justify-center active:opacity-60"
         >
@@ -310,7 +336,7 @@ function ChecklistRow(props: {
               tintColorClassName="accent-icon-muted"
             />
           ) : (
-            <View className="size-5 rounded-full border-2 border-input-border" />
+            <View className="size-5 rounded-full border-2 border-foreground-muted" />
           )}
         </Pressable>
         <Pressable
@@ -345,6 +371,7 @@ function ChecklistRow(props: {
           actions={menuActions}
           onPressAction={({ nativeEvent }) => {
             const id = nativeEvent.event;
+            if (id !== "copy" && !props.canMutate) return;
             if (id === "toggle") props.actions.toggle(item);
             else if (id === "edit") props.actions.edit(item);
             else if (id === "add-child") props.actions.addChild(item);
@@ -395,11 +422,23 @@ function ChecklistEditor(props: {
   readonly draft: ChecklistDraft;
   readonly checklist: ThreadChecklist;
   readonly canWrite: boolean;
+  readonly refreshing: boolean;
+  readonly readError: string | null;
+  readonly refresh: () => void;
 }) {
   const { draft, draftKey } = props;
   const blocked = draft.saving ? null : checklistDraftBlocked(draft.target, props.checklist.items);
+  const needsRefresh =
+    props.readError !== null || props.checklist.revision < (draft.error?.retryAtRevision ?? 0);
+  const canSave =
+    props.canWrite &&
+    blocked === null &&
+    !props.refreshing &&
+    !needsRefresh &&
+    !draft.saving &&
+    checklistDraftSavable(draft);
   const save = () => {
-    if (!props.canWrite || blocked !== null) return;
+    if (!canSave) return;
     void saveChecklistDraft(draftKey, props.checklist, (input) =>
       writeThreadChecklist(props.threadRef, input),
     );
@@ -444,9 +483,7 @@ function ChecklistEditor(props: {
               tone="primary"
               fullWidth
               loading={draft.saving}
-              disabled={
-                !props.canWrite || blocked !== null || draft.saving || !checklistDraftSavable(draft)
-              }
+              disabled={!canSave}
               onPress={save}
             />
           </View>
@@ -490,6 +527,16 @@ function ChecklistEditor(props: {
         <Notice tone="danger" icon="exclamationmark.triangle" message={draft.error.message} />
       ) : !props.canWrite ? (
         <Notice message="Your access to this environment is read-only, so this draft cannot be saved." />
+      ) : null}
+      {needsRefresh && blocked === null && props.canWrite ? (
+        <View className="items-start">
+          <Button
+            label="Refresh checklist"
+            size="compact"
+            loading={props.refreshing}
+            onPress={props.refresh}
+          />
+        </View>
       ) : null}
       <AppTextInput
         autoFocus={draft.target.kind === "add"}

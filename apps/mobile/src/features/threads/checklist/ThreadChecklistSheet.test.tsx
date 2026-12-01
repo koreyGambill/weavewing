@@ -28,6 +28,28 @@ const harness = vi.hoisted(() => ({
   write: vi.fn(),
 }));
 
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <Row,>(props: {
+    data: ReadonlyArray<Row>;
+    keyExtractor: (row: Row) => string;
+    renderItem: (input: { item: Row }) => ReactNode;
+    ListHeaderComponent: ReactNode;
+    ListFooterComponent: ReactNode;
+    ListEmptyComponent: ReactNode;
+  }) => (
+    <>
+      {props.ListHeaderComponent}
+      {props.data.length === 0 && props.ListEmptyComponent}
+      {props.data.slice(0, 6).map((item) => (
+        <div key={props.keyExtractor(item)}>{props.renderItem({ item })}</div>
+      ))}
+      {props.ListFooterComponent}
+    </>
+  ),
+}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
+
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Pressable: ({
@@ -138,11 +160,13 @@ function ready(items: ReadonlyArray<ListItem>, revision = 4) {
 async function openSheet() {
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <ThreadChecklistSheet threadRef={{ environmentId, threadId }} onClose={() => {}} />,
-    ),
-  );
+  const render = () =>
+    act(async () =>
+      root.render(
+        <ThreadChecklistSheet threadRef={{ environmentId, threadId }} onClose={() => {}} />,
+      ),
+    );
+  await render();
   const button = (label: string) =>
     Array.from(container.querySelectorAll("button")).find(
       (node) => node.textContent === label || node.getAttribute("aria-label") === label,
@@ -150,6 +174,7 @@ async function openSheet() {
   return {
     container,
     button,
+    render,
     press: (label: string) => act(async () => button(label)!.click()),
     [Symbol.asyncDispose]: async () => {
       await act(async () => root.unmount());
@@ -187,10 +212,34 @@ it("marks an item done against the checklist's revision", async () => {
   });
 });
 
+it("hands off a linked item while its ticket is still open", async () => {
+  ready(
+    [
+      item("root", {
+        links: [{ type: "ticket", target: "SAMPLE-1" }],
+        linkStates: [{ type: "ticket", target: "SAMPLE-1", state: "open", label: "Sample" }],
+      }),
+    ],
+    9,
+  );
+  harness.write.mockResolvedValue({ revision: 10, items: [] });
+  await using sheet = await openSheet();
+
+  const label = sheet.button("Hand off: Item root")
+    ? "Hand off: Item root"
+    : "Mark done: Item root";
+  await sheet.press(label);
+
+  expect(harness.write).toHaveBeenCalledWith({
+    expectedRevision: 9,
+    changes: [{ id: "root", state: "handed_off" }],
+  });
+});
+
 it("keeps a new item's text when the save is refused", async () => {
   ready([]);
   harness.write.mockRejectedValue(
-    new ThreadWorkspaceError({ code: "conflict", message: "Stale." }),
+    new ThreadWorkspaceError({ code: "conflict", message: "Stale.", currentRevision: 5 }),
   );
   await using sheet = await openSheet();
 
@@ -204,6 +253,18 @@ it("keeps a new item's text when the save is refused", async () => {
   });
   expect(sheet.container.querySelector("textarea")?.value).toBe("Call the vendor");
   expect(sheet.container.textContent).toContain("The checklist changed while saving.");
+  expect(sheet.button("Save")?.disabled).toBe(true);
+
+  ready([], 5);
+  await sheet.render();
+  expect(sheet.button("Save")?.disabled).toBe(false);
+});
+
+it("only renders rows in the virtual list's window", async () => {
+  ready(Array.from({ length: 250 }, (_, index) => item(`row-${index}`)));
+  await using sheet = await openSheet();
+
+  expect(sheet.container.querySelectorAll('button[aria-label^="Mark done:"]')).toHaveLength(6);
 });
 
 it("explains when the server is too old to read checklists", async () => {

@@ -1,6 +1,7 @@
 import {
   EnvironmentAuthorizationError,
   LIST_MAX_DEPTH,
+  listItemNeedsHandoff,
   ThreadWorkspaceError,
   type ListItem,
   type ThreadListUpdateInput,
@@ -21,12 +22,11 @@ export const CHECKLIST_FILTERS: ReadonlyArray<{
   { value: "agents", label: "Agents", accessibilityLabel: "Show items agents are responsible for" },
 ];
 
-export interface ChecklistNode {
+export interface ChecklistRowData {
   readonly item: ListItem;
   readonly depth: number;
   /** Shown only because a descendant matches the filter. */
   readonly context: boolean;
-  readonly children: ReadonlyArray<ChecklistNode>;
 }
 
 export const isClosedChecklistItem = (item: ListItem) =>
@@ -49,10 +49,10 @@ export const canNestUnder = (depth: number) => depth < LIST_MAX_DEPTH - 1;
  * The items as a tree in list order, keeping each item that passes the owner and closed filters
  * plus the ancestors that lead to one. An item whose parent is missing shows as a root.
  */
-export function checklistTree(
+export function checklistRows(
   items: ReadonlyArray<ListItem>,
   options: { readonly filter: ChecklistOwnerFilter; readonly showClosed: boolean },
-): ReadonlyArray<ChecklistNode> {
+): ReadonlyArray<ChecklistRowData> {
   const ids = new Set(items.map((item) => item.id));
   const childrenOf = new Map<string | null, ListItem[]>();
   for (const item of items) {
@@ -71,7 +71,7 @@ export function checklistTree(
     parentId: string | null,
     depth: number,
     path: ReadonlySet<string>,
-  ): ChecklistNode[] =>
+  ): ChecklistRowData[] =>
     (childrenOf.get(parentId) ?? []).flatMap((item) => {
       if (path.has(item.id)) return [];
       const children = build(item.id, depth + 1, new Set(path).add(item.id));
@@ -81,32 +81,46 @@ export function checklistTree(
   return build(null, 0, new Set());
 }
 
-/** "2 of 5 done", counting dropped items as finished too. */
 export function checklistProgressLabel(items: ReadonlyArray<ListItem>): string | null {
   if (items.length === 0) return null;
-  const closed = items.filter(isClosedChecklistItem).length;
-  return `${closed} of ${items.length} done`;
+  const done = items.filter((item) => item.state === "done").length;
+  return `${done} of ${items.length} done`;
 }
 
 /** Item text is one line on the server, so a pasted line break becomes a space. */
 export const singleLineText = (text: string) => text.replace(/[\r\n]+/g, " ");
 
+export function checklistToggle(item: ListItem) {
+  if (isClosedChecklistItem(item)) {
+    return { state: "open", label: "Reopen", icon: "arrow.uturn.backward" } as const;
+  }
+  if (listItemNeedsHandoff(item)) {
+    return { state: "handed_off", label: "Hand off", icon: "arrow.right.circle" } as const;
+  }
+  return { state: "done", label: "Mark done", icon: "checkmark.circle" } as const;
+}
+
 export type ChecklistSaveError = {
   readonly kind: "conflict" | "denied" | "failed";
   readonly message: string;
+  readonly retryAtRevision?: number;
 };
 
 const isWorkspaceError = Schema.is(ThreadWorkspaceError);
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 /** Why a checklist write was refused, in words the sheet can show. */
-export function classifyChecklistError(cause: unknown): ChecklistSaveError {
+export function classifyChecklistError(
+  cause: unknown,
+  attemptedRevision: number,
+): ChecklistSaveError {
   if (isAuthorizationError(cause))
     return { kind: "denied", message: "This device can no longer edit this checklist." };
   if (isWorkspaceError(cause) && cause.code === "conflict")
     return {
       kind: "conflict",
-      message: "The checklist changed while saving. It has been refreshed, so try again.",
+      message: "The checklist changed while saving. Review the latest version before trying again.",
+      retryAtRevision: Math.max(cause.currentRevision ?? 0, attemptedRevision + 1),
     };
   const message =
     cause instanceof Error && cause.message.trim() !== ""
@@ -160,9 +174,11 @@ export function checklistDraftBlocked(
   if (target.kind === "add") {
     if (target.parent === null) return null;
     const parentId = target.parent.id;
-    return latest.some((item) => item.id === parentId)
-      ? null
-      : "The item you were adding under was removed elsewhere.";
+    const parent = checklistRows(latest, { filter: "all", showClosed: true }).find(
+      (row) => row.item.id === parentId,
+    );
+    if (!parent) return "The item you were adding under was removed elsewhere.";
+    return canNestUnder(parent.depth) ? null : "The parent moved too deep to add a sub-item.";
   }
   const { item } = target;
   const current = latest.find((entry) => entry.id === item.id);
