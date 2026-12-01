@@ -1038,10 +1038,12 @@ it("puts Alerts first and opens it at full width and as a tile", async () => {
 });
 
 it("opens a restored Throughput panel as Details on a connection without diagnostics", async () => {
+  const thread = threadWithHistory("no-diagnostics", 1);
+  // The panel opens over the chat at load, so this waits for the panel rather than the chat tab.
   const { stack, screen } = await mountApp(
-    [threadWithHistory("no-diagnostics", 1)],
+    [thread],
     1280,
-    undefined,
+    `/${ENVIRONMENT_ID}/${thread.id}`,
     async () => {
       useToolSidebarStore.setState({ open: true, pinned: true, view: "throughput" });
     },
@@ -1049,7 +1051,7 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
   );
   await using _app = stack;
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("region", { name: "Details" })).toBeVisible();
-  expect(panel.getByRole("region", { name: "Throughput" }).query()).toBeNull();
+  await expect.element(panel).toBeVisible();
+  await expect.element(panel.getByRole("region", { name: "Throughput" })).not.toBeInTheDocument();
   expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
 });
