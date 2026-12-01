@@ -137,7 +137,7 @@ function ArtifactList(props: {
 }
 
 function ArtifactRow(props: {
-  readonly artifact: ThreadArtifactMetadata;
+  readonly artifact: typeof ThreadArtifactMetadata.Type;
   readonly onOpen: (artifactId: string) => void;
 }) {
   const { artifact } = props;
@@ -369,9 +369,7 @@ function ReadState(props: {
         />
       );
     case "missing":
-      return (
-        <Note text="This thread is no longer on its server." onRetry={props.read.refresh} />
-      );
+      return <Note text="This thread is no longer on its server." onRetry={props.read.refresh} />;
     case "failed":
       return (
         <Note

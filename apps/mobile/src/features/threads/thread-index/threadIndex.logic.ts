@@ -12,9 +12,9 @@ function matchesFilter(fields: ReadonlyArray<string | undefined>, filter: string
 
 /** Artifacts after the filter, those with unanswered questions first, then the newest. */
 export function visibleArtifacts(
-  artifacts: ReadonlyArray<ThreadArtifactMetadata>,
+  artifacts: ReadonlyArray<typeof ThreadArtifactMetadata.Type>,
   filter: string,
-): ThreadArtifactMetadata[] {
+) {
   return artifacts
     .filter((artifact) => matchesFilter([artifact.title, artifact.id], filter))
     .sort(
@@ -69,5 +69,7 @@ export function visibleLinks(marks: ReadonlyArray<ThreadMark>, filter: string): 
 
 /** One line per link, its URL then its description, for pasting elsewhere. */
 export function linksCopyText(rows: ReadonlyArray<ThreadLinkRow>): string {
-  return rows.map((row) => (row.description ? `${row.url} ${row.description}` : row.url)).join("\n");
+  return rows
+    .map((row) => (row.description ? `${row.url} ${row.description}` : row.url))
+    .join("\n");
 }

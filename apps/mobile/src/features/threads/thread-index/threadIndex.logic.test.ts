@@ -9,7 +9,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { linksCopyText, visibleArtifacts, visibleLinks } from "./threadIndex.logic";
 
-function artifact(overrides: Partial<ThreadArtifactMetadata>): ThreadArtifactMetadata {
+function artifact(
+  overrides: Partial<typeof ThreadArtifactMetadata.Type>,
+): typeof ThreadArtifactMetadata.Type {
   return {
     id: "artifact-a",
     title: "Sample plan",
@@ -18,7 +20,7 @@ function artifact(overrides: Partial<ThreadArtifactMetadata>): ThreadArtifactMet
     createdAt: "2026-01-01T00:00:00.000Z",
     unansweredQuestions: 0,
     ...overrides,
-  } as ThreadArtifactMetadata;
+  };
 }
 
 function mark(overrides: Partial<ThreadMark>): ThreadMark {

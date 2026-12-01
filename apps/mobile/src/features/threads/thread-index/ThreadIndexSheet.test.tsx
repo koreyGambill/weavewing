@@ -137,12 +137,7 @@ async function render(view: ThreadIndexView, onClose = vi.fn()) {
   const root = createRoot(container);
   await act(async () =>
     root.render(
-      <ThreadIndexSheet
-        view={view}
-        threadRef={threadRef}
-        workspaceRoot={null}
-        onClose={onClose}
-      />,
+      <ThreadIndexSheet view={view} threadRef={threadRef} workspaceRoot={null} onClose={onClose} />,
     ),
   );
   const press = (label: string) =>
@@ -239,7 +234,7 @@ it("opens an indexed artifact in the shared artifact viewer and returns to the l
       version: 2,
       createdAt: "2026-01-01T00:00:00.000Z",
       unansweredQuestions: 1,
-    } as ThreadArtifactMetadata,
+    } satisfies typeof ThreadArtifactMetadata.Type,
   ]);
   await using sheet = await render("artifacts");
   expect(sheet.container.textContent).toContain("1 unanswered");

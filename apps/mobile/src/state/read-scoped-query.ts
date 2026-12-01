@@ -4,15 +4,7 @@ import type { AsyncResult, Atom } from "effect/reactivity";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession, useEnvironmentScope, useEnvironmentScopeDenied } from "./session";
 
-/**
- * Runs an orchestration read only while the device holds the read scope. Until the session says
- * whether it does, the view is pending and `refresh` retries the session; `denied` is true once
- * the host has answered without the scope.
- *
- * ```ts
- * useReadScopedQuery(ref.environmentId, () => listArtifacts({ environmentId, input }));
- * ```
- */
+/** Before read access is confirmed, refresh retries the session lookup. */
 export function useReadScopedQuery<A, E>(
   environmentId: EnvironmentId,
   query: () => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
