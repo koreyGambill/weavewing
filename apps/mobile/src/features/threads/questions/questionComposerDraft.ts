@@ -27,6 +27,16 @@ export function composerQuestionRecords(
   );
 }
 
+/** The answers to questions embedded in artifacts that a draft's context carries, in order. */
+export function composerArtifactAnswerRecords(
+  context: OrchestrationMessageContext | undefined,
+): ArtifactAnswerContextRecord[] {
+  return (context?.records ?? []).filter(
+    (record): record is ArtifactAnswerContextRecord =>
+      isArtifactAnswer(record) && !isThreadQuestionRecord(record),
+  );
+}
+
 /** `text` without the references to `contextIds`, each with the space beside it. */
 export function withoutContextReferences(text: string, contextIds: ReadonlySet<string>): string {
   let result = text;
@@ -51,7 +61,22 @@ export function withComposerQuestionRecords(
   draft: DraftContent,
   next: ReadonlyArray<ArtifactAnswerContextRecord>,
 ): { readonly text: string; readonly context: OrchestrationMessageContext | undefined } | null {
-  const current = composerQuestionRecords(draft.context);
+  return withComposerRecords(draft, composerQuestionRecords(draft.context), next);
+}
+
+/** As {@link withComposerQuestionRecords}, for the answers to questions embedded in artifacts. */
+export function withComposerArtifactAnswerRecords(
+  draft: DraftContent,
+  next: ReadonlyArray<ArtifactAnswerContextRecord>,
+): { readonly text: string; readonly context: OrchestrationMessageContext | undefined } | null {
+  return withComposerRecords(draft, composerArtifactAnswerRecords(draft.context), next);
+}
+
+function withComposerRecords(
+  draft: DraftContent,
+  current: ReadonlyArray<ArtifactAnswerContextRecord>,
+  next: ReadonlyArray<ArtifactAnswerContextRecord>,
+): { readonly text: string; readonly context: OrchestrationMessageContext | undefined } | null {
   const nextById = new Map(next.map((record) => [record.contextId, record]));
   const currentIds = new Set(current.map((record) => record.contextId));
   const removed = new Set(

@@ -212,7 +212,9 @@ under **Settings → Status sources**, also linked from the Status view.
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every
 shown link at once. On mobile, an open artifact starts on its latest version;
-**Older**, **Newer** and **Latest** step through its earlier versions.
+**Older**, **Newer** and **Latest** step through its earlier versions. Answer the
+questions in a Markdown artifact's latest version, tap **Save answers**, then
+**Add to composer** and send your message; earlier versions are read only.
 
 **Checklist** holds the commitments you and agents track for a thread. New items are
 yours; give one to the agent before adding it, or change who is responsible from

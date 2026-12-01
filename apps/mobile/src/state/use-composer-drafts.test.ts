@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
   CommandId,
   ComposerContextId,
   EnvironmentId,
@@ -234,6 +235,8 @@ import {
 import { threadQuestionAnswerRecord } from "@t3tools/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import { withComposerQuestionRecords } from "../features/threads/questions/questionComposerDraft";
+import { stageArtifactAnswers } from "../features/threads/waiting/artifactAnswerComposer";
+import { artifactAnswerRecords } from "../features/threads/waiting/artifactAnswers.logic";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
 const DRAFT: ComposerDraft = {
@@ -1162,6 +1165,119 @@ describe("mobile composer drafts", () => {
     updateComposerDraftContent(draftKey, (current) => withComposerQuestionRecords(current, []));
     expect(getComposerDraftSnapshot(draftKey)).toMatchObject({ text: "Ship it" });
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
+  });
+
+  it("stages saved artifact answers beside existing text, files and question answers", () => {
+    const threadRef = {
+      environmentId: EnvironmentId.make("artifact-environment"),
+      threadId: ThreadId.make("artifact-thread"),
+    };
+    const draftKey = "artifact-environment:artifact-thread";
+    const file = {
+      type: "file" as const,
+      id: "artifact-notes",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      fileUri: "file:///notes.txt",
+    };
+    appendComposerDraftAttachments(draftKey, [file], { appendReference: true });
+    const questionAnswer = threadQuestionAnswerRecord("artifact-thread", {
+      id: "Q1",
+      prompt: "Which cache?",
+      options: [{ id: "sqlite", label: "SQLite", description: "" }],
+      state: "open",
+      answer: { chosenOptionIds: ["sqlite"], notes: "", submittedAt: null, draftRevision: 2 },
+    })!;
+    updateComposerDraftContent(draftKey, (draft) =>
+      withComposerQuestionRecords({ ...draft, text: `Ship it ${draft.text}` }, [questionAnswer]),
+    );
+    const before = getComposerDraftSnapshot(draftKey);
+    const version = (revision: number, notes: string) => ({
+      version: 2,
+      title: "Rollout plan",
+      questions: [
+        {
+          id: "region",
+          prompt: "Which region first?",
+          options: [{ id: "west", label: "West", description: "" }],
+          recommendedOptionIds: [],
+          multiSelect: false,
+        },
+        {
+          id: "window",
+          prompt: "Which window?",
+          options: [],
+          recommendedOptionIds: [],
+          multiSelect: false,
+        },
+        {
+          id: "sent",
+          prompt: "Already sent?",
+          options: [],
+          recommendedOptionIds: [],
+          multiSelect: false,
+        },
+      ],
+      answers: {
+        region: { chosenOptionIds: ["west"], notes, submittedAt: null, draftRevision: revision },
+        window: { chosenOptionIds: [], notes: "Weekend", submittedAt: null, draftRevision: 4 },
+        sent: {
+          chosenOptionIds: [],
+          notes: "Yes",
+          submittedAt: "2026-01-01T00:00:00.000Z",
+          draftRevision: 1,
+        },
+      },
+    });
+    const first = artifactAnswerRecords("artifact-thread", "plan", version(4, ""));
+    expect(first.map((record) => record.questionId)).toEqual(["region", "window"]);
+
+    expect(stageArtifactAnswers(threadRef, first)).toBe("added");
+    const staged = getComposerDraftSnapshot(draftKey);
+    expect(staged.text.startsWith(before.text)).toBe(true);
+    expect(staged.attachments).toEqual([file]);
+    expect(staged.context?.records).toEqual([...before.context!.records, ...first]);
+    expect(composerContextSendBlockReason(staged.context)).toBeNull();
+    expect(stageArtifactAnswers(threadRef, first)).toBe("unchanged");
+    expect(getComposerDraftSnapshot(draftKey)).toEqual(staged);
+
+    // A later save of the same question replaces its staged answer rather than adding a second.
+    const second = artifactAnswerRecords("artifact-thread", "plan", version(5, "Start small"));
+    expect(stageArtifactAnswers(threadRef, second)).toBe("added");
+    const restaged = getComposerDraftSnapshot(draftKey);
+    const artifactRecords = restaged.context?.records.filter(
+      (record) => record.kind === "artifact-answer" && record.contextId !== questionAnswer.contextId,
+    );
+    expect(artifactRecords).toEqual([second[1], second[0]]);
+    expect(restaged.text).not.toContain(formatComposerContextReference(first[0]!));
+    expect(restaged.text).toContain(formatComposerContextReference(second[0]!));
+    expect(restaged.text).toContain(formatComposerContextReference(questionAnswer));
+    expect(restaged.attachments).toEqual([file]);
+    const decoded = decodePersistedComposerState(
+      JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { [draftKey]: restaged } })),
+    ).drafts[draftKey];
+    expect(decoded?.context?.records).toEqual(restaged.context?.records);
+  });
+
+  it("refuses to stage artifact answers into a draft with no room for them", () => {
+    const threadRef = {
+      environmentId: EnvironmentId.make("artifact-environment"),
+      threadId: ThreadId.make("full-thread"),
+    };
+    const draftKey = "artifact-environment:full-thread";
+    const full = contextDraft(0, COMPOSER_CONTEXT_MAX_RECORDS);
+    appAtomRegistry.set(composerDraftsAtom, { [draftKey]: full });
+    const records = artifactAnswerRecords("full-thread", "plan", {
+      version: 1,
+      title: "Plan",
+      questions: [
+        { id: "q", prompt: "Go?", options: [], recommendedOptionIds: [], multiSelect: false },
+      ],
+      answers: { q: { chosenOptionIds: [], notes: "Yes", submittedAt: null, draftRevision: 1 } },
+    });
+    expect(stageArtifactAnswers(threadRef, records)).toBe("full");
+    expect(getComposerDraftSnapshot(draftKey)).toEqual(full);
   });
 
   it("keeps each draft's caret when another composer moves its own caret", () => {

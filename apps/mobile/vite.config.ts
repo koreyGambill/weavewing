@@ -44,6 +44,7 @@ const reactTests = [
   "src/features/threads/waiting/TrackedAnswerCard.test.tsx",
   "src/features/threads/waiting/ArtifactHtmlView.test.tsx",
   "src/features/threads/waiting/AnswerArtifact.test.tsx",
+  "src/features/threads/waiting/ArtifactAnswerEditor.test.tsx",
   "src/features/threads/thread-index/ThreadIndexSheet.test.tsx",
   "src/features/threads/questions/ThreadQuestionCard.test.tsx",
   "src/features/threads/questions/ThreadQuestionsSheet.test.tsx",

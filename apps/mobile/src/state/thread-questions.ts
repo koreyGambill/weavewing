@@ -61,6 +61,12 @@ export const threadQuestionDraft = createEnvironmentRpcCommand(connectionAtomRun
   onSuccess: remember,
 });
 
+export const threadArtifactAnswer = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "mobile:artifact:answer",
+  tag: WS_METHODS.threadArtifactAnswer,
+  onSuccess: remember,
+});
+
 const NO_ENVIRONMENT_SETTINGS = Atom.make(null);
 
 /** Refetches the thread's questions for every reader, as after a refused write. */
@@ -97,8 +103,9 @@ export function useThreadQuestionsWorkspace(threadRef: QuestionThreadRef | null)
 }
 
 /**
- * The thread's questions for a sent reference the user opened, read whether or not waiting
- * cards are on, since the message refers to them either way. Reads nothing without permission.
+ * The thread's workspace for a sent reference the user opened or an artifact whose questions they
+ * are answering, read whether or not waiting cards are on, since the user asked for it either way.
+ * Reads nothing without permission.
  */
 export function useSentQuestionsWorkspace(threadRef: QuestionThreadRef) {
   return useWorkspace(threadRef, true);

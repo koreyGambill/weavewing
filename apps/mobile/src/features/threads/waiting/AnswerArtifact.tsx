@@ -17,12 +17,14 @@ import {
   artifactVersionView,
   type ArtifactVersionNav,
 } from "./answerArtifact.logic";
+import { ArtifactAnswerEditor } from "./ArtifactAnswerEditor";
 import { ArtifactHtmlView } from "./ArtifactHtmlView";
 
 /**
- * An artifact a tracked answer or the Artifacts index points to, read only, opening on its latest
- * version with controls to step through earlier ones. Mounted only while shown, so its read starts
- * on open and ends on close.
+ * An artifact a tracked answer or the Artifacts index points to, opening on its latest version
+ * with controls to step through earlier ones. Questions a latest Markdown version embeds can be
+ * answered; earlier versions are read only. Mounted only while shown, so its reads start on open
+ * and end on close.
  */
 export function AnswerArtifact(props: {
   readonly threadRef: ScopedThreadRef;
@@ -93,9 +95,12 @@ function ArtifactBrowser(props: {
       body = (
         <ArtifactVersion
           version={view.version}
+          artifactId={props.artifactId}
+          latest={version === null}
           showVersionLabel={nav === null}
           threadRef={props.threadRef}
           workspaceRoot={props.workspaceRoot}
+          onShowLatest={read.refresh}
         />
       );
       break;
@@ -156,9 +161,13 @@ function VersionControls(props: {
 
 function ArtifactVersion(props: {
   readonly version: ThreadArtifactVersion;
+  readonly artifactId: string;
+  /** Shown unpinned as the latest version, the only one whose questions can be answered. */
+  readonly latest: boolean;
   readonly showVersionLabel: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly onShowLatest: () => void;
 }) {
   const { version } = props;
   const { themeAppearance } = useAppearancePreferences();
@@ -186,6 +195,16 @@ function ArtifactVersion(props: {
           html={version.content}
           title={version.title}
           colorScheme={themeAppearance}
+        />
+      ) : props.latest && version.questions.length > 0 ? (
+        <ArtifactAnswerEditor
+          // Unsaved edits belong to one version; a newer one starts clean.
+          key={version.version}
+          threadRef={props.threadRef}
+          artifactId={props.artifactId}
+          version={version}
+          markdown={markdown}
+          onShowLatest={props.onShowLatest}
         />
       ) : (
         artifactContentParts(version.content, version.questions).map(
@@ -226,7 +245,7 @@ function ReadOnlyQuestion(props: {
         </View>
       ))}
       <Text className="font-sans text-xs text-foreground-muted">
-        Answer this question on web or desktop.
+        Earlier versions are read only. Answer on the latest version.
       </Text>
     </View>
   );

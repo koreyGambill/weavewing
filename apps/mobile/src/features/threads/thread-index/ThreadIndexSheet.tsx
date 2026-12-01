@@ -109,7 +109,12 @@ export function ThreadIndexSheet(props: {
         )}
       </ScrollView>
       {artifactId === null ? null : (
-        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={contentStyle}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={contentStyle}
+        >
           {Platform.OS === "android" ? null : <BackToList onPress={closeArtifact} />}
           <AnswerArtifact
             threadRef={props.threadRef}

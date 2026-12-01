@@ -443,6 +443,8 @@ function WaitingSheet(
       {artifactId === null ? null : (
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             gap: 12,
             paddingHorizontal: 16,

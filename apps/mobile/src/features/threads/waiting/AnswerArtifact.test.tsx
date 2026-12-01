@@ -57,6 +57,11 @@ vi.mock("../PendingUserInputCard", () => ({
   QuestionText: (props: { markdown: string }) => <p>{props.markdown}</p>,
 }));
 vi.mock("./ArtifactHtmlView", () => ({ ArtifactHtmlView: () => null }));
+vi.mock("./ArtifactAnswerEditor", () => ({
+  ArtifactAnswerEditor: (props: { artifactId: string; version: { version: number } }) => (
+    <p>{`Answer editor for ${props.artifactId} version ${props.version.version}`}</p>
+  ),
+}));
 vi.mock("../../../state/tracked-answers", () => ({
   useAnswerArtifact: (_ref: unknown, artifactId: string, version: number | undefined) => {
     useSyncExternalStore(harness.subscribe, () => harness.readRevision);
@@ -87,6 +92,22 @@ const sampleVersion = (title: string, version: number) => ({
   format: "markdown",
   content: `${title} body, version ${version}`,
   questions: [],
+});
+
+const askingVersion = (title: string, version: number, format = "markdown") => ({
+  ...sampleVersion(title, version),
+  format,
+  content: `${title} body\n\`\`\`t3-question\n{}\n\`\`\`\n`,
+  questions: [
+    {
+      id: "region",
+      prompt: "Which region first?",
+      options: [],
+      recommendedOptionIds: [],
+      multiSelect: false,
+    },
+  ],
+  answers: {},
 });
 
 /** Serves `latest` versions of each artifact, without the versions listed in `gone`. */
@@ -258,4 +279,25 @@ it("shows only the version label for an artifact with one version", async () => 
   await using view = await render("plan");
   expect(view.container.textContent).toContain("Version 1");
   expect(view.container.querySelector('[aria-label="Show older version"]')).toBeNull();
+});
+
+it("answers questions only on the latest Markdown version", async () => {
+  harness.serve = (artifactId, version) => ready(askingVersion(artifactId, version ?? 3));
+  await using view = await render("plan");
+  expect(view.container.textContent).toContain("Answer editor for plan version 3");
+
+  await view.press("Show older version");
+  expect(view.lastRead()).toEqual({ artifactId: "plan", version: 2 });
+  expect(view.container.textContent).not.toContain("Answer editor");
+  expect(view.container.textContent).toContain("Which region first?");
+  expect(view.container.textContent).toContain("Earlier versions are read only.");
+
+  await view.press("Show latest version");
+  expect(view.container.textContent).toContain("Answer editor for plan version 3");
+});
+
+it("keeps HTML artifacts out of the answer editor", async () => {
+  harness.serve = (artifactId) => ready(askingVersion(artifactId, 1, "html"));
+  await using view = await render("plan");
+  expect(view.container.textContent).not.toContain("Answer editor");
 });
