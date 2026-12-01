@@ -105,17 +105,22 @@ it("resumes reading answers when the session recovers from a transient failure",
   ]);
 });
 
-it("reads an answer's artifact from the answer's thread only while the device may read it", () => {
+it("reads the latest or a chosen artifact version only while the thread is readable", () => {
   harness.canRead = false;
   harness.denied = true;
-  expect(useAnswerArtifact(ref, "artifact-1").denied).toBe(true);
+  expect(useAnswerArtifact(ref, "artifact-1", 2).denied).toBe(true);
   expect(harness.mounted.filter((query) => query !== null)).toEqual([]);
 
   harness.canRead = true;
   harness.denied = false;
-  expect(useAnswerArtifact(ref, "artifact-1").denied).toBe(false);
+  expect(useAnswerArtifact(ref, "artifact-1", undefined).denied).toBe(false);
+  expect(useAnswerArtifact(ref, "artifact-1", 2).denied).toBe(false);
   expect(harness.mounted.filter((query) => query !== null)).toEqual([
     { environmentId: ref.environmentId, input: { threadId: ref.threadId, id: "artifact-1" } },
+    {
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, id: "artifact-1", version: 2 },
+    },
   ]);
 });
 
@@ -124,13 +129,16 @@ it("lets an artifact read retry the failed session before requesting content", (
   harness.denied = false;
   harness.refreshSession.mockClear();
   harness.session = AsyncResult.failure(Cause.fail(new Error("Session lookup failed")));
-  const failed = useAnswerArtifact(ref, "artifact-1");
+  const failed = useAnswerArtifact(ref, "artifact-1", undefined);
   expect(failed).toMatchObject({ error: "Session lookup failed", isPending: false, denied: false });
   failed.refresh();
   expect(harness.refreshSession).toHaveBeenCalledOnce();
 
   harness.session = AsyncResult.initial(true);
-  expect(useAnswerArtifact(ref, "artifact-1")).toMatchObject({ error: null, isPending: true });
+  expect(useAnswerArtifact(ref, "artifact-1", undefined)).toMatchObject({
+    error: null,
+    isPending: true,
+  });
   expect(harness.mounted.filter((query) => query !== null)).toEqual(["session", "session"]);
 
   harness.canRead = true;
@@ -138,7 +146,10 @@ it("lets an artifact read retry the failed session before requesting content", (
     authenticated: true,
     scopes: [AuthOrchestrationReadScope],
   });
-  expect(useAnswerArtifact(ref, "artifact-1")).toMatchObject({ error: null, isPending: true });
+  expect(useAnswerArtifact(ref, "artifact-1", undefined)).toMatchObject({
+    error: null,
+    isPending: true,
+  });
   expect(harness.mounted.filter((query) => query !== null).at(-1)).toEqual({
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, id: "artifact-1" },

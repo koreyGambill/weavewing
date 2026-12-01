@@ -5,7 +5,11 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { answerArtifactView } from "./answerArtifact.logic";
+import {
+  answerArtifactView,
+  artifactVersionNav,
+  artifactVersionView,
+} from "./answerArtifact.logic";
 
 const version = { title: "Plan" };
 const read = (overrides: Partial<Parameters<typeof answerArtifactView>[0]>) => ({
@@ -60,4 +64,36 @@ it.each([
   },
 ])("classifies a $name read", ({ input, kind }) => {
   expect(answerArtifactView(input).kind).toBe(kind);
+});
+
+it("treats a version other than the chosen one as missing that version", () => {
+  const served = { data: { version: 5 }, failure: null, error: null, denied: false };
+  expect(artifactVersionView(served, null).kind).toBe("ready");
+  expect(artifactVersionView(served, 5).kind).toBe("ready");
+  expect(artifactVersionView(served, 2).kind).toBe("missing");
+});
+
+it.each([
+  { name: "unknown latest", chosen: null, latest: null, nav: null },
+  { name: "single version", chosen: null, latest: 1, nav: null },
+  {
+    name: "latest of many",
+    chosen: null,
+    latest: 40,
+    nav: { current: 40, latest: 40, isLatest: true, older: 39, newer: undefined },
+  },
+  {
+    name: "one before latest",
+    chosen: 39,
+    latest: 40,
+    nav: { current: 39, latest: 40, isLatest: false, older: 38, newer: null },
+  },
+  {
+    name: "first version",
+    chosen: 1,
+    latest: 40,
+    nav: { current: 1, latest: 40, isLatest: false, older: undefined, newer: 2 },
+  },
+])("steps through versions from the $name", ({ chosen, latest, nav }) => {
+  expect(artifactVersionNav(chosen, latest)).toEqual(nav);
 });

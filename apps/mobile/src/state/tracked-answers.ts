@@ -63,15 +63,23 @@ const readArtifact = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, 
 });
 
 /**
- * The latest version of the artifact an answer points to, read from the answer's own thread only
- * while the caller is mounted and the device may read the thread. `denied` once the host has
- * answered without the read scope.
+ * One version of the artifact an answer points to, or its latest when `version` is undefined, read
+ * from the answer's own thread only while the caller is mounted and the device may read the
+ * thread. `denied` once the host has answered without the read scope.
  */
-export function useAnswerArtifact(ref: ScopedThreadRef, artifactId: string) {
+export function useAnswerArtifact(
+  ref: ScopedThreadRef,
+  artifactId: string,
+  version: number | undefined,
+) {
   return useReadScopedQuery(ref.environmentId, () =>
     readArtifact({
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, id: artifactId },
+      input: {
+        threadId: ref.threadId,
+        id: artifactId,
+        ...(version === undefined ? {} : { version }),
+      },
     }),
   );
 }
