@@ -244,6 +244,12 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /**
+   * Whether the session's provider process may still be running: it is live, or a release took
+   * it out of service and its process has not finished shutting down. Its files are settled only
+   * once this is false.
+   */
+  readonly isRunning: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -554,6 +560,17 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      // Released sessions whose scope, and so their provider process, is still closing, counted
+      // per session key because a reopened session can be released again meanwhile.
+      const closingSessions = yield* Ref.make(new Map<string, number>());
+      const markClosing = (key: string, delta: 1 | -1) =>
+        Ref.update(closingSessions, (current) => {
+          const next = new Map(current);
+          const count = (current.get(key) ?? 0) + delta;
+          if (count > 0) next.set(key, count);
+          else next.delete(key);
+          return next;
+        });
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
@@ -1359,9 +1376,17 @@ export const layerWithOptions = (
               }),
               DateTime.now,
             );
+          // Marked first, so the session never looks neither live nor closing; releaseEntry clears
+          // the mark once the removed entry's scope has closed.
+          yield* markClosing(key, 1);
           const [outcome, releasedAt] = yield* (input.keepIf ?? Effect.succeed(false)).pipe(
             Effect.flatMap(remove),
             candidate.requestEventPermit.withPermits(1),
+            Effect.onExit((exit) =>
+              exit._tag === "Success" && exit.value[0] === "removed"
+                ? Effect.void
+                : markClosing(key, -1),
+            ),
           );
           if (outcome === "changed") return yield* removeLiveEntry(input);
           return [
@@ -1376,9 +1401,12 @@ export const layerWithOptions = (
       const closeScopeWithin = Effect.fn("ProviderSessionManager.closeScopeWithin")(function* (
         scope: Scope.Closeable,
         annotations: { readonly providerSessionId?: ProviderSessionId; readonly reason: string },
+        /** Runs when the close itself ends, however long that takes past the timeout. */
+        onClosed: Effect.Effect<void> = Effect.void,
       ) {
         const closeFiber = yield* Scope.close(scope, Exit.void).pipe(
           Effect.exit,
+          Effect.ensuring(onClosed),
           Effect.forkDetach({ startImmediately: true }),
         );
         const closeExit = yield* Fiber.join(closeFiber).pipe(
@@ -1460,10 +1488,11 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
-                  const closeExit = yield* closeScopeWithin(entry.scope, {
-                    providerSessionId: input.providerSessionId,
-                    reason: input.reason,
-                  });
+                  const closeExit = yield* closeScopeWithin(
+                    entry.scope,
+                    { providerSessionId: input.providerSessionId, reason: input.reason },
+                    markClosing(sessionKey(input.providerSessionId), -1),
+                  );
                   const records = {
                     entry,
                     reason: input.reason,
@@ -3294,6 +3323,13 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        isRunning: (providerSessionId) =>
+          Effect.zipWith(
+            Ref.get(sessions),
+            Ref.get(closingSessions),
+            (live, closing) =>
+              live.has(sessionKey(providerSessionId)) || closing.has(sessionKey(providerSessionId)),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {
