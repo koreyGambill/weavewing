@@ -1247,7 +1247,8 @@ describe("mobile composer drafts", () => {
     expect(stageArtifactAnswers(threadRef, second)).toBe("added");
     const restaged = getComposerDraftSnapshot(draftKey);
     const artifactRecords = restaged.context?.records.filter(
-      (record) => record.kind === "artifact-answer" && record.contextId !== questionAnswer.contextId,
+      (record) =>
+        record.kind === "artifact-answer" && record.contextId !== questionAnswer.contextId,
     );
     expect(artifactRecords).toEqual([second[1], second[0]]);
     expect(restaged.text).not.toContain(formatComposerContextReference(first[0]!));

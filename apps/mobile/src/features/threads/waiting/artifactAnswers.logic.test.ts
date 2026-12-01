@@ -194,7 +194,10 @@ describe("artifactAnswerSaveFailure", () => {
     ).toEqual({ kind: "denied" });
     expect(
       artifactAnswerSaveFailure(
-        new ThreadWorkspaceError({ code: "invalid", message: "Answer the latest artifact version." }),
+        new ThreadWorkspaceError({
+          code: "invalid",
+          message: "Answer the latest artifact version.",
+        }),
       ),
     ).toEqual({ kind: "failed", message: "Answer the latest artifact version." });
   });

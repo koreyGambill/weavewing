@@ -2,19 +2,22 @@ import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   artifactContentParts,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type ArtifactAnswer,
   type ArtifactQuestion,
   type ScopedThreadRef,
   type ThreadArtifactVersion,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
 import { cn } from "../../../lib/cn";
+import { readEnvironmentScope } from "../../../state/session";
 import { threadArtifactAnswer, useSentQuestionsWorkspace } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
@@ -71,6 +74,7 @@ export function ArtifactAnswerEditor(props: {
   const inComposer = useArtifactAnswerIdsInComposer(threadRef);
   const [drafts, setDrafts] = useState<Readonly<Record<string, ArtifactAnswerDraft>>>({});
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const [notice, setNotice] = useState<EditorNotice | null>(null);
   // After a conflict, the revision the server reported; saving waits until the read reaches it.
   const [awaitedRevision, setAwaitedRevision] = useState<number | null>(null);
@@ -79,14 +83,27 @@ export function ArtifactAnswerEditor(props: {
   const current = sync.kind === "ready" ? sync.version : null;
   const revision = workspace?.revision ?? null;
   const caughtUp = awaitedRevision === null || (revision !== null && revision >= awaitedRevision);
-  const editable = current !== null && canAnswer && !busy;
+  const editable = current !== null && error === null && canAnswer && !busy;
   const edited = Object.keys(drafts).length > 0;
   const records =
     current === null ? [] : artifactAnswerRecords(threadRef.threadId, artifactId, current);
   const unstaged = records.filter((record) => !inComposer.has(record.contextId));
+  const hasAccess = () =>
+    readEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope) &&
+    readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
 
   const saveAnswers = async () => {
-    if (current === null || revision === null || !edited) return;
+    if (
+      current === null ||
+      revision === null ||
+      !edited ||
+      !editable ||
+      !caughtUp ||
+      saving.current ||
+      !hasAccess()
+    )
+      return;
+    saving.current = true;
     setBusy(true);
     setNotice(null);
     const result = await save({
@@ -99,6 +116,7 @@ export function ArtifactAnswerEditor(props: {
         answers: artifactAnswersToSave(drafts),
       },
     });
+    saving.current = false;
     setBusy(false);
     if (AsyncResult.isSuccess(result)) {
       setDrafts({});
@@ -134,6 +152,15 @@ export function ArtifactAnswerEditor(props: {
   };
 
   const addToComposer = () => {
+    if (
+      !editable ||
+      edited ||
+      !draftsLoaded ||
+      unstaged.length === 0 ||
+      saving.current ||
+      !hasAccess()
+    )
+      return;
     const outcome = stageArtifactAnswers(threadRef, records);
     setNotice(
       outcome === "full"
@@ -243,7 +270,7 @@ function SyncNote(props: {
     action = { label: "Show latest", onPress: props.onShowLatest };
   } else if (sync.kind === "missing") {
     text = "This artifact is no longer in the thread.";
-  } else if (sync.kind === "loading" || !props.caughtUp) {
+  } else if (sync.kind === "loading" || !props.caughtUp || props.error !== null) {
     text = props.error === null ? "Loading answers…" : `Could not load answers. ${props.error}`;
     if (props.error !== null) action = { label: "Try again", onPress: props.onRetry };
   } else if (!props.canAnswer) {

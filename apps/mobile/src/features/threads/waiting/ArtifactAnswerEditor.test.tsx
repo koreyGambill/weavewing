@@ -28,6 +28,7 @@ const harness = vi.hoisted(() => ({
   },
   read: { workspace: null, error: null } as WorkspaceRead,
   canAnswer: true,
+  canRead: true,
   draftsLoaded: true,
   inComposer: new Set<string>(),
   workspaceReads: [] as Array<{ threadId: string }>,
@@ -113,6 +114,10 @@ vi.mock("../../../state/use-composer-drafts", () => ({
 vi.mock("../../../state/use-atom-command", () => ({
   useAtomCommand: () => harness.save,
 }));
+vi.mock("../../../state/session", () => ({
+  readEnvironmentScope: (_environmentId: string, scope: string) =>
+    scope === AuthOrchestrationOperateScope ? harness.canAnswer : harness.canRead,
+}));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: (result: { cause: Cause.Cause<unknown> }) => Cause.squash(result.cause),
 }));
@@ -186,6 +191,7 @@ function serve(read: Partial<WorkspaceRead>) {
 
 beforeEach(() => {
   harness.canAnswer = true;
+  harness.canRead = true;
   harness.draftsLoaded = true;
   harness.inComposer = new Set();
   harness.workspaceReads = [];
@@ -318,7 +324,10 @@ it("keeps edits after a refused or failed save", async () => {
   harness.save.mockResolvedValueOnce(
     AsyncResult.failure(
       Cause.fail(
-        new ThreadWorkspaceError({ code: "invalid", message: "Answer the latest artifact version." }),
+        new ThreadWorkspaceError({
+          code: "invalid",
+          message: "Answer the latest artifact version.",
+        }),
       ),
     ),
   );
@@ -384,6 +393,21 @@ it("is read only for a connection that cannot answer", async () => {
   expect(view.button("Save answers").disabled).toBe(true);
   expect(view.button("Add to composer").disabled).toBe(true);
   expect(view.container.textContent).toContain("This connection cannot answer artifact questions.");
+});
+
+it("rechecks access at Save and Add to composer even before the controls rerender", async () => {
+  serve({ workspace: workspace(5, [version(2, { region: saved() })]) });
+  harness.save.mockResolvedValue(AsyncResult.success(workspace(6, [version(2)])));
+  await using view = await render(version(2));
+  harness.canAnswer = false;
+  await view.press(view.button("Add to composer"));
+  expect(harness.stage).not.toHaveBeenCalled();
+
+  harness.canAnswer = true;
+  await view.type("Which window?", "Weekend");
+  harness.canRead = false;
+  await view.press(view.button("Save answers"));
+  expect(harness.save).not.toHaveBeenCalled();
 });
 
 it("never edits or saves against a newer version or a lost workspace", async () => {
