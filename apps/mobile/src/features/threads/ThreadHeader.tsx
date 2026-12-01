@@ -36,6 +36,7 @@ import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutom
 import { ThreadIndexSheet, type ThreadIndexView } from "./thread-index/ThreadIndexSheet";
 import { ThreadLineageSheet } from "./lineage/ThreadLineageSheet";
 import { ThreadTimelineSheet } from "./timeline/ThreadTimelineSheet";
+import { ThreadInspectSheet } from "./inspect/ThreadInspectSheet";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -76,6 +77,7 @@ export function ThreadHeader(props: {
     | "automations"
     | "lineage"
     | "timeline"
+    | "inspect"
     | null
   >(null);
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
@@ -193,6 +195,12 @@ export function ThreadHeader(props: {
           icon: "chart.bar.xaxis",
           onPress: () => setOpenSheet("timeline"),
         },
+        {
+          id: "inspect",
+          title: "Inspect",
+          icon: "stethoscope",
+          onPress: () => setOpenSheet("inspect"),
+        },
       );
     }
     if (supportsThreadAutomations(capabilities?.eventTriggers, props.thread.lineage)) {
@@ -301,6 +309,14 @@ export function ThreadHeader(props: {
       ) : openSheet === "timeline" ? (
         props.hasSavedThread ? (
           <ThreadTimelineSheet
+            threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
+            onClose={() => setOpenSheet(null)}
+          />
+        ) : null
+      ) : openSheet === "inspect" ? (
+        props.hasSavedThread ? (
+          <ThreadInspectSheet
+            key={`${props.thread.environmentId}:${props.thread.id}`}
             threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
             onClose={() => setOpenSheet(null)}
           />
