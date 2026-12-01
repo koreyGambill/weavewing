@@ -8733,6 +8733,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 LEFT JOIN orchestration_v2_projection_messages message
                   ON message.message_id = json_extract(r.payload_json, '$.userMessageId')
+                  AND message.thread_id = r.thread_id
                 WHERE r.thread_id = t.thread_id AND r.status = 'queued'
                   AND (
                     message.message_id IS NULL
