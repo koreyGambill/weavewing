@@ -15,6 +15,7 @@ import type { AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+import { pollSettledChecklist } from "./checklist-polling";
 import { useReadScopedQuery } from "./read-scoped-query";
 import { refreshThreadQuestions } from "./thread-questions";
 
@@ -29,15 +30,16 @@ const readThreadChecklist = createEnvironmentRpcQueryAtomFamily(connectionAtomRu
   label: "mobile:thread-checklist:read",
   tag: WS_METHODS.threadListRead,
   staleTimeMs: 0,
-  refreshIntervalMs: 5_000,
   idleTtlMs: 0,
 });
 
 const checklistQuery = (ref: ScopedThreadRef) =>
-  readThreadChecklist({
-    environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, all: true },
-  });
+  pollSettledChecklist(
+    readThreadChecklist({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, all: true },
+    }),
+  );
 
 /** Refetches the open checklist and the thread's workspace, so no reader keeps a stale revision. */
 export function refreshThreadChecklist(registry: AtomRegistry.AtomRegistry, ref: ScopedThreadRef) {

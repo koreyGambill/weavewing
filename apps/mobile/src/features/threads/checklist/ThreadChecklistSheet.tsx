@@ -186,6 +186,7 @@ function ChecklistList(props: {
     <LegendList
       renderScrollComponent={NativeScrollView}
       data={rows}
+      extraData={{ actions, canWrite, canMutate, expanded }}
       keyExtractor={(row) => row.item.id}
       recycleItems={false}
       estimatedItemSize={52}

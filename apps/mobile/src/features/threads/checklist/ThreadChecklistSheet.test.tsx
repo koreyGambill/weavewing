@@ -259,7 +259,10 @@ it("keeps a new item's text when the save is refused", async () => {
 });
 
 it("only renders rows in the virtual list's window", async () => {
-  ready(Array.from({ length: 250 }, (_, index) => item(`row-${index}`)));
+  ready([
+    item("root"),
+    ...Array.from({ length: 249 }, (_, index) => item(`row-${index}`, { parentId: "root" })),
+  ]);
   await using sheet = await openSheet();
 
   expect(sheet.container.querySelectorAll('button[aria-label^="Mark done:"]')).toHaveLength(6);
