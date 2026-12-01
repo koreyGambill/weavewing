@@ -121,10 +121,10 @@ thread’s Automations panel or **Settings → Scheduled tasks**. Pausing or del
 the task cancels its pending wake.
 
 Choose **Event** under Schedule to run a task when a turn ends, a thread is created or
-settles, or a status source changes. Narrow it to this project or to listed
-threads, optionally with their forks, subagents, and delegated threads. A status
-source event can be narrowed to one source and the state it changes to. The run's
-prompt ends with what happened. **Cooldown** sets the minimum time between runs for
+settles, or a status source changes. Narrow it to selected projects or watched
+threads. If you include forks and delegated threads, they must also match the
+project filter. Narrow a status event to one source and the state it changes to.
+The run's prompt ends with what happened. **Cooldown** sets the minimum time between runs for
 the same thread or status source; events during it run once when it ends.
 **Coalesce** waits after the first event and runs once with the latest. Event
 tasks run at most 12 times an hour unless **Limits** sets another number; events

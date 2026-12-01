@@ -147,6 +147,15 @@ export function eventTriggerNeedsMultipleProjects(event: EventTriggerDraft): boo
   );
 }
 
+export function eventTriggerThreadScopeChanged(event: EventTriggerDraft): boolean {
+  const opened = eventTriggerDraft(event.saved);
+  return (
+    !sameIds(opened.projectIds, event.projectIds) ||
+    !sameIds(opened.threadIds, event.threadIds) ||
+    opened.includeDescendants !== event.includeDescendants
+  );
+}
+
 /** Toggles a trigger project; `null` toggles "All projects". One project at a time unless `multiple`. */
 export function toggleEventTriggerProject(
   event: EventTriggerDraft,
@@ -196,6 +205,8 @@ export function eventScheduleFromDraft(
       event: saved.event,
       ...(statusSource ? { statusSource } : {}),
       ...(event.toState ? { toState: event.toState } : {}),
+      ...(saved.threadIds?.length === 0 ? { threadIds: saved.threadIds } : {}),
+      ...(saved.includeDescendants === false ? { includeDescendants: false } : {}),
       ...timing,
     };
   }

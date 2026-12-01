@@ -22,7 +22,6 @@ import type {
   ScheduledTask,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
-  ThreadId,
 } from "@t3tools/contracts";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -90,6 +89,7 @@ import {
   editDraft,
   eventTriggerErrors,
   eventTriggerNeedsMultipleProjects,
+  eventTriggerThreadScopeChanged,
   parseIntervalMinutes,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
@@ -105,6 +105,7 @@ import {
   useScheduledTaskDestinationLabel,
   useScheduledTaskEditor,
   useScheduledTaskThread,
+  useWatchedEventThreads,
 } from "./scheduled-task-editor";
 import {
   discardScheduledTaskEditor,
@@ -390,21 +391,26 @@ const STATUS_STATE_LABELS: Record<StatusState, string> = {
 const ANY_OPTION = " any";
 
 function EventThreadRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly projectWarning: string | undefined;
   readonly disabled: boolean;
   readonly onRemove: () => void;
 }) {
-  const thread = useScheduledTaskThread(props.environmentId, props.threadId);
-  const title = thread?.title.trim() || `Thread ${props.threadId}`;
   return (
     <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
-      <Text textRole="body" className="min-w-0 flex-1 text-foreground" numberOfLines={2}>
-        {title}
-      </Text>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text textRole="body" className="text-foreground" numberOfLines={2}>
+          {props.title}
+        </Text>
+        {props.projectWarning ? (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {props.projectWarning}
+          </Text>
+        ) : null}
+      </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Remove ${title}`}
+        accessibilityLabel={`Remove ${props.title}`}
         disabled={props.disabled}
         hitSlop={8}
         onPress={props.onRemove}
@@ -420,6 +426,7 @@ function EventThreadRow(props: {
 function EventTriggerFields(props: {
   readonly environmentId: EnvironmentId;
   readonly event: EventTriggerDraft;
+  readonly watchedThreads: ReturnType<typeof useWatchedEventThreads>;
   readonly supportsMultipleProjects: boolean;
   readonly supportsStatusSources: boolean;
   readonly disabled: boolean;
@@ -577,15 +584,26 @@ function EventTriggerFields(props: {
               )
             }
           />
-          {event.threadIds.map((threadId) => (
-            <EventThreadRow
-              key={threadId}
-              environmentId={environmentId}
-              threadId={threadId}
-              disabled={disabled}
-              onRemove={() => onChange((current) => toggleEventTriggerThread(current, threadId))}
-            />
-          ))}
+          {event.threadIds.map((threadId) => {
+            const thread = props.watchedThreads.find((row) => row.id === threadId);
+            const projectWarning =
+              event.projectIds === null
+                ? undefined
+                : !thread
+                  ? "Project unavailable"
+                  : event.projectIds.includes(thread.projectId)
+                    ? undefined
+                    : "Outside the selected projects";
+            return (
+              <EventThreadRow
+                key={threadId}
+                title={thread?.title.trim() || `Thread ${threadId}`}
+                projectWarning={projectWarning}
+                disabled={disabled}
+                onRemove={() => onChange((current) => toggleEventTriggerThread(current, threadId))}
+              />
+            );
+          })}
           <PickerRow
             label={event.threadIds.length === 0 ? "Threads" : "Add thread"}
             value={
@@ -602,10 +620,10 @@ function EventTriggerFields(props: {
           {event.threadIds.length > 0 ? (
             <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
               <Text textRole="body" className="min-w-0 flex-1 text-foreground">
-                Include forks, subagents and delegated threads
+                Include forks and delegated threads
               </Text>
               <ThemedSwitch
-                accessibilityLabel="Include forks, subagents and delegated threads"
+                accessibilityLabel="Include forks and delegated threads"
                 value={event.includeDescendants}
                 disabled={disabled}
                 onValueChange={(includeDescendants) =>
@@ -613,6 +631,11 @@ function EventTriggerFields(props: {
                 }
               />
             </View>
+          ) : null}
+          {event.includeDescendants && event.threadIds.length > 0 && event.projectIds !== null ? (
+            <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              Descendants must also belong to a selected trigger project.
+            </Text>
           ) : null}
         </>
       )}
@@ -984,6 +1007,10 @@ function TaskForm({
       ? { ...current, projectId: boundThread.projectId }
       : current;
   const draft = withLiveProject(storedDraft);
+  const watchedThreads = useWatchedEventThreads(
+    environmentId,
+    draft.schedule.mode === "event" ? draft.schedule.event?.threadIds : undefined,
+  );
   const setDraft = (update: (current: Draft) => Draft) =>
     updateDraft((current) => update(withLiveProject(current)));
   const setEnvironmentDraft = (update: (current: Draft) => Draft) =>
@@ -1088,6 +1115,25 @@ function TaskForm({
     const event = draft.schedule.mode === "event" ? draft.schedule.event : undefined;
     if (event !== undefined && eventTriggerErrors(event).length > 0) {
       Dialog.alert("Invalid event trigger", eventTriggerErrors(event).join("\n"));
+      return;
+    }
+    const triggerProjects = event?.projectIds;
+    if (
+      event &&
+      triggerProjects &&
+      !event.includeDescendants &&
+      event.threadIds.length > 0 &&
+      event.threadIds.every((id) =>
+        watchedThreads.some(
+          (thread) => thread.id === id && !triggerProjects.includes(thread.projectId),
+        ),
+      ) &&
+      eventTriggerThreadScopeChanged(event)
+    ) {
+      Dialog.alert(
+        "No matching watched threads",
+        "Choose a trigger project that contains a watched thread, or update the watched threads.",
+      );
       return;
     }
     if (
@@ -1412,10 +1458,15 @@ function TaskForm({
                   : []),
                 { value: "interval", label: "Interval" },
                 ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
-                  ? [{ value: "webhook" as const, label: "On webhook" }]
+                  ? [
+                      {
+                        value: "webhook" as const,
+                        label: draft.schedule.event === undefined ? "On webhook" : "Webhook",
+                      },
+                    ]
                   : []),
                 ...(draft.schedule.event !== undefined
-                  ? [{ value: "event" as const, label: "On event" }]
+                  ? [{ value: "event" as const, label: "Event" }]
                   : []),
               ]}
               selected={draft.schedule.mode}
@@ -1581,6 +1632,7 @@ function TaskForm({
               <EventTriggerFields
                 environmentId={environmentId}
                 event={draft.schedule.event}
+                watchedThreads={watchedThreads}
                 supportsMultipleProjects={supportsMultipleTriggerProjects}
                 supportsStatusSources={config?.environment.capabilities.statusSources === true}
                 disabled={!canOperate || saving || environmentUnavailable}

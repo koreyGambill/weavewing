@@ -260,6 +260,7 @@ describe("event trigger drafts", () => {
     { type: "event", event: "run_ended", threadIds: [thread], includeDescendants: true },
     { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
     { type: "event", event: "status_transition", statusSource: "removed-source", toState: "fail" },
+    { type: "event", event: "status_transition", threadIds: [], includeDescendants: false },
   ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
     expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);
   });

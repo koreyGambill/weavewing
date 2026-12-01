@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useMemo, useCallback, type Dispatch, type SetStateAction } from "react";
 
 import { useProjects, useServerConfigs, useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadFamilies } from "../../state/threads";
+import { environmentThreadShells, threadFamilies } from "../../state/threads";
 import { createDraft, scheduledTaskDefaultModel } from "./scheduledTaskDraft";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
@@ -44,6 +45,26 @@ export function useScheduledTaskDestinationLabel(
   const thread = useScheduledTaskThread(environmentId, threadId);
   if (environmentId === null || threadId === null) return NEW_THREAD_DESTINATION_LABEL;
   return thread?.title.trim() || `Thread ${threadId}`;
+}
+
+export function useWatchedEventThreads(
+  environmentId: EnvironmentId,
+  threadIds: ReadonlyArray<ThreadId> | undefined,
+) {
+  const watched = useMemo(
+    () =>
+      Atom.make((get) =>
+        (threadIds ?? []).flatMap((threadId) => {
+          const thread = get(
+            environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, threadId)),
+          );
+          return thread === null ? [] : [thread];
+        }),
+      ),
+    [environmentId, threadIds],
+  );
+  // Use shell data only. Old watched threads keep their IDs without one family read per row.
+  return useAtomValue(watched);
 }
 
 /** The form draft lives in an atom, so it survives while its native picker routes are on top. */

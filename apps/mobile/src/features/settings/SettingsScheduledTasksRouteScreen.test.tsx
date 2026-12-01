@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
+  AuthOrchestrationReadScope,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -17,6 +18,11 @@ const { Children, mocks } = vi.hoisted(() => ({
   mocks: {
     upsert: vi.fn(),
     alert: vi.fn(),
+    selection: vi.fn(),
+    search: vi.fn(),
+    connected: true,
+    canRead: true,
+    canOperate: true,
     tasks: [] as ScheduledTask[],
     capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
     thread: null as {
@@ -75,7 +81,13 @@ vi.mock("./components/ScheduledTaskPromptField", () => ({ ScheduledTaskPromptFie
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => vi.fn(),
 }));
-vi.mock("../../state/threads", () => ({ threadFamilies: {} }));
+vi.mock("../../state/threads", () => ({
+  threadFamilies: {},
+  environmentThreadShells: {
+    quietThreadShellAtom: ({ threadId }: { threadId: ThreadId }) =>
+      Atom.make(mocks.thread?.id === threadId ? mocks.thread : null),
+  },
+}));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
 vi.mock("../voice-input/useVoiceInputController", () => ({
   useVoiceInputController: () => ({ blocksSubmission: false }),
@@ -101,17 +113,42 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
 }));
 vi.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
+    accessibilityLabel,
     value,
     onValueChange,
   }: {
+    accessibilityLabel?: string;
     value: boolean;
     onValueChange: (value: boolean) => void;
-  }) => <button onClick={() => onValueChange(!value)}>Toggle enabled</button>,
+  }) => (
+    <button onClick={() => onValueChange(!value)}>
+      {accessibilityLabel === "Include forks and delegated threads"
+        ? accessibilityLabel
+        : "Toggle enabled"}
+    </button>
+  ),
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: Children }));
-vi.mock("@legendapp/list/react-native", () => ({ LegendList: () => null }));
-vi.mock("expo-haptics", () => ({}));
-vi.mock("../../components/ui/SelectionRow", () => ({ SelectionRow: () => null }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <Item,>({
+    data,
+    renderItem,
+  }: {
+    data: readonly Item[];
+    renderItem: (props: { item: Item; index: number }) => ReactNode;
+  }) => data.map((item, index) => renderItem({ item, index })),
+}));
+vi.mock("expo-haptics", () => ({ selectionAsync: () => Promise.resolve() }));
+vi.mock("../../components/ui/SelectionRow", () => ({
+  SelectionRow: (props: { title: string; disabled?: boolean; onPress: () => void }) => {
+    mocks.selection(props);
+    return (
+      <button disabled={props.disabled} onClick={props.onPress}>
+        {props.title}
+      </button>
+    );
+  },
+}));
 vi.mock("../../components/ui/useBarInset", () => ({ useSearchToolbarInset: () => 0 }));
 vi.mock("../threads/NewTaskContextPickerScreens", () => ({
   BranchPickerScreen: ({ project }: { project: { workspaceRoot: string } | null }) => (
@@ -121,6 +158,7 @@ vi.mock("../threads/NewTaskContextPickerScreens", () => ({
 vi.mock("../threads/ThreadSettingsSheet", () => ({}));
 vi.mock("../../state/queries", () => ({
   useDebouncedValue: (query: string) => query,
+  useThreadSearch: mocks.search,
   usePaginatedBranches: ({ cwd }: { cwd: string | null }) => ({
     refs: [],
     error: null,
@@ -136,6 +174,18 @@ vi.mock("../../state/entities", () => ({
   useServerConfigs: () => new Map(),
   useEnvironmentServerConfig: () => null,
   useThreadShell: () => mocks.thread,
+  useVisibleThreadShells: () =>
+    mocks.thread
+      ? [
+          {
+            ...mocks.thread,
+            environmentId: "environment",
+            archivedAt: null,
+            updatedAt: "",
+            lineage: { relationshipToParent: null },
+          },
+        ]
+      : [],
 }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
@@ -160,10 +210,22 @@ vi.mock("../../lib/modelOptions", () => ({
   resolveNewTaskModelSelection: () => null,
 }));
 vi.mock("../../state/session", () => ({
-  readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
+  readEnvironmentScope: (_id: EnvironmentId, scope: string) =>
+    scope === AuthOrchestrationReadScope ? mocks.canRead : mocks.canOperate,
+  useEnvironmentScope: (_id: EnvironmentId, scope: string) =>
+    scope === AuthOrchestrationReadScope ? mocks.canRead : mocks.canOperate,
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
+vi.mock("../../state/presentation", () => {
+  const presentation = () => ({
+    connection: { phase: mocks.connected ? "connected" : "disconnected" },
+    serverConfig: {},
+  });
+  return {
+    environmentPresentations: { presentationAtom: () => Atom.make(presentation()) },
+    useEnvironmentPresentation: () => ({ presentation: presentation() }),
+  };
+});
 vi.mock("../../state/status-sources", async () => {
   const { Atom } = await import("effect/reactivity");
   const none = Atom.make([]);
@@ -185,7 +247,10 @@ vi.mock("../../state/query", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { ScheduledTaskBranchPickerRouteScreen } from "./ScheduledTaskPickerScreens";
+import {
+  ScheduledTaskBranchPickerRouteScreen,
+  ScheduledTaskEventThreadPickerRouteScreen,
+} from "./ScheduledTaskPickerScreens";
 import { editDraft } from "./scheduledTaskDraft";
 import {
   scheduledTaskEditorSessionAtom,
@@ -204,6 +269,11 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.alert.mockReset();
   mocks.thread = null;
+  mocks.connected = true;
+  mocks.canRead = true;
+  mocks.canOperate = true;
+  mocks.search.mockReset();
+  mocks.selection.mockReset();
   mocks.capabilities = {};
   mocks.upsert.mockReset();
   mocks.upsert.mockResolvedValue({ _tag: "Success" });
@@ -437,4 +507,76 @@ describe("event trigger editing", () => {
       "Choose at least one trigger project, or All projects.",
     );
   });
+
+  it("keeps a watched thread visible and refuses a project change that would exclude it", async () => {
+    const threadId = ThreadId.make("watched-thread");
+    mocks.thread = {
+      id: threadId,
+      title: "Watched thread",
+      projectId: ProjectId.make("project"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+    };
+    act(() =>
+      editEventTask({
+        type: "event",
+        event: "run_ended",
+        projectId: ProjectId.make("project"),
+        threadIds: [threadId],
+      }),
+    );
+    act(() => lastButton("Select Moved project").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Watched thread");
+    expect(container.textContent).toMatch(/outside the selected projects/i);
+    act(() => button("Include forks and delegated threads").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        schedule: {
+          type: "event",
+          event: "run_ended",
+          projectId: "moved",
+          threadIds: [threadId],
+          includeDescendants: true,
+        },
+      }),
+    });
+  });
+
+  it.each(["canOperate", "canRead", "connected"] as const)(
+    "rejects a pending picker tap when %s changes",
+    (access) => {
+      const threadId = ThreadId.make("watched-thread");
+      mocks.thread = {
+        id: threadId,
+        title: "Watched thread",
+        projectId: ProjectId.make("project"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      };
+      const renderPicker = () =>
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ScheduledTaskEventThreadPickerRouteScreen />
+          </RegistryContext.Provider>,
+        );
+      act(() => {
+        editEventTask({ type: "event", event: "run_ended", threadIds: [threadId] });
+        renderPicker();
+      });
+      const selected = mocks.selection.mock.lastCall?.[0];
+      expect(selected?.disabled).not.toBe(true);
+      expect(mocks.search.mock.lastCall?.[0]).toEqual(["environment"]);
+      mocks[access] = false;
+      act(() => selected.onPress());
+      expect(
+        appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.event
+          ?.threadIds,
+      ).toEqual([threadId]);
+      act(renderPicker);
+      if (access === "canOperate") expect(button("Watched thread").disabled).toBe(true);
+      else expect(mocks.search.mock.lastCall?.[0]).toEqual([]);
+    },
+  );
 });

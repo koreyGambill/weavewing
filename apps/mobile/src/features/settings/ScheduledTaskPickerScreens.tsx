@@ -1,8 +1,15 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { isListedThreadLineage, MAX_EVENT_FILTER_THREADS } from "@t3tools/contracts";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  isListedThreadLineage,
+  MAX_EVENT_FILTER_THREADS,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -13,12 +20,15 @@ import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+import { appAtomRegistry } from "../../state/atom-registry";
 import {
   useEnvironmentServerConfig,
   useProjects,
   useVisibleThreadShells,
 } from "../../state/entities";
+import { environmentPresentations, useEnvironmentPresentation } from "../../state/presentation";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -311,6 +321,8 @@ export function ScheduledTaskThreadPickerRouteScreen() {
 function SelectedEventThreadRow(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly projectTitles: ReadonlyMap<ProjectId, string>;
+  readonly disabled: boolean;
   readonly isFirst: boolean;
   readonly isLast: boolean;
   readonly onPress: () => void;
@@ -320,7 +332,9 @@ function SelectedEventThreadRow(props: {
     <SelectionRow
       role="checkbox"
       title={thread?.title.trim() || `Thread ${props.threadId}`}
+      subtitle={thread === null ? undefined : props.projectTitles.get(thread.projectId)}
       selected
+      disabled={props.disabled}
       isFirst={props.isFirst}
       isLast={props.isLast}
       onPress={props.onPress}
@@ -330,12 +344,18 @@ function SelectedEventThreadRow(props: {
 
 export function ScheduledTaskEventThreadPickerRouteScreen() {
   const insets = useSafeAreaInsets();
-  const { editor, setEditor } = useScheduledTaskEditor();
+  const { editor, readEditor, setEditor } = useScheduledTaskEditor();
   const environmentId = editor?.environmentId ?? null;
-  const event = editor?.draft.schedule.event;
+  const event = editor?.draft.schedule.mode === "event" ? editor.draft.schedule.event : undefined;
   const projectIds = event?.projectIds ?? null;
   const selected = event?.threadIds ?? [];
   const shells = useVisibleThreadShells();
+  const projects = useProjects();
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const connected =
+    presentation?.connection.phase === "connected" && presentation.serverConfig !== null;
+  const readAllowed = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const editAllowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const [query, setQuery] = useState("");
   const search = {
     value: query,
@@ -349,14 +369,47 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
   const searchToolbarInset = useSearchToolbarInset(search);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(
-    environmentId !== null && event !== undefined ? [environmentId] : [],
+    connected && readAllowed && environmentId !== null && event !== undefined
+      ? [environmentId]
+      : [],
     query,
     projectIds === null ? { titlesOnly: true } : { titlesOnly: true, projectIds },
   );
 
-  if (!editor || environmentId === null || event === undefined) return <MissingTaskDraft />;
+  if (
+    !editor ||
+    environmentId === null ||
+    event === undefined ||
+    event.saved.event === "status_transition"
+  )
+    return <MissingTaskDraft />;
 
+  if (!connected || !readAllowed) {
+    return (
+      <SettingsScreen title="Trigger threads">
+        <Text className="p-5 text-base text-foreground-muted">
+          {connected
+            ? "This connection cannot read threads."
+            : "Reconnect to this environment to choose trigger threads."}
+        </Text>
+      </SettingsScreen>
+    );
+  }
   const toggle = (threadId: ThreadId) => {
+    const liveEditor = readEditor();
+    const livePresentation = appAtomRegistry.get(
+      environmentPresentations.presentationAtom(environmentId),
+    );
+    if (
+      liveEditor?.environmentId !== environmentId ||
+      liveEditor.draft.schedule.mode !== "event" ||
+      liveEditor.draft.schedule.event?.saved.event !== event.saved.event ||
+      livePresentation?.connection.phase !== "connected" ||
+      livePresentation.serverConfig === null ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationReadScope) ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
     void Haptics.selectionAsync();
     setEditor((current) =>
       current?.environmentId === environmentId
@@ -371,8 +424,13 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
   };
   const needle = query.trim().toLocaleLowerCase();
   const atLimit = selected.length >= MAX_EVENT_FILTER_THREADS;
+  const projectTitles = new Map(
+    projects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => [project.id, project.title]),
+  );
   const rows = [
-    ...selected.map((threadId) => ({ key: threadId, threadId, title: null, selected: true })),
+    ...selected.map((threadId) => ({ key: threadId, threadId, title: null, subtitle: undefined })),
     ...shells
       .filter(
         (thread) =>
@@ -388,7 +446,7 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
         key: thread.id,
         threadId: thread.id,
         title: thread.title.trim() || "Untitled thread",
-        selected: false,
+        subtitle: projectTitles.get(thread.projectId),
       })),
   ];
 
@@ -398,7 +456,7 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
         renderScrollComponent={NativeScrollView}
         data={rows}
         keyExtractor={(row) => row.key}
-        extraData={selected}
+        extraData={{ selected, editAllowed, atLimit, toggle }}
         estimatedItemSize={56}
         recycleItems
         className="flex-1"
@@ -415,9 +473,11 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
             : Math.max(insets.bottom, 16) + 16,
         }}
         ListHeaderComponent={
-          atLimit ? (
+          !editAllowed || atLimit ? (
             <Text className="px-1 pb-3 text-sm text-foreground-muted">
-              {`Watching the most threads allowed (${MAX_EVENT_FILTER_THREADS}). Remove one to add another.`}
+              {editAllowed
+                ? `Watching the most threads allowed (${MAX_EVENT_FILTER_THREADS}). Remove one to add another.`
+                : "This connection cannot edit scheduled tasks."}
             </Text>
           ) : null
         }
@@ -429,6 +489,8 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
             <SelectedEventThreadRow
               environmentId={environmentId}
               threadId={item.threadId}
+              projectTitles={projectTitles}
+              disabled={!editAllowed}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
               onPress={() => toggle(item.threadId)}
@@ -437,8 +499,9 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
             <SelectionRow
               role="checkbox"
               title={item.title}
-              selected={item.selected}
-              disabled={atLimit}
+              subtitle={item.subtitle}
+              selected={false}
+              disabled={!editAllowed || atLimit}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
               onPress={() => toggle(item.threadId)}
