@@ -809,7 +809,7 @@ const RESUME_SANDBOX_MODES = {
  * The runtime mode's permissions for `thread/resume`. Codex otherwise restores the ones its
  * rollout recorded, which a session from elsewhere or an older mode could set.
  */
-export function codexResumePermissions(
+function codexResumePermissions(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
 ) {
   const defaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
