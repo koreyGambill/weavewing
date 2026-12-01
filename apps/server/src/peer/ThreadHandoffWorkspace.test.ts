@@ -19,6 +19,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ContextHandoffId,
   type ServerProvider,
   ThreadId,
   TurnItemId,
@@ -57,6 +59,7 @@ import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
@@ -256,9 +259,21 @@ const identityMocks = (
     }),
   );
 
+/**
+ * Whether the thread's provider process is running when the handoff asks: `closed` never,
+ * `open` always, `opens` from the second time on, as a turn started while files upload would.
+ */
+type SessionProcess = "closed" | "open" | "opens";
+
 /** What a machine's handoff needs beyond the thread store, Git and the link. */
-const layerSessionImport = (providerHomes: ProviderHomes) =>
+const layerSessionImport = (providerHomes: ProviderHomes, process: SessionProcess = "closed") =>
   Layer.mergeAll(
+    Layer.sync(ProviderSessionManager.ProviderSessionManagerV2, () => {
+      let asked = 0;
+      return {
+        isLive: () => Effect.sync(() => (++asked > 1 ? process !== "closed" : process === "open")),
+      } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
+    }),
     NativeSessionTransfer.layer,
     IdAllocator.layer,
     ThreadCommandExecutor.layer,
@@ -272,19 +287,10 @@ const layerSessionImport = (providerHomes: ProviderHomes) =>
   );
 
 /**
- * How Release answers for the thread's idle provider process: `idle` ends it, `busy` keeps it
- * for another thread's work. Either way it may record session events, as the real one does.
- */
-type ReleaseOutcome = "idle" | "busy";
-
-/**
  * A machine's event store and projections, with thread reads served from them. Archive refuses
  * a handoff whose snapshot is older than the thread, as the orchestrator does.
  */
-const layerThreads = (
-  dispatched: Array<OrchestrationV2ServerCommand> = [],
-  release: { readonly outcome: ReleaseOutcome; count: number } = { outcome: "idle", count: 0 },
-) =>
+const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -293,24 +299,6 @@ const layerThreads = (
         getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
         getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
         ensureLegacyTranscript: () => Effect.void,
-        releaseIdleSessions: (threadId) =>
-          Effect.gen(function* () {
-            release.count++;
-            const { thread } = yield* projections.getThreadProjection(threadId);
-            // Stands in for the provider-session.updated a release records.
-            yield* sink.write({
-              events: [
-                {
-                  id: EventId.make(`release:${threadId}:${release.count}`),
-                  type: "thread.metadata-updated",
-                  threadId,
-                  occurredAt: DateTime.makeUnsafe(now),
-                  payload: thread,
-                },
-              ],
-            });
-            return release.outcome === "idle";
-          }).pipe(Effect.orDie),
         dispatch: (command) =>
           Effect.gen(function* () {
             if (command.type === "thread.archive" && command.handoff !== undefined) {
@@ -543,6 +531,8 @@ interface SourceSession {
   readonly model: string;
   /** A Claude rollback moved the conversation head, which only this machine records. */
   readonly rolledBack?: boolean;
+  /** A rewind left a summary of the turns it removed, which the next message has yet to carry. */
+  readonly pendingRewind?: boolean;
 }
 
 /**
@@ -567,16 +557,20 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
           createdAt: at,
           updatedAt: at,
         });
+  // The session ran in a provider process here, whether or not it is still running.
   const sessionProviderThread =
-    providerThread === undefined || session?.rolledBack !== true
-      ? providerThread
+    providerThread === undefined
+      ? undefined
       : {
           ...providerThread,
-          nativeConversationHeadRef: {
-            driver: providerThread.driver,
-            nativeId: "message:before-rollback",
-            strength: "strong" as const,
-          },
+          providerSessionId: ProviderSessionId.make("provider-session:laptop"),
+          ...(session?.rolledBack === true && {
+            nativeConversationHeadRef: {
+              driver: providerThread.driver,
+              nativeId: "message:before-rollback",
+              strength: "strong" as const,
+            },
+          }),
         };
   const thread: OrchestrationV2AppThread = {
     id: sourceThreadId,
@@ -682,8 +676,54 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
             payload: sessionProviderThread!,
           },
         ]),
+    ...(session?.pendingRewind !== true || providerThread === undefined
+      ? []
+      : [
+          {
+            id: EventId.make("laptop:rewind-summary"),
+            type: "context-handoff.updated" as const,
+            threadId: sourceThreadId,
+            occurredAt: at,
+            payload: {
+              id: rewindHandoffId,
+              threadId: sourceThreadId,
+              targetRunId: RunId.make("run:laptop:after-rewind"),
+              fromProviderThreadIds: [providerThread.id],
+              toProviderThreadId: providerThread.id,
+              coveredRunOrdinals: { from: 2, to: 3 },
+              strategy: "checkpoint_summary" as const,
+              status: "ready" as const,
+              summaryMessageId: null,
+              summaryText: rewindSummaryText,
+              createdByProviderInstanceId: providerThread.providerInstanceId,
+              createdAt: at,
+              updatedAt: at,
+            },
+          },
+          {
+            id: EventId.make("laptop:rewind-summary-item"),
+            type: "turn-item.updated" as const,
+            threadId: sourceThreadId,
+            occurredAt: at,
+            payload: {
+              ...toolItem(5),
+              title: "Earlier conversation",
+              type: "handoff" as const,
+              contextHandoffId: rewindHandoffId,
+              fromProviderThreadIds: [providerThread.id],
+              toProviderThreadId: providerThread.id,
+              fromProviderInstanceIds: [providerThread.providerInstanceId],
+              toProviderInstanceId: providerThread.providerInstanceId,
+              strategy: "checkpoint_summary" as const,
+              summary: "Two turns tried a migration and were rewound.",
+            },
+          },
+        ]),
   ];
 };
+
+const rewindHandoffId = ContextHandoffId.make("context-handoff:laptop:rewind");
+const rewindSummaryText = "Rewound: two turns tried a migration that failed; keep the old schema.";
 
 /**
  * The laptop: its own threads and evidence, linked to `peer` at `access`. `loseReceipts` drops
@@ -699,13 +739,12 @@ const laptopHandoff = (
     readonly loseReceipts?: number;
     readonly running?: boolean;
     readonly session?: SourceSession;
-    readonly release?: ReleaseOutcome;
+    readonly sessionProcess?: SessionProcess;
     /** Uploads after this many fail to connect, as a link that drops mid-handoff would. */
     readonly uploadsBeforeFailure?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
-    const release = { outcome: options.release ?? "idle", count: 0 };
     let uploads = 0;
     const flakyUploads = Layer.effect(
       HttpClient.HttpClient,
@@ -740,9 +779,9 @@ const laptopHandoff = (
     });
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
-        Layer.provideMerge(layerThreads(dispatched, release)),
+        Layer.provideMerge(layerThreads(dispatched)),
         Layer.provide(EvidenceTransfer.layer),
-        Layer.provide(layerSessionImport(machines.laptopProviders)),
+        Layer.provide(layerSessionImport(machines.laptopProviders, options.sessionProcess)),
         Layer.provideMerge(layerGit),
         Layer.provide(identityMocks(machines.laptopRepo, machines.laptopProviders)),
         Layer.provide(
@@ -774,7 +813,6 @@ const laptopHandoff = (
       .pipe(Effect.orDie);
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
-      release,
       move: (
         request: {
           readonly workspace?: "skip";
@@ -1182,6 +1220,41 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("replays a lost answer when the retry leaves the session behind", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      yield* write(
+        path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+          `${claudeSessionId}.jsonl`,
+        ),
+        claudeTranscript(claudeSessionId, machines.laptopRepo),
+      );
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        loseReceipts: 1,
+        session: {
+          instanceId: claudeInstance,
+          nativeId: claudeSessionId,
+          model: "claude-opus-5-5",
+        },
+      });
+      yield* laptopSide.move().pipe(Effect.flip);
+
+      // The session is optional, so a retry without it still matches what already landed.
+      const retried = yield* laptopSide.move({ nativeSession: "skip" });
+
+      assert.isTrue(retried.continuation!.sourceArchived);
+      assert.strictEqual(retried.continuation!.workspace?.worktreePath, launches[0]!.worktreePath);
+      assert.strictEqual(launches.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("keeps the source when its files changed after a lost answer", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
@@ -1566,8 +1639,6 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.deepStrictEqual(moved.continuation!.nativeSession, {
           driver: ProviderDriverKind.make("claudeAgent"),
         });
-        // The idle process was released, and the archive guard still passed after it.
-        assert.strictEqual(laptopSide.release.count, 1);
         assert.isTrue(moved.continuation!.sourceArchived);
         const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
         assert.deepStrictEqual(target.thread.modelSelection, {
@@ -1638,16 +1709,29 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         "The Claude session could not be restored here: Claude here already has this session.",
     },
     {
+      name: "a rewind's summary has not reached the session yet",
+      options: { pendingRewind: true },
+      boxHasSession: false,
+      notice: "The Claude session stayed here: its last rollback or rewind has not reached it yet.",
+    },
+    {
       name: "a rollback has not reached the session yet",
       options: { rolledBack: true },
       boxHasSession: false,
       notice: "The Claude session stayed here: its last rollback or rewind has not reached it yet.",
     },
     {
-      name: "its process still works for another thread",
-      options: { release: "busy" as const },
+      name: "its provider process is still open",
+      options: { sessionProcess: "open" as const },
       boxHasSession: false,
-      notice: "The Claude session stayed here: its provider process is still working",
+      notice: "The Claude session stayed here: the provider session is still open on the source.",
+    },
+    {
+      name: "a process opens on the session while its files are sent",
+      options: { sessionProcess: "opens" as const },
+      boxHasSession: false,
+      notice:
+        "The Claude session stayed here: the session changed while its files were being sent.",
     },
     {
       name: "its files fail to upload",
@@ -1686,8 +1770,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           nativeId: claudeSessionId,
           model: "claude-opus-5-5",
           ...("rolledBack" in scenario.options && { rolledBack: true }),
+          ...("pendingRewind" in scenario.options && { pendingRewind: true }),
         },
-        ...("release" in scenario.options && { release: scenario.options.release }),
+        ...("sessionProcess" in scenario.options && {
+          sessionProcess: scenario.options.sessionProcess,
+        }),
         ...("uploadsBeforeFailure" in scenario.options && {
           uploadsBeforeFailure: scenario.options.uploadsBeforeFailure,
         }),
@@ -1721,6 +1808,13 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         destinationNotice?.type === "system_notice" ? destinationNotice.message : "",
       ].join("\n");
       assert.include(notices, scenario.notice);
+      if ("pendingRewind" in scenario.options) {
+        // The summary goes with the text history, which the first turn there receives.
+        assert.include(
+          target.messages.map((message) => message.text),
+          rewindSummaryText,
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

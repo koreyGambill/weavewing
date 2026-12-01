@@ -476,14 +476,18 @@ Over a link paired with full access, the thread's work goes with it:
   from the message text. The destination writes it into its own Claude or Codex
   home under the new checkout, and runs it on the same provider instance when it
   has a usable one, otherwise the project's default or the first usable
-  instance of that provider. The session runs under the destination's own
-  permissions: the source's approval, sandbox and permission-mode settings and
-  its injected instructions are left out. Before reading the files, the source
-  ends the thread's idle provider process.
+  instance of that provider. Only the conversation goes: the session runs under
+  the destination's own model, permissions and instructions, in the new
+  checkout, and the source's settings, modes, tool lists and workspace folders
+  are left out.
 
-  A session over 100 MiB, or with a file over 64 MiB, stays behind, as does one
-  whose process is still working for another thread, one with a rollback or
-  rewind it has not taken yet, and a forked Codex session. When the session
+  The session goes only while its provider process is not running on the
+  source, so it travels once that process has ended on its own or the thread
+  was stopped. A session over 100 MiB, or with a file over 64 MiB, stays behind,
+  as do one whose provider session is still open, one with a rollback or rewind
+  it has not taken yet, one that changes while its files are sent, and a forked
+  Codex session. A rewind's summary of the turns it removed always goes with the
+  message text. When the session
   stays behind or cannot be restored, for example because the destination
   already has a session with that id, its files did not arrive, or it has no
   usable instance of that provider, the thread continues from the message text

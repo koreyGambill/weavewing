@@ -8,7 +8,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2LinkOrigin,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
   type ProviderInstanceId,
@@ -55,6 +55,7 @@ import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import {
   threadStopExpectation,
@@ -118,6 +119,7 @@ const BUSY_MESSAGE =
   "Wait for the thread and its background work to finish before continuing it elsewhere.";
 const driverLabel = (driver: string) =>
   driver === "claudeAgent" ? "Claude" : driver === "codex" ? "Codex" : "provider";
+const SESSION_STILL_OPEN = "the provider session is still open on the source.";
 const REPORTED_NOTICE_PATHS = 5;
 const PEER_TEXT_MAX = 200;
 
@@ -181,18 +183,38 @@ export class ThreadHandoff extends Context.Service<
   }
 >()("t3/peer/ThreadHandoff") {}
 
-function historyMessages(items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) {
-  return items.flatMap(({ item }) =>
-    item.type === "user_message" || item.type === "assistant_message"
-      ? [
-          {
-            role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
-            text: item.text,
-            createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
-          },
-        ]
-      : [],
+/**
+ * The conversation as messages another machine can import. A rewind's summary stands in for the
+ * turns it removed, and one not yet delivered would be lost, so it travels as the context the
+ * next message carries.
+ */
+function historyMessages(
+  projection: Pick<OrchestrationV2ThreadProjection, "visibleTurnItems" | "contextHandoffs">,
+) {
+  const summaries = new Map(
+    projection.contextHandoffs.flatMap((handoff) =>
+      handoff.strategy === "checkpoint_summary" && handoff.status === "ready"
+        ? [[handoff.id, handoff.summaryText] as const]
+        : [],
+    ),
   );
+  return projection.visibleTurnItems.flatMap(({ item }) => {
+    const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
+    if (item.type === "user_message" || item.type === "assistant_message") {
+      return [
+        {
+          role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+          text: item.text,
+          createdAt,
+        },
+      ];
+    }
+    const summary =
+      item.type === "handoff" && item.strategy === "checkpoint_summary"
+        ? summaries.get(item.contextHandoffId)
+        : undefined;
+    return summary === undefined ? [] : [{ role: "user" as const, text: summary, createdAt }];
+  });
 }
 
 /** What decides a carried session's outcome, so a retry with the same session replays it. */
@@ -355,6 +377,8 @@ function workspaceNotice(input: {
 interface NativeCandidate {
   readonly driver: NativeSessionTransfer.NativeSessionDriver;
   readonly providerInstanceId: ProviderInstanceId;
+  readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+  readonly providerSessionId: OrchestrationV2ProviderThread["providerSessionId"];
   readonly nativeId: string;
 }
 
@@ -391,7 +415,33 @@ function nativeCandidate(
   if (providerThread.nativeConversationHeadRef !== null || pendingRewind) {
     return { driver, skipped: "its last rollback or rewind has not reached it yet." };
   }
-  return { driver, providerInstanceId: providerThread.providerInstanceId, nativeId: ref.nativeId };
+  return {
+    driver,
+    providerInstanceId: providerThread.providerInstanceId,
+    providerThreadId: providerThread.id,
+    providerSessionId: providerThread.providerSessionId,
+    nativeId: ref.nativeId,
+  };
+}
+
+/** Whether the thread's runs and native session are still what a candidate was chosen from. */
+function sameNativeState(
+  chosen: OrchestrationV2ThreadProjection,
+  latest: OrchestrationV2ThreadProjection,
+  drivers: ReadonlyArray<string>,
+) {
+  const before = nativeCandidate(chosen, drivers);
+  const after = nativeCandidate(latest, drivers);
+  return (
+    before !== null &&
+    after !== null &&
+    !("skipped" in before) &&
+    !("skipped" in after) &&
+    before.providerThreadId === after.providerThreadId &&
+    before.nativeId === after.nativeId &&
+    latest.runs.length === chosen.runs.length &&
+    latest.runs.every((run, index) => run.status === chosen.runs[index]?.status)
+  );
 }
 
 /** Whether a thread here could run on `provider` in `projectId` with the handoff's runtime mode. */
@@ -449,6 +499,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const home = yield* HostProcess.HomeDirectory;
   const natives = yield* NativeSessionTransfer.NativeSessionTransfer;
+  const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -861,7 +912,7 @@ const make = Effect.gen(function* () {
             input.workspace === "skip" || !active
               ? null
               : yield* planWorkspace(projection.thread, link.value);
-          const stoppingMessages = historyMessages(projection.visibleTurnItems);
+          const stoppingMessages = historyMessages(projection);
           const stoppable =
             input.stopFirst === true &&
             active &&
@@ -918,8 +969,8 @@ const make = Effect.gen(function* () {
               stopped = true;
             }
           }
-          // A live provider process may still append to the session, so it ends first, and the
-          // snapshot is taken again after it, so the archive guard counts the release.
+          // Chosen from the snapshot the archive is guarded by. A live process may still write
+          // to the session, so the session goes only when none is running.
           let candidate =
             workspacePlan === null || input.nativeSession === "skip" || !active
               ? null
@@ -928,17 +979,15 @@ const make = Effect.gen(function* () {
           if (candidate !== null && "skipped" in candidate) {
             nativeSkipped = { driver: candidate.driver, problem: candidate.skipped };
             candidate = null;
-          } else if (candidate !== null) {
-            const released = yield* threads.releaseIdleSessions(input.threadId);
-            ({ snapshotSequence, projection } = yield* snapshotOf(input.threadId));
-            if (!released) {
-              nativeSkipped = {
-                driver: candidate.driver,
-                problem: "its provider process is still working for this or another thread.",
-              };
-              candidate = null;
-            }
+          } else if (
+            candidate !== null &&
+            candidate.providerSessionId !== null &&
+            (yield* sessions.isLive(candidate.providerSessionId))
+          ) {
+            nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
+            candidate = null;
           }
+          const chosenFrom = projection;
           const { thread } = projection;
           if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
           if (thread.archivedAt !== null) {
@@ -955,7 +1004,7 @@ const make = Effect.gen(function* () {
             return yield* refused(BUSY_MESSAGE);
           }
 
-          const messages = historyMessages(projection.visibleTurnItems);
+          const messages = historyMessages(projection);
           if (!historyFits(messages))
             return yield* refused("This conversation is too large to hand off.");
           projectId ??= yield* destinationProject(input, thread.projectId);
@@ -982,9 +1031,25 @@ const make = Effect.gen(function* () {
                   label,
                   candidate,
                 ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
-          const sent = sending?.workspace ?? null;
-          const native =
+          let sent = sending?.workspace ?? null;
+          let native =
             sending?.native ?? (nativeSkipped === null || sent === null ? null : nativeSkipped);
+          // The files were read after the choice; a turn or process since then makes them stale.
+          if (sent?.nativeSession !== undefined && candidate !== null && workspacePlan !== null) {
+            const latest = yield* snapshotOf(input.threadId);
+            const moved =
+              !sameNativeState(chosenFrom, latest.projection, workspacePlan.nativeDrivers) ||
+              (candidate.providerSessionId !== null &&
+                (yield* sessions.isLive(candidate.providerSessionId)));
+            if (moved) {
+              const { nativeSession: _stale, ...withoutSession } = sent;
+              sent = withoutSession;
+              native = {
+                driver: candidate.driver,
+                problem: "the session changed while its files were being sent.",
+              };
+            }
+          }
           // A workspace goes through the linked-only receive; a conversation alone keeps the
           // older shape every version answers.
           const landed = yield* peer
@@ -1565,7 +1630,9 @@ const make = Effect.gen(function* () {
       record.payload.branch === payload.branch &&
       record.payload.snapshot === payload.snapshot &&
       record.payload.evidenceSha256 === payload.evidenceSha256 &&
-      record.payload.nativeSessionSha256 === payload.nativeSessionSha256 &&
+      // The session is optional: a retry that could not send it again still asks for the rest.
+      (record.payload.nativeSessionSha256 === payload.nativeSessionSha256 ||
+        payload.nativeSessionSha256 === null) &&
       record.payload.sessionId === payload.sessionId;
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     const launchKey = CommandId.make(`thread-handoff:${threadId}:workspace`);

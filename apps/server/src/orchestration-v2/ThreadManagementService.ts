@@ -600,12 +600,6 @@ export interface ThreadManagementServiceShape {
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
   /**
-   * Ends an idle thread's live provider processes, so the native session files stop changing.
-   * Keeps one that another thread's work shares or a newer run here took, as Force stop does.
-   * Succeeds with whether nothing of the thread's is left running.
-   */
-  readonly releaseIdleSessions: (threadId: ThreadId) => Effect.Effect<boolean>;
-  /**
    * Replaces a Claude thread's tool overrides and reloads its session so the next turn resumes
    * the same conversation with the new tools. Refuses while a turn or background work runs.
    */
@@ -754,7 +748,6 @@ function latestSteerableRun(
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
-const IDLE_RELEASE_REASON = "Released so its session files can be carried to another machine";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
@@ -1616,62 +1609,6 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Whether a run after `throughRunOrdinal` is active on a session; unreadable counts as yes. */
-  const newerRunOnSession =
-    (threadId: ThreadId, throughRunOrdinal: number) => (providerSessionId: ProviderSessionId) =>
-      orchestrator.getThreadRecords(threadId, ["runs", "providerThreads"]).pipe(
-        Effect.map(({ runs, providerThreads }) => {
-          const onSession = new Set(
-            providerThreads.flatMap((providerThread) =>
-              providerThread.providerSessionId === providerSessionId ? [providerThread.id] : [],
-            ),
-          );
-          return runs.some(
-            (run) =>
-              run.ordinal > throughRunOrdinal &&
-              isActiveRun(run) &&
-              run.providerThreadId !== null &&
-              onSession.has(run.providerThreadId),
-          );
-        }),
-        Effect.orElseSucceed(() => true),
-      );
-
-  const releaseIdleSessions: ThreadManagementServiceShape["releaseIdleSessions"] = Effect.fn(
-    "ThreadManagementService.releaseIdleSessions",
-  )(
-    function* (threadId) {
-      const records = yield* orchestrator.getThreadRecords(threadId, ["runs", "providerThreads"]);
-      const own = records.providerThreads.filter(
-        (providerThread) => providerThread.appThreadId === threadId,
-      );
-      const sessionIds = new Set(
-        own.flatMap(({ providerSessionId }) =>
-          providerSessionId === null ? [] : [providerSessionId],
-        ),
-      );
-      const throughRunOrdinal = records.runs.at(-1)?.ordinal ?? 0;
-      for (const providerSessionId of sessionIds) {
-        if (!(yield* sessions.isLive(providerSessionId))) continue;
-        const others = yield* sessions.otherWorkingThreads({ providerSessionId, threadId });
-        if (others.length > 0) return false;
-        const released = yield* sessions
-          .releaseUnlessBusy({
-            providerSessionId,
-            ownProviderThreadIds: own.map(({ id }) => id),
-            throughRunOrdinal,
-            keepIf: newerRunOnSession(threadId, throughRunOrdinal)(providerSessionId),
-            reason: "manual_shutdown",
-            detail: IDLE_RELEASE_REASON,
-          })
-          .pipe(Effect.timeoutOption(FORCE_STOP_RELEASE_WAIT));
-        if (Option.isNone(released) || !released.value) return false;
-      }
-      return true;
-    },
-    Effect.orElseSucceed(() => false),
-  );
-
   const forceStopThread: ThreadManagementServiceShape["forceStopThread"] = Effect.fn(
     "ThreadManagementService.forceStopThread",
   )(
@@ -1742,7 +1679,24 @@ const make = Effect.gen(function* () {
       // not Force stop's to end. Only a newer run bound to a provider thread on this session
       // counts. An unreadable thread counts as one, so its sessions are kept.
       const throughRunOrdinal = target?.ordinal ?? 0;
-      const laterRunActive = newerRunOnSession(input.threadId, throughRunOrdinal);
+      const laterRunActive = (providerSessionId: ProviderSessionId) =>
+        orchestrator.getThreadRecords(input.threadId, ["runs", "providerThreads"]).pipe(
+          Effect.map(({ runs, providerThreads }) => {
+            const onSession = new Set(
+              providerThreads.flatMap((providerThread) =>
+                providerThread.providerSessionId === providerSessionId ? [providerThread.id] : [],
+              ),
+            );
+            return runs.some(
+              (run) =>
+                run.ordinal > throughRunOrdinal &&
+                isActiveRun(run) &&
+                run.providerThreadId !== null &&
+                onSession.has(run.providerThreadId),
+            );
+          }),
+          Effect.orElseSucceed(() => true),
+        );
       const detach = (providerSessionId: ProviderSessionId) =>
         sessions
           .detach({ providerSessionId, threadId: input.threadId, detail: FORCE_STOP_REASON })
@@ -2335,7 +2289,6 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
-    releaseIdleSessions,
     setThreadToolOverrides,
     awaitBackgroundTasks,
     rewindContext,

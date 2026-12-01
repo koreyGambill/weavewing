@@ -34,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -152,6 +153,7 @@ const layerFor = (options?: {
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
         Layer.mock(NativeSessionTransfer.NativeSessionTransfer)({}),
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
         FetchHttpClient.layer,
