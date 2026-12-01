@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- Hour and day buckets and the controller's log lines use the host's local time zone.
 import type {
   ThroughputBucket,
   ThroughputDispatch,
