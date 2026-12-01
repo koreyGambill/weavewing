@@ -1265,7 +1265,7 @@ type ShellThreadRow = {
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
   readonly unfinished_run_status: string | null;
-  readonly queued_runs_json: string | null;
+  readonly has_held_queued_run: number;
   readonly active_subagent_status: OrchestrationV2Subagent["status"] | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
@@ -1459,25 +1459,6 @@ const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
 const decodeReplyText = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
-const decodeQueuedRuns = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({ userMessageId: MessageId, message: Schema.NullOr(Schema.String) }),
-    ),
-  ),
-);
-
-/** A shell row's queued runs, judged by the same rule as a thread projection's. */
-const shellHasHeldQueuedRun = Effect.fnUntraced(function* (queuedRunsJson: string | null) {
-  const queued = queuedRunsJson === null ? [] : yield* decodeQueuedRuns(queuedRunsJson);
-  const messages = yield* Effect.forEach(queued, ({ message }) =>
-    message === null ? Effect.undefined : decodeMessagePayload(message),
-  );
-  return threadHasHeldQueuedRun({
-    runs: queued.map(({ userMessageId }) => ({ status: "queued", userMessageId })),
-    messages: messages.filter((message) => message !== undefined),
-  });
-});
 const decodePlanJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
@@ -8743,20 +8724,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
                 LIMIT 1
               ) AS unfinished_run_status,
-              (
-                -- Each queued run's message, so threadHasHeldQueuedRun decides as Stop does.
-                SELECT json_group_array(
-                  json_object(
-                    'userMessageId', json_extract(r.payload_json, '$.userMessageId'),
-                    'message', message.payload_json
-                  )
-                )
+              -- Mirrors threadHasHeldQueuedRun and stopHoldsQueuedMessage: a queued run whose
+              -- message is missing, or is neither a buffered provider notification nor a
+              -- delegated-task completion, is one Stop holds.
+              EXISTS (
+                SELECT 1
                 FROM orchestration_v2_projection_runs r
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 LEFT JOIN orchestration_v2_projection_messages message
                   ON message.message_id = json_extract(r.payload_json, '$.userMessageId')
                 WHERE r.thread_id = t.thread_id AND r.status = 'queued'
-              ) AS queued_runs_json,
+                  AND (
+                    message.message_id IS NULL
+                    OR (
+                      json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+                      AND NOT (
+                        json_extract(message.payload_json, '$.createdBy') IS 'agent'
+                        AND json_extract(message.payload_json, '$.creationSource') IS 'provider'
+                        AND json_extract(message.payload_json, '$.notification') IS NOT NULL
+                      )
+                    )
+                  )
+              ) AS has_held_queued_run,
               (
                 SELECT subagent.status
                 FROM orchestration_v2_projection_subagents subagent
@@ -9474,7 +9463,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               row.active_subagent_status === null ? [] : [{ status: row.active_subagent_status }],
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
-          hasQueuedRun: yield* shellHasHeldQueuedRun(row.queued_runs_json),
+          hasQueuedRun: row.has_held_queued_run === 1,
           activityRunStartedAt:
             row.activity_run_started_at === null
               ? null

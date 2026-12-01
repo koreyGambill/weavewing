@@ -1611,6 +1611,37 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       assert.deepEqual(yield* handoffStatus(threadId, "hasQueuedRun"), [true, true]);
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
+
+    yield* store.apply({
+      id: EventId.make("held-queue:message"),
+      type: "message.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: held.userMessageId,
+        threadId,
+        runId: held.id,
+        nodeId: null,
+        role: "user",
+        text: "A follow-up the user queued",
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    assert.deepEqual(yield* handoffStatus(threadId, "hasQueuedRun"), [true, true]);
+
+    // The shell classifies a queued message by a few fields, never by decoding its body.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_messages
+      SET payload_json = '{"createdBy":"user","text":"not a whole message"}'
+      WHERE message_id = ${held.userMessageId}
+    `;
+    assert.isTrue((yield* store.getThreadShell(threadId))?.hasQueuedRun);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -7195,6 +7226,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");
       }
       // The active-subagent lookup for workInFlight seeks by thread instead of scanning tasks.
+      // The held-queue check reads a queued run's message by its key, not the thread's messages.
+      const queuedMessageLookups = plan.filter(
+        (detail) => detail.startsWith("SEARCH message ") && detail.includes("(message_id=?)"),
+      );
+      assert.lengthOf(queuedMessageLookups, 1);
+      assert.include(
+        queuedMessageLookups[0],
+        "sqlite_autoindex_orchestration_v2_projection_messages_1",
+      );
       const subagentLookups = plan.filter((detail) => detail.includes(" subagent "));
       assert.lengthOf(subagentLookups, 1);
       assert.match(
