@@ -39,17 +39,22 @@ const remoteGroup: PendingDelegatedTaskGroup = {
     environmentId: EnvironmentId.make("remote-environment"),
   })),
 };
+const remoteTaskIds = new Set([overlappingTask.taskId]);
 const stop = { label: "Stop", accessibilityLabel: "Stop", disabled: false, onPress: () => {} };
 
 function status(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   groups: ReadonlyArray<PendingDelegatedTaskGroup>,
   supportsThreadStop = true,
+  knownRemoteTaskIds?: ReadonlySet<string>,
 ) {
   return backgroundWorkFloatingStatus({
     presentation: presentPendingBackgroundWork(tasks, undefined, groups),
     onPress: () => {},
-    stop: backgroundWorkStopTargets(tasks, groups, supportsThreadStop).length > 0 ? stop : null,
+    stop:
+      backgroundWorkStopTargets(tasks, groups, supportsThreadStop, knownRemoteTaskIds).length > 0
+        ? stop
+        : null,
   });
 }
 
@@ -72,9 +77,13 @@ it("offers thread Stop for linked local children even without shell tasks", () =
 });
 
 it("keeps Stop when provider background tasks run beside a task group", () => {
-  expect(status([overlappingTask, command], [remoteGroup])).toMatchObject({
+  expect(status([overlappingTask, command], [remoteGroup], true, remoteTaskIds)).toMatchObject({
     label: "1 of 3 done · waiting on Review, Docs · Running · Run tests",
     action: stop,
+  });
+  expect(status([overlappingTask], [], true, remoteTaskIds)).toMatchObject({
+    kind: "background",
+    action: null,
   });
 });
 
