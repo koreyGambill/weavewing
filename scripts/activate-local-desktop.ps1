@@ -296,6 +296,14 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
 
     # A healthy desktop points the WSL weavewing command at its runtime; one older than that cannot
     # point it back after a rollback, so the update restores the copy it saved before stopping.
+    # SSH launches into the WSL home run its weavewing command, so an activation is complete only
+    # once that command runs the new runtime; the worker publishes it once more before giving up.
+    function Confirm-UpdateCommand {
+      try { $details.command = Probe-Update 'verify-command' } catch { $details.command = @{ matches = $false; error = $_.Exception.Message } }
+      if (-not $details.command.matches) { $details.warning = "$($details.warning) Activation incomplete: the WSL weavewing command does not run the new runtime, so SSH connections to this computer may download their own server. See command in the receipt.".Trim() }
+      return [bool]$details.command.matches
+    }
+
     function Restore-UpdateCommand {
       try { $details.commandRestore = Probe-Update 'restore-command' } catch { $details.commandRestoreError = $_.Exception.Message }
     }
@@ -538,7 +546,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         } $config.clientSource
         if ($config.clientSource) { $details.reloadPending = $true; $details.reloadHint = 'UI updated - press Ctrl+Shift+R in Weavewing to load it.' }
         @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
-        Save-UpdateStatus 'verified'
+        Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
         return
       }
       Assert-UpdateRollback
@@ -606,7 +614,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       }
       if ($details.links.status -ne 'passed') { $details.warning = 'Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.' }
       @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
-      Save-UpdateStatus 'verified'
+      Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
     } catch {
       $details.error = $_.Exception.Message
       if ($closed) {
@@ -669,7 +677,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         if ($null -ne $details.rollbackHealthy) { $reason += " Relaunched app healthy: $($details.rollbackHealthy)." }
         if ($details.recoveryError) { $reason += ' Recovery error: ' + (Format-UpdateNotice $details.recoveryError) }
         try {
-          Probe-Update 'notify' @($(if ($details.status -eq 'verified' -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
+          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
           $details.notification = @{ sent = $true }
         } catch {
           $details.notification = @{ sent = $false; error = $_.Exception.Message }

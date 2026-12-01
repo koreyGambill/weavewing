@@ -432,6 +432,7 @@ else {
         return $result
       }
       if ($label -eq 'capture-links') { throw 'No links in fixture' }
+      if ($label -eq 'verify-command') { return @{ matches = $true; retried = $false } }
       return @{ installed = $true; backedUp = $true; stopped = $true; path = 'fixture-wsl-backup' }
     }
     if ($case -eq 'recovering-save-fails') {
@@ -553,7 +554,8 @@ else {
         Assert (-not (Test-Path (Join-Path $client '.shell-version')) -and @(Get-ChildItem $resources -Filter 'client-*').Count -eq 0) 'Runtime recovery left failed or scratch client files'
       } else {
         Assert ($receipt.status -eq 'verified' -and $receipt.reloadPending -and $receipt.reloadHint -match 'Ctrl\+Shift\+R') 'Healthy runtime update did not record the pending reload'
-        Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'stop-runtime') -and $calls.operations -notcontains 'restore-command') 'Healthy runtime update moved the WSL command itself'
+        Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -ge 0 -and [Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'stop-runtime') -and $calls.operations -notcontains 'restore-command') 'Healthy runtime update moved the WSL command itself'
+        Assert ([Array]::IndexOf($calls.operations, 'verify-command') -gt [Array]::IndexOf($calls.operations, 'stop-runtime')) 'Runtime update did not verify the WSL command'
         Assert ((Get-Content (Join-Path $client 'index.html')) -eq 'new-client') 'Runtime update kept the old client'
         Assert ((Get-Content (Join-Path $client '.shell-version')) -eq '1.2.3') 'Runtime update dropped the shell marker'
         Assert ((Get-Content (Join-Path $client 'old-chunk.js')) -eq 'old-chunk') 'Runtime update deleted a chunk the open page still needs'

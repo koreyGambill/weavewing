@@ -30,6 +30,7 @@ import {
   publishUpdateMarker,
   restoreCommandShim,
   snapshotCommandShim,
+  verifyCommandShim,
   runtimeHealth,
   stopLocalRuntime,
 } from "./update-local-desktop.ts";
@@ -832,39 +833,91 @@ it("publishes the update marker SSH launches wait on", () => {
   }
 });
 
+const commandFor = (home: string, digest: string) =>
+  `#!/bin/sh\napp='${home}/wsl-runtime/sha256-${digest}/t3'\nexec "$app" "$@"\n`;
+
+function commandFixture(previous: string | null) {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
+  const home = NodePath.join(root, ".t3");
+  const shim = NodePath.join(home, "command/weavewing");
+  const saved = NodePath.join(root, "output/command-rollback");
+  const write = (content: string) => {
+    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+    NodeFS.writeFileSync(shim, content, { mode: 0o755 });
+  };
+  if (previous !== null) write(previous);
+  return {
+    home,
+    shim,
+    saved,
+    write,
+    [Symbol.dispose]: () => NodeFS.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
 it.each([
   ["a desktop that wrote none", null],
   ["the command it had", '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n'],
-] as const)("rolls the WSL command back to %s", (_name, previous) => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
-  try {
-    const home = NodePath.join(root, ".t3");
-    const shim = NodePath.join(home, "command/weavewing");
-    const saved = NodePath.join(root, "output/command-rollback");
-    if (previous !== null) {
-      NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
-      NodeFS.writeFileSync(shim, previous, { mode: 0o755 });
-    }
-    expect(snapshotCommandShim(home, saved)).toEqual({ existed: previous !== null });
-    // The candidate desktop pointed the command at its runtime once that was healthy.
-    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
-    NodeFS.writeFileSync(shim, '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-new/t3 "$@"\n', {
-      mode: 0o755,
-    });
+] as const)("rolls the WSL command back to %s", async (_name, previous) => {
+  using fixture = commandFixture(previous);
+  expect(snapshotCommandShim(fixture.home, fixture.saved)).toEqual({ existed: previous !== null });
+  // The candidate desktop pointed the command at its runtime once that was healthy.
+  fixture.write(commandFor(fixture.home, "new"));
+  expect(
+    await verifyCommandShim(fixture.home, "new", fixture.saved, () => Promise.resolve()),
+  ).toMatchObject({ matches: true, retried: false });
 
-    restoreCommandShim(home, saved);
+  expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: true });
 
-    if (previous === null) expect(NodeFS.existsSync(shim)).toBe(false);
-    else {
-      expect(NodeFS.readFileSync(shim, "utf8")).toBe(previous);
-      expect(NodeFS.statSync(shim).mode & 0o777).toBe(0o755);
-    }
-    expect(NodeFS.readdirSync(NodePath.dirname(shim))).toEqual(
-      previous === null ? [] : ["weavewing"],
-    );
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
+  if (previous === null) expect(NodeFS.existsSync(fixture.shim)).toBe(false);
+  else {
+    expect(NodeFS.readFileSync(fixture.shim, "utf8")).toBe(previous);
+    expect(NodeFS.statSync(fixture.shim).mode & 0o777).toBe(0o755);
   }
+  expect(NodeFS.readdirSync(NodePath.dirname(fixture.shim))).toEqual(
+    previous === null ? [] : ["weavewing"],
+  );
+});
+
+it.each([
+  ["a custom command written after the activation published its own", true],
+  ["a command the activation never published", false],
+] as const)("leaves %s when rolling back", async (_name, published) => {
+  using fixture = commandFixture(null);
+  snapshotCommandShim(fixture.home, fixture.saved);
+  fixture.write(commandFor(fixture.home, "new"));
+  if (published)
+    await verifyCommandShim(fixture.home, "new", fixture.saved, () => Promise.resolve());
+  const custom = '#!/bin/sh\nexec /opt/custom/t3 "$@"\n';
+  fixture.write(custom);
+
+  expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: false });
+
+  expect(NodeFS.readFileSync(fixture.shim, "utf8")).toBe(custom);
+});
+
+it.each([
+  ["publishes the command once more and records it", true],
+  ["reports a command still on the previous runtime", false],
+] as const)("when the WSL command misses the activated runtime, %s", async (_name, publishes) => {
+  using fixture = commandFixture(null);
+  snapshotCommandShim(fixture.home, fixture.saved);
+  fixture.write(commandFor(fixture.home, "old"));
+  let publishCount = 0;
+
+  const result = await verifyCommandShim(fixture.home, "new", fixture.saved, async () => {
+    publishCount += 1;
+    if (publishes) fixture.write(commandFor(fixture.home, "new"));
+  });
+
+  expect(publishCount).toBe(1);
+  expect(result).toMatchObject({
+    matches: publishes,
+    retried: true,
+    target: NodePath.join(fixture.home, "wsl-runtime", `sha256-${publishes ? "new" : "old"}`, "t3"),
+  });
+  // Only a command this activation published is one a rollback may undo.
+  expect(NodeFS.existsSync(NodePath.join(fixture.saved, "published.json"))).toBe(publishes);
 });
 
 it("leaves the WSL command alone when no snapshot was taken", () => {

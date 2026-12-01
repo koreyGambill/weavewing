@@ -457,6 +457,18 @@ export function publishUpdateMarker(home: string, now = Date.now()) {
 }
 
 const commandShimPath = (home: string) => NodePath.join(home, "command", "weavewing");
+const fileSha256 = (file: string) =>
+  NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+
+/** The runtime the home's weavewing command runs, read from the `app=` line the desktop writes. */
+function commandTarget(home: string) {
+  try {
+    const content = NodeFS.readFileSync(commandShimPath(home), "utf8");
+    return /^app='((?:[^']|'"'"')*)'$/m.exec(content)?.[1]?.replaceAll(`'"'"'`, "'") ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Saves the home's weavewing command before activation. A healthy desktop points it at its runtime,
@@ -471,17 +483,57 @@ export function snapshotCommandShim(home: string, directory: string) {
   return { existed };
 }
 
-/** Puts back the command {@link snapshotCommandShim} saved, removing one that did not exist. */
+/** Records the command as this activation published it, so a rollback undoes only that. */
+function recordPublishedCommand(home: string, directory: string) {
+  if (!NodeFS.existsSync(NodePath.join(directory, "snapshot.json"))) return;
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "published.json"),
+    JSON.stringify({ sha256: fileSha256(commandShimPath(home)) }),
+  );
+}
+
+/**
+ * Checks that the home's weavewing command runs the activated runtime, publishing it once more if
+ * not; the desktop publishes it only after its backend answers, which can trail the health check.
+ */
+export async function verifyCommandShim(
+  home: string,
+  digest: string,
+  directory: string,
+  publish: () => Promise<unknown>,
+) {
+  const expected = NodePath.join(home, "wsl-runtime", `sha256-${digest}`, "t3");
+  let retried = false;
+  let publishError: string | undefined;
+  if (commandTarget(home) !== expected) {
+    retried = true;
+    await publish().catch((error) => {
+      publishError = error instanceof Error ? error.message : String(error);
+    });
+  }
+  const target = commandTarget(home);
+  const matches = target === expected;
+  if (matches) recordPublishedCommand(home, directory);
+  return { matches, retried, expected, target, ...(publishError ? { publishError } : {}) };
+}
+
+/**
+ * Puts back the command {@link snapshotCommandShim} saved, or removes one that did not exist, but
+ * only while the command is still the one this activation published; any other is left alone.
+ */
 export function restoreCommandShim(home: string, directory: string) {
   const record = NodePath.join(directory, "snapshot.json");
-  if (!NodeFS.existsSync(record)) return { restored: false };
-  const { existed } = JSON.parse(NodeFS.readFileSync(record, "utf8"));
+  const published = NodePath.join(directory, "published.json");
+  if (!NodeFS.existsSync(record) || !NodeFS.existsSync(published)) return { restored: false };
   const shim = commandShimPath(home);
+  const current = NodeFS.existsSync(shim) ? fileSha256(shim) : null;
+  if (current !== JSON.parse(NodeFS.readFileSync(published, "utf8")).sha256)
+    return { restored: false, changed: true };
+  const { existed } = JSON.parse(NodeFS.readFileSync(record, "utf8"));
   if (!existed) {
     NodeFS.rmSync(shim, { force: true });
     return { restored: true, existed };
   }
-  NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
   // Renamed into place: an SSH launch must never run a half-written command.
   const staging = `${shim}.${process.pid}.restore`;
   NodeFS.copyFileSync(NodePath.join(directory, "weavewing"), staging);
@@ -516,6 +568,8 @@ export async function runtimeHealth(home: string, digest: string, environmentId?
       pid: runtime.pid,
       port: runtime.port,
       environmentId: descriptorId,
+      // Reported, not required: the desktop points the command only after its backend answers.
+      commandMatches: commandTarget(home) === expected,
     };
   } catch {
     return { healthy: false };
@@ -861,6 +915,18 @@ async function worker(mode: string, configFile: string, extra: string[]) {
   }
   if (mode === "snapshot-command")
     return snapshotCommandShim(config.wslHome, NodePath.join(config.output, "command-rollback"));
+  if (mode === "verify-command")
+    return verifyCommandShim(
+      config.wslHome,
+      config.digest,
+      NodePath.join(config.output, "command-rollback"),
+      () =>
+        run("bash", [NodePath.join(config.output, "command-publish.sh")], {
+          stdio: "pipe",
+          timeout: 15_000,
+          env: { ...process.env, HOME: NodePath.dirname(config.wslHome) },
+        }),
+    );
   if (mode === "restore-command")
     return restoreCommandShim(config.wslHome, NodePath.join(config.output, "command-rollback"));
   if (mode === "mark-update") return publishUpdateMarker(config.wslHome);
@@ -868,7 +934,13 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     publishUpdateMarker(config.wslHome);
     return stopLocalRuntime(config.wslHome, extra[0]!, config.environmentId);
   }
-  if (mode === "health") return runtimeHealth(config.wslHome, extra[0]!, config.environmentId);
+  if (mode === "health") {
+    const health = await runtimeHealth(config.wslHome, extra[0]!, config.environmentId);
+    // A rollback undoes the command only while it is the one this activation published.
+    if (extra[0] === config.digest && health.commandMatches)
+      recordPublishedCommand(config.wslHome, NodePath.join(config.output, "command-rollback"));
+    return health;
+  }
   if (mode === "stopped") {
     try {
       NodeFS.statSync(`/proc/${extra[0]!}`);
@@ -1665,12 +1737,16 @@ async function main() {
       config.exeHash = hash(NodePath.join(output, "windows/win-unpacked/Weavewing.exe"));
       config.shellHash = hash(NodePath.join(output, "windows/win-unpacked/resources/app.asar"));
     }
-    const { buildWslRuntimeInstallScript } = await import(
+    const { buildWslRuntimeInstallScript, buildWslCommandShimScript } = await import(
       new URL("../apps/desktop/src/wsl/DesktopWslEnvironment.ts", import.meta.url).href
     );
     NodeFS.writeFileSync(
       NodePath.join(output, "runtime-install.sh"),
       buildWslRuntimeInstallScript(archive, `sha256-${config.digest}`, config.digest),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(output, "command-publish.sh"),
+      buildWslCommandShimScript(`sha256-${config.digest}`),
     );
     saveConfig();
     await powershell([
@@ -1700,6 +1776,7 @@ async function main() {
         NodePath.join(output, "database-migrations.mjs"),
         NodePath.join(output, "stage-windows-desktop.ps1"),
         NodePath.join(output, "runtime-install.sh"),
+        NodePath.join(output, "command-publish.sh"),
         ...(updatePath === "full" ? [NodePath.join(output, "staged-digests.json")] : []),
       ]),
     };
