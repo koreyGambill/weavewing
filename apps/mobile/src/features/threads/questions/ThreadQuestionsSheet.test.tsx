@@ -1,0 +1,151 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vite-plus/test";
+
+type Question = { id: string; state: string; closedAt: string | null };
+
+const harness = vi.hoisted(() => ({
+  enabled: true as boolean | null,
+  workspace: null as { questions: ReadonlyArray<Question> } | null,
+  error: null as string | null,
+  refresh: vi.fn(),
+}));
+
+vi.mock("react-native", () => ({
+  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("../../../components/ui/AppText", () => ({
+  AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+}));
+vi.mock("../../../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button type="button" onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../../components/ui/Sheet", () => ({
+  Sheet: ({ title, children }: { title: string; children: ReactNode }) => (
+    <section aria-label={title}>{children}</section>
+  ),
+}));
+vi.mock("../../../state/thread-questions", () => ({
+  useWaitingCardsEnabled: () => harness.enabled,
+  useThreadQuestionsWorkspace: () => ({
+    workspace: harness.workspace,
+    error: harness.error,
+    refresh: harness.refresh,
+  }),
+}));
+vi.mock("./ThreadQuestionCard", () => ({
+  ThreadQuestionCard: (props: { questionId: string; onAddedToComposer: () => void }) => (
+    <button type="button" data-card={props.questionId} onClick={props.onAddedToComposer}>
+      Card {props.questionId}
+    </button>
+  ),
+}));
+
+import { ThreadQuestionsSheet } from "./ThreadQuestionsSheet";
+
+async function renderSheet(onClose = () => {}) {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <ThreadQuestionsSheet
+        threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") }}
+        workspaceRoot={null}
+        composerActionsDisabled={false}
+        onClose={onClose}
+      />,
+    );
+  });
+  return { container, unmount: () => act(async () => root.unmount()) };
+}
+
+it("lists waiting, deferred and closed questions in that order, newest closed first", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  harness.workspace = {
+    questions: [
+      { id: "Q1", state: "answered", closedAt: "2026-01-01T00:00:00.000Z" },
+      { id: "Q2", state: "deferred", closedAt: null },
+      { id: "Q3", state: "open", closedAt: null },
+      { id: "Q4", state: "withdrawn", closedAt: "2026-01-02T00:00:00.000Z" },
+    ],
+  };
+  const { container, unmount } = await renderSheet();
+  try {
+    const order = [...container.querySelectorAll("[data-card]")].map((card) =>
+      card.getAttribute("data-card"),
+    );
+    expect(order).toEqual(["Q3", "Q2", "Q4", "Q1"]);
+    expect(container.textContent).toMatch(/Waiting.*Deferred.*Closed/);
+  } finally {
+    await unmount();
+  }
+});
+
+it("closes once a card puts its answer or reference in the composer", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
+  const onClose = vi.fn();
+  const { container, unmount } = await renderSheet(onClose);
+  try {
+    await act(async () => container.querySelector<HTMLElement>("[data-card]")?.click());
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([
+  {
+    name: "a thread without questions",
+    enabled: true,
+    workspace: { questions: [] },
+    error: null,
+    text: "No questions yet.",
+  },
+  {
+    name: "waiting cards turned off",
+    enabled: false,
+    workspace: null,
+    error: null,
+    text: "Waiting cards are off for this environment.",
+  },
+  { name: "a loading read", enabled: true, workspace: null, error: null, text: "Loading…" },
+])("explains $name", async ({ enabled, workspace, error, text }) => {
+  harness.enabled = enabled;
+  harness.workspace = workspace;
+  harness.error = error;
+  const { container, unmount } = await renderSheet();
+  try {
+    expect(container.textContent).toContain(text);
+    expect(container.querySelector("[data-card]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("offers a retry when the questions cannot be read", async () => {
+  harness.enabled = true;
+  harness.workspace = null;
+  harness.error = "Unknown method";
+  harness.refresh.mockClear();
+  const { container, unmount } = await renderSheet();
+  try {
+    expect(container.textContent).toContain("Could not load questions: Unknown method");
+    const retry = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try again",
+    );
+    await act(async () => retry?.click());
+    expect(harness.refresh).toHaveBeenCalledOnce();
+  } finally {
+    await unmount();
+  }
+});

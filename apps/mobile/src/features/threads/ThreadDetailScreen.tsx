@@ -199,6 +199,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadQuestionHistory } from "./questions/ThreadQuestionHistory";
 import { ThreadQuestionPane } from "./questions/ThreadQuestionPane";
+import { ThreadQuestionsSheet } from "./questions/ThreadQuestionsSheet";
 import { ThreadQuestionsSync } from "./questions/ThreadQuestionsSync";
 import { useWorkspaceQuestionRows } from "./questions/useWorkspaceQuestionRows";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
@@ -265,6 +266,9 @@ export interface ThreadDetailScreenProps {
   /** The thread's "Waiting and history" sheet, opened from the strip or the header. */
   readonly waitingSheetOpen?: boolean;
   readonly onWaitingSheetOpenChange?: (open: boolean) => void;
+  /** The thread's "Questions" sheet, opened from the header. */
+  readonly questionsSheetOpen?: boolean;
+  readonly onQuestionsSheetClose?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
@@ -1929,6 +1933,16 @@ function ThreadDetailBody(
                             workspaceRoot={props.threadCwd}
                           />
                         }
+                      />
+                    )}
+                    {props.draftMode ||
+                    props.selectedThreadDetailRef === null ||
+                    props.questionsSheetOpen !== true ? null : (
+                      <ThreadQuestionsSheet
+                        threadRef={props.selectedThreadDetailRef}
+                        workspaceRoot={props.threadCwd}
+                        composerActionsDisabled={props.queuedRunEdit !== null}
+                        onClose={() => props.onQuestionsSheetClose?.()}
                       />
                     )}
                     {props.draftMode ? null : (
