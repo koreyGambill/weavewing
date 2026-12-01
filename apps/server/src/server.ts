@@ -899,7 +899,11 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
   Layer.provideMerge(
-    Throughput.layer.pipe(Layer.provide(ProcessRunner.layer), Layer.provide(GitVcsDriver.layer)),
+    Throughput.layer.pipe(
+      Layer.provide(ProcessRunner.layer),
+      Layer.provide(GitVcsDriver.layer),
+      Layer.provide(RuntimeLayer.layerProjectService),
+    ),
   ),
   Layer.provideMerge(
     EvidenceService.layer.pipe(
