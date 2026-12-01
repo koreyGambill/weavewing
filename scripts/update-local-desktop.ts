@@ -473,13 +473,18 @@ function commandTarget(home: string) {
 /**
  * Saves the home's weavewing command before activation. A healthy desktop points it at its runtime,
  * but a desktop older than that cannot point it back after a rollback, so the update restores it.
+ * `expectedSha256` is the hash of the command this activation would publish, which a rollback
+ * recognizes even when no probe ever read it back.
  */
-export function snapshotCommandShim(home: string, directory: string) {
+export function snapshotCommandShim(home: string, directory: string, expectedSha256?: string) {
   NodeFS.rmSync(directory, { recursive: true, force: true });
   NodeFS.mkdirSync(directory, { recursive: true });
   const existed = NodeFS.existsSync(commandShimPath(home));
   if (existed) NodeFS.copyFileSync(commandShimPath(home), NodePath.join(directory, "weavewing"));
-  NodeFS.writeFileSync(NodePath.join(directory, "snapshot.json"), JSON.stringify({ existed }));
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "snapshot.json"),
+    JSON.stringify({ existed, ...(expectedSha256 ? { expectedSha256 } : {}) }),
+  );
   return { existed };
 }
 
@@ -519,17 +524,21 @@ export async function verifyCommandShim(
 
 /**
  * Puts back the command {@link snapshotCommandShim} saved, or removes one that did not exist, but
- * only while the command is still the one this activation published; any other is left alone.
+ * only while the command is one this activation published, as expected or as a probe read it back;
+ * any other is left alone.
  */
 export function restoreCommandShim(home: string, directory: string) {
   const record = NodePath.join(directory, "snapshot.json");
+  if (!NodeFS.existsSync(record)) return { restored: false };
+  const { existed, expectedSha256 } = JSON.parse(NodeFS.readFileSync(record, "utf8"));
   const published = NodePath.join(directory, "published.json");
-  if (!NodeFS.existsSync(record) || !NodeFS.existsSync(published)) return { restored: false };
+  const observedSha256 = NodeFS.existsSync(published)
+    ? JSON.parse(NodeFS.readFileSync(published, "utf8")).sha256
+    : undefined;
   const shim = commandShimPath(home);
   const current = NodeFS.existsSync(shim) ? fileSha256(shim) : null;
-  if (current !== JSON.parse(NodeFS.readFileSync(published, "utf8")).sha256)
+  if (current === null || (current !== expectedSha256 && current !== observedSha256))
     return { restored: false, changed: true };
-  const { existed } = JSON.parse(NodeFS.readFileSync(record, "utf8"));
   if (!existed) {
     NodeFS.rmSync(shim, { force: true });
     return { restored: true, existed };
@@ -914,7 +923,11 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     return { installed: true, digest: config.digest };
   }
   if (mode === "snapshot-command")
-    return snapshotCommandShim(config.wslHome, NodePath.join(config.output, "command-rollback"));
+    return snapshotCommandShim(
+      config.wslHome,
+      NodePath.join(config.output, "command-rollback"),
+      config.commandSha256,
+    );
   if (mode === "verify-command")
     return verifyCommandShim(
       config.wslHome,
@@ -1602,6 +1615,7 @@ async function main() {
       notifyThread: values["notify-thread"],
       source: await windowsPath(NodePath.join(output, "windows/win-unpacked")),
       digest: "",
+      commandSha256: "",
       exeHash: updatePath === "wsl-only" ? (installed.exeHash ?? "") : "",
       shellHash: updatePath === "wsl-only" ? (installed.shellHash ?? "") : "",
       archive: "",
@@ -1737,9 +1751,10 @@ async function main() {
       config.exeHash = hash(NodePath.join(output, "windows/win-unpacked/Weavewing.exe"));
       config.shellHash = hash(NodePath.join(output, "windows/win-unpacked/resources/app.asar"));
     }
-    const { buildWslRuntimeInstallScript, buildWslCommandShimScript } = await import(
-      new URL("../apps/desktop/src/wsl/DesktopWslEnvironment.ts", import.meta.url).href
-    );
+    const { buildWslRuntimeInstallScript, buildWslCommandShimScript, renderWslCommandShim } =
+      await import(
+        new URL("../apps/desktop/src/wsl/DesktopWslEnvironment.ts", import.meta.url).href
+      );
     NodeFS.writeFileSync(
       NodePath.join(output, "runtime-install.sh"),
       buildWslRuntimeInstallScript(archive, `sha256-${config.digest}`, config.digest),
@@ -1748,6 +1763,9 @@ async function main() {
       NodePath.join(output, "command-publish.sh"),
       buildWslCommandShimScript(`sha256-${config.digest}`),
     );
+    config.commandSha256 = NodeCrypto.createHash("sha256")
+      .update(renderWslCommandShim(NodePath.dirname(config.wslHome), `sha256-${config.digest}`))
+      .digest("hex");
     saveConfig();
     await powershell([
       "-File",

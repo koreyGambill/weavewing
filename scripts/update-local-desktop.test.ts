@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - Fixtures exercise the standalone worker without Effect dependencies.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -877,6 +878,22 @@ it.each([
   expect(NodeFS.readdirSync(NodePath.dirname(fixture.shim))).toEqual(
     previous === null ? [] : ["weavewing"],
   );
+});
+
+it("rolls back a command published before any probe read it back", async () => {
+  const { renderWslCommandShim } = await import(
+    new URL("../apps/desktop/src/wsl/DesktopWslEnvironment.ts", import.meta.url).href
+  );
+  using fixture = commandFixture('#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n');
+  const published = renderWslCommandShim(NodePath.dirname(fixture.home), "sha256-new");
+  const expectedSha256 = NodeCrypto.createHash("sha256").update(published).digest("hex");
+  snapshotCommandShim(fixture.home, fixture.saved, expectedSha256);
+  // The candidate desktop published its command, and the rollback began before a health probe ran.
+  fixture.write(published);
+
+  expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: true });
+
+  expect(NodeFS.readFileSync(fixture.shim, "utf8")).toContain("sha256-old");
 });
 
 it.each([

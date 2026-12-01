@@ -23,6 +23,7 @@ import {
   layer as layerDesktopWslEnvironment,
   buildWslRuntimeInstallScript,
   buildWslCommandShimScript,
+  renderWslCommandShim,
   makeIsAvailable,
   buildWslRuntimeInvalidateScript,
   buildWslRuntimePruneScript,
@@ -208,6 +209,10 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(runShell(`test -e ${sh(fixture.commandShim)}`).status).not.toBe(0);
     expect(fixture.publish().status).toBe(0);
     expect(runCommand()).toBe(`first ${home} __ssh-helper\n755\n`);
+    // An updater hashes this rendering to recognize the command an activation published.
+    expect(runShell(`cat ${sh(fixture.commandShim)}`).stdout).toBe(
+      renderWslCommandShim(`${fixture.work}/home`, fixture.runtimeId),
+    );
     // An updater stages the next runtime while the current one still serves SSH launches.
     expect(
       runShell(

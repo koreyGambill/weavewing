@@ -263,6 +263,34 @@ const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
+const COMMAND_SHIM_HOME_LINE = 'export T3CODE_HOME="${T3CODE_HOME:-$home}"';
+const COMMAND_SHIM_TAIL = [
+  'if [ ! -x "$app" ]; then',
+  `  echo "${DesktopCliShim.MOVED}" >&2`,
+  "  exit 127",
+  "fi",
+  'exec "$app" "$@"',
+];
+const commandShimWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+/**
+ * The exact command {@link buildWslCommandShimScript} writes for a runtime in a WSL home, so an
+ * updater can recognize the command an activation published before anything reads it back.
+ */
+export const renderWslCommandShim = (userHome: string, runtimeId: string): string => {
+  const t3Home = `${userHome}/.t3`;
+  return [
+    "#!/bin/sh",
+    `# ${DesktopCliShim.MARKER}`,
+    `export T3CODE_CLI_PATH=${commandShimWord(`${t3Home}/command/${CLI_COMMAND_NAME}`)}`,
+    `home=${commandShimWord(t3Home)}`,
+    COMMAND_SHIM_HOME_LINE,
+    `app=${commandShimWord(`${t3Home}/wsl-runtime/${sanitizeWslRuntimeId(runtimeId)}/t3`)}`,
+    ...COMMAND_SHIM_TAIL,
+    "",
+  ].join("\n");
+};
+
 /**
  * Points $HOME/.t3/command/weavewing, which SSH launches run, at a runtime's t3. Run it only once
  * that runtime's server is healthy, so staging never moves it. It writes DesktopCliShim's text,
@@ -288,17 +316,9 @@ export const buildWslCommandShimScript = (runtimeId: string): string =>
     `    printf '%s\\n' '#!/bin/sh' ${shellQuote(`# ${DesktopCliShim.MARKER}`)}`,
     `    printf 'export T3CODE_CLI_PATH=%s\\n' "$(shell_word "$command_shim")"`,
     `    printf 'home=%s\\n' "$(shell_word "$HOME/.t3")"`,
-    `    printf '%s\\n' ${shellQuote('export T3CODE_HOME="${T3CODE_HOME:-$home}"')}`,
+    `    printf '%s\\n' ${shellQuote(COMMAND_SHIM_HOME_LINE)}`,
     `    printf 'app=%s\\n' "$(shell_word "$runtime_root/t3")"`,
-    `    printf '%s\\n' ${[
-      'if [ ! -x "$app" ]; then',
-      `  echo "${DesktopCliShim.MOVED}" >&2`,
-      "  exit 127",
-      "fi",
-      'exec "$app" "$@"',
-    ]
-      .map(shellQuote)
-      .join(" ")}`,
+    `    printf '%s\\n' ${COMMAND_SHIM_TAIL.map(shellQuote).join(" ")}`,
     '  } > "$shim_tmp" || ! chmod 755 "$shim_tmp"; then',
     '    rm -f "$shim_tmp"',
     "    return 1",
