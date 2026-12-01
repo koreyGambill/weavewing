@@ -12,13 +12,15 @@ import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Notice } from "../../components/ui/Notice";
 import { Sheet } from "../../components/ui/Sheet";
-import { upsertStatusSource } from "../../state/status-sources";
+import { readRemovableStatusSource, upsertStatusSource } from "../../state/status-sources";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  statusSourceChangeErrorMessage,
   statusSourceEditDraft,
   statusSourceEditInput,
   statusSourcePolls,
-  statusSourceSaveErrorMessage,
+  statusSourceProbesUrl,
+  statusSourceTargetOrigin,
   type StatusSourceEditDraft,
 } from "./statusSources.logic";
 
@@ -35,6 +37,7 @@ export function StatusSourceEditSheet(props: {
   const save = useAtomCommand(upsertStatusSource, {
     label: "status source edit",
     reportFailure: false,
+    reportDefect: false,
   });
   const [draft, setDraft] = useState(() => statusSourceEditDraft(props.initialSource));
   const [open, setOpen] = useState(true);
@@ -48,7 +51,12 @@ export function StatusSourceEditSheet(props: {
 
   const submit = async () => {
     if (saving.current || source === null || !canEdit) return;
-    const next = statusSourceEditInput(source, draft, props.initialSource);
+    const live = readRemovableStatusSource(environmentId, source.config.id);
+    if (live === null)
+      return setError(
+        "This server is not connected or no longer allows status checks. Reconnect it and try again.",
+      );
+    const next = statusSourceEditInput(live, draft, props.initialSource);
     if (next.kind === "invalid") return setError(next.message);
     if (next.kind === "unchanged") return setOpen(false);
     saving.current = true;
@@ -58,10 +66,19 @@ export function StatusSourceEditSheet(props: {
     setPending(false);
     if (result._tag === "Success") return setOpen(false);
     if (!isAtomCommandInterrupted(result))
-      setError(statusSourceSaveErrorMessage(squashAtomCommandFailure(result)));
+      setError(
+        statusSourceChangeErrorMessage(
+          squashAtomCommandFailure(result),
+          "Could not save the check. Try again.",
+        ),
+      );
   };
 
   const polls = statusSourcePolls(kind);
+  const probesUrl = statusSourceProbesUrl(kind);
+  const origin = probesUrl
+    ? statusSourceTargetOrigin((source ?? props.initialSource).config.target)
+    : null;
   return (
     <Sheet title="Edit status source" open={open} dismissDisabled={pending} onClose={props.onClose}>
       <FitSheet
@@ -71,19 +88,29 @@ export function StatusSourceEditSheet(props: {
         keyboardDismissMode="on-drag"
         contentContainerClassName="gap-4 px-5 pt-2"
         footer={
-          <View className="flex-row gap-3">
-            <View className="flex-1">
-              <Button label="Cancel" fullWidth disabled={pending} onPress={() => setOpen(false)} />
-            </View>
-            <View className="flex-1">
-              <Button
-                label="Save"
-                tone="primary"
-                fullWidth
-                loading={pending}
-                disabled={pending || source === null || !canEdit}
-                onPress={() => void submit()}
-              />
+          <View className="gap-3">
+            {error ? (
+              <Notice tone="danger" icon="exclamationmark.triangle" message={error} />
+            ) : null}
+            <View className="flex-row gap-3">
+              <View className="flex-1">
+                <Button
+                  label="Cancel"
+                  fullWidth
+                  disabled={pending}
+                  onPress={() => setOpen(false)}
+                />
+              </View>
+              <View className="flex-1">
+                <Button
+                  label="Save"
+                  tone="primary"
+                  fullWidth
+                  loading={pending}
+                  disabled={pending || source === null || !canEdit}
+                  onPress={() => void submit()}
+                />
+              </View>
             </View>
           </View>
         }
@@ -102,10 +129,8 @@ export function StatusSourceEditSheet(props: {
                 : "Editing status sources needs settings access on this server."
             }
           />
-        ) : error ? (
-          <Notice tone="danger" icon="exclamationmark.triangle" message={error} />
         ) : null}
-        <Field
+        <StatusSourceField
           label="Name"
           value={draft.name}
           disabled={pending}
@@ -113,7 +138,7 @@ export function StatusSourceEditSheet(props: {
         />
         {polls ? (
           <>
-            <Field
+            <StatusSourceField
               label="Interval (seconds)"
               value={draft.intervalSeconds}
               hint="30 to 86400"
@@ -121,7 +146,7 @@ export function StatusSourceEditSheet(props: {
               disabled={pending}
               onChange={(intervalSeconds) => edit({ intervalSeconds })}
             />
-            <Field
+            <StatusSourceField
               label="Timeout (seconds)"
               value={draft.timeoutSeconds}
               hint="1 to 60"
@@ -131,22 +156,64 @@ export function StatusSourceEditSheet(props: {
             />
           </>
         ) : null}
-        <Text className="text-sm text-foreground-muted">
-          Change the URL, command or headers in the web or desktop app.
-        </Text>
+        {probesUrl ? (
+          <>
+            {origin ? (
+              <View className="gap-1">
+                <Text className="text-sm text-foreground-muted">Current URL origin</Text>
+                <Text className="text-base text-foreground">{origin}</Text>
+                <Text className="text-sm text-foreground-muted">
+                  The full URL and headers are stored on the server and never shown.
+                </Text>
+              </View>
+            ) : null}
+            <StatusSourceField
+              label="Replacement URL"
+              value={draft.target}
+              hint="Leave blank to keep the saved URL"
+              url
+              disabled={pending}
+              onChange={(target) => edit({ target })}
+            />
+            <StatusSourceField
+              label="Request headers (JSON)"
+              value={draft.headers}
+              hint="Leave blank to keep the saved headers"
+              json
+              disabled={pending}
+              onChange={(headers) => edit({ headers })}
+            />
+            <Text className="text-sm text-foreground-muted">
+              {
+                "A JSON object of header names to values replaces all saved headers. Enter {} to clear them."
+              }
+            </Text>
+          </>
+        ) : (
+          <Text className="text-sm text-foreground-muted">
+            {kind === "command"
+              ? "Change the command in the web or desktop app."
+              : "Rotate the webhook secret in the web or desktop app."}
+          </Text>
+        )}
       </FitSheet>
     </Sheet>
   );
 }
 
-function Field(props: {
+export function StatusSourceField(props: {
   readonly label: string;
   readonly value: string;
   readonly hint?: string;
   readonly numeric?: boolean;
+  /** Takes a URL, which can carry credentials: no autocapitalization, autocorrection or autofill. */
+  readonly url?: boolean;
+  /** Takes JSON that can carry credentials: multiline, with no autocorrection or autofill. */
+  readonly json?: boolean;
   readonly disabled: boolean;
   readonly onChange: (value: string) => void;
 }) {
+  const verbatim = props.url || props.json;
   return (
     <View className="gap-1.5">
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
@@ -155,7 +222,18 @@ function Field(props: {
         accessibilityHint={props.hint}
         value={props.value}
         editable={!props.disabled}
-        keyboardType={props.numeric ? "number-pad" : "default"}
+        keyboardType={props.numeric ? "number-pad" : props.url ? "url" : "default"}
+        multiline={props.json}
+        {...(verbatim
+          ? {
+              autoCapitalize: "none" as const,
+              autoCorrect: false,
+              spellCheck: false,
+              autoComplete: "off" as const,
+              importantForAutofill: "no" as const,
+              textContentType: "none" as const,
+            }
+          : {})}
         placeholder={props.hint}
         onChangeText={props.onChange}
       />

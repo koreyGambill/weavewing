@@ -1,4 +1,5 @@
 import {
+  EnvironmentAuthorizationError,
   StatusSourceConfig,
   StatusSourceIntervalSeconds,
   StatusSourceTimeoutSeconds,
@@ -101,8 +102,33 @@ export interface StatusEnvironment {
   readonly permitted: boolean;
 }
 
-export function isStatusEnvironmentReadable(environment: StatusEnvironment): boolean {
+export function isStatusEnvironmentReadable(
+  environment: Pick<StatusEnvironment, "supported" | "permitted">,
+): boolean {
   return environment.supported && environment.permitted;
+}
+
+/** What a status source change needs to know about its environment as of now. */
+export interface StatusSourceHostState extends Pick<StatusEnvironment, "supported" | "permitted"> {
+  readonly connected: boolean;
+}
+
+export function statusSourceHostReady(host: StatusSourceHostState): boolean {
+  return host.connected && isStatusEnvironmentReadable(host);
+}
+
+/**
+ * The environment's own source with `sourceId` in its live list, or null once the host cannot
+ * take the change or the row is gone, unloaded or only a mirrored copy.
+ */
+export function removableStatusSource(
+  host: StatusSourceHostState,
+  result: AsyncResult.AsyncResult<ReadonlyArray<StatusSource>, unknown>,
+  sourceId: string,
+): StatusSource | null {
+  if (!statusSourceHostReady(host) || !AsyncResult.isSuccess(result)) return null;
+  const source = result.value.find((candidate) => candidate.config.id === sourceId);
+  return source && isStatusSourceEditable(source) ? source : null;
 }
 
 export interface StatusEnvironmentGroup {
@@ -192,14 +218,71 @@ export interface StatusSourceEditDraft {
   readonly name: string;
   readonly intervalSeconds: string;
   readonly timeoutSeconds: string;
+  /** A replacement URL; blank keeps the one the server stores. */
+  readonly target: string;
+  /** A replacement header map as JSON; blank keeps the saved headers and `{}` clears them. */
+  readonly headers: string;
 }
 
+/**
+ * The form for editing `source`. The URL and headers start blank because the client only sees the
+ * public origin, never the stored URL or headers.
+ */
 export function statusSourceEditDraft(source: Pick<StatusSource, "config">): StatusSourceEditDraft {
   return {
     name: source.config.name,
     intervalSeconds: String(source.config.intervalSeconds),
     timeoutSeconds: String(source.config.timeoutSeconds),
+    target: "",
+    headers: "",
   };
+}
+
+/** Wing status and HTTP health sources probe a URL, so their URL and headers can be replaced. */
+export function statusSourceProbesUrl(kind: StatusSourceKind): boolean {
+  return kind === "wing-status" || kind === "http-health";
+}
+
+const MAX_HEADERS = 32;
+const MAX_HEADER_NAME = 200;
+const MAX_HEADER_VALUE = 8192;
+
+type HeadersParse =
+  | { readonly kind: "valid"; readonly headers: Record<string, string> }
+  | { readonly kind: "invalid"; readonly message: string };
+
+/** Parses a header map the way the web editor does and holds it to the server's bounds. */
+function parseStatusSourceHeaders(text: string): HeadersParse {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    Object.values(parsed).some((value) => typeof value !== "string")
+  )
+    return { kind: "invalid", message: "Headers must be a JSON object with string values." };
+  const headers = parsed as Record<string, string>;
+  const entries = Object.entries(headers);
+  if (
+    entries.length > MAX_HEADERS ||
+    entries.some(
+      ([name, value]) =>
+        name.length > MAX_HEADER_NAME ||
+        value.length > MAX_HEADER_VALUE ||
+        /[\r\n]/.test(name + value),
+    )
+  )
+    return {
+      kind: "invalid",
+      message:
+        "Use up to 32 headers, with names up to 200 characters, values up to 8192 characters and no line breaks.",
+    };
+  return { kind: "valid", headers };
 }
 
 export type StatusSourceEditResult =
@@ -208,9 +291,11 @@ export type StatusSourceEditResult =
   | { readonly kind: "save"; readonly input: StatusSourceUpsertInput };
 
 const isName = Schema.is(StatusSourceConfig.fields.name);
+const isTarget = Schema.is(StatusSourceConfig.fields.target);
 const isInterval = Schema.is(StatusSourceIntervalSeconds);
 const isTimeout = Schema.is(StatusSourceTimeoutSeconds);
 const isStatusSourcesError = Schema.is(StatusSourcesError);
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 function wholeNumber(text: string): number | null {
   return /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
@@ -218,8 +303,8 @@ function wholeNumber(text: string): number | null {
 
 /**
  * The upsert that applies `draft` to `source`. It names the source's current kind and icon because
- * the payload requires them, and leaves out unchanged timings, the target, headers and sharing, so
- * the server keeps what it stores, including credentials this client never sees.
+ * the payload requires them, and leaves out unchanged timings, sharing, and a blank URL or headers,
+ * so the server keeps what it stores, including credentials this client never sees.
  */
 export function statusSourceEditInput(
   source: Pick<StatusSource, "config">,
@@ -251,15 +336,128 @@ export function statusSourceEditInput(
         : { timeoutSeconds }),
     };
   }
-  if (name === config.name && Object.keys(timing).length === 0) return { kind: "unchanged" };
+  let probe: Pick<StatusSourceUpsertInput, "target" | "headers"> = {};
+  if (statusSourceProbesUrl(config.kind)) {
+    const target = draft.target.trim();
+    if (target && (!isTarget(target) || !parseHttpUrl(target)))
+      return {
+        kind: "invalid",
+        message: "Enter an http or https URL, or leave the URL blank to keep the saved one.",
+      };
+    let headers: Record<string, string> | undefined;
+    if (draft.headers.trim()) {
+      const parsed = parseStatusSourceHeaders(draft.headers);
+      if (parsed.kind === "invalid") return parsed;
+      headers = parsed.headers;
+    }
+    probe = {
+      ...(target ? { target } : {}),
+      ...(headers === undefined ? {} : { headers }),
+    };
+  }
+  if (name === config.name && Object.keys(timing).length === 0 && Object.keys(probe).length === 0)
+    return { kind: "unchanged" };
   return {
     kind: "save",
-    input: { id: config.id, name, kind: config.kind, icon: config.icon, ...timing },
+    input: { id: config.id, name, kind: config.kind, icon: config.icon, ...timing, ...probe },
   };
 }
 
-export function statusSourceSaveErrorMessage(error: unknown): string {
-  if (isStatusSourcesError(error) && error.operation === "source-not-found")
-    return "This source was removed on the server.";
-  return error instanceof Error && error.message ? error.message : "Could not save the source.";
+/** The kinds this client can create; command and webhook sources need the web or desktop app. */
+export type StatusSourceAddKind = Extract<StatusSourceKind, "wing-status" | "http-health">;
+
+export interface StatusSourceAddDraft {
+  readonly kind: StatusSourceAddKind;
+  readonly name: string;
+  readonly target: string;
+  readonly intervalSeconds: string;
+  readonly timeoutSeconds: string;
+  readonly shared: boolean;
+}
+
+/** The web app's defaults for a new source. */
+export function statusSourceAddDraft(): StatusSourceAddDraft {
+  return {
+    kind: "wing-status",
+    name: "",
+    target: "",
+    intervalSeconds: "60",
+    timeoutSeconds: "10",
+    shared: true,
+  };
+}
+
+export type StatusSourceAddResult =
+  | { readonly kind: "invalid"; readonly message: string }
+  | { readonly kind: "save"; readonly input: StatusSourceUpsertInput };
+
+/**
+ * The upsert that creates `draft`. The server checks the URL and assigns the ID; this only catches
+ * what a person can fix before sending. Sharing is sent only when turned off, as the web app does,
+ * and only to an environment that shares sources.
+ */
+export function statusSourceAddInput(
+  draft: StatusSourceAddDraft,
+  sharing: boolean,
+): StatusSourceAddResult {
+  const name = draft.name.trim();
+  if (!isName(name)) return { kind: "invalid", message: "Enter a name of up to 200 characters." };
+  const target = draft.target.trim();
+  if (!isTarget(target) || !parseHttpUrl(target))
+    return { kind: "invalid", message: "Enter an http or https URL." };
+  const intervalSeconds = wholeNumber(draft.intervalSeconds);
+  if (intervalSeconds === null || !isInterval(intervalSeconds))
+    return { kind: "invalid", message: "Use an interval of 30 to 86400 seconds." };
+  const timeoutSeconds = wholeNumber(draft.timeoutSeconds);
+  if (timeoutSeconds === null || !isTimeout(timeoutSeconds))
+    return { kind: "invalid", message: "Use a timeout of 1 to 60 seconds." };
+  return {
+    kind: "save",
+    input: {
+      name,
+      kind: draft.kind,
+      icon: "activity",
+      target,
+      intervalSeconds,
+      timeoutSeconds,
+      ...(sharing && !draft.shared ? { shared: false } : {}),
+    },
+  };
+}
+
+function parseHttpUrl(text: string): URL | null {
+  try {
+    const url = new URL(text);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Older saved targets can include the full URL. Display only its HTTP(S) origin. */
+export function statusSourceTargetOrigin(target: string): string | null {
+  const url = parseHttpUrl(target);
+  return url ? `${url.origin}/` : null;
+}
+
+/**
+ * Copy for an add, edit or remove the server refused. It names no URL and repeats no server detail, so
+ * it is safe to show and never needs logging.
+ */
+export function statusSourceChangeErrorMessage(error: unknown, fallback: string): string {
+  if (isAuthorizationError(error))
+    return "This connection is not allowed to change status checks on this server.";
+  if (!isStatusSourcesError(error)) return fallback;
+  switch (error.operation) {
+    case "source-not-found":
+      return "This check was already removed on the server.";
+    case "invalid-target":
+      return "The server did not accept this URL. Enter an http or https URL.";
+    case "invalid-headers":
+      return "The server did not accept these headers.";
+    case "source-limit":
+      return "This server already runs as many status checks as it allows.";
+    default:
+      return fallback;
+  }
 }

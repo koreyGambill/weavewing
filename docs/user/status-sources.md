@@ -73,7 +73,11 @@ moves to **Dismissed**; a later episode can raise a new alert.
 
 Choose **Snooze** and select a time or duration to mute a source's notifications while its status continues updating.
 Choose **Unsnooze** to resume early. Remove a source to stop checking it. No sources are added
-automatically. Configure sources in the web or desktop app. In the mobile app, **Settings > Status**
-shows each source's state and checks. Expand a source this environment runs and choose **Edit** to
-change its name and, unless it is a webhook, its interval and timeout. Its URL, command and headers
-stay as they are. Sources shared from a linked environment are read-only.
+automatically.
+
+On mobile, open **Settings > Status** to see status checks or add an HTTP health or Wing status check.
+Expand a check this environment runs and choose **Edit** to change its name and, for checks that poll,
+its interval and timeout. For HTTP health and Wing status, you can also replace the URL or the full
+set of request headers. Leave a replacement field blank to keep its saved value. Enter `{}` to clear
+the headers. Use the web or desktop app to set up command and webhook checks. Sources shared from a
+linked environment are read-only.
