@@ -59,6 +59,7 @@ export function ThreadInspectSheet(props: {
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<LegendListRef>(null);
+  const pickerScroll = useRef<number | null>(null);
   const [section, setSection] = useState<InspectSection>("loads");
   const [selection, setSelection] = useState<InspectRunSelection>(LATEST_RUN);
   const [choosingRun, setChoosingRun] = useState(false);
@@ -78,7 +79,11 @@ export function ThreadInspectSheet(props: {
   const showRunChoices = choosingRun && canChooseRun;
   const selectedKey = runSelectionKey(effective);
   const closeChoices = () => {
-    list.current?.scrollToOffset({ offset: 0, animated: false });
+    const scroller = list.current;
+    const offset = pickerScroll.current;
+    if (showRunChoices && scroller && offset !== null && scroller.getState().scroll !== offset) {
+      void scroller.scrollToOffset({ offset, animated: false });
+    }
     setChoosingRun(false);
   };
 
@@ -153,7 +158,15 @@ export function ThreadInspectSheet(props: {
               canChooseRun={canChooseRun}
               refreshing={read.isPending}
               canRefresh={view.kind !== "denied" && view.kind !== "older-server"}
-              onToggleRuns={() => setChoosingRun(!showRunChoices)}
+              onToggleRuns={() => {
+                if (showRunChoices) {
+                  closeChoices();
+                } else {
+                  // Preserve the native header inset when returning from a long list.
+                  pickerScroll.current = list.current?.getState().scroll ?? null;
+                  setChoosingRun(true);
+                }
+              }}
               onRefresh={read.refresh}
             />
             {status}
