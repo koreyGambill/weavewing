@@ -158,10 +158,10 @@ export function useArtifactAnswerWorkspace(threadRef: ScopedThreadRef) {
   return {
     ...read,
     refreshForStage: async () => {
-      const result = await executeAtomQuery(appAtomRegistry, workspaceQuery(threadRef), {
-        refresh: true,
-        reportFailure: false,
-      });
+      const query = workspaceQuery(threadRef);
+      // A background poll may already have sampled the workspace before the tap.
+      appAtomRegistry.refresh(query);
+      const result = await executeAtomQuery(appAtomRegistry, query, { reportFailure: false });
       return AsyncResult.isSuccess(result)
         ? latestWorkspace(appAtomRegistry, threadRef, result.value)
         : null;
