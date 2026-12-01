@@ -7,10 +7,13 @@ import {
   ProjectId,
   ScheduledTaskId,
   ThreadId,
+  DEFAULT_REVIEW_TARGETS,
   MAX_EVENT_FILTER_THREADS,
+  MAX_REVIEW_RULES,
   type ScheduledTask,
   type ScheduledTaskEventSchedule,
   type ScheduledTaskGrant,
+  type ScheduledTaskReviewAgent,
 } from "@t3tools/contracts";
 import {
   createDraft,
@@ -19,6 +22,12 @@ import {
   grantUpdateFromDraft,
   limitsDraftErrors,
   eventTriggerNeedsMultipleProjects,
+  reviewAgentUpdateFromDraft,
+  reviewSettingsEdited,
+  reviewSettingsErrors,
+  toggleReviewThread,
+  updateReviewSettings,
+  type ReviewSettingsDraft,
   hasScheduledTaskDraftChanges,
   scheduledTaskDefaultModel,
   DEFAULT_SCHEDULE,
@@ -485,7 +494,13 @@ describe("automation limits", () => {
   });
 
   it("never writes the grant of a review automation", () => {
-    const review = taskWith(stored, { type: "review" } as unknown as ScheduledTask["agent"]);
+    const review = taskWith(stored, {
+      type: "review",
+      kind: "standards",
+      rules: [{ id: "sample", title: "Sample rule", instructions: "Check the sample" }],
+      targets: DEFAULT_REVIEW_TARGETS,
+      delivery: "alerts",
+    });
     expect(grantUpdateFromDraft(edited(review, { maxCostUsd: "3" }), stored)).toBeUndefined();
   });
 
@@ -508,5 +523,137 @@ describe("automation limits", () => {
     expect(
       errors({ maxCostUsd: "50.01", maxTokens: "1.5", maxSubagents: "-1", maxRunsPerHour: "0" }),
     ).toEqual(["maxCostUsd", "maxTokens", "maxSubagents", "maxRunsPerHour"]);
+  });
+});
+
+describe("review settings", () => {
+  const saved: ScheduledTaskReviewAgent = {
+    type: "review",
+    kind: "standards",
+    rules: [{ id: "rule-a", title: "Sample rule", instructions: "Check the sample" }],
+    instructionFiles: ["~/sample-standards.md"],
+    includeProjectAgents: true,
+    targets: { ...DEFAULT_REVIEW_TARGETS, minAgeMs: 60_000, updatedWithinMs: 3_600_000 },
+    delivery: "thread-or-alert",
+  };
+  const reviewTask = (agent: ScheduledTaskReviewAgent) =>
+    ({
+      id: ScheduledTaskId.make("task"),
+      title: "Review",
+      prompt: "Read-only review",
+      enabled: true,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+      projectId: ProjectId.make("project"),
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "model" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      agent,
+    }) as unknown as ScheduledTask;
+  const edit = (update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) =>
+    updateReviewSettings(editDraft(reviewTask(saved)), update);
+
+  it("opens only review automations with their saved settings", () => {
+    expect(createDraft(null, null).review).toBeUndefined();
+    expect(editDraft(reviewTask(saved)).review).toMatchObject({
+      rules: saved.rules,
+      instructionFiles: "~/sample-standards.md",
+      includeProjectAgents: true,
+      targetState: "active",
+      threadIds: [],
+      includeChildren: true,
+      delivery: "thread-or-alert",
+    });
+  });
+
+  it("omits the agent when nothing changed, even if the live review moved on", () => {
+    const draft = editDraft(reviewTask(saved));
+    expect(reviewSettingsEdited(draft)).toBe(false);
+    expect(reviewAgentUpdateFromDraft(draft, { ...saved, delivery: "alerts" })).toBeUndefined();
+  });
+
+  it("applies edited fields over the live review and keeps the rest", () => {
+    const live: ScheduledTaskReviewAgent = {
+      ...saved,
+      kind: "context-review",
+      rules: [...saved.rules, { id: "rule-b", title: "Other rule", instructions: "Check more" }],
+      targets: { ...saved.targets, state: "all" },
+    };
+    const draft = edit((review) => ({ ...review, delivery: "alerts", includeChildren: false }));
+    expect(reviewSettingsEdited(draft)).toBe(true);
+    expect(reviewAgentUpdateFromDraft(draft, live)).toEqual({
+      ...live,
+      targets: { ...live.targets, includeChildren: false },
+      delivery: "alerts",
+    });
+  });
+
+  it("trims edited rules and target threads replace the saved list", () => {
+    const thread = ThreadId.make("thread-a");
+    const draft = edit((review) =>
+      toggleReviewThread(
+        {
+          ...review,
+          rules: [{ id: "rule-a", title: "  Renamed rule ", instructions: " Check again " }],
+        },
+        thread,
+      ),
+    );
+    expect(reviewAgentUpdateFromDraft(draft, saved)).toMatchObject({
+      rules: [{ id: "rule-a", title: "Renamed rule", instructions: "Check again" }],
+      targets: { threadIds: [thread], minAgeMs: 60_000, updatedWithinMs: 3_600_000 },
+    });
+    expect(toggleReviewThread(draft.review!, thread).threadIds).toEqual([]);
+  });
+
+  it("clears instruction files and the project AGENTS option by dropping their keys", () => {
+    const update = reviewAgentUpdateFromDraft(
+      edit((review) => ({ ...review, instructionFiles: " \n ", includeProjectAgents: false })),
+      saved,
+    );
+    expect(update).not.toHaveProperty("instructionFiles");
+    expect(update).not.toHaveProperty("includeProjectAgents");
+  });
+
+  it("accepts absolute and ~/ instruction paths, one per line", () => {
+    const draft = edit((review) => ({
+      ...review,
+      instructionFiles: "/srv/sample/AGENTS.md\n\n  ~/notes/standards.md  ",
+    }));
+    expect(reviewAgentUpdateFromDraft(draft, saved)?.instructionFiles).toEqual([
+      "/srv/sample/AGENTS.md",
+      "~/notes/standards.md",
+    ]);
+  });
+
+  it("refuses relative paths, blank rules and out-of-bounds counts", () => {
+    const errors = (patch: Partial<ReviewSettingsDraft>) => {
+      const draft = edit((review) => ({ ...review, ...patch }));
+      expect(reviewAgentUpdateFromDraft(draft, saved)).toBeNull();
+      return reviewSettingsErrors(draft.review!).map((error) => error.message);
+    };
+    expect(errors({ instructionFiles: "docs/standards.md" })).toEqual([
+      "Use an absolute or ~/ path for instruction file docs/standards.md.",
+    ]);
+    expect(errors({ instructionFiles: Array(33).fill("~/a.md").join("\n") })).toEqual([
+      "Use at most 32 instruction files.",
+    ]);
+    expect(errors({ rules: [{ id: "rule-a", title: " ", instructions: "" }] })).toEqual([
+      "Rule 1 needs a title.",
+      "Rule 1 needs instructions.",
+    ]);
+    expect(errors({ rules: [] })).toEqual([`Add between 1 and ${MAX_REVIEW_RULES} rules.`]);
+  });
+
+  it("counts review edits as unsaved changes", () => {
+    const initial = editDraft(reviewTask(saved));
+    expect(hasScheduledTaskDraftChanges(initial, editDraft(reviewTask(saved)))).toBe(false);
+    expect(
+      hasScheduledTaskDraftChanges(
+        initial,
+        updateReviewSettings(initial, (review) => ({ ...review, targetState: "closed" })),
+      ),
+    ).toBe(true);
   });
 });

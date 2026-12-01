@@ -42,8 +42,11 @@ import {
 import {
   moveDraftToThread,
   toggleEventTriggerThread,
+  toggleReviewThread,
   unbindDraftFromThread,
   updateEventTrigger,
+  updateReviewSettings,
+  type ScheduledTaskDraft,
 } from "./scheduledTaskDraft";
 
 function MissingTaskDraft() {
@@ -345,12 +348,82 @@ function SelectedEventThreadRow(props: {
 }
 
 export function ScheduledTaskEventThreadPickerRouteScreen() {
-  const insets = useSafeAreaInsets();
-  const { editor, readEditor, setEditor } = useScheduledTaskEditor();
-  const environmentId = editor?.environmentId ?? null;
+  const { editor, setEditor } = useScheduledTaskEditor();
   const event = editor?.draft.schedule.mode === "event" ? editor.draft.schedule.event : undefined;
-  const projectIds = event?.projectIds ?? null;
-  const selected = event?.threadIds ?? [];
+  const savedEvent = event?.saved.event;
+  return (
+    <ThreadFilterPicker
+      title="Trigger threads"
+      environmentId={editor?.environmentId ?? null}
+      available={event !== undefined && savedEvent !== "status_transition"}
+      projectIds={event?.projectIds ?? null}
+      selected={event?.threadIds ?? []}
+      max={MAX_EVENT_FILTER_THREADS}
+      unreadableMessage="Reconnect to this environment to choose trigger threads."
+      stillCurrent={(draft) =>
+        draft.schedule.mode === "event" && draft.schedule.event?.saved.event === savedEvent
+      }
+      onToggle={(threadId) =>
+        setEditor(
+          (current) =>
+            current && {
+              ...current,
+              draft: updateEventTrigger(current.draft, (trigger) =>
+                toggleEventTriggerThread(trigger, threadId),
+              ),
+            },
+        )
+      }
+    />
+  );
+}
+
+/** Review targets only match threads in the task's own project. */
+export function ScheduledTaskReviewThreadPickerRouteScreen() {
+  const { editor, setEditor } = useScheduledTaskEditor();
+  const review = editor?.draft.review;
+  const projectId = editor?.draft.projectId ?? null;
+  return (
+    <ThreadFilterPicker
+      title="Review threads"
+      environmentId={editor?.environmentId ?? null}
+      available={review !== undefined && projectId !== null}
+      projectIds={projectId === null ? [] : [projectId]}
+      selected={review?.threadIds ?? []}
+      max={null}
+      unreadableMessage="Reconnect to this environment to choose review threads."
+      stillCurrent={(draft) => draft.review !== undefined && draft.projectId === projectId}
+      onToggle={(threadId) =>
+        setEditor(
+          (current) =>
+            current && {
+              ...current,
+              draft: updateReviewSettings(current.draft, (settings) =>
+                toggleReviewThread(settings, threadId),
+              ),
+            },
+        )
+      }
+    />
+  );
+}
+
+function ThreadFilterPicker(props: {
+  readonly title: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly available: boolean;
+  /** `null` lists threads in every project. */
+  readonly projectIds: ReadonlyArray<ProjectId> | null;
+  readonly selected: ReadonlyArray<ThreadId>;
+  readonly max: number | null;
+  readonly unreadableMessage: string;
+  /** Rechecked at tap time, so a tap queued before the form changed is dropped. */
+  readonly stillCurrent: (draft: ScheduledTaskDraft) => boolean;
+  readonly onToggle: (threadId: ThreadId) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { readEditor } = useScheduledTaskEditor();
+  const { environmentId, projectIds, selected } = props;
   const shells = useVisibleThreadShells();
   const projects = useProjects();
   const { presentation } = useEnvironmentPresentation(environmentId);
@@ -371,32 +444,22 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
   const searchToolbarInset = useSearchToolbarInset(search);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(
-    connected && readAllowed && environmentId !== null && event !== undefined
-      ? [environmentId]
-      : [],
+    connected && readAllowed && environmentId !== null && props.available ? [environmentId] : [],
     query,
     projectIds === null ? { titlesOnly: true } : { titlesOnly: true, projectIds },
   );
 
-  if (
-    !editor ||
-    environmentId === null ||
-    event === undefined ||
-    event.saved.event === "status_transition"
-  )
-    return <MissingTaskDraft />;
+  if (environmentId === null || !props.available) return <MissingTaskDraft />;
 
   if (!connected || !readAllowed) {
     return (
-      <SettingsScreen title="Trigger threads">
+      <SettingsScreen title={props.title}>
         <NativeStackScreenOptions
           options={{ headerSearchBarOptions: undefined, unstable_headerToolbarItems: () => [] }}
         />
         <ScreenScrollView className="flex-1" contentInsetAdjustmentBehavior="automatic">
           <Text className="p-5 text-base text-foreground-muted">
-            {connected
-              ? "This connection cannot read threads."
-              : "Reconnect to this environment to choose trigger threads."}
+            {connected ? "This connection cannot read threads." : props.unreadableMessage}
           </Text>
         </ScreenScrollView>
       </SettingsScreen>
@@ -409,8 +472,7 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
     );
     if (
       liveEditor?.environmentId !== environmentId ||
-      liveEditor.draft.schedule.mode !== "event" ||
-      liveEditor.draft.schedule.event?.saved.event !== event.saved.event ||
+      !props.stillCurrent(liveEditor.draft) ||
       livePresentation?.connection.phase !== "connected" ||
       livePresentation.serverConfig === null ||
       !readEnvironmentScope(environmentId, AuthOrchestrationReadScope) ||
@@ -418,19 +480,10 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
     )
       return;
     void Haptics.selectionAsync();
-    setEditor((current) =>
-      current?.environmentId === environmentId
-        ? {
-            ...current,
-            draft: updateEventTrigger(current.draft, (trigger) =>
-              toggleEventTriggerThread(trigger, threadId),
-            ),
-          }
-        : current,
-    );
+    props.onToggle(threadId);
   };
   const needle = query.trim().toLocaleLowerCase();
-  const atLimit = selected.length >= MAX_EVENT_FILTER_THREADS;
+  const atLimit = props.max !== null && selected.length >= props.max;
   const projectTitles = new Map(
     projects
       .filter((project) => project.environmentId === environmentId)
@@ -458,7 +511,7 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
   ];
 
   return (
-    <SettingsScreen title="Trigger threads" search={search}>
+    <SettingsScreen title={props.title} search={search}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         data={rows}
@@ -483,7 +536,7 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
           !editAllowed || atLimit ? (
             <Text className="px-1 pb-3 text-sm text-foreground-muted">
               {editAllowed
-                ? `Watching the most threads allowed (${MAX_EVENT_FILTER_THREADS}). Remove one to add another.`
+                ? `Watching the most threads allowed (${props.max}). Remove one to add another.`
                 : "This connection cannot edit scheduled tasks."}
             </Text>
           ) : null

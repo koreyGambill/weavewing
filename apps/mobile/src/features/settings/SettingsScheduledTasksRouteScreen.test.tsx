@@ -10,6 +10,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskGrant,
   type ScheduledTaskListResult,
+  type ScheduledTaskReviewAgent,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
@@ -92,6 +93,7 @@ vi.mock("../../state/threads", () => ({
   },
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => "new-rule" }));
 vi.mock("../voice-input/useVoiceInputController", () => ({
   useVoiceInputController: () => ({ blocksSubmission: false }),
 }));
@@ -248,8 +250,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskEventThreadPickerRouteScreen,
+  ScheduledTaskReviewThreadPickerRouteScreen,
 } from "./ScheduledTaskPickerScreens";
-import { editDraft } from "./scheduledTaskDraft";
+import { editDraft, updateReviewSettings, type ReviewSettingsDraft } from "./scheduledTaskDraft";
 import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
@@ -701,5 +704,167 @@ describe("automation limits", () => {
       button("Save changes").click();
     });
     expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("review settings", () => {
+  const agent: ScheduledTaskReviewAgent = {
+    type: "review",
+    kind: "standards",
+    rules: [{ id: "rule-a", title: "Sample rule", instructions: "Check the sample" }],
+    targets: DEFAULT_REVIEW_TARGETS,
+    delivery: "thread-or-alert",
+  };
+  function editReview(review: ScheduledTaskReviewAgent, schedule?: ScheduledTask["schedule"]) {
+    mocks.capabilities = { automations: true };
+    mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor?.draft.task) throw new Error("Missing task editor");
+    const task = { ...editor.draft.task, agent: review, ...(schedule ? { schedule } : {}) };
+    deliverTask(task);
+    startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
+  }
+  function setReview(update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) {
+    updateScheduledTaskEditor(
+      (current) => current && { ...current, draft: updateReviewSettings(current.draft, update) },
+      null,
+    );
+  }
+  const alerts = (review: ReviewSettingsDraft) => ({ ...review, delivery: "alerts" as const });
+
+  it("saves an untouched review without an agent or grant", async () => {
+    act(() => editReview(agent));
+    expect(container.textContent).toContain("Tell the thread");
+    act(() => button("Toggle enabled").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+    expect(mocks.upsert.mock.lastCall?.[0].input).not.toHaveProperty("agent");
+    expect(mocks.upsert.mock.lastCall?.[0].input).not.toHaveProperty("grant");
+  });
+
+  it("applies an edit over review settings delivered since the form opened", async () => {
+    act(() => editReview(agent));
+    act(() => setReview(alerts));
+    const live: ScheduledTaskReviewAgent = {
+      ...agent,
+      rules: [...agent.rules, { id: "rule-b", title: "Other rule", instructions: "Check more" }],
+      instructionFiles: ["~/sample.md"],
+    };
+    await act(async () => {
+      deliverTask({ ...deliveredTask(), agent: live });
+      button("Save changes").click();
+    });
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert.mock.lastCall?.[0].input.agent).toEqual({ ...live, delivery: "alerts" });
+  });
+
+  const unsavable: ReadonlyArray<
+    readonly [string, () => AsyncResult.AsyncResult<ScheduledTaskListResult, never>]
+  > = [
+    ["the task is still loading", () => AsyncResult.initial(true)],
+    ["the task was deleted", () => AsyncResult.success({ tasks: [] }, { waiting: true })],
+    [
+      "the task became an ordinary automation",
+      () =>
+        AsyncResult.success({ tasks: [{ ...deliveredTask(), agent: { type: "turn" as const } }] }),
+    ],
+  ];
+  it.each(unsavable)("refuses edited review settings when %s", async (_case, result) => {
+    act(() => editReview(agent));
+    act(() => setReview(alerts));
+    await act(async () => {
+      appAtomRegistry.set(tasksAtom, result());
+      button("Save changes").click();
+    });
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledOnce();
+  });
+
+  it.each(["capabilities", "connected"] as const)(
+    "refuses edited review settings when the environment loses %s",
+    async (loss) => {
+      act(() => editReview(agent));
+      act(() => setReview(alerts));
+      if (loss === "capabilities") mocks.capabilities = {};
+      else mocks.connected = false;
+      await act(async () => button("Save changes").click());
+      expect(mocks.upsert).not.toHaveBeenCalled();
+      expect(mocks.alert).toHaveBeenCalledWith(
+        "Review settings are not available here",
+        expect.any(String),
+      );
+    },
+  );
+
+  it("refuses a relative instruction path before sending", async () => {
+    act(() => editReview(agent));
+    act(() => setReview((review) => ({ ...review, instructionFiles: "docs/standards.md" })));
+    expect(container.textContent).toContain("Use an absolute or ~/ path");
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Invalid review settings",
+      "Use an absolute or ~/ path for instruction file docs/standards.md.",
+    );
+  });
+
+  it("does not save review edits from a read-only connection", async () => {
+    act(() => editReview(agent));
+    act(() => setReview(alerts));
+    mocks.canOperate = false;
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it("labels context review delivery and thread-event targets", () => {
+    act(() =>
+      editReview(
+        { ...agent, kind: "context-review" },
+        { type: "event", event: "run_ended", projectId: ProjectId.make("project") },
+      ),
+    );
+    expect(container.textContent).toContain("Context use");
+    expect(container.textContent).toContain("Propose in Workspace");
+    expect(container.textContent).toContain("Each triggered run reviews the thread that fired it");
+    expect(container.textContent).not.toContain("Runs per hour");
+  });
+
+  it("adds a review target from the task's project", () => {
+    mocks.thread = {
+      id: ThreadId.make("review-thread"),
+      title: "Sample thread",
+      projectId: ProjectId.make("project"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+    };
+    act(() => {
+      editReview(agent);
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ScheduledTaskReviewThreadPickerRouteScreen />
+        </RegistryContext.Provider>,
+      );
+    });
+    expect(mocks.search.mock.lastCall?.[2]).toEqual({ titlesOnly: true, projectIds: ["project"] });
+    act(() => button("Sample thread").click());
+    expect(
+      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.review?.threadIds,
+    ).toEqual(["review-thread"]);
+  });
+
+  it("adds a rule with a fresh id", () => {
+    act(() => editReview(agent));
+    act(() => button("Add rule").click());
+    expect(
+      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.review?.rules,
+    ).toEqual([...agent.rules, { id: "new-rule", title: "", instructions: "" }]);
+  });
+
+  it("explains why an older environment cannot edit review settings", () => {
+    act(() => editReview(agent));
+    mocks.capabilities = {};
+    mocks.config = { environment: { capabilities: {}, platform: {} } };
+    act(() => setReview((review) => review));
+    expect(container.textContent).toContain("Update it to edit review settings here.");
+    expect(container.textContent).not.toContain("Select Store findings only");
   });
 });

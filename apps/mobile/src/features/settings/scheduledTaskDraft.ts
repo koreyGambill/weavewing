@@ -2,13 +2,19 @@ import {
   isWebhookDedupeTemplate,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
+  MAX_REVIEW_INSTRUCTION_FILES,
+  MAX_REVIEW_RULES,
+  ReviewInstructionFile,
+  ScheduledTaskReviewAgent,
   scheduledTaskEventProjectIds,
   scheduledTaskThreadMode,
 } from "@t3tools/contracts";
 import type {
   ModelSelection,
   ServerConfig,
+  MonitoringRule,
   ProjectId,
+  ReviewTargets,
   RuntimeMode,
   ScheduledTask,
   ScheduledTaskEventSchedule,
@@ -22,6 +28,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -433,7 +440,7 @@ export function limitsDraftErrors(
   }));
 }
 
-/** Review automations keep their grant until the form can edit review settings. */
+/** Review automations keep their grant; their limits are edited on web or desktop. */
 export function draftOffersLimits(draft: Pick<ScheduledTaskDraft, "task">): boolean {
   return draft.task?.agent?.type !== "review";
 }
@@ -483,6 +490,174 @@ export function grantUpdateFromDraft(
   return Object.keys(grant).length === 0 ? null : grant;
 }
 
+/** A saved review agent's editable settings. The kind stays as saved. */
+export type ReviewSettingsDraft = {
+  /** The review the form opened with; fields left as opened keep the live task's value. */
+  readonly saved: ScheduledTaskReviewAgent;
+  readonly rules: ReadonlyArray<MonitoringRule>;
+  /** One path per line. */
+  readonly instructionFiles: string;
+  readonly includeProjectAgents: boolean;
+  readonly targetState: ReviewTargets["state"];
+  readonly threadIds: ReadonlyArray<ThreadId>;
+  readonly includeChildren: boolean;
+  readonly delivery: ScheduledTaskReviewAgent["delivery"];
+};
+
+export function reviewSettingsDraft(agent: ScheduledTaskReviewAgent): ReviewSettingsDraft {
+  return {
+    saved: agent,
+    rules: agent.rules,
+    instructionFiles: (agent.instructionFiles ?? []).join("\n"),
+    includeProjectAgents: agent.includeProjectAgents === true,
+    targetState: agent.targets.state,
+    threadIds: agent.targets.threadIds,
+    includeChildren: agent.targets.includeChildren,
+    delivery: agent.delivery,
+  };
+}
+
+type ReviewField =
+  | "rules"
+  | "instructionFiles"
+  | "includeProjectAgents"
+  | "targetState"
+  | "threadIds"
+  | "includeChildren"
+  | "delivery";
+
+const sameRules = (left: ReadonlyArray<MonitoringRule>, right: ReadonlyArray<MonitoringRule>) =>
+  left.length === right.length &&
+  left.every(
+    (rule, index) =>
+      rule.id === right[index]?.id &&
+      rule.title === right[index].title &&
+      rule.instructions === right[index].instructions,
+  );
+
+function editedReviewFields(review: ReviewSettingsDraft): ReadonlySet<ReviewField> {
+  const opened = reviewSettingsDraft(review.saved);
+  const edited = new Set<ReviewField>();
+  if (!sameRules(opened.rules, review.rules)) edited.add("rules");
+  if (opened.instructionFiles !== review.instructionFiles) edited.add("instructionFiles");
+  if (opened.includeProjectAgents !== review.includeProjectAgents)
+    edited.add("includeProjectAgents");
+  if (opened.targetState !== review.targetState) edited.add("targetState");
+  if (!sameIds(opened.threadIds, review.threadIds)) edited.add("threadIds");
+  if (opened.includeChildren !== review.includeChildren) edited.add("includeChildren");
+  if (opened.delivery !== review.delivery) edited.add("delivery");
+  return edited;
+}
+
+export function reviewSettingsEdited(draft: Pick<ScheduledTaskDraft, "review">): boolean {
+  return draft.review !== undefined && editedReviewFields(draft.review).size > 0;
+}
+
+const isInstructionFile = Schema.is(ReviewInstructionFile);
+const isReviewAgent = Schema.is(ScheduledTaskReviewAgent);
+const instructionFileLines = (value: string) =>
+  value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+export function reviewSettingsErrors(review: ReviewSettingsDraft): ReadonlyArray<{
+  readonly field: "rules" | "instructionFiles";
+  readonly message: string;
+}> {
+  const rules: string[] = [];
+  if (review.rules.length === 0 || review.rules.length > MAX_REVIEW_RULES)
+    rules.push(`Add between 1 and ${MAX_REVIEW_RULES} rules.`);
+  review.rules.forEach((rule, index) => {
+    if (!rule.title.trim()) rules.push(`Rule ${index + 1} needs a title.`);
+    if (!rule.instructions.trim()) rules.push(`Rule ${index + 1} needs instructions.`);
+  });
+  const files = instructionFileLines(review.instructionFiles);
+  const relative = files.find((file) => !isInstructionFile(file));
+  return [
+    ...rules.map((message) => ({ field: "rules" as const, message })),
+    ...(files.length > MAX_REVIEW_INSTRUCTION_FILES
+      ? [
+          {
+            field: "instructionFiles" as const,
+            message: `Use at most ${MAX_REVIEW_INSTRUCTION_FILES} instruction files.`,
+          },
+        ]
+      : []),
+    ...(relative === undefined
+      ? []
+      : [
+          {
+            field: "instructionFiles" as const,
+            message: `Use an absolute or ~/ path for instruction file ${relative}.`,
+          },
+        ]),
+  ];
+}
+
+/**
+ * The review agent to send. `undefined` leaves the stored agent alone, so an untouched review
+ * keeps settings changed elsewhere. Edited fields apply over `current`, which keeps the kind,
+ * target ages and fields the form leaves as opened. `null` means the draft is invalid.
+ */
+export function reviewAgentUpdateFromDraft(
+  draft: Pick<ScheduledTaskDraft, "review">,
+  current: ScheduledTaskReviewAgent,
+): ScheduledTaskReviewAgent | null | undefined {
+  const review = draft.review;
+  if (review === undefined) return undefined;
+  const edited = editedReviewFields(review);
+  if (edited.size === 0) return undefined;
+  if (reviewSettingsErrors(review).length > 0) return null;
+  const files = edited.has("instructionFiles")
+    ? instructionFileLines(review.instructionFiles)
+    : current.instructionFiles;
+  // Unticking drops the key, as the web form saves it.
+  const includeProjectAgents = edited.has("includeProjectAgents")
+    ? review.includeProjectAgents || undefined
+    : current.includeProjectAgents;
+  const agent: ScheduledTaskReviewAgent = {
+    type: "review",
+    kind: current.kind,
+    rules: edited.has("rules")
+      ? review.rules.map((rule) => ({
+          id: rule.id,
+          title: rule.title.trim(),
+          instructions: rule.instructions.trim(),
+        }))
+      : current.rules,
+    ...(files === undefined || files.length === 0 ? {} : { instructionFiles: files }),
+    ...(includeProjectAgents === undefined ? {} : { includeProjectAgents }),
+    targets: {
+      ...current.targets,
+      ...(edited.has("targetState") ? { state: review.targetState } : {}),
+      ...(edited.has("threadIds") ? { threadIds: review.threadIds } : {}),
+      ...(edited.has("includeChildren") ? { includeChildren: review.includeChildren } : {}),
+    },
+    delivery: edited.has("delivery") ? review.delivery : current.delivery,
+  };
+  return isReviewAgent(agent) ? agent : null;
+}
+
+export function updateReviewSettings(
+  draft: ScheduledTaskDraft,
+  update: (review: ReviewSettingsDraft) => ReviewSettingsDraft,
+): ScheduledTaskDraft {
+  return draft.review ? { ...draft, review: update(draft.review) } : draft;
+}
+
+export function toggleReviewThread(
+  review: ReviewSettingsDraft,
+  threadId: ThreadId,
+): ReviewSettingsDraft {
+  return {
+    ...review,
+    threadIds: review.threadIds.includes(threadId)
+      ? review.threadIds.filter((id) => id !== threadId)
+      : [...review.threadIds, threadId],
+  };
+}
+
 type Workspace = "worktree" | "root" | "existing_worktree";
 
 /** Default new tasks to the project checkout when T3 worktrees are unavailable. */
@@ -517,6 +692,8 @@ export type ScheduledTaskDraft = {
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly limits: LimitsDraft;
+  /** Set only for a task saved as a review automation. */
+  readonly review?: ReviewSettingsDraft;
 };
 
 function draftSignature(draft: ScheduledTaskDraft): string {
@@ -561,6 +738,17 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.startFromOrigin,
     draft.runtimeMode,
     LIMIT_FIELDS.map((field) => draft.limits[field]),
+    draft.review
+      ? [
+          draft.review.rules.map((rule) => [rule.id, rule.title, rule.instructions]),
+          draft.review.instructionFiles,
+          draft.review.includeProjectAgents,
+          draft.review.targetState,
+          [...draft.review.threadIds].sort(),
+          draft.review.includeChildren,
+          draft.review.delivery,
+        ]
+      : null,
   ]);
 }
 
@@ -653,5 +841,6 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
         : true,
     runtimeMode: task.runtimeMode,
     limits: limitsDraft(task.grant),
+    ...(task.agent?.type === "review" ? { review: reviewSettingsDraft(task.agent) } : {}),
   };
 }

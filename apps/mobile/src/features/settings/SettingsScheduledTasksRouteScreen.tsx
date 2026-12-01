@@ -3,6 +3,7 @@ import {
   DEFAULT_RUN_ENDED_COOLDOWN_SECONDS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
+  MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
   type StatusState,
 } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ import type {
   ProjectId,
   ScheduledTask,
   ScheduledTaskModelRef,
+  ScheduledTaskReviewAgent,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
@@ -100,15 +102,21 @@ import {
   grantUpdateFromDraft,
   limitsDraftErrors,
   parseIntervalMinutes,
+  reviewAgentUpdateFromDraft,
+  reviewSettingsEdited,
+  reviewSettingsErrors,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
   toggleEventTriggerProject,
   toggleEventTriggerThread,
+  toggleReviewThread,
   unbindDraftFromThread,
   updateEventTrigger,
+  updateReviewSettings,
   type EventTriggerDraft,
   type LimitField,
   type LimitsDraft,
+  type ReviewSettingsDraft,
   type ScheduledTaskDraft as Draft,
 } from "./scheduledTaskDraft";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
@@ -127,6 +135,7 @@ import {
   formatScheduledTaskInterval,
 } from "./scheduledTaskPresentation";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
+import { uuidv4 } from "../../lib/uuid";
 
 type ScheduledTaskRoutes = {
   SettingsScheduledTaskNew: undefined;
@@ -135,6 +144,7 @@ type ScheduledTaskRoutes = {
   SettingsScheduledTaskBranch: undefined;
   SettingsScheduledTaskThread: undefined;
   SettingsScheduledTaskEventThreads: undefined;
+  SettingsScheduledTaskReviewThreads: undefined;
 };
 
 const DAYS = [
@@ -212,6 +222,7 @@ function FormField(props: {
   readonly keyboardType?: "decimal-pad" | "number-pad";
   readonly disabled?: boolean;
   readonly placeholder?: string;
+  readonly multiline?: boolean;
   readonly borderTop?: boolean;
 }) {
   return (
@@ -226,7 +237,8 @@ function FormField(props: {
         value={props.value}
         readOnly={props.disabled}
         onChangeText={props.onChange}
-        textAlignVertical="center"
+        multiline={props.multiline}
+        textAlignVertical={props.multiline ? "top" : "center"}
         keyboardType={props.keyboardType}
         placeholder={props.placeholder}
         placeholderTextColorClassName="accent-foreground-muted"
@@ -751,6 +763,257 @@ function LimitFields(props: {
   );
 }
 
+const REVIEW_KIND_LABELS: Record<ReviewSettingsDraft["saved"]["kind"], string> = {
+  standards: "Standards",
+  "context-review": "Context use",
+};
+const REVIEW_TARGET_LABELS: Record<ReviewSettingsDraft["targetState"], string> = {
+  active: "Active threads",
+  closed: "Closed threads",
+  all: "All threads",
+};
+
+/** Context reviews propose Workspace decisions instead of telling the thread. */
+function reviewDeliveryLabel(
+  kind: ReviewSettingsDraft["saved"]["kind"],
+  delivery: ReviewSettingsDraft["delivery"],
+): string {
+  if (delivery === "alerts") return "Store findings only";
+  return kind === "context-review" ? "Propose in Workspace" : "Tell the thread";
+}
+
+/** The review kind stays as saved; its rules, sources, targets and delivery are edited here. */
+function ReviewSettingsFields(props: {
+  readonly environmentId: EnvironmentId;
+  readonly review: ReviewSettingsDraft;
+  readonly taskProjectId: ProjectId | null;
+  /** Thread events review the thread that fired them, not the targets. */
+  readonly threadEventTrigger: boolean;
+  readonly disabled: boolean;
+  readonly unavailableMessage: string | null;
+  readonly onChange: (update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) => void;
+  readonly onAddThreads: () => void;
+}) {
+  const { review, disabled, onChange } = props;
+  const kind = review.saved.kind;
+  const threads = useWatchedEventThreads(props.environmentId, review.threadIds);
+  const errors = reviewSettingsErrors(review);
+  const setRule = (id: string, field: "title" | "instructions", value: string) =>
+    onChange((current) => ({
+      ...current,
+      rules: current.rules.map((rule) => (rule.id === id ? { ...rule, [field]: value } : rule)),
+    }));
+  const errorRows = (field: "rules" | "instructionFiles") =>
+    errors
+      .filter((error) => error.field === field)
+      .map((error) => (
+        <Text key={error.message} className="px-4 pb-3 text-sm text-danger-foreground">
+          {error.message}
+        </Text>
+      ));
+  return (
+    <>
+      <SettingsSection title="Review">
+        <SelectRow
+          label="Reviews"
+          value={REVIEW_KIND_LABELS[kind]}
+          actions={[]}
+          onSelect={() => {}}
+        />
+        <SelectRow
+          label="Findings go to"
+          value={reviewDeliveryLabel(kind, review.delivery)}
+          borderTop
+          actions={
+            disabled
+              ? []
+              : (["thread-or-alert", "alerts"] as const).map((delivery) => ({
+                  id: delivery,
+                  title: reviewDeliveryLabel(kind, delivery),
+                  state: delivery === review.delivery ? ("on" as const) : undefined,
+                }))
+          }
+          onSelect={(id) => {
+            if (id === "thread-or-alert" || id === "alerts")
+              onChange((current) => ({ ...current, delivery: id }));
+          }}
+        />
+        {props.unavailableMessage ? (
+          <Text className="px-4 pb-3 text-sm text-foreground-muted">
+            {props.unavailableMessage}
+          </Text>
+        ) : null}
+      </SettingsSection>
+      <SettingsSection title="Rules">
+        {review.rules.map((rule, index) => (
+          <View key={rule.id}>
+            <View
+              className={
+                index === 0
+                  ? "flex-row items-center gap-3 px-4 pt-3"
+                  : "flex-row items-center gap-3 border-t border-border-subtle px-4 pt-3"
+              }
+            >
+              <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+                Rule {index + 1}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Remove rule ${index + 1}`}
+                disabled={disabled || review.rules.length === 1}
+                hitSlop={8}
+                onPress={() =>
+                  onChange((current) =>
+                    current.rules.length > 1
+                      ? { ...current, rules: current.rules.filter((item) => item.id !== rule.id) }
+                      : current,
+                  )
+                }
+                className="active:opacity-70 disabled:opacity-50"
+              >
+                <SymbolView name="trash" size={16} tintColorClassName="accent-danger-foreground" />
+              </Pressable>
+            </View>
+            <FormField
+              label="Title"
+              value={rule.title}
+              placeholder="Rule title"
+              disabled={disabled}
+              onChange={(title) => setRule(rule.id, "title", title)}
+            />
+            <FormField
+              label="Instructions"
+              value={rule.instructions}
+              placeholder="What the reviewer checks, and what counts as evidence"
+              multiline
+              disabled={disabled}
+              onChange={(instructions) => setRule(rule.id, "instructions", instructions)}
+            />
+          </View>
+        ))}
+        {review.rules.length < MAX_REVIEW_RULES ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={disabled}
+            onPress={() =>
+              onChange((current) =>
+                current.rules.length < MAX_REVIEW_RULES
+                  ? {
+                      ...current,
+                      rules: [...current.rules, { id: uuidv4(), title: "", instructions: "" }],
+                    }
+                  : current,
+              )
+            }
+            className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70 disabled:opacity-50"
+          >
+            <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+              Add rule
+            </Text>
+            <SymbolView name="plus" size={16} tintColorClassName="accent-icon" />
+          </Pressable>
+        ) : null}
+        {kind === "context-review" && review.rules.length > 8 ? (
+          <Text className="px-4 pb-3 text-sm text-foreground-muted">
+            Context reviews use the first 8 rules.
+          </Text>
+        ) : null}
+        {errorRows("rules")}
+      </SettingsSection>
+      <SettingsSection title="Instructions">
+        <FormField
+          label="Instruction files"
+          value={review.instructionFiles}
+          placeholder="~/standards.md"
+          multiline
+          disabled={disabled}
+          onChange={(instructionFiles) =>
+            onChange((current) => ({ ...current, instructionFiles }))
+          }
+        />
+        <Text className="px-4 pb-3 text-sm text-foreground-muted">
+          One absolute or ~/ path per line, on this environment's machine.
+        </Text>
+        <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+          <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+            Include the project's AGENTS.md
+          </Text>
+          <ThemedSwitch
+            accessibilityLabel="Include the project's AGENTS.md"
+            value={review.includeProjectAgents}
+            disabled={disabled}
+            onValueChange={(includeProjectAgents) =>
+              onChange((current) => ({ ...current, includeProjectAgents }))
+            }
+          />
+        </View>
+        {errorRows("instructionFiles")}
+      </SettingsSection>
+      <SettingsSection title="Targets">
+        <SelectRow
+          label="Threads"
+          value={REVIEW_TARGET_LABELS[review.targetState]}
+          actions={
+            disabled
+              ? []
+              : (["active", "closed", "all"] as const).map((state) => ({
+                  id: state,
+                  title: REVIEW_TARGET_LABELS[state],
+                  state: state === review.targetState ? ("on" as const) : undefined,
+                }))
+          }
+          onSelect={(id) => {
+            if (id === "active" || id === "closed" || id === "all")
+              onChange((current) => ({ ...current, targetState: id }));
+          }}
+        />
+        {review.threadIds.map((threadId) => {
+          const thread = threads.find((row) => row.id === threadId);
+          return (
+            <EventThreadRow
+              key={threadId}
+              title={thread?.title.trim() || `Thread ${threadId}`}
+              projectWarning={
+                thread !== undefined && thread.projectId !== props.taskProjectId
+                  ? "Outside this task's project"
+                  : undefined
+              }
+              disabled={disabled}
+              onRemove={() => onChange((current) => toggleReviewThread(current, threadId))}
+            />
+          );
+        })}
+        <PickerRow
+          label={review.threadIds.length === 0 ? "Only these threads" : "Add thread"}
+          value={review.threadIds.length === 0 ? "Any in the project" : ""}
+          borderTop
+          disabled={disabled || props.taskProjectId === null}
+          onPress={props.onAddThreads}
+        />
+        <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+          <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+            Include subagents and delegated threads
+          </Text>
+          <ThemedSwitch
+            accessibilityLabel="Include subagents and delegated threads"
+            value={review.includeChildren}
+            disabled={disabled}
+            onValueChange={(includeChildren) =>
+              onChange((current) => ({ ...current, includeChildren }))
+            }
+          />
+        </View>
+        {props.threadEventTrigger ? (
+          <Text className="px-4 pb-3 text-sm text-foreground-muted">
+            Each triggered run reviews the thread that fired it. Targets apply when you run the
+            review now.
+          </Text>
+        ) : null}
+      </SettingsSection>
+    </>
+  );
+}
+
 function PickerRow(props: {
   readonly label: string;
   readonly value: string;
@@ -1142,6 +1405,8 @@ function TaskForm({
   const supportsMultipleTriggerProjects =
     config?.environment.capabilities.automationTriggerProjects === true;
   const offersLimits = config?.environment.capabilities.automations === true;
+  // No review runner without automations, but edits made before it went away stay undoable.
+  const offersReviewSettings = offersLimits || reviewSettingsEdited(draft);
   const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
   const subagentModels = grantTask?.grant?.subagents?.models ?? [];
   const worktreeProvider = config?.settings?.worktreeProvider ?? "t3";
@@ -1265,6 +1530,53 @@ function TaskForm({
         return;
       }
     }
+    let reviewAgent: ScheduledTaskReviewAgent | undefined;
+    if (reviewSettingsEdited(draft)) {
+      // The subscription remains open after delivering a successful task list.
+      if (!AsyncResult.isSuccess(taskResult)) {
+        Dialog.alert(
+          "Current review settings unavailable",
+          "Wait for this task's settings to load, then try saving again.",
+        );
+        return;
+      }
+      if (liveTask === undefined) {
+        Dialog.alert("Task no longer exists", "It was deleted after this form opened.");
+        return;
+      }
+      if (liveTask.agent?.type !== "review") {
+        Dialog.alert(
+          "Task is no longer a review automation",
+          "Reopen the task to see its current settings.",
+        );
+        return;
+      }
+      const livePresentation = appAtomRegistry.get(
+        environmentPresentations.presentationAtom(environmentId),
+      );
+      if (
+        livePresentation?.connection.phase !== "connected" ||
+        livePresentation.serverConfig?.environment.capabilities.automations !== true
+      ) {
+        Dialog.alert(
+          "Review settings are not available here",
+          `Reconnect this environment, or update it if it runs an older version of ${APP_BASE_NAME}. You can also undo your review changes.`,
+        );
+        return;
+      }
+      const reviewErrors = draft.review ? reviewSettingsErrors(draft.review) : [];
+      const update = reviewAgentUpdateFromDraft(draft, liveTask.agent);
+      if (reviewErrors.length > 0 || !update) {
+        Dialog.alert(
+          "Invalid review settings",
+          reviewErrors.length > 0
+            ? reviewErrors.map((error) => error.message).join("\n")
+            : "Check the rules and instruction files, then try again.",
+        );
+        return;
+      }
+      reviewAgent = update;
+    }
     if (draft.schedule.mode === "webhook" && schedule === null) {
       Dialog.alert(
         "Invalid webhook settings",
@@ -1321,6 +1633,8 @@ function TaskForm({
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
       ...(grant === undefined ? {} : { grant }),
+      // Omitted, the server keeps the stored agent, including review edits made elsewhere.
+      ...(reviewAgent === undefined ? {} : { agent: reviewAgent }),
       creationSource: draft.task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1904,6 +2218,26 @@ function TaskForm({
                 limits: { ...current.limits, [field]: value },
               }))
             }
+          />
+        ) : null}
+        {draft.review ? (
+          <ReviewSettingsFields
+            environmentId={environmentId}
+            review={draft.review}
+            taskProjectId={draft.projectId}
+            threadEventTrigger={
+              draft.schedule.mode === "event" &&
+              draft.schedule.event !== undefined &&
+              draft.schedule.event.saved.event !== "status_transition"
+            }
+            disabled={!canOperate || saving || environmentUnavailable || !offersReviewSettings}
+            unavailableMessage={
+              config !== null && !offersLimits
+                ? `This environment runs an older version of ${APP_BASE_NAME}. Update it to edit review settings here.`
+                : null
+            }
+            onChange={(update) => setDraft((current) => updateReviewSettings(current, update))}
+            onAddThreads={() => navigation.navigate("SettingsScheduledTaskReviewThreads")}
           />
         ) : null}
       </View>

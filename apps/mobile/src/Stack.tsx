@@ -113,6 +113,7 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
   ScheduledTaskEventThreadPickerRouteScreen,
+  ScheduledTaskReviewThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsStatusSourcesRouteScreen } from "./features/status-sources/SettingsStatusSourcesRouteScreen";
@@ -322,6 +323,10 @@ const SETTINGS_SCREENS = {
   SettingsScheduledTaskEventThreads: createNativeStackScreen({
     screen: ScheduledTaskEventThreadPickerRouteScreen,
     options: settingsPage("Trigger threads"),
+  }),
+  SettingsScheduledTaskReviewThreads: createNativeStackScreen({
+    screen: ScheduledTaskReviewThreadPickerRouteScreen,
+    options: settingsPage("Review threads"),
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({
     screen: ScheduledTaskModelPickerRouteScreen,
