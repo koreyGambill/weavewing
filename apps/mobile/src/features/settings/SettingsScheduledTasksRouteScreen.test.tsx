@@ -37,6 +37,8 @@ const { Children, mocks } = vi.hoisted(() => ({
     connected: true,
     canRead: true,
     canOperate: true,
+    navigation: { isFocused: () => false, addListener: () => () => {} },
+    runInputs: [] as unknown[],
     selectedProjectKey: null as string | null,
     capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
     config: null as { environment: { capabilities: object; platform: object } } | null,
@@ -59,7 +61,7 @@ vi.mock("react-native", () => ({
   ),
 }));
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ isFocused: () => false }),
+  useNavigation: () => mocks.navigation,
   useFocusEffect: () => {},
   usePreventRemove: () => {},
 }));
@@ -91,8 +93,17 @@ vi.mock("../../components/ui/Sheet", () => ({ Sheet: Children }));
 vi.mock("../../components/ui/FitSheet", () => ({ FitSheet: Children }));
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
 vi.mock("./components/SettingsSection", () => ({
-  SettingsSection: ({ children, footer }: { children?: ReactNode; footer?: ReactNode }) => (
+  SettingsSection: ({
+    children,
+    trailing,
+    footer,
+  }: {
+    children?: ReactNode;
+    trailing?: ReactNode;
+    footer?: ReactNode;
+  }) => (
     <>
+      {trailing}
       {children}
       {footer}
     </>
@@ -279,7 +290,10 @@ vi.mock("../../state/status-sources", async () => {
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     scheduledTasksLive: () => tasksAtom,
-    scheduledTaskRuns: () => runsAtom,
+    scheduledTaskRuns: (target: { input: unknown }) => {
+      mocks.runInputs.push(target.input);
+      return runsAtom;
+    },
     scheduledTaskWebhookDeliveries: () => deliveriesAtom,
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
@@ -328,6 +342,7 @@ beforeEach(() => {
   mocks.canRead = true;
   mocks.canOperate = true;
   mocks.selectedProjectKey = null;
+  mocks.runInputs = [];
   mocks.search.mockReset();
   mocks.archive.mockReset();
   mocks.archivedThreads = [];
@@ -447,17 +462,52 @@ it("sends a destination reset when switching back to the stored project", async 
   });
 });
 
-it("opens per-task history on servers that cannot list all automation runs", () => {
-  mocks.capabilities = { automations: true };
-  act(() =>
-    root.render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <SettingsScheduledTasksRouteScreen />
-      </RegistryContext.Provider>,
-    ),
-  );
-  act(() => button("Select Run history").click());
-  expect(container.textContent).toContain("No runs yet.");
+describe("run history", () => {
+  function renderTaskList() {
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <SettingsScheduledTasksRouteScreen />
+        </RegistryContext.Provider>,
+      ),
+    );
+  }
+
+  it("opens per-task history on servers that cannot list all automation runs", () => {
+    mocks.capabilities = { automations: true };
+    renderTaskList();
+    expect(() => button("Run history")).toThrow();
+    act(() => button("Select Run history").click());
+    expect(container.textContent).toContain("No runs yet.");
+    expect(new Set(mocks.runInputs.map((input) => JSON.stringify(input)))).toEqual(
+      new Set([JSON.stringify({ id: "task" })]),
+    );
+  });
+
+  it("opens the environment's history for all automations from the section", () => {
+    mocks.capabilities = { automations: true, automationRunHistory: true };
+    mocks.selectedProjectKey = "selected-project";
+    renderTaskList();
+    expect(mocks.runInputs).toEqual([]);
+    act(() => button("Run history").click());
+    expect(container.textContent).toContain("Shows runs from every project on this environment.");
+    expect(new Set(mocks.runInputs.map((input) => JSON.stringify(input)))).toEqual(
+      new Set([JSON.stringify({})]),
+    );
+  });
+
+  it("closes and forgets the sheet when the environment loses run history", () => {
+    mocks.capabilities = { automations: true, automationRunHistory: true };
+    renderTaskList();
+    act(() => button("Run history").click());
+    expect(container.textContent).toContain("No runs yet.");
+    mocks.capabilities = {};
+    renderTaskList();
+    expect(container.textContent).not.toContain("No runs yet.");
+    mocks.capabilities = { automations: true, automationRunHistory: true };
+    renderTaskList();
+    expect(container.textContent).not.toContain("No runs yet.");
+  });
 });
 
 describe("webhook deliveries", () => {

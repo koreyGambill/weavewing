@@ -99,7 +99,11 @@ project starts a new thread there on its next run.
 
 On web and desktop, open **Automations** in the side panel and choose **Manage** to browse automations.
 Finished one-time schedules are under **Completed**. Open **Run history** to
-see runs by server, then choose an automation to see only its runs.
+see runs by server, then choose an automation to see only its runs. On mobile,
+tap **Run history** beside an environment in **Settings → Scheduled tasks**, or
+pick it from a task's menu. History covers every project on that environment,
+even when the settings filter names a project. Older servers show one task's
+runs at a time.
 
 On web and desktop, open a main conversation’s **Automations** panel and
 choose **Enable idle work check-in**. Manage it here in Scheduled tasks. Every

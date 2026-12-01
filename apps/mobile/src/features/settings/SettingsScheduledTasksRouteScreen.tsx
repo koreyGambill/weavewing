@@ -2377,15 +2377,16 @@ function EnvironmentTasks({
   readonly onEdit: (task: ScheduledTask) => void;
 }) {
   const environmentId = environment.environmentId;
-  const hasPerTaskRunHistory =
-    environment.serverConfig?.environment.capabilities.automations === true;
-  const [historyTaskId, setHistoryTaskId] = useState<ScheduledTask["id"] | null>(null);
+  const capabilities = environment.serverConfig?.environment.capabilities;
+  const canListAllRuns = capabilities?.automationRunHistory === true;
+  const hasRunHistory = canListAllRuns || capabilities?.automations === true;
+  const [history, setHistory] = useState<{ readonly taskId: ScheduledTask["id"] | null } | null>(
+    null,
+  );
+  if (history !== null && !hasRunHistory) setHistory(null);
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const historyTask = hasPerTaskRunHistory
-    ? tasks.data?.tasks.find((task) => task.id === historyTaskId)
-    : undefined;
   const [deliveriesTaskId, setDeliveriesTaskId] = useState<ScheduledTask["id"] | null>(null);
   const visibleTasks = tasks.data?.tasks.filter(
     (task) => projectIds === null || projectIds.includes(task.projectId),
@@ -2432,6 +2433,16 @@ function EnvironmentTasks({
   return (
     <SettingsSection
       title={environment.label}
+      trailing={
+        canListAllRuns ? (
+          <Button
+            label="Run history"
+            accessibilityLabel={`Run history for ${environment.label}`}
+            tone="text"
+            onPress={() => setHistory({ taskId: null })}
+          />
+        ) : undefined
+      }
       titleIcon={
         <EnvironmentMachineSymbol
           kind={resolveEnvironmentMachineKind(environment.serverConfig)}
@@ -2493,7 +2504,7 @@ function EnvironmentTasks({
             <Menu
               actions={[
                 { id: "edit", title: "Edit" },
-                ...(hasPerTaskRunHistory ? [{ id: "history", title: "Run history" }] : []),
+                ...(hasRunHistory ? [{ id: "history", title: "Run history" }] : []),
                 ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: "Open thread" }]
                   : []),
@@ -2515,8 +2526,8 @@ function EnvironmentTasks({
                 const action = nativeEvent.event;
                 if (action === "edit") {
                   onEdit(task);
-                } else if (action === "history" && hasPerTaskRunHistory) {
-                  setHistoryTaskId(task.id);
+                } else if (action === "history" && hasRunHistory) {
+                  setHistory({ taskId: task.id });
                 } else if (action === "deliveries" && task.schedule.type === "webhook") {
                   if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
                     setDeliveriesTaskId(task.id);
@@ -2559,13 +2570,15 @@ function EnvironmentTasks({
           </View>
         ))
       )}
-      {historyTask ? (
+      {history !== null && hasRunHistory ? (
         <ScheduledTaskHistorySheet
-          key={historyTask.id}
           environmentId={environmentId}
-          task={historyTask}
+          environmentLabel={environment.label}
+          canListAll={canListAllRuns}
+          initialTaskId={history.taskId}
+          projectFiltered={projectIds !== null}
           onClose={(threadId) => {
-            setHistoryTaskId(null);
+            setHistory(null);
             if (threadId !== null) {
               selectDetail({
                 name: "Thread",
