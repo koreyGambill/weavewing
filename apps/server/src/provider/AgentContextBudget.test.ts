@@ -38,6 +38,7 @@ import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
+import { XwingEnvironmentPull } from "../peer/XwingEnvironmentPull.ts";
 import { PreviewManager } from "../preview/Manager.ts";
 import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
@@ -67,6 +68,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(MonitoringDialogue)({}),
+  Layer.mock(XwingEnvironmentPull)({}),
   Layer.mock(NotificationService)({}),
   Layer.mock(EvidenceService)({}),
   Layer.mock(AssetSigner)({}),

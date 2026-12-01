@@ -1,19 +1,24 @@
 import {
   DevelopmentEnvironmentCheckoutChoice,
   DevelopmentEnvironmentSelectCheckoutResult,
+  EnvironmentId,
   OrchestrationV2DevelopmentEnvironmentUsage,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
+  XwingEnvironmentCapture,
   XwingEnvironmentId,
+  XwingEnvironmentPullResult,
+  XwingEnvironmentSelector,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as DevelopmentEnvironments from "../../../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as XwingEnvironmentPull from "../../../peer/XwingEnvironmentPull.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -30,7 +35,7 @@ const shared = {
 const XwingEnvironmentListTool = Tool.make("t3_xwing_environment_list", {
   ...shared,
   description:
-    "List active Xwing environments with a checkout of a project (default: yours). Launch in one with `t3_thread_launch` `workspaceStrategy: {type: 'xwing_environment', xwingEnvironmentId}`.",
+    "For another machine, pass its environmentId from `t3_environment_links` and no projectId to list every Xwing environment there. Without environmentId: this machine's, with a checkout of a project (default: yours). One row per present repository checkout. Launch in one with `t3_thread_launch` `workspaceStrategy: {type: 'xwing_environment', xwingEnvironmentId}`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -68,8 +73,53 @@ const XwingEnvironmentSelectTool = Tool.make("t3_xwing_environment_select", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true);
 
+const pullDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  XwingEnvironmentPull.XwingEnvironmentPull,
+];
+
+const XwingEnvironmentPullTool = Tool.make("t3_xwing_environment_pull", {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: pullDependencies,
+  description:
+    "Copy an Xwing environment from a linked machine to this one: each repository's branch, unpushed commits and uncommitted edits land in one new Xwing environment here, unbound (move a thread in with `t3_xwing_environment_select`). Needs this machine's own link to `source` with full access. Pushes nothing and leaves existing branches and the source as they are.",
+  parameters: Schema.Struct({
+    source: EnvironmentId.annotate({
+      description: "The linked machine with the environment, from `t3_environment_links`.",
+    }),
+    xwingEnvironment: XwingEnvironmentSelector.annotate({
+      description: "Its number, id or exact name there.",
+    }),
+  }),
+  success: XwingEnvironmentPullResult,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false);
+
+/** Asked by a linked machine that pulls an Xwing environment from this one. */
+const XwingEnvironmentCaptureTool = Tool.make(XwingEnvironmentPull.CAPTURE_TOOL, {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: pullDependencies,
+  description:
+    "For linked servers: capture an Xwing environment's repositories for t3_xwing_environment_pull, each as a bundle to download once. Changes no checkout.",
+  parameters: Schema.Struct({
+    xwingEnvironment: XwingEnvironmentSelector,
+    /** Repository identities the puller has projects for; only these are captured. */
+    repositories: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
+      Schema.isMaxLength(XwingEnvironmentPull.MAX_PULL_REPOSITORIES),
+    ),
+  }),
+  success: XwingEnvironmentCapture,
+}).annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
+
 export const XwingToolkit = Toolkit.make(
   XwingEnvironmentListTool,
   XwingEnvironmentThreadsTool,
   XwingEnvironmentSelectTool,
+  XwingEnvironmentPullTool,
+  XwingEnvironmentCaptureTool,
 );

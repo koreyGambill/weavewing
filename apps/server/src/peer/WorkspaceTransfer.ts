@@ -125,7 +125,7 @@ export class WorkspaceImportError extends Schema.TaggedError<WorkspaceImportErro
       case "tip-mismatch":
         return "The imported commit does not match the one the handoff named.";
       case "branch-conflict":
-        return `Branch '${this.branch ?? ""}' already exists here with different work, so the handoff will not overwrite it.`;
+        return `Branch '${this.branch ?? ""}' already exists here, and an import never moves an existing branch. Rename or delete it to import this work again.`;
       case "checkout-not-clean":
         return "The new checkout has changes or sits on another commit, so the handed-off edits were not restored into it.";
     }

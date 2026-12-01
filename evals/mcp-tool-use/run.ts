@@ -103,6 +103,7 @@ import {
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
+import { XwingToolkit } from "../../apps/server/src/mcp/toolkits/xwing/tools.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
@@ -613,6 +614,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   PreviewControlsToolkit,
   TerminalToolkit,
   WorktreeToolkit,
+  XwingToolkit,
   PullRequestsToolkit,
   PreviewToolkit,
   DeviceToolkit,
@@ -1199,14 +1201,37 @@ export const makeSample = (
 const generatedMock = (mock: unknown): unknown => {
   if (!isRecord(mock)) return mock;
   if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generatedMock) };
+  if (Array.isArray(mock.$byArgs)) {
+    return {
+      $byArgs: mock.$byArgs.map((entry: unknown) =>
+        isRecord(entry) ? { ...entry, result: generatedMock(entry.result) } : entry,
+      ),
+    };
+  }
   const spec = mock.$ticketExport;
   return isRecord(spec) && typeof spec.count === "number"
     ? ticketExport(spec.count, typeof spec.from === "number" ? spec.from : 1)
     : mock;
 };
 
-/** A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last. */
-const nextMock = (sample: Sample, name: string, mock: unknown) => {
+/**
+ * A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last. A
+ * `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args`
+ * match the call as `expect` args do; an entry without `args` matches any call.
+ */
+export const nextMock = (
+  sample: Pick<Sample, "mockCalls">,
+  name: string,
+  mock: unknown,
+  input: unknown,
+) => {
+  if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
+    const entry = mock.$byArgs.find(
+      (candidate: unknown) =>
+        isRecord(candidate) && (candidate.args === undefined || matches(candidate.args, input)),
+    );
+    return isRecord(entry) ? entry.result : undefined;
+  }
   if (!isRecord(mock) || !Array.isArray(mock.$sequence) || mock.$sequence.length === 0) return mock;
   const n = sample.mockCalls.get(name) ?? 0;
   sample.mockCalls.set(name, n + 1);
@@ -2035,7 +2060,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   if (isPageTool(name) && typeof input.path === "string" && !input.path.startsWith("/")) {
     return failed(`${input.path} is not a readable HTML document. Pass an absolute path.`);
   }
-  const mock = nextMock(sample, name, testCase.setup.mocks?.[name]);
+  const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(

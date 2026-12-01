@@ -2,6 +2,8 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as DevelopmentEnvironments from "../../../developmentEnvironments/DevelopmentEnvironments.ts";
+import * as XwingEnvironmentPull from "../../../peer/XwingEnvironmentPull.ts";
+import { callerLinkOrigin } from "../../linkOrigin.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
 import { XwingToolkit } from "./tools.ts";
@@ -18,7 +20,13 @@ const failure = (error: { readonly _tag: string; readonly message: string }) =>
 export const layer = McpToolAccess.toLayer(XwingToolkit, {
   t3_xwing_environment_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const projectId = yield* resolveProjectId(yield* readCaller(), input.projectId);
+      const caller = yield* readCaller();
+      // Only a linked machine's own server lists every environment here.
+      const linkedServer = caller.scope.client?.linked === true && caller.caller === undefined;
+      const projectId =
+        input.projectId === undefined && linkedServer
+          ? undefined
+          : yield* resolveProjectId(caller, input.projectId);
       const environments = yield* DevelopmentEnvironments.DevelopmentEnvironments;
       return yield* environments.listCheckouts({ projectId }).pipe(Effect.mapError(failure));
     }),
@@ -31,6 +39,31 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
         .listUsage({ xwingEnvironmentId: input.xwingEnvironmentId })
         .pipe(Effect.mapError(failure));
     }),
+  ),
+  t3_xwing_environment_pull: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
+      return yield* pulls.pull(input);
+    }),
+  ),
+  [XwingEnvironmentPull.CAPTURE_TOOL]: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const origin =
+          caller.scope.client?.linked === true && caller.caller === undefined
+            ? callerLinkOrigin(caller)
+            : undefined;
+        if (origin === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment can pull an Xwing environment from here.",
+          });
+        }
+        const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
+        return yield* pulls.capture(input, origin);
+      }),
+    { linkedCallers: "allowed" },
   ),
   t3_xwing_environment_select: McpToolAccess.writesThreads(
     (input) => [input.threadId],

@@ -223,6 +223,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Drivers whose native session a handed-off workspace can carry here, so the next turn
       resumes it. A source sends a session only for a driver listed. */
   threadHandoffNativeSessions: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
+  /** Sends an Xwing environment's repository work to a linked machine that pulls it. */
+  xwingEnvironmentPull: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */

@@ -1385,7 +1385,7 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
-const layerXwingToolkit = toolkitRegistration(XwingToolkit, XwingHandlers.layer);
+export const layerXwingToolkit = toolkitRegistration(XwingToolkit, XwingHandlers.layer);
 
 export const layerAttachmentToolkit = toolkitRegistration(
   AttachmentToolkit,

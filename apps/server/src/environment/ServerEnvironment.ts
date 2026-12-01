@@ -328,6 +328,7 @@ export const make = Effect.gen(function* () {
       threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
         ProviderDriverKind.make(driver),
       ),
+      xwingEnvironmentPull: true,
       mcpModeLimitHeader: true,
       linkFence: true,
       mcpApprovalCodes: true,

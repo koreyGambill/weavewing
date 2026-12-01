@@ -285,3 +285,94 @@ it.effect("keeps sweeping past an entry that vanishes mid-sweep", () =>
     assert.isFalse(yield* fileSystem.exists(abandoned));
   }).pipe(Effect.provide(layerVanishingEntries)),
 );
+
+const offer = (data: Uint8Array = bytes) =>
+  Effect.gen(function* () {
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(yield* fileSystem.makeTempDirectoryScoped(), "workspace.bundle");
+    yield* fileSystem.writeFile(file, data);
+    const offered = yield* blobs.offer({
+      file,
+      sizeBytes: data.byteLength,
+      sha256: sha256(data),
+      owner: "box-link",
+    });
+    return { ...offered, token: tokenOf(offered.relativeUrl) };
+  }).pipe(Effect.scoped);
+
+const download = (token: string) =>
+  Effect.gen(function* () {
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    const served = yield* blobs.serve(token);
+    const chunks = yield* Stream.runCollect(served.stream);
+    return { sizeBytes: served.sizeBytes, bytes: Buffer.concat(chunks) };
+  });
+
+it.effect("offers a copy that one download sends and then removes", () =>
+  Effect.gen(function* () {
+    const offered = yield* offer();
+    const fileSystem = yield* FileSystem.FileSystem;
+    const staging = yield* stagingDirectory;
+
+    const first = yield* download(offered.token);
+    assert.strictEqual(first.sizeBytes, bytes.byteLength);
+    assert.deepStrictEqual(new Uint8Array(first.bytes), bytes);
+    assert.deepStrictEqual(yield* fileSystem.readDirectory(staging), []);
+    assert.strictEqual(failureReason(yield* Effect.exit(download(offered.token))), "spent");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps upload and download links apart", () =>
+  Effect.gen(function* () {
+    const offered = yield* offer();
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(upload(offered.token, bytes))),
+      "invalid-token",
+    );
+    const issued = yield* issue();
+    yield* upload(issued.token, bytes);
+    assert.strictEqual(failureReason(yield* Effect.exit(download(issued.token))), "invalid-token");
+    // An offered copy is not a staged upload, so no handoff can take it by its id.
+    const blobId = JSON.parse(
+      Buffer.from(offered.token.split(".")[0]!, "base64url").toString("utf8"),
+    ).blobId;
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(take({ ...refOf({ blobId }) }))),
+      "missing",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("removes an offered copy once its download link expires", () =>
+  Effect.gen(function* () {
+    const offered = yield* offer();
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const staging = yield* stagingDirectory;
+    const [copy] = yield* fileSystem.readDirectory(staging);
+    const written = Option.getOrThrow((yield* fileSystem.stat(path.join(staging, copy!))).mtime);
+
+    // Past the link's ten minutes and the sweep interval, but well inside a staged hour.
+    yield* TestClock.setTime(written.getTime() + 16 * 60_000);
+    yield* issue();
+    assert.notInclude(yield* fileSystem.readDirectory(staging), copy);
+    assert.strictEqual(failureReason(yield* Effect.exit(download(offered.token))), "invalid-token");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sweeps what an earlier process left behind as soon as it starts", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const staging = path.join(config.stateDir, "handoff-blobs");
+    yield* fileSystem.makeDirectory(staging, { recursive: true });
+    const abandoned = path.join(staging, "00000000-0000-4000-8000-000000000002.part-0123abcd");
+    yield* fileSystem.writeFileString(abandoned, "left behind");
+
+    yield* Layer.build(HandoffBlobs.layer.pipe(Layer.fresh));
+    assert.isFalse(yield* fileSystem.exists(abandoned));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);

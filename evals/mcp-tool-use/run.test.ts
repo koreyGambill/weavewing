@@ -46,6 +46,7 @@ import {
   withBackgroundWait,
   withDevices,
   runSampleCli,
+  nextMock,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
@@ -4861,3 +4862,23 @@ ${agent}
     );
   },
 );
+
+it("answers a $byArgs mock with the first entry whose args match the call", () => {
+  const mock = {
+    $byArgs: [
+      { args: { environmentId: "environment-laptop", projectId: null }, result: "laptop" },
+      { result: "here" },
+    ],
+  };
+  const sample = { mockCalls: new Map<string, number>() };
+  expect(
+    nextMock(sample, "t3_xwing_environment_list", mock, { environmentId: "environment-laptop" }),
+  ).toBe("laptop");
+  expect(nextMock(sample, "t3_xwing_environment_list", mock, {})).toBe("here");
+  expect(
+    nextMock(sample, "t3_xwing_environment_list", mock, {
+      environmentId: "environment-laptop",
+      projectId: "project-app",
+    }),
+  ).toBe("here");
+});

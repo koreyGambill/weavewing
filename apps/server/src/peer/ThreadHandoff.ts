@@ -276,7 +276,7 @@ function uncovered(
 }
 
 /** Text a linked machine chose, made safe to show: no control characters, and bounded. */
-const peerText = (text: string) =>
+export const peerText = (text: string) =>
   text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "").slice(0, PEER_TEXT_MAX);
 
 const listed = (paths: ReadonlyArray<string>) => {
@@ -286,9 +286,30 @@ const listed = (paths: ReadonlyArray<string>) => {
     : `${shown} and ${paths.length - REPORTED_NOTICE_PATHS} more`;
 };
 
+// Only ids this plain go into a call a reader copies; any other id is still listed by name.
+const PULLABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * One pull call per environment, for the first few ids safe to quote, from the machine this one's
+ * own link names; none without that link.
+ */
+function pullCalls(sourceEnvironmentId: string | null, environments: ReadonlyArray<string>) {
+  if (sourceEnvironmentId === null || !PULLABLE_ID.test(sourceEnvironmentId)) return "";
+  const calls = environments
+    .slice(0, REPORTED_NOTICE_PATHS)
+    .filter((id) => PULLABLE_ID.test(id))
+    .map(
+      (id) =>
+        `\n- \`t3_xwing_environment_pull ${JSON.stringify({ source: sourceEnvironmentId, xwingEnvironment: id })}\``,
+    );
+  return calls.join("");
+}
+
 /** What a destination thread says about the files that came with it, or null when all landed. */
 function workspaceNotice(input: {
   readonly sourceLabel: string;
+  /** The source as this machine's own link to it names it, or null without such a link. */
+  readonly sourceEnvironmentId: string | null;
   readonly repositoryPath: string;
   readonly receipt: ThreadHandoffWorkspaceReceipt;
   readonly plan: { readonly commit: string; readonly restoreSnapshot: string | null };
@@ -316,7 +337,7 @@ function workspaceNotice(input: {
       : `These evidence files were not copied: ${listed(input.evidence.filtered)}.`,
     input.otherEnvironments.length === 0
       ? null
-      : `On ${source}, this thread also edited Xwing environments ${listed(input.otherEnvironments)}. They stay there.`,
+      : `On ${source}, this thread also edited Xwing environments ${listed(input.otherEnvironments)}. They stay there. An agent here can copy one with t3_xwing_environment_pull, which needs this machine's own link to ${source} with full access.${pullCalls(input.sourceEnvironmentId, input.otherEnvironments)}`,
     input.nativeProblem,
   ].filter((line) => line !== null);
   return lines.length === 0
@@ -668,7 +689,6 @@ const make = Effect.gen(function* () {
       ),
       // The link's token is in the path, so it goes only where the destination issued it.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      // The token in the path must not reach spans either.
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.map((response) => response.status),
       Effect.mapError(() => failed("the upload did not finish")),
@@ -1515,6 +1535,14 @@ const make = Effect.gen(function* () {
   }) {
     const { conversation, threadId, workspace, target, origin } = input;
     const sentNative = workspace.nativeSession;
+    // The sender names itself; only this machine's own link to that name is trusted in a call.
+    const linkBack =
+      (workspace.otherEnvironments ?? []).length === 0
+        ? null
+        : yield* links.get(input.source.environmentId).pipe(
+            Effect.map((link) => Option.getOrNull(link)?.environmentId ?? null),
+            Effect.orElseSucceed(() => null),
+          );
     const payload: HandoffImportRecords.HandoffPayload = {
       tip: workspace.tip,
       branch: workspace.branch,
@@ -1603,6 +1631,7 @@ const make = Effect.gen(function* () {
     ) =>
       workspaceNotice({
         sourceLabel: origin.label,
+        sourceEnvironmentId: linkBack,
         repositoryPath: target.repositoryPath,
         receipt: next.receipt!,
         plan: next.plan,
