@@ -2,20 +2,30 @@ import {
   MESSAGE_FOLLOW_UP_EXCERPT_MAX_LENGTH,
   MessageFollowUp,
   MessageFollowUpError,
+  MessageId,
+  ProjectId,
   SideChatAnchor,
+  ThreadId,
   type MessageFollowUpListInput,
   type MessageFollowUpUpdateInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import { NotificationService } from "../notifications/NotificationService.ts";
 import { messageSearchText } from "../orchestration-v2/messageSearchIndex.ts";
+
+const REMINDER_RETRY = Duration.minutes(1);
+const REMINDER_BATCH = 100;
 
 /** Per-environment message bookmarks for the user. No MCP tool or provider context reads this. */
 export class MessageFollowUpService extends Context.Service<
@@ -38,6 +48,7 @@ const FollowUpRow = Schema.Struct({
   messageCreatedAt: Schema.NullOr(MessageFollowUp.fields.flaggedAt),
   todo: Schema.Number,
   note: Schema.NullOr(Schema.String),
+  remindAt: Schema.NullOr(MessageFollowUp.fields.flaggedAt),
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(FollowUpRow));
 const encodeAnchor = Schema.encodeEffect(Schema.fromJsonString(SideChatAnchor));
@@ -59,12 +70,13 @@ const storageError = (cause: { readonly message: string }) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
+  const notifications = yield* NotificationService;
 
   const select = (where: Statement.Fragment) =>
     sql`SELECT f.bookmark_id AS "id", f.thread_id AS "threadId", t.title AS "threadTitle",
       f.message_id AS "messageId", f.role, f.anchor_json AS "anchor",
       m.created_at AS "messageCreatedAt", f.todo, f.excerpt, f.note, f.flagged_at AS "flaggedAt",
-      f.done_at AS "doneAt"
+      f.done_at AS "doneAt", f.remind_at AS "remindAt"
       FROM message_bookmarks f
       JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
       LEFT JOIN orchestration_v2_projection_messages m ON m.message_id = f.message_id
@@ -72,10 +84,11 @@ const make = Effect.gen(function* () {
       ORDER BY f.flagged_at DESC, f.message_id, f.bookmark_id`.pipe(
       Effect.flatMap(decodeRows),
       Effect.map((rows) =>
-        rows.map(({ anchor, messageCreatedAt, todo, note, ...row }): MessageFollowUp => ({
+        rows.map(({ anchor, messageCreatedAt, todo, note, remindAt, ...row }): MessageFollowUp => ({
           ...row,
           todo: todo === 1,
           ...(note === null ? {} : { note }),
+          ...(remindAt === null ? {} : { remindAt }),
           ...(anchor === null ? {} : { anchor }),
           ...(messageCreatedAt === null ? {} : { messageCreatedAt }),
         })),
@@ -105,6 +118,88 @@ const make = Effect.gen(function* () {
           ? `Message ${input.messageId} cannot be bookmarked in thread ${input.threadId}.`
           : `Message ${input.messageId} has no such bookmark.`,
     });
+
+  // Reminders need no polling worker: one timer sleeps to the earliest due time, raises each due
+  // reminder in the inbox and clears it. The first pass runs on start, so a reminder that came due
+  // while the server was down is raised then. A failed raise keeps its reminder and retries.
+  const raiseDueReminders = Effect.gen(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const live = sql`f.remind_at IS NOT NULL AND t.deleted_at IS NULL`;
+    const due = yield* sql<{
+      readonly bookmarkId: string;
+      readonly threadId: string;
+      readonly messageId: string;
+      readonly remindAt: string;
+      readonly threadTitle: string;
+      readonly projectId: string;
+    }>`SELECT f.bookmark_id AS "bookmarkId", f.thread_id AS "threadId", f.message_id AS "messageId",
+        f.remind_at AS "remindAt", t.title AS "threadTitle", t.project_id AS "projectId"
+      FROM message_bookmarks f
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+      WHERE ${live} AND julianday(f.remind_at) <= julianday(${now})
+      ORDER BY f.remind_at LIMIT ${REMINDER_BATCH}`;
+    let retry = due.length === REMINDER_BATCH;
+    for (const reminder of due) {
+      const threadTitle = reminder.threadTitle.trim();
+      // The message's own text stays out: OS alerts show the title and body.
+      const raised = yield* notifications
+        .raise({
+          severity: "warning",
+          title: "Reminder: saved message",
+          body: threadTitle === "" ? undefined : `In ${threadTitle.slice(0, 200)}`,
+          source: {
+            kind: "bookmark",
+            bookmarkId: reminder.bookmarkId,
+            messageId: MessageId.make(reminder.messageId),
+          },
+          threadId: ThreadId.make(reminder.threadId),
+          projectId: ProjectId.make(reminder.projectId),
+          dedupeKey: reminder.remindAt,
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not raise a bookmark reminder; retrying", {
+              bookmarkId: reminder.bookmarkId,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+      if (!raised) {
+        retry = true;
+        continue;
+      }
+      // Only the raised time is cleared, so a reschedule made meanwhile still fires.
+      yield* sql`UPDATE message_bookmarks SET remind_at = NULL
+        WHERE bookmark_id = ${reminder.bookmarkId} AND remind_at = ${reminder.remindAt}`;
+    }
+    const [next] = yield* sql<{ readonly at: string | null }>`SELECT min(f.remind_at) AS at
+      FROM message_bookmarks f
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+      WHERE ${live} AND julianday(f.remind_at) > julianday(${now})`;
+    const at = Option.flatMap(Option.fromNullishOr(next?.at), DateTime.make);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const untilNext = Option.isNone(at) ? null : DateTime.toEpochMillis(at.value) - nowMs;
+    const retryMs = Duration.toMillis(REMINDER_RETRY);
+    if (!retry) return untilNext;
+    return untilNext === null ? retryMs : Math.min(untilNext, retryMs);
+  });
+  const reminderLoop = Effect.gen(function* () {
+    while (true) {
+      const delayMs = yield* raiseDueReminders.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Bookmark reminder pass failed; retrying", { cause }).pipe(
+            Effect.as(Duration.toMillis(REMINDER_RETRY)),
+          ),
+        ),
+      );
+      if (delayMs === null) return;
+      yield* Effect.sleep(Duration.millis(Math.max(1, Math.ceil(delayMs))));
+    }
+  });
+  const reminderWakes = yield* FiberHandle.make<void, never>();
+  const scheduleReminders = FiberHandle.run(reminderWakes, reminderLoop).pipe(Effect.asVoid);
+  yield* scheduleReminders;
 
   const update = Effect.fn("MessageFollowUpService.update")(
     function* (input: MessageFollowUpUpdateInput) {
@@ -155,7 +250,15 @@ const make = Effect.gen(function* () {
           if (row === undefined) return yield* notFound(input);
           return yield* selectOne(sql`f.bookmark_id = ${row.bookmark_id}`);
         }
+        case "remind": {
+          const [row] = yield* sql<{ readonly bookmark_id: string }>`UPDATE message_bookmarks AS f
+            SET remind_at = ${input.remindAt ?? null} WHERE ${key} RETURNING bookmark_id`;
+          if (row === undefined) return yield* notFound(input);
+          yield* scheduleReminders;
+          return yield* selectOne(sql`f.bookmark_id = ${row.bookmark_id}`);
+        }
         case "unflag":
+          // The pending reminder goes with the row; the next wake finds nothing to raise.
           yield* sql`DELETE FROM message_bookmarks AS f WHERE ${key}`;
           return null;
         case "done":

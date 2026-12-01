@@ -904,8 +904,9 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       Layer.provide(GitVcsDriver.layer),
     ),
   ),
-  Layer.provideMerge(NotificationService.layer.pipe(Layer.provide(layerPersistence))),
+  // Bookmark reminders raise into this inbox, so it sits beneath them.
   Layer.provideMerge(MessageFollowUpService.layer.pipe(Layer.provide(layerPersistence))),
+  Layer.provideMerge(NotificationService.layer.pipe(Layer.provide(layerPersistence))),
   // Worktree removers read this while they are built, so it sits beneath every one of them.
   Layer.provideMerge(
     DevelopmentEnvironmentCheckouts.layerRemovalOwnership.pipe(Layer.provide(layerPersistence)),

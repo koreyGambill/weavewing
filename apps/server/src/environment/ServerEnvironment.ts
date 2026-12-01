@@ -247,6 +247,7 @@ export const make = Effect.gen(function* () {
       sidebarGroups: true,
       messageBookmarks: true,
       messageBookmarkNotes: true,
+      messageBookmarkReminders: true,
       linkedThreadRefreshes: true,
       sideChats: true,
       sideChatContextRefresh: true,

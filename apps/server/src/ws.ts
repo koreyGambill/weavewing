@@ -2446,8 +2446,18 @@ export const layerWsRpc = (
               Effect.as(commandOutputHub.subscribe(input)),
             ),
           ),
-        [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),
-        [WS_METHODS.notificationsUpdate]: (input) => notifications.update(input),
+        [WS_METHODS.notificationsSubscribe]: () =>
+          notifications
+            .subscribe()
+            .pipe(
+              Stream.map((event) => forClient[WS_METHODS.notificationsSubscribe](event, client)),
+            ),
+        [WS_METHODS.notificationsUpdate]: (input) =>
+          notifications
+            .update(input)
+            .pipe(
+              Effect.map((result) => forClient[WS_METHODS.notificationsUpdate](result, client)),
+            ),
         [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),
         [WS_METHODS.evidenceList]: (input) => evidence.list(input),
         [WS_METHODS.evidenceGet]: (input) => evidence.get(input),

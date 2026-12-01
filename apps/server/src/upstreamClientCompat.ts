@@ -1,5 +1,6 @@
 import {
   AUTOMATIONS_CLIENT_CAPABILITY,
+  BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
   OrchestrationDispatchCommandError,
   PEER_LINK_UNAUTHORIZED_STATUS_CAPABILITY,
   SCHEDULED_TASK_EVENT_SCHEDULE_CAPABILITY,
@@ -10,6 +11,9 @@ import {
   TerminalCwdStatError,
   TerminalWorkspaceChangedError,
   WS_METHODS,
+  type Notification,
+  type NotificationStreamEvent,
+  type NotificationUpdateResult,
   type TerminalError,
   type PeerLinkSummary,
   type ScheduledTask,
@@ -37,6 +41,7 @@ export interface ClientWireCapabilities {
   readonly terminalWorkspaceChangedError: boolean;
   readonly scheduledTaskEventSchedule: boolean;
   readonly automations: boolean;
+  readonly bookmarkReminderNotifications: boolean;
 }
 
 export function readClientWireCapabilities(param: string | null): ClientWireCapabilities {
@@ -48,6 +53,7 @@ export function readClientWireCapabilities(param: string | null): ClientWireCapa
     terminalWorkspaceChangedError: declared.has(TERMINAL_WORKSPACE_CHANGED_ERROR_CAPABILITY),
     scheduledTaskEventSchedule: declared.has(SCHEDULED_TASK_EVENT_SCHEDULE_CAPABILITY),
     automations: declared.has(AUTOMATIONS_CLIENT_CAPABILITY),
+    bookmarkReminderNotifications: declared.has(BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY),
   };
 }
 
@@ -62,6 +68,15 @@ function scheduledTaskForClient(task: ScheduledTask, client: ClientWireCapabilit
 export const hidesScheduledTask = (task: ScheduledTask, client: ClientWireCapabilities) =>
   (task.schedule.type === "event" && !client.scheduledTaskEventSchedule) ||
   (task.agent?.type === "review" && !client.automations);
+
+// Older clients decode the inbox strictly and have no bookmark to open, so a reminder is withheld.
+const notificationsForClient = (
+  items: ReadonlyArray<Notification>,
+  client: ClientWireCapabilities,
+): ReadonlyArray<Notification> =>
+  client.bookmarkReminderNotifications
+    ? items
+    : items.filter((item) => item.source.kind !== "bookmark");
 
 const scheduledTaskResultForClient = <Result extends { readonly task: ScheduledTask }>(
   result: Result,
@@ -82,6 +97,17 @@ export const responseForClient = {
             hidesScheduledTask(task, client) ? [] : [scheduledTaskForClient(task, client)],
           ),
         },
+  [WS_METHODS.notificationsSubscribe]: (
+    event: NotificationStreamEvent,
+    client: ClientWireCapabilities,
+  ): NotificationStreamEvent => {
+    const items = notificationsForClient(event.items, client);
+    return items === event.items ? event : { ...event, items };
+  },
+  [WS_METHODS.notificationsUpdate]: (
+    result: NotificationUpdateResult,
+    client: ClientWireCapabilities,
+  ): NotificationUpdateResult => ({ items: notificationsForClient(result.items, client) }),
   [WS_METHODS.scheduledTasksUpsert]: scheduledTaskResultForClient,
   [WS_METHODS.scheduledTasksSetEnabled]: scheduledTaskResultForClient,
   [WS_METHODS.scheduledTasksSetThreadEnabled]: scheduledTaskResultForClient,

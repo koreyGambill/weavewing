@@ -19,6 +19,8 @@ The rule for changes to `packages/contracts` that cross the wire:
   `TerminalWorkspaceChangedError` becomes a `TerminalCwdStatError` whose rendered message carries its text.
   A value with no upstream equivalent is withheld instead: event-scheduled tasks leave their task
   list, and the server refuses to change, run or delete one for them with a `ScheduledTaskError`.
+  Saved-message reminders, the `bookmark` notification source, leave the inbox stream and
+  `notifications.update` results of a client without `bookmarkReminderNotifications`.
   A fork client built before a flag existed gets upstream's shape for it until it updates. That is
   accepted, because a missing flag has to mean an upstream client.
   The thread stream has an explicit exception for `thread.tool-overrides-updated`. Upstream decodes

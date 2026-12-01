@@ -1,18 +1,31 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, ThreadId, type SideChatAnchor } from "@t3tools/contracts";
+import {
+  MessageId,
+  ThreadId,
+  type MessageFollowUpUpdateInput,
+  type NotificationStreamEvent,
+  type SideChatAnchor,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { NotificationService } from "../notifications/NotificationService.ts";
+import * as Notifications from "../notifications/NotificationService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Service from "./MessageFollowUpService.ts";
 
-const testLayer = Service.layer.pipe(
+// The inbox outlives one bookmark service, as the database outlives a server restart.
+const inboxLayer = Notifications.layer.pipe(
   Layer.provideMerge(Sqlite.layerMemory),
-  Layer.provide(SecureRandom.layerWebCrypto),
+  Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
+const testLayer = Service.layer.pipe(Layer.provideMerge(inboxLayer));
 
 const seed = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -35,10 +48,11 @@ const seed = Effect.gen(function* () {
 const update = (
   threadId: string,
   messageId: string,
-  action: "flag" | "unflag" | "done" | "reopen" | "todo" | "untodo" | "note",
+  action: MessageFollowUpUpdateInput["action"],
   target: {
     readonly bookmarkId?: string;
     readonly note?: string;
+    readonly remindAt?: string;
     readonly anchor?: SideChatAnchor;
     readonly todo?: boolean;
   } = {},
@@ -270,5 +284,140 @@ it.effect("keeps a note on one bookmark until it is cleared", () =>
     assert.isUndefined((yield* update("t1", "m2", "note", { ...target, note: " " }))?.note);
     const missing = yield* Effect.flip(update("t1", "m1", "note", { note: "x" }));
     assert.strictEqual(missing.code, "not_found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const inHours = (hours: number) =>
+  DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { hours }))));
+const inbox = Effect.gen(function* () {
+  const notifications = yield* NotificationService;
+  const events = yield* Queue.unbounded<NotificationStreamEvent>();
+  yield* Stream.runForEach(notifications.subscribe(), (event) => Queue.offer(events, event)).pipe(
+    Effect.forkScoped,
+  );
+  assert.deepStrictEqual((yield* Queue.take(events)).items, []);
+  return events;
+});
+
+it.effect("sets, reschedules and cancels a reminder on one bookmark only", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const first = yield* update("t1", "m2", "flag", { anchor: passage("m2", 0, "Yes") });
+    const second = yield* update("t1", "m2", "flag", { todo: false });
+    const target = { bookmarkId: first!.id! };
+    const at = yield* inHours(1);
+    assert.strictEqual(
+      (yield* update("t1", "m2", "remind", { ...target, remindAt: at }))?.remindAt,
+      at,
+    );
+    const later = yield* inHours(3);
+    assert.strictEqual(
+      (yield* update("t1", "m2", "remind", { ...target, remindAt: later }))?.remindAt,
+      later,
+    );
+    const listed = yield* list("t1", true);
+    assert.strictEqual(listed.find((item) => item.id === first?.id)?.remindAt, later);
+    assert.notProperty(listed.find((item) => item.id === second?.id), "remindAt");
+    assert.notProperty(yield* update("t1", "m2", "remind", target), "remindAt");
+
+    const missing = yield* Effect.flip(
+      update("t1", "m2", "remind", { bookmarkId: "absent", remindAt: at }),
+    );
+    assert.strictEqual(missing.code, "not_found");
+    const elsewhere = yield* Effect.flip(update("t2", "m2", "remind", { ...target, remindAt: at }));
+    assert.strictEqual(elsewhere.code, "not_found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("raises a due reminder once, without the message text, then clears it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const events = yield* inbox;
+    const saved = yield* update("t1", "m1", "flag", { todo: false });
+    const fence = yield* update("t2", "m3", "flag", { todo: false });
+    yield* update("t1", "m1", "remind", { bookmarkId: saved!.id!, remindAt: yield* inHours(1) });
+    yield* update("t2", "m3", "remind", { bookmarkId: fence!.id!, remindAt: yield* inHours(2) });
+
+    yield* TestClock.adjust("1 hour");
+    const [due] = (yield* Queue.take(events)).items;
+    assert.deepStrictEqual(due?.source, {
+      kind: "bookmark",
+      bookmarkId: saved!.id!,
+      messageId: MessageId.make("m1"),
+    });
+    assert.strictEqual(due?.threadId, "t1");
+    assert.strictEqual(due?.severity, "warning");
+    assert.strictEqual(due?.title, "Reminder: saved message");
+    assert.strictEqual(due?.body, "In Building Weavewing");
+
+    // The next event is the later reminder, so the first was cleared rather than raised again.
+    yield* TestClock.adjust("1 hour");
+    assert.deepStrictEqual(
+      (yield* Queue.take(events)).items.map((item) => item.source),
+      [{ kind: "bookmark", bookmarkId: fence!.id!, messageId: MessageId.make("m3") }],
+    );
+    assert.isTrue((yield* list(undefined, true)).every((item) => item.remindAt === undefined));
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("raises neither a removed bookmark's reminder nor one in a deleted thread", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* inbox;
+    const removed = yield* update("t1", "m1", "flag", { todo: false });
+    const fence = yield* update("t2", "m3", "flag", { todo: false });
+    yield* update("t1", "m1", "remind", { bookmarkId: removed!.id!, remindAt: yield* inHours(1) });
+    yield* update("t1", "m1", "unflag", { bookmarkId: removed!.id! });
+    yield* sql`INSERT INTO message_bookmarks
+      (bookmark_id, thread_id, message_id, passage_key, role, excerpt, todo, flagged_at, remind_at)
+      VALUES ('in-deleted', 'gone', 'm4', '', 'user', 'lost', 0, '1970-01-01T00:00:00.000Z',
+        ${yield* inHours(1)})`;
+    yield* update("t2", "m3", "remind", { bookmarkId: fence!.id!, remindAt: yield* inHours(2) });
+
+    yield* TestClock.adjust("2 hours");
+    assert.deepStrictEqual(
+      (yield* Queue.take(events)).items.map((item) => item.source),
+      [{ kind: "bookmark", bookmarkId: fence!.id!, messageId: MessageId.make("m3") }],
+    );
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("raises a reminder that came due while the server was stopped", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const saved = yield* Effect.gen(function* () {
+      const bookmark = yield* update("t1", "m2", "flag", { todo: false });
+      yield* update("t1", "m2", "remind", {
+        bookmarkId: bookmark!.id!,
+        remindAt: yield* inHours(1),
+      });
+      return bookmark;
+    }).pipe(Effect.provide(Service.layer));
+    yield* TestClock.adjust("2 hours");
+    const events = yield* inbox;
+
+    // Restarting builds the service again over the same database.
+    yield* Effect.gen(function* () {
+      const [due] = (yield* Queue.take(events)).items;
+      assert.deepStrictEqual(due?.source, {
+        kind: "bookmark",
+        bookmarkId: saved!.id!,
+        messageId: MessageId.make("m2"),
+      });
+    }).pipe(Effect.provide(Service.layer));
+  }).pipe(Effect.scoped, Effect.provide(inboxLayer)),
+);
+
+it.effect("lists bookmarks saved before reminders existed without a reminder", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO message_bookmarks
+      (bookmark_id, thread_id, message_id, passage_key, role, excerpt, todo, flagged_at)
+      VALUES ('older', 't1', 'm1', '', 'user', 'can we pin chats', 1, '1970-01-01T00:00:00.000Z')`;
+    const [older] = yield* list("t1", true);
+    assert.strictEqual(older?.id, "older");
+    assert.notProperty(older, "remindAt");
   }).pipe(Effect.provide(testLayer)),
 );

@@ -130,6 +130,8 @@ const sourceKey = (source: NotificationSource) => {
       return `task:${source.scheduledTaskId}`;
     case "review":
       return `review:${source.scheduledTaskId}:${source.findingId}`;
+    case "bookmark":
+      return `bookmark:${source.bookmarkId}`;
   }
 };
 

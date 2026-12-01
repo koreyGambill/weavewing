@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   ProjectId,
   ScheduledTaskId,
@@ -36,6 +37,12 @@ export const NotificationSource = Schema.Union([
   }),
   /** Any agent, through `t3_notify`. */
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: ThreadId }),
+  /** A due reminder on a saved message; the notification's `threadId` holds the message. */
+  Schema.Struct({
+    kind: Schema.Literal("bookmark"),
+    bookmarkId: TrimmedNonEmptyString,
+    messageId: MessageId,
+  }),
 ]);
 export type NotificationSource = typeof NotificationSource.Type;
 

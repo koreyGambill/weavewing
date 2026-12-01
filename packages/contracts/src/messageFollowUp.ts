@@ -27,6 +27,8 @@ export const MessageFollowUp = Schema.Struct({
   flaggedAt: IsoDateTime,
   /** The user's own note; absent means none. */
   note: Schema.optional(Schema.String),
+  /** When the server raises a reminder for this bookmark; absent means none is set. */
+  remindAt: Schema.optional(IsoDateTime),
   /** Always null for a bookmark that is not a to-do. */
   doneAt: Schema.NullOr(IsoDateTime),
 });
@@ -50,7 +52,16 @@ export type MessageFollowUpListInput = typeof MessageFollowUpListInput.Type;
 export const MessageFollowUpUpdateInput = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
-  action: Schema.Literals(["flag", "unflag", "done", "reopen", "todo", "untodo", "note"]),
+  action: Schema.Literals([
+    "flag",
+    "unflag",
+    "done",
+    "reopen",
+    "todo",
+    "untodo",
+    "note",
+    "remind",
+  ]),
   /** With `flag`, whether the new bookmark is a to-do. Absent means a to-do, as follow-ups were. */
   todo: Schema.optional(Schema.Boolean),
   /** Targets one bookmark; absent targets the message's whole-message bookmark. */
@@ -59,6 +70,8 @@ export const MessageFollowUpUpdateInput = Schema.Struct({
   anchor: Schema.optional(SideChatAnchor),
   /** With `note`, the bookmark's new note; blank or absent removes it. */
   note: Schema.optional(Schema.String.check(Schema.isMaxLength(MESSAGE_BOOKMARK_NOTE_MAX_LENGTH))),
+  /** With `remind`, when the reminder is due; absent cancels it. */
+  remindAt: Schema.optional(IsoDateTime),
 });
 export type MessageFollowUpUpdateInput = typeof MessageFollowUpUpdateInput.Type;
 

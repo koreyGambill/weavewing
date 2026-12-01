@@ -4,8 +4,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AUTOMATIONS_CLIENT_CAPABILITY,
+  BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
   EnvironmentHttpApi,
   EventId,
+  MessageId,
+  NotificationId,
+  type Notification,
   OrchestrationV2AppThread,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
@@ -772,6 +776,43 @@ describe("upstream client wire compatibility", () => {
       expect(mapped.message).toBe(`Failed to access terminal cwd: ${moved.message}`);
     }),
   );
+
+  it("withholds saved-message reminders from clients that cannot open them", () => {
+    const item = (id: string, source: Notification["source"]): Notification => ({
+      id: NotificationId.make(id),
+      createdAt: "2026-11-26T10:00:00.000Z",
+      updatedAt: "2026-11-26T10:00:00.000Z",
+      severity: "warning",
+      title: "Example",
+      source,
+      threadId: ThreadId.make("thread-1"),
+      projectId: null,
+      readAt: null,
+      dismissedAt: null,
+      snoozedUntil: null,
+      repeatCount: 0,
+    });
+    const agent = item("agent", { kind: "agent", threadId: ThreadId.make("thread-1") });
+    const reminder = item("reminder", {
+      kind: "bookmark",
+      bookmarkId: "bookmark-1",
+      messageId: MessageId.make("message-1"),
+    });
+    const event = {
+      type: "upsert" as const,
+      unreadCount: 2,
+      maxUnreadSeverity: "warning" as const,
+      items: [reminder, agent],
+    };
+    const forkClient = readClientWireCapabilities(BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY);
+    const subscribe = responseForClient[WS_METHODS.notificationsSubscribe];
+    const update = responseForClient[WS_METHODS.notificationsUpdate];
+
+    expect(subscribe(event, forkClient).items).toEqual([reminder, agent]);
+    expect(update({ items: [reminder, agent] }, forkClient).items).toEqual([reminder, agent]);
+    expect(subscribe(event, upstreamClient).items).toEqual([agent]);
+    expect(update({ items: [reminder, agent] }, upstreamClient).items).toEqual([agent]);
+  });
 
   it("keeps QA check records on the fork's evidence reads", () => {
     const qaCheck = { where: "Settings", do: "Widen the window", expect: "Two columns" };
