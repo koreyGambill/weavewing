@@ -854,9 +854,7 @@ function ReviewSettingsFields(props: {
                   : "flex-row items-center gap-3 border-t border-border-subtle px-4 pt-3"
               }
             >
-              <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
-                Rule {index + 1}
-              </Text>
+              <Text className="min-w-0 flex-1 text-sm text-foreground-muted">Rule {index + 1}</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Remove rule ${index + 1}`}
@@ -927,9 +925,7 @@ function ReviewSettingsFields(props: {
           placeholder="~/standards.md"
           multiline
           disabled={disabled}
-          onChange={(instructionFiles) =>
-            onChange((current) => ({ ...current, instructionFiles }))
-          }
+          onChange={(instructionFiles) => onChange((current) => ({ ...current, instructionFiles }))}
         />
         <Text className="px-4 pb-3 text-sm text-foreground-muted">
           One absolute or ~/ path per line, on this environment's machine.
@@ -1549,6 +1545,10 @@ function TaskForm({
           "Task is no longer a review automation",
           "Reopen the task to see its current settings.",
         );
+        return;
+      }
+      if (liveTask.agent.kind !== draft.review?.saved.kind) {
+        Dialog.alert("Review type changed", "Reopen the task to edit its current review settings.");
         return;
       }
       const livePresentation = appAtomRegistry.get(

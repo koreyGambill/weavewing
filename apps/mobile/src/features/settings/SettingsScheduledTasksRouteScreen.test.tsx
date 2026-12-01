@@ -768,6 +768,14 @@ describe("review settings", () => {
       () =>
         AsyncResult.success({ tasks: [{ ...deliveredTask(), agent: { type: "turn" as const } }] }),
     ],
+    [
+      "the review kind changed",
+      () =>
+        AsyncResult.success(
+          { tasks: [{ ...deliveredTask(), agent: { ...agent, kind: "context-review" } }] },
+          { waiting: true },
+        ),
+    ],
   ];
   it.each(unsavable)("refuses edited review settings when %s", async (_case, result) => {
     act(() => editReview(agent));

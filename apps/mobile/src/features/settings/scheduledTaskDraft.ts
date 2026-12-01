@@ -609,7 +609,8 @@ export function reviewAgentUpdateFromDraft(
   const edited = editedReviewFields(review);
   if (edited.size === 0) return undefined;
   if (reviewSettingsErrors(review).length > 0) return null;
-  const files = edited.has("instructionFiles")
+  const filesEdited = edited.has("instructionFiles");
+  const files = filesEdited
     ? instructionFileLines(review.instructionFiles)
     : current.instructionFiles;
   // Unticking drops the key, as the web form saves it.
@@ -626,7 +627,9 @@ export function reviewAgentUpdateFromDraft(
           instructions: rule.instructions.trim(),
         }))
       : current.rules,
-    ...(files === undefined || files.length === 0 ? {} : { instructionFiles: files }),
+    ...(files === undefined || (filesEdited && files.length === 0)
+      ? {}
+      : { instructionFiles: files }),
     ...(includeProjectAgents === undefined ? {} : { includeProjectAgents }),
     targets: {
       ...current.targets,

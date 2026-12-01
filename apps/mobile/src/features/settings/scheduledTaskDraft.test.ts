@@ -578,6 +578,7 @@ describe("review settings", () => {
       ...saved,
       kind: "context-review",
       rules: [...saved.rules, { id: "rule-b", title: "Other rule", instructions: "Check more" }],
+      instructionFiles: [],
       targets: { ...saved.targets, state: "all" },
     };
     const draft = edit((review) => ({ ...review, delivery: "alerts", includeChildren: false }));
