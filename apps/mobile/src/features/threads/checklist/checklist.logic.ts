@@ -76,7 +76,9 @@ export function checklistRows(
       if (path.has(item.id)) return [];
       const children = build(item.id, depth + 1, new Set(path).add(item.id));
       const matched = matches(item);
-      return matched || children.length > 0 ? [{ item, depth, context: !matched, children }] : [];
+      return matched || children.length > 0
+        ? [{ item, depth, context: !matched }, ...children]
+        : [];
     });
   return build(null, 0, new Set());
 }

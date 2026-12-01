@@ -228,9 +228,18 @@ function ChecklistList(props: {
           {error ? (
             <Notice tone="danger" icon="exclamationmark.triangle" message={error.message} />
           ) : null}
-          {!canWrite ? (
+          {canWrite ? (
+            <View className="items-start">
+              <Button
+                label="Add item"
+                icon="plus"
+                disabled={!canMutate}
+                onPress={() => startChecklistDraft(props.draftKey, { kind: "add", parent: null })}
+              />
+            </View>
+          ) : (
             <Notice message="Your access to this environment is read-only, so this checklist cannot be changed here." />
-          ) : null}
+          )}
         </View>
       }
       ListEmptyComponent={
@@ -239,18 +248,6 @@ function ChecklistList(props: {
             ? "No checklist items yet. Agents add items as they plan their work."
             : "Nothing matches this filter."}
         </Text>
-      }
-      ListFooterComponent={
-        canWrite ? (
-          <View className="items-start pt-3">
-            <Button
-              label="Add item"
-              icon="plus"
-              disabled={!canMutate}
-              onPress={() => startChecklistDraft(props.draftKey, { kind: "add", parent: null })}
-            />
-          </View>
-        ) : null
       }
       renderItem={({ item }) => (
         <ChecklistRow

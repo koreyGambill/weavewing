@@ -34,7 +34,6 @@ vi.mock("@legendapp/list/react-native", () => ({
     keyExtractor: (row: Row) => string;
     renderItem: (input: { item: Row }) => ReactNode;
     ListHeaderComponent: ReactNode;
-    ListFooterComponent: ReactNode;
     ListEmptyComponent: ReactNode;
   }) => (
     <>
@@ -43,7 +42,6 @@ vi.mock("@legendapp/list/react-native", () => ({
       {props.data.slice(0, 6).map((item) => (
         <div key={props.keyExtractor(item)}>{props.renderItem({ item })}</div>
       ))}
-      {props.ListFooterComponent}
     </>
   ),
 }));
