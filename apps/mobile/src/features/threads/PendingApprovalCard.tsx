@@ -9,6 +9,7 @@ import {
   APPROVAL_KIND_COPY,
   APPROVAL_STATUS_COPY,
   approvalAnswers,
+  type ApprovalResponder,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   type ThreadApprovalStatus,
@@ -32,11 +33,8 @@ export interface PendingApprovalCardProps {
   /** Who asked, such as a child thread's title, when it is not this thread's agent. */
   readonly source?: string;
   readonly respondingApprovalId: RuntimeRequestId | null;
-  readonly onRespond: (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-    feedback?: string,
-  ) => Promise<unknown>;
+  /** A `Failure` result means the answer was refused, so a Discuss note is kept for another try. */
+  readonly onRespond: ApprovalResponder;
   /** Tells the screen the Discuss box holds the keyboard, as other cards' inputs do. */
   readonly onInputFocusChange?: (focused: boolean) => void;
 }
@@ -196,10 +194,15 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               tone="primary"
               size="compact"
               disabled={blocked}
-              onPress={() => {
+              onPress={async () => {
+                if (blocked) return;
                 const note = discussNote.trim();
-                respond("discuss", note === "" ? undefined : note);
-                setDiscussNote(null);
+                const result = await props.onRespond(
+                  approval.requestId,
+                  "discuss",
+                  note === "" ? undefined : note,
+                );
+                if (result?._tag !== "Failure") setDiscussNote(null);
               }}
             />
             <Button

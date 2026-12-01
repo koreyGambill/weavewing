@@ -1,4 +1,9 @@
-import type { ThreadApprovalStatus } from "@t3tools/client-runtime/state/thread-requests";
+import type {
+  ApprovalResponder,
+  ThreadApprovalStatus,
+} from "@t3tools/client-runtime/state/thread-requests";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import type { RuntimeRequestId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -36,9 +41,13 @@ vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function setup(supportsDiscuss: boolean, status: ThreadApprovalStatus = "waiting") {
+function setup(
+  supportsDiscuss: boolean,
+  status: ThreadApprovalStatus = "waiting",
+  answer: Awaited<ReturnType<ApprovalResponder>> = undefined,
+) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const onRespond = vi.fn(async () => undefined);
+  const onRespond = vi.fn<ApprovalResponder>(async () => answer);
   const approval: PendingApproval = {
     requestId: "request-1" as RuntimeRequestId,
     requestKind: "command",
@@ -66,11 +75,13 @@ function setup(supportsDiscuss: boolean, status: ThreadApprovalStatus = "waiting
     onRespond,
     button,
     text: () => container.textContent,
-    press(label: string) {
+    async press(label: string) {
       const target = button(label);
       if (!target) throw new Error(`No button labelled ${label}`);
-      act(() => target.click());
+      // Async, so an answer's result settles before the next press.
+      await act(async () => target.click());
     },
+    note: () => container.querySelector("textarea")?.value,
     type(value: string) {
       const input = container.querySelector("textarea")!;
       const setValue = Object.getOwnPropertyDescriptor(
@@ -88,14 +99,14 @@ function setup(supportsDiscuss: boolean, status: ThreadApprovalStatus = "waiting
   };
 }
 
-it("discusses an approval with the trimmed question, or with none when it is left blank", () => {
+it("discusses an approval with the trimmed question, or with none when it is left blank", async () => {
   using screen = setup(true);
 
-  screen.press("Discuss");
+  await screen.press("Discuss");
   screen.type("  Why delete the build?  ");
-  screen.press("Discuss");
-  screen.press("Discuss");
-  screen.press("Discuss");
+  await screen.press("Discuss");
+  await screen.press("Discuss");
+  await screen.press("Discuss");
 
   expect(screen.onRespond.mock.calls).toEqual([
     ["request-1", "discuss", "Why delete the build?"],
@@ -117,4 +128,15 @@ it("shows a discussed approval as Discussing without answers while the agent exp
   expect(screen.text()).toContain("rm -rf build");
   expect(screen.button("Approve")).toBeUndefined();
   expect(screen.button("Discuss")).toBeUndefined();
+});
+
+it("keeps the Discuss question when the answer is refused", async () => {
+  using screen = setup(true, "waiting", AsyncResult.failure(Cause.fail(new Error("Offline"))));
+
+  await screen.press("Discuss");
+  screen.type("Is it tracked?");
+  await screen.press("Discuss");
+
+  expect(screen.onRespond).toHaveBeenCalledWith("request-1", "discuss", "Is it tracked?");
+  expect(screen.note()).toBe("Is it tracked?");
 });
