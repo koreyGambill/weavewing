@@ -11,6 +11,7 @@ import {
   type XwingEnvironmentPullRepository,
   type XwingEnvironmentPullResult,
   XwingEnvironmentId,
+  repositoryGroupingKeyOf,
   type XwingEnvironmentSummary,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
@@ -222,7 +223,7 @@ const make = Effect.gen(function* () {
       return { name: repository.name, canonicalKey: null, problem: "Its checkout is missing." };
     }
     const identity = yield* repositoryIdentities.resolve(repository.path);
-    const canonicalKey = identity?.canonicalKey ?? null;
+    const canonicalKey = identity === null ? null : repositoryGroupingKeyOf(identity);
     if (identity === null || canonicalKey === null || !wanted.has(canonicalKey)) {
       return { name: repository.name, canonicalKey };
     }
@@ -373,7 +374,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The repository behind each project here, by identity. Projects inside one repository share
+   * The repository behind each project here, by grouping key. Projects inside one repository share
    * it; separate clones of one repository make it ambiguous, since a pull cannot choose.
    */
   const localRepositories = Effect.fn("XwingEnvironmentPull.localRepositories")(function* () {
@@ -387,16 +388,17 @@ const make = Effect.gen(function* () {
       if (identity === null) continue;
       const repository = yield* repositoryOf(shell.workspaceRoot);
       if (repository === null) continue;
-      const known = local.get(identity.canonicalKey);
+      const key = repositoryGroupingKeyOf(identity);
+      const known = local.get(key);
       if (known === undefined) {
-        local.set(identity.canonicalKey, {
+        local.set(key, {
           projectId: shell.id,
           topLevel: repository.topLevel,
           commonDir: repository.commonDir,
           remote: identity.locator.remoteName,
         });
       } else if (known !== "ambiguous" && known.commonDir !== repository.commonDir) {
-        local.set(identity.canonicalKey, "ambiguous");
+        local.set(key, "ambiguous");
       }
     }
     if (local.size > MAX_PULL_REPOSITORIES) {

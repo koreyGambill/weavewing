@@ -165,6 +165,7 @@ const makeMachines = Effect.gen(function* () {
 
 type Machines = Effect.Success<typeof makeMachines>;
 
+// The box's app checkout follows a gh default to the upstream, so its identity names that.
 const identities = (machines: Machines) =>
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
     resolve: (cwd) =>
@@ -173,12 +174,15 @@ const identities = (machines: Machines) =>
           ? docsKey
           : cwd.includes("/api")
             ? apiKey
-            : appKey,
+            : cwd.startsWith(machines.boxApp)
+              ? "example.com/upstream/app"
+              : appKey,
         locator: {
           source: "git-remote" as const,
           remoteName: "origin",
           remoteUrl: "https://example.com/acme/app.git",
         },
+        ...(cwd.startsWith(machines.boxApp) && { origin: { canonicalKey: appKey } }),
       }),
   });
 

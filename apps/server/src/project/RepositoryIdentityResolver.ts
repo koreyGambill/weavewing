@@ -108,7 +108,8 @@ function pickPrimaryRemote(
   const marked = pickMarkedRemote(remotes, resolved);
   if (marked) return marked;
 
-  for (const preferredRemoteName of ["upstream", "origin"] as const) {
+  // A fork is its own repository; `upstream` names it only when the checkout has no origin.
+  for (const preferredRemoteName of ["origin", "upstream"] as const) {
     const remoteUrl = remotes.get(preferredRemoteName);
     if (remoteUrl) {
       return { remoteName: preferredRemoteName, remoteUrl };
@@ -132,21 +133,23 @@ function repositoryPathOf(canonicalKey: string, remoteUrl: string): string {
   );
 }
 
-function buildRepositoryOrigin(
-  originUrl: string | undefined,
+/** Another remote of the checkout, when it names a different repository than the identity. */
+function buildOtherRemote(
+  remoteUrl: string | undefined,
   canonicalKey: string,
 ): RepositoryIdentity["origin"] {
-  if (!originUrl) return undefined;
-  const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originUrl);
-  if (originKey === canonicalKey) return undefined;
-  const displayName = repositoryPathOf(originKey, originUrl);
-  return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
+  if (!remoteUrl) return undefined;
+  const otherKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+  if (otherKey === canonicalKey) return undefined;
+  const displayName = repositoryPathOf(otherKey, remoteUrl);
+  return { canonicalKey: otherKey, remoteUrl, ...(displayName ? { displayName } : {}) };
 }
 
 function buildRepositoryIdentity(input: {
   readonly remoteName: string;
   readonly remoteUrl: string;
   readonly originUrl: string | undefined;
+  readonly upstreamUrl: string | undefined;
   readonly rootPath: string;
 }): RepositoryIdentity {
   const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(input.remoteUrl);
@@ -155,7 +158,8 @@ function buildRepositoryIdentity(input: {
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
-  const origin = buildRepositoryOrigin(input.originUrl, canonicalKey);
+  const origin = buildOtherRemote(input.originUrl, canonicalKey);
+  const upstream = buildOtherRemote(input.upstreamUrl, canonicalKey);
 
   return {
     canonicalKey,
@@ -170,6 +174,7 @@ function buildRepositoryIdentity(input: {
     ...(owner ? { owner } : {}),
     ...(repositoryName ? { name: repositoryName } : {}),
     ...(origin ? { origin } : {}),
+    ...(upstream ? { upstream } : {}),
   };
 }
 
@@ -190,7 +195,12 @@ export function localRepositoryIdentity(
   }
   const remote = pickPrimaryRemote(remotes, config);
   return remote
-    ? buildRepositoryIdentity({ ...remote, originUrl: remotes.get("origin"), rootPath })
+    ? buildRepositoryIdentity({
+        ...remote,
+        originUrl: remotes.get("origin"),
+        upstreamUrl: remotes.get("upstream"),
+        rootPath,
+      })
     : null;
 }
 
@@ -322,6 +332,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     ? buildRepositoryIdentity({
         ...remote,
         originUrl: remotes.get("origin"),
+        upstreamUrl: remotes.get("upstream"),
         rootPath: cacheKey.rootPath,
       })
     : null;

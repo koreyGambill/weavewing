@@ -313,10 +313,20 @@ export const RepositoryIdentity = Schema.Struct({
   provider: Schema.optionalKey(SourceControlProviderKind),
   owner: Schema.optionalKey(TrimmedNonEmptyString),
   name: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * The checkout's `origin` remote when the identity names another repository: a
+   * `gh repo set-default` mark chose it, or an older server put `upstream` first.
+   */
   origin: Schema.optionalKey(RepositoryOrigin),
+  /** The checkout's `upstream` remote when the identity names another repository. */
+  upstream: Schema.optionalKey(RepositoryOrigin),
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 
+/**
+ * The repository a checkout belongs to: its own `origin`, even when the identity names an
+ * upstream. Machines compare these keys to find each other's checkouts of one repository.
+ */
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;
 }

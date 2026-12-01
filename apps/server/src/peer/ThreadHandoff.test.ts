@@ -19,6 +19,8 @@ import {
   ThreadHandoffAcceptance,
   ThreadId,
   ThreadTransferTarget,
+  type Project,
+  type RepositoryIdentity,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -101,6 +103,7 @@ const layerFor = (options?: {
     projections: ProjectionStore.ProjectionStoreV2["Service"],
   ) => ThreadManagementMocks;
   readonly call: PeerMcpClient.PeerMcpClient["Service"]["call"];
+  readonly repository?: RepositoryIdentity;
 }) =>
   ThreadHandoff.layer.pipe(
     Layer.provide(
@@ -129,7 +132,9 @@ const layerFor = (options?: {
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome(project),
         }),
-        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+          resolve: () => Effect.succeed(options?.repository ?? null),
+        }),
         Layer.mock(PeerLinks.PeerLinks)({
           enabled: Effect.succeed(true),
           get: () =>
@@ -280,6 +285,59 @@ it.effect("archives only after the linked server accepts the conversation", () =
         },
       },
     ]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("hands off to the other machine's checkout of this fork, not another fork", () => {
+  const upstream = {
+    canonicalKey: "github.com/upstream/app",
+    locator: {
+      source: "git-remote",
+      remoteName: "upstream",
+      remoteUrl: "git@github.com:upstream/app.git",
+    },
+  } as const;
+  const there = (id: string, repositoryIdentity: RepositoryIdentity): Project => ({
+    ...project,
+    id: ProjectId.make(id),
+    repositoryIdentity,
+  });
+  // An older build there names each fork by its upstream.
+  const projects = [
+    there("upstream", upstream),
+    there("other-fork", { ...upstream, origin: { canonicalKey: "github.com/someone/app" } }),
+    there("this-fork", { ...upstream, origin: { canonicalKey: "github.com/me/app" } }),
+  ];
+  const transferredTo: unknown[] = [];
+  const layer = layerFor({
+    threads: () => ({
+      dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+    }),
+    repository: {
+      canonicalKey: "github.com/me/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:me/app.git",
+      },
+      upstream: { canonicalKey: "github.com/upstream/app" },
+    },
+    call: (request) =>
+      request.tool === "t3_project_list"
+        ? Effect.succeed({ projects, nextCursor: null } as typeof request.success.Type)
+        : Effect.sync(() => {
+            transferredTo.push(request.arguments.projectId);
+            return {
+              sequence: 1,
+              targetThreadId: ThreadId.make("arrived"),
+            } as typeof request.success.Type;
+          }),
+  });
+  return Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
+    yield* handoff.move({ threadId, destination: source.environmentId, workspace: "skip" });
+    expect(transferredTo).toEqual(["this-fork"]);
   }).pipe(Effect.provide(layer));
 });
 

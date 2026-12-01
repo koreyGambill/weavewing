@@ -204,8 +204,34 @@ const makeBoxThread = Effect.gen(function* () {
   } satisfies BoxThread;
 });
 
-/** The box's projects: more than a page, with this repository's last. */
+const upstreamIdentity = {
+  canonicalKey: "github.com/upstream/app",
+  locator: {
+    source: "git-remote",
+    remoteName: "upstream",
+    remoteUrl: "git@github.com:upstream/app.git",
+  },
+} as const;
+
+/**
+ * The box's projects: more than a page, with this repository's last. The box runs an older
+ * build that names a fork by its upstream, and has another fork of the same upstream.
+ */
 const boxProjects: ReadonlyArray<Project> = [
+  {
+    id: ProjectId.make("project:box-other-fork"),
+    title: "someone's app",
+    workspaceRoot: "/srv/someone-app",
+    repositoryIdentity: {
+      ...upstreamIdentity,
+      origin: { canonicalKey: "github.com/someone/app" },
+    },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    deletedAt: null,
+  },
   ...Array.from({ length: 120 }, (_, index) => ({
     id: ProjectId.make(`project:box-other-${index}`),
     title: `other ${index}`,
@@ -222,12 +248,8 @@ const boxProjects: ReadonlyArray<Project> = [
     title: "app",
     workspaceRoot: "/srv/app",
     repositoryIdentity: {
-      canonicalKey: "github.com/acme/app",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "git@github.com:acme/app.git",
-      },
+      ...upstreamIdentity,
+      origin: { canonicalKey: "github.com/acme/app" },
     },
     defaultModelSelection: null,
     scripts: [],

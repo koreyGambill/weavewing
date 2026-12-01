@@ -518,14 +518,14 @@ const make = Effect.gen(function* () {
   ) {
     if (input.projectId !== undefined) return input.projectId;
     const here = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
-    const key = Option.isNone(here)
-      ? undefined
-      : (yield* repositoryIdentities.resolve(here.value.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
+    const repository = Option.isNone(here)
+      ? null
+      : yield* repositoryIdentities.resolve(here.value.workspaceRoot);
+    if (repository === null) {
       return yield* refused("This project has no repository to match on the other machine.");
     }
     const { t3_project_list: list } = ProjectToolkit.tools;
-    const matches = yield* listMatchingLinkedProjects(key, (cursor) =>
+    const matches = yield* listMatchingLinkedProjects(repository, (cursor) =>
       peer.call({
         environmentId: input.destination,
         tool: list.name,

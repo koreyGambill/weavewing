@@ -221,7 +221,10 @@ const XwingEnvironmentName = Schema.Struct({
  */
 export const XwingEnvironmentCapturedRepository = Schema.Struct({
   name: Schema.String,
-  /** The repository identity a puller matches its projects by; null without a Git remote. */
+  /**
+   * The repository's grouping key, which a puller matches its projects by; null without a Git
+   * remote. Older machines send the upstream's key for a checkout with an upstream remote.
+   */
   canonicalKey: Schema.NullOr(Schema.String),
   workspace: Schema.optionalKey(
     Schema.Struct({
