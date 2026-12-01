@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ThreadHandoffAcceptance,
   ThreadId,
   ThreadTransferTarget,
   type ServerProvider,
@@ -323,6 +324,9 @@ const writeQuestion = (
     })
     .pipe(Effect.orDie);
 
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+const decodeAcceptance = Schema.decodeUnknownEffect(ThreadHandoffAcceptance);
+
 /** What each stop does to the thread's running turn `run 1`. */
 type StopBehavior =
   | "stop-settles"
@@ -384,9 +388,13 @@ const stopFirstScenario = (
       Effect.gen(function* () {
         const check = request.tool === "t3_thread_handoff_check";
         peerActions.push(check ? "check" : request.arguments.action);
-        const answer = check ? receiver.checkAnswer : { sequence: 1, targetThreadId: remoteThread };
-        if (Schema.is(OrchestratorMcpFailure)(answer)) return yield* answer;
-        return yield* Schema.decodeUnknownEffect(request.success)(answer).pipe(
+        if (!check) {
+          return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
+        }
+        if (isMcpFailure(receiver.checkAnswer)) return yield* receiver.checkAnswer;
+        // The peer client decodes the answer with the caller's schema, as here.
+        expect(request.success).toBe(ThreadHandoffAcceptance);
+        const accepted = yield* decodeAcceptance(receiver.checkAnswer).pipe(
           Effect.mapError(
             () =>
               new OrchestratorMcpFailure({
@@ -395,6 +403,7 @@ const stopFirstScenario = (
               }),
           ),
         );
+        return accepted as typeof request.success.Type;
       }),
   });
   return { commands, forceStops, peerActions, remoteThread, stopRequested, readAfterStop, layer };
