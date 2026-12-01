@@ -50,7 +50,7 @@ export function ScheduledTaskHistorySheet({
 }) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const inventory = useEnvironmentQuery(
-    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+    canRead ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
   const tasks = inventory.data?.tasks ?? EMPTY_TASKS;
   const [selection, setSelection] = useState(initialTaskId);
@@ -154,7 +154,11 @@ export function ScheduledTaskHistorySheet({
 
   return (
     <Sheet title="Run history" open={open} onClose={() => dismissal.complete(finish)}>
-      <FitSheet header={null} contentContainerClassName="gap-3 px-5 pt-4">
+      <FitSheet
+        key={`${scope ?? ""}:${before ?? ""}`}
+        header={null}
+        contentContainerClassName="gap-3 px-5 pt-4"
+      >
         <Text className="font-t3-medium text-base">{environmentLabel}</Text>
         {projectFiltered ? (
           <Text className="text-sm text-foreground-muted">
@@ -196,6 +200,25 @@ export function ScheduledTaskHistorySheet({
                 Could not load automation names: {inventory.error}
               </Text>
             ) : null}
+            {scope !== null && (before !== undefined || query.data?.hasMore) ? (
+              <View className="flex-row items-center justify-between gap-2">
+                <Button
+                  label="Newer"
+                  size="compact"
+                  disabled={before === undefined}
+                  onPress={() => setPage({ scope, cursors: cursors.slice(0, -1) })}
+                />
+                <Text className="text-sm text-foreground-muted">Page {cursors.length + 1}</Text>
+                <Button
+                  label="Older"
+                  size="compact"
+                  disabled={!query.data?.hasMore || oldest === undefined}
+                  onPress={() => {
+                    if (oldest !== undefined) setPage({ scope, cursors: [...cursors, oldest] });
+                  }}
+                />
+              </View>
+            ) : null}
             {scope === null ? (
               <Text className="text-sm text-foreground-muted">
                 {inventory.data === null
@@ -230,25 +253,6 @@ export function ScheduledTaskHistorySheet({
                 />
               ))
             )}
-            {scope !== null && (before !== undefined || query.data?.hasMore) ? (
-              <View className="flex-row items-center justify-between gap-2">
-                <Button
-                  label="Newer"
-                  size="compact"
-                  disabled={before === undefined}
-                  onPress={() => setPage({ scope, cursors: cursors.slice(0, -1) })}
-                />
-                <Text className="text-sm text-foreground-muted">Page {cursors.length + 1}</Text>
-                <Button
-                  label="Older"
-                  size="compact"
-                  disabled={!query.data?.hasMore || oldest === undefined}
-                  onPress={() => {
-                    if (oldest !== undefined) setPage({ scope, cursors: [...cursors, oldest] });
-                  }}
-                />
-              </View>
-            ) : null}
           </>
         )}
       </FitSheet>
@@ -271,16 +275,15 @@ function RunRow({
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const outcome = runOutcomeLabel(run);
-  const time = runTime.format(new Date(run.startedAt));
+  const startedAt = new Date(run.startedAt);
+  const time = Number.isNaN(startedAt.getTime()) ? run.startedAt : runTime.format(startedAt);
   const detail = run.error ?? run.trigger.summary;
   const content = (
     <View className="min-w-0 flex-1 gap-1">
       {automation === null ? null : (
         <Text className="font-t3-medium text-sm text-foreground">{automation}</Text>
       )}
-      <Text
-        className={automation === null ? "font-t3-medium text-sm" : "text-sm text-foreground"}
-      >
+      <Text className={automation === null ? "font-t3-medium text-sm" : "text-sm text-foreground"}>
         {outcome}
       </Text>
       <Text className="text-sm text-foreground-secondary">{time}</Text>
@@ -290,7 +293,7 @@ function RunRow({
   const label = [automation, outcome, time].filter(Boolean).join(", ");
   const threadId = run.threadId;
   return threadId === null ? (
-    <View accessible accessibilityLabel={label} className="py-2">
+    <View accessible accessibilityLabel={detail ? `${label}, ${detail}` : label} className="py-2">
       {content}
     </View>
   ) : (

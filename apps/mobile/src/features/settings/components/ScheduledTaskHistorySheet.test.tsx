@@ -27,6 +27,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     focused: true,
     blurListeners: new Set<() => void>(),
     runInputs: [] as ScheduledTaskListRunsInput[],
+    inventoryReads: 0,
     runAtoms: new Map<string, unknown>(),
     runs: null as unknown as (input: ScheduledTaskListRunsInput) => RunsResult,
     tasksAtom: null as unknown,
@@ -120,7 +121,10 @@ vi.mock("../../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     serverEnvironment: {
-      scheduledTasksLive: () => mocks.tasksAtom,
+      scheduledTasksLive: () => {
+        mocks.inventoryReads++;
+        return mocks.tasksAtom;
+      },
       scheduledTaskRuns: (target: { input: ScheduledTaskListRunsInput }) => {
         mocks.runInputs.push(target.input);
         const key = JSON.stringify(target.input);
@@ -194,7 +198,11 @@ let container: HTMLDivElement;
 const onClose = vi.fn();
 
 function render(
-  props: { canListAll?: boolean; initialTaskId?: ScheduledTaskId | null; projectFiltered?: boolean } = {},
+  props: {
+    canListAll?: boolean;
+    initialTaskId?: ScheduledTaskId | null;
+    projectFiltered?: boolean;
+  } = {},
 ) {
   act(() =>
     root.render(
@@ -234,6 +242,7 @@ beforeEach(() => {
   mocks.focused = true;
   mocks.blurListeners.clear();
   mocks.runInputs = [];
+  mocks.inventoryReads = 0;
   mocks.runAtoms.clear();
   mocks.tasksAtom = tasksAtom;
   deliverTasks([task(alphaId, "Alpha"), task(betaId, "Beta")]);
@@ -326,6 +335,7 @@ it("reads nothing without read access", () => {
   mocks.canRead = false;
   render();
   expect(mocks.runInputs).toEqual([]);
+  expect(mocks.inventoryReads).toBe(0);
   expect(container.textContent).toContain("needs read access");
 });
 
