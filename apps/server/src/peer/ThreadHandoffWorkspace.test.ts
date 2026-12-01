@@ -24,6 +24,7 @@ import {
   TurnItemId,
   WorktreeMcpFailure,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -32,6 +33,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -51,7 +54,6 @@ import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
@@ -59,6 +61,7 @@ import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -164,10 +167,12 @@ const makeMachines = Effect.gen(function* () {
     EvidenceTransfer.EVIDENCE_FILE_MAX_BYTES + 1,
   );
   yield* write(path.join(boxHome, "evidence", "weavewing", "pc", "README.md"), "the box's notes\n");
-  // Each machine's provider homes, which its settings name for the Claude and Codex instances.
+  // Each machine's provider homes as its provider processes see them. Its settings name other
+  // folders, as an inherited CODEX_HOME or a managed home would leave them.
   const providerHomes = (machine: string) => ({
     claude: path.join(root, machine, "claude"),
     codex: path.join(root, machine, "codex"),
+    settings: path.join(root, machine, "settings-home"),
   });
   return {
     root,
@@ -193,9 +198,11 @@ const projectAt = (workspaceRoot: string) => ({
   deletedAt: null,
 });
 
+type ProviderHomes = Machines["boxProviders"];
+
 const identityMocks = (
   workspaceRoot: string,
-  providerHomes: { readonly claude: string; readonly codex: string },
+  providerHomes: ProviderHomes,
   worktreeProvider: "xwing" | "t3" = "xwing",
 ) =>
   Layer.mergeAll(
@@ -220,11 +227,11 @@ const identityMocks = (
         providerInstances: {
           [claudeInstance]: {
             driver: ProviderDriverKind.make("claudeAgent"),
-            config: { homePath: providerHomes.claude },
+            config: { homePath: providerHomes.settings },
           },
           [provider]: {
             driver: ProviderDriverKind.make("codex"),
-            config: { homePath: providerHomes.codex },
+            config: { homePath: providerHomes.settings },
           },
         },
       }),
@@ -247,25 +254,74 @@ const identityMocks = (
   );
 
 /** What a machine's handoff needs beyond the thread store, Git and the link. */
-const layerSessionImport = Layer.mergeAll(
-  NativeSessionTransfer.layer,
-  IdAllocator.layer,
-  ThreadCommandExecutor.layer,
-  // Sessions in these tests have no live process.
-  Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
-);
+const layerSessionImport = (providerHomes: ProviderHomes) =>
+  Layer.mergeAll(
+    NativeSessionTransfer.layer,
+    IdAllocator.layer,
+    ThreadCommandExecutor.layer,
+    Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      getInstance: (instanceId) =>
+        Effect.succeed({
+          nativeSessionHome:
+            instanceId === claudeInstance ? providerHomes.claude : providerHomes.codex,
+        } as ProviderInstance),
+    }),
+  );
 
-/** A machine's event store and projections, with thread reads served from them. */
-const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
+/**
+ * How Release answers for the thread's idle provider process: `idle` ends it, `busy` keeps it
+ * for another thread's work. Either way it may record session events, as the real one does.
+ */
+type ReleaseOutcome = "idle" | "busy";
+
+/**
+ * A machine's event store and projections, with thread reads served from them. Archive refuses
+ * a handoff whose snapshot is older than the thread, as the orchestrator does.
+ */
+const layerThreads = (
+  dispatched: Array<OrchestrationV2ServerCommand> = [],
+  release: { readonly outcome: ReleaseOutcome; count: number } = { outcome: "idle", count: 0 },
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
       return Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
         getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
         ensureLegacyTranscript: () => Effect.void,
+        releaseIdleSessions: (threadId) =>
+          Effect.gen(function* () {
+            release.count++;
+            const { thread } = yield* projections.getThreadProjection(threadId);
+            // Stands in for the provider-session.updated a release records.
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`release:${threadId}:${release.count}`),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  occurredAt: DateTime.makeUnsafe(now),
+                  payload: thread,
+                },
+              ],
+            });
+            return release.outcome === "idle";
+          }).pipe(Effect.orDie),
         dispatch: (command) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            if (command.type === "thread.archive" && command.handoff !== undefined) {
+              const latest = yield* sink
+                .latestSequence({ threadId: command.threadId })
+                .pipe(Effect.orDie);
+              if (latest !== command.handoff.snapshotSequence) {
+                return yield* new Orchestrator.OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "The source thread changed during the handoff.",
+                });
+              }
+            }
             dispatched.push(command);
             return { sequence: 1, storedEvents: [] };
           }),
@@ -422,7 +478,7 @@ const serveBox = (
           ),
         ),
         Layer.provide(Layer.merge(EvidenceTransfer.layer, HandoffImportRecords.layer)),
-        Layer.provide(layerSessionImport),
+        Layer.provide(layerSessionImport(machines.boxProviders)),
         Layer.provideMerge(layerGit),
         Layer.provide(identityMocks(machines.boxRepo, machines.boxProviders, worktreeProvider)),
         Layer.provide(
@@ -473,6 +529,8 @@ interface SourceSession {
   readonly instanceId: ProviderInstanceId;
   readonly nativeId: string;
   readonly model: string;
+  /** A Claude rollback moved the conversation head, which only this machine records. */
+  readonly rolledBack?: boolean;
 }
 
 /**
@@ -497,6 +555,17 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
           createdAt: at,
           updatedAt: at,
         });
+  const sessionProviderThread =
+    providerThread === undefined || session?.rolledBack !== true
+      ? providerThread
+      : {
+          ...providerThread,
+          nativeConversationHeadRef: {
+            driver: providerThread.driver,
+            nativeId: "message:before-rollback",
+            strength: "strong" as const,
+          },
+        };
   const thread: OrchestrationV2AppThread = {
     id: sourceThreadId,
     projectId,
@@ -598,7 +667,7 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
             driver: providerThread.driver,
             providerInstanceId: providerThread.providerInstanceId,
             occurredAt: at,
-            payload: providerThread,
+            payload: sessionProviderThread!,
           },
         ]),
   ];
@@ -618,9 +687,24 @@ const laptopHandoff = (
     readonly loseReceipts?: number;
     readonly running?: boolean;
     readonly session?: SourceSession;
+    readonly release?: ReleaseOutcome;
+    /** Uploads after this many fail to connect, as a link that drops mid-handoff would. */
+    readonly uploadsBeforeFailure?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
+    const release = { outcome: options.release ?? "idle", count: 0 };
+    let uploads = 0;
+    const flakyUploads = Layer.effect(
+      HttpClient.HttpClient,
+      Effect.map(HttpClient.HttpClient, (httpClient) =>
+        HttpClient.mapRequest(httpClient, (request) =>
+          ++uploads > (options.uploadsBeforeFailure ?? Number.POSITIVE_INFINITY)
+            ? HttpClientRequest.setUrl(request, "http://127.0.0.1:9/")
+            : request,
+        ),
+      ),
+    ).pipe(Layer.provide(FetchHttpClient.layer));
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, access);
     const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
@@ -644,9 +728,9 @@ const laptopHandoff = (
     });
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
-        Layer.provideMerge(layerThreads(dispatched)),
+        Layer.provideMerge(layerThreads(dispatched, release)),
         Layer.provide(EvidenceTransfer.layer),
-        Layer.provide(layerSessionImport),
+        Layer.provide(layerSessionImport(machines.laptopProviders)),
         Layer.provideMerge(layerGit),
         Layer.provide(identityMocks(machines.laptopRepo, machines.laptopProviders)),
         Layer.provide(
@@ -660,7 +744,7 @@ const laptopHandoff = (
             Layer.mock(HandoffBlobs.HandoffBlobs)({}),
             Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
             Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
-            FetchHttpClient.layer,
+            flakyUploads,
           ),
         ),
         Layer.provide(Layer.succeed(HostProcess.HomeDirectory, machines.laptopHome)),
@@ -678,6 +762,7 @@ const laptopHandoff = (
       .pipe(Effect.orDie);
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
+      release,
       move: (
         request: {
           readonly workspace?: "skip";
@@ -971,18 +1056,32 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
   it.effect("replays the checkout when a lost answer is retried with the same files", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
+      const path = yield* Path.Path;
       const launches: Array<{ branch: string; worktreePath: string }> = [];
       const { peer } = yield* serveBox(machines, workspaceCapable, launches);
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      yield* write(
+        path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+          `${claudeSessionId}.jsonl`,
+        ),
+        claudeTranscript(claudeSessionId, machines.laptopRepo),
+      );
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         loseReceipts: 1,
+        session: {
+          instanceId: claudeInstance,
+          nativeId: claudeSessionId,
+          model: "claude-opus-5-5",
+        },
       });
 
       const lost = yield* laptopSide.move().pipe(Effect.flip);
       assert.include(lost.message, "stopped answering");
       assert.deepStrictEqual(dispatched, []);
       // Only an evidence file changes: the earlier outcome no longer covers what is sent.
-      const path = yield* Path.Path;
       const verification = path.join(laptopEvidenceOf(machines), "lead-verification.md");
       yield* write(verification, "verified twice\n");
       const refusal = yield* laptopSide.move().pipe(Effect.flip);
@@ -999,6 +1098,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         xwingEnvironmentId: "1",
       });
       assert.strictEqual(launches.length, 1);
+      // The session bound on the first attempt is what the retry reports.
+      assert.deepStrictEqual(retried.continuation!.nativeSession, {
+        driver: ProviderDriverKind.make("claudeAgent"),
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -1422,6 +1525,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.deepStrictEqual(moved.continuation!.nativeSession, {
           driver: ProviderDriverKind.make("claudeAgent"),
         });
+        // The idle process was released, and the archive guard still passed after it.
+        assert.strictEqual(laptopSide.release.count, 1);
         assert.isTrue(moved.continuation!.sourceArchived);
         const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
         assert.deepStrictEqual(target.thread.modelSelection, {
@@ -1478,13 +1583,43 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       );
       assert.strictEqual(active?.nativeThreadRef?.nativeId, codexThreadId);
       assert.strictEqual(active?.providerInstanceId, provider);
+      // The instance's own home, not the one its settings name, holds the session.
+      assert.isFalse(yield* fileSystem.exists(machines.boxProviders.settings));
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.effect("archives with text history when the destination already has the session", () =>
+  it.effect.each([
+    {
+      name: "the destination already has the session",
+      options: {},
+      boxHasSession: true,
+      notice:
+        "The Claude session could not be restored here: Claude here already has this session.",
+    },
+    {
+      name: "a rollback has not reached the session yet",
+      options: { rolledBack: true },
+      boxHasSession: false,
+      notice: "The Claude session stayed here: its last rollback or rewind has not reached it yet.",
+    },
+    {
+      name: "its process still works for another thread",
+      options: { release: "busy" as const },
+      boxHasSession: false,
+      notice: "The Claude session stayed here: its provider process is still working",
+    },
+    {
+      name: "its files fail to upload",
+      // The bundle and the evidence archive arrive; the session's files do not.
+      options: { uploadsBeforeFailure: 2 },
+      boxHasSession: false,
+      notice: "The Claude session stayed here: its files could not be sent.",
+    },
+  ])("archives with text history when $name", (scenario) =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
       const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
       const launches: Array<{ branch: string; worktreePath: string }> = [];
       const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
       yield* write(
@@ -1502,22 +1637,30 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         "-elsewhere",
         `${claudeSessionId}.jsonl`,
       );
-      yield* write(existing, "the box's own copy\n");
+      if (scenario.boxHasSession) yield* write(existing, "the box's own copy\n");
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         session: {
           instanceId: claudeInstance,
           nativeId: claudeSessionId,
           model: "claude-opus-5-5",
+          ...("rolledBack" in scenario.options && { rolledBack: true }),
         },
+        ...("release" in scenario.options && { release: scenario.options.release }),
+        ...("uploadsBeforeFailure" in scenario.options && {
+          uploadsBeforeFailure: scenario.options.uploadsBeforeFailure,
+        }),
       });
 
       const moved = yield* laptopSide.move();
 
       assert.isNull(moved.continuation!.nativeSession);
+      // The archive guard passed: any release was recorded before the final snapshot.
       assert.isTrue(moved.continuation!.sourceArchived);
-      assert.strictEqual(yield* read(existing), "the box's own copy\n");
-      const fileSystem = yield* FileSystem.FileSystem;
+      assert.strictEqual(moved.continuation!.workspace?.branch, "feature");
+      if (scenario.boxHasSession) {
+        assert.strictEqual(yield* read(existing), "the box's own copy\n");
+      }
       assert.isFalse(
         yield* fileSystem.exists(
           path.join(
@@ -1529,13 +1672,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       );
       const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
       assert.isNull(target.thread.activeProviderThreadId);
-      const notice = target.visibleTurnItems
+      const destinationNotice = target.visibleTurnItems
         .map(({ item }) => item)
         .find((item) => item.type === "system_notice");
-      assert.include(
-        notice?.type === "system_notice" ? notice.message : "",
-        "The Claude session could not be restored here: Claude here already has this session.",
-      );
+      const notices = [
+        moved.continuation!.notice ?? "",
+        destinationNotice?.type === "system_notice" ? destinationNotice.message : "",
+      ].join("\n");
+      assert.include(notices, scenario.notice);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

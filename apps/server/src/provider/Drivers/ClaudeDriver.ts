@@ -479,6 +479,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       orchestrationAdapter,
       textGeneration,
       consumeResetCredit,
+      nativeSessionHome: configDir,
     } satisfies ProviderInstance;
   }),
 };

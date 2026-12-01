@@ -34,7 +34,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -42,6 +41,7 @@ import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -151,7 +151,7 @@ const layerFor = (options?: {
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
         Layer.mock(NativeSessionTransfer.NativeSessionTransfer)({}),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
         FetchHttpClient.layer,

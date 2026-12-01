@@ -421,6 +421,8 @@ export const CodexDriver: ProviderDriver<
       consumeResetCredit,
       orchestrationAdapter,
       textGeneration,
+      // Sessions live in the shared home; a shadow home links its `sessions` folder there.
+      nativeSessionHome: homeLayout.sharedHomePath,
     } satisfies ProviderInstance;
   }),
 };

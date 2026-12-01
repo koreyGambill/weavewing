@@ -164,7 +164,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
  * Where a Claude or Codex instance keeps its sessions: Claude's config folder, or the Codex home
  * its sessions share. None when the instance's settings do not decode.
  */
-export const agentSessionHome = Effect.fn("agentSessionHome")(function* (
+const agentSessionHome = Effect.fn("agentSessionHome")(function* (
   driver: "claudeAgent" | "codex",
   instance: Pick<ProviderInstanceConfig, "environment" | "config"> | undefined,
 ) {

@@ -4,6 +4,7 @@ import {
   EventId,
   isProviderAvailable,
   OrchestratorMcpFailure,
+  ProviderDriverKind,
   type OrchestrationV2AppThread,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2LinkOrigin,
@@ -44,7 +45,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -55,7 +55,6 @@ import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import {
   threadStopExpectation,
@@ -65,9 +64,9 @@ import {
 } from "../orchestration-v2/threadWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
-import { agentSessionHome } from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -117,7 +116,6 @@ const conversationOnlyImported = () =>
   );
 const BUSY_MESSAGE =
   "Wait for the thread and its background work to finish before continuing it elsewhere.";
-const NATIVE_RELEASE_REASON = "Released to carry its session to another machine";
 const driverLabel = (driver: string) =>
   driver === "claudeAgent" ? "Claude" : driver === "codex" ? "Codex" : "provider";
 const REPORTED_NOTICE_PATHS = 5;
@@ -332,6 +330,49 @@ function workspaceNotice(input: {
       };
 }
 
+/** The native session a handoff could carry, before its files are read. */
+interface NativeCandidate {
+  readonly driver: NativeSessionTransfer.NativeSessionDriver;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly nativeId: string;
+}
+
+/**
+ * The thread's native session when the destination imports its driver, why it stays here, or
+ * null when the thread has none to carry. A Claude rollback head or a rewind its session has not
+ * taken yet lives only in this machine's records, so that session would resume past it there.
+ */
+function nativeCandidate(
+  projection: OrchestrationV2ThreadProjection,
+  destinationDrivers: ReadonlyArray<string>,
+): NativeCandidate | { readonly driver: string; readonly skipped: string } | null {
+  const providerThread = projection.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  const ref = providerThread?.nativeThreadRef;
+  if (providerThread === undefined || ref?.strength !== "strong" || ref.nativeId === null) {
+    return null;
+  }
+  const driver = providerThread.driver;
+  if (
+    !NativeSessionTransfer.isNativeSessionDriver(driver) ||
+    !destinationDrivers.includes(driver)
+  ) {
+    return null;
+  }
+  const pendingRewind = projection.contextHandoffs.some(
+    (handoff) =>
+      handoff.strategy === "checkpoint_summary" &&
+      handoff.status === "ready" &&
+      handoff.delivery === undefined &&
+      handoff.toProviderThreadId === providerThread.id,
+  );
+  if (providerThread.nativeConversationHeadRef !== null || pendingRewind) {
+    return { driver, skipped: "its last rollback or rewind has not reached it yet." };
+  }
+  return { driver, providerInstanceId: providerThread.providerInstanceId, nativeId: ref.nativeId };
+}
+
 /** Whether a thread here could run on `provider` in `projectId` with the handoff's runtime mode. */
 function usableHere(
   provider: ServerProvider,
@@ -386,26 +427,15 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const home = yield* HostProcess.HomeDirectory;
-  const hostEnvironment = yield* HostProcess.Environment;
-  const path = yield* Path.Path;
   const natives = yield* NativeSessionTransfer.NativeSessionTransfer;
-  const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const locks = yield* KeyedLock.make<ThreadId>();
 
-  /** Where an instance of `driver` here keeps its sessions, or None when it has no readable settings. */
-  const sessionHome = (
-    driver: NativeSessionTransfer.NativeSessionDriver,
-    instanceId: ProviderInstanceId,
-  ) =>
-    settings.getSettings.pipe(
-      Effect.flatMap((current) => agentSessionHome(driver, current.providerInstances[instanceId])),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(HostProcess.HomeDirectory, home),
-      Effect.provideService(HostProcess.Environment, hostEnvironment),
-      Effect.orElseSucceed(() => Option.none<string>()),
-    );
+  /** Where an instance here keeps its native sessions, as its own provider process sees it. */
+  const sessionHome = (instanceId: ProviderInstanceId) =>
+    instances.getInstance(instanceId).pipe(Effect.map((instance) => instance?.nativeSessionHome));
 
   const destinationProject = Effect.fn("ThreadHandoff.destinationProject")(function* (
     input: TransferDestination,
@@ -593,61 +623,23 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /**
-   * The thread's native provider session and its files, when the destination imports its driver
-   * and the session can be read whole; otherwise null and the destination keeps text history.
-   */
+  /** Reads a candidate session's files, or says why the destination continues from text. */
   const collectNativeSession = Effect.fn("ThreadHandoff.collectNativeSession")(function* (
+    candidate: NativeCandidate,
     projection: OrchestrationV2ThreadProjection,
     checkout: string,
-    destinationDrivers: ReadonlyArray<string>,
   ) {
-    const { thread } = projection;
-    const providerThread = projection.providerThreads.find(
-      (candidate) => candidate.id === thread.activeProviderThreadId,
-    );
-    const ref = providerThread?.nativeThreadRef;
-    if (providerThread === undefined || ref?.strength !== "strong" || ref.nativeId === null) {
-      return null;
-    }
-    const driver = providerThread.driver;
-    if (
-      !NativeSessionTransfer.isNativeSessionDriver(driver) ||
-      !destinationDrivers.includes(driver)
-    ) {
-      return null;
-    }
-    const skip = (reason: string) =>
-      Effect.logInfo("thread-handoff.native-session-skipped", {
-        threadId: thread.id,
-        driver,
-        reason,
-      }).pipe(Effect.as(null));
-    // A live process may still append to the session, so it is released before the files are read.
-    const providerSessionId = providerThread.providerSessionId;
-    if (providerSessionId !== null && (yield* sessions.isLive(providerSessionId))) {
-      const released = yield* sessions
-        .releaseUnlessBusy({
-          providerSessionId,
-          ownProviderThreadIds: [providerThread.id],
-          throughRunOrdinal: providerThread.lastRunOrdinal ?? 0,
-          reason: "manual_shutdown",
-          detail: NATIVE_RELEASE_REASON,
-        })
-        .pipe(Effect.orElseSucceed(() => false));
-      if (!released) return yield* skip("its provider session is still in use");
-    }
-    const sessionsHome = yield* sessionHome(driver, providerThread.providerInstanceId);
-    if (Option.isNone(sessionsHome)) return yield* skip("its provider settings could not be read");
+    const home = yield* sessionHome(candidate.providerInstanceId);
+    if (home === undefined) return { skipped: "its provider's folder is unknown here." };
     const collected = yield* natives
-      .collect({ driver, home: sessionsHome.value, nativeId: ref.nativeId, cwd: checkout })
-      .pipe(Effect.orElseSucceed(() => ({ skipped: "its files could not be read" })));
-    if ("skipped" in collected) return yield* skip(collected.skipped);
+      .collect({ driver: candidate.driver, home, nativeId: candidate.nativeId, cwd: checkout })
+      .pipe(Effect.orElseSucceed(() => ({ skipped: "its files could not be read." })));
+    if ("skipped" in collected) return { skipped: collected.skipped };
     return {
-      driver,
-      providerInstanceId: providerThread.providerInstanceId,
-      nativeId: ref.nativeId,
-      model: thread.modelSelection.model,
+      driver: candidate.driver,
+      providerInstanceId: candidate.providerInstanceId,
+      nativeId: candidate.nativeId,
+      model: projection.thread.modelSelection.model,
       files: collected.files,
     };
   });
@@ -676,6 +668,8 @@ const make = Effect.gen(function* () {
       ),
       // The link's token is in the path, so it goes only where the destination issued it.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      // The token in the path must not reach spans either.
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.map((response) => response.status),
       Effect.mapError(() => failed("the upload did not finish")),
     );
@@ -693,7 +687,7 @@ const make = Effect.gen(function* () {
       request: typeof ThreadHandoffWorkspaceRequest.Type,
     ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>,
     label: string,
-    carryNativeSession: boolean,
+    candidate: NativeCandidate | null,
   ) {
     const { thread } = projection;
     const captured = yield* transfer
@@ -715,14 +709,15 @@ const make = Effect.gen(function* () {
       { path: captured.bundlePath, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
       ...(packed === null ? [] : [packed]),
     ];
-    const native = carryNativeSession
-      ? yield* collectNativeSession(projection, plan.checkout, plan.nativeDrivers)
-      : null;
+    const collected =
+      candidate === null ? null : yield* collectNativeSession(candidate, projection, plan.checkout);
+    const native = collected === null || "skipped" in collected ? null : collected;
+    let nativeProblem = collected !== null && "skipped" in collected ? collected.skipped : null;
     const answer = yield* ask({
       blobs: files.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
       ...(native !== null && {
         nativeSession: {
-          driver: native.driver,
+          driver: ProviderDriverKind.make(native.driver),
           files: native.files.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
         },
       }),
@@ -743,18 +738,29 @@ const make = Effect.gen(function* () {
       sizeBytes: files[index]!.sizeBytes,
       sha256: files[index]!.sha256,
     });
-    // The destination may decline the session, which then continues there from text.
+    // The destination may decline the session, and a session that does not arrive whole stays
+    // here; either way the destination continues from text.
     const nativeUploads = answer.workspace.nativeSession;
     let nativeSession: ThreadHandoffNativeSession | undefined;
     if (native !== null && nativeUploads !== undefined && "uploads" in nativeUploads) {
-      if (nativeUploads.uploads.length !== native.files.length) {
-        return yield* refused(`${label} answered with the wrong number of upload links.`);
-      }
-      for (const [index, file] of native.files.entries()) {
-        yield* upload(plan.peerUrl, nativeUploads.uploads[index]!.relativeUrl, file.path, label);
-      }
+      const sent =
+        nativeUploads.uploads.length === native.files.length &&
+        (yield* Effect.forEach(native.files, (file, index) =>
+          upload(plan.peerUrl, nativeUploads.uploads[index]!.relativeUrl, file.path, label),
+        ).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!sent) nativeProblem = "its files could not be sent.";
+    }
+    if (
+      native !== null &&
+      nativeProblem === null &&
+      nativeUploads !== undefined &&
+      "uploads" in nativeUploads
+    ) {
       nativeSession = {
-        driver: native.driver,
+        driver: ProviderDriverKind.make(native.driver),
         providerInstanceId: native.providerInstanceId,
         nativeId: native.nativeId,
         model: native.model,
@@ -768,11 +774,16 @@ const make = Effect.gen(function* () {
           },
         })),
       };
-    } else if (native !== null) {
-      yield* Effect.logInfo("thread-handoff.native-session-declined", {
+    } else if (native !== null && nativeProblem === null) {
+      nativeProblem =
+        nativeUploads !== undefined && "refused" in nativeUploads
+          ? peerText(nativeUploads.refused)
+          : `${label} did not offer to take it.`;
+    }
+    if (nativeProblem !== null) {
+      yield* Effect.logInfo("thread-handoff.native-session-stays", {
         threadId: thread.id,
-        reason:
-          nativeUploads !== undefined && "refused" in nativeUploads ? nativeUploads.refused : null,
+        reason: nativeProblem,
       });
     }
     // The primary checkout's default branch is shared, so the destination names a new one.
@@ -780,7 +791,7 @@ const make = Effect.gen(function* () {
       thread.worktreePath === null && captured.branch === captured.defaultBranch
         ? null
         : captured.branch;
-    return {
+    const workspace = {
       bundle: blobOf(0),
       tip: captured.tip,
       branch,
@@ -793,6 +804,10 @@ const make = Effect.gen(function* () {
       }),
       ...(nativeSession !== undefined && { nativeSession }),
     } satisfies ThreadHandoffWorkspace;
+    return {
+      workspace,
+      native: candidate === null ? null : { driver: candidate.driver, problem: nativeProblem },
+    };
   });
 
   const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
@@ -883,6 +898,27 @@ const make = Effect.gen(function* () {
               stopped = true;
             }
           }
+          // A live provider process may still append to the session, so it ends first, and the
+          // snapshot is taken again after it, so the archive guard counts the release.
+          let candidate =
+            workspacePlan === null || input.nativeSession === "skip" || !active
+              ? null
+              : nativeCandidate(projection, workspacePlan.nativeDrivers);
+          let nativeSkipped: { readonly driver: string; readonly problem: string } | null = null;
+          if (candidate !== null && "skipped" in candidate) {
+            nativeSkipped = { driver: candidate.driver, problem: candidate.skipped };
+            candidate = null;
+          } else if (candidate !== null) {
+            const released = yield* threads.releaseIdleSessions(input.threadId);
+            ({ snapshotSequence, projection } = yield* snapshotOf(input.threadId));
+            if (!released) {
+              nativeSkipped = {
+                driver: candidate.driver,
+                problem: "its provider process is still working for this or another thread.",
+              };
+              candidate = null;
+            }
+          }
           const { thread } = projection;
           if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
           if (thread.archivedAt !== null) {
@@ -910,7 +946,7 @@ const make = Effect.gen(function* () {
             thread,
             messages,
           });
-          const sent =
+          const sending =
             workspacePlan === null
               ? null
               : yield* sendWorkspace(
@@ -924,8 +960,11 @@ const make = Effect.gen(function* () {
                       success: ThreadHandoffAcceptance,
                     }),
                   label,
-                  input.nativeSession !== "skip",
+                  candidate,
                 ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
+          const sent = sending?.workspace ?? null;
+          const native =
+            sending?.native ?? (nativeSkipped === null || sent === null ? null : nativeSkipped);
           // A workspace goes through the linked-only receive; a conversation alone keeps the
           // older shape every version answers.
           const landed = yield* peer
@@ -964,7 +1003,9 @@ const make = Effect.gen(function* () {
             problem ??
             (sent === null
               ? "Only the conversation moved. This thread's files stay on this machine."
-              : null);
+              : native?.problem != null
+                ? `The ${driverLabel(native.driver)} session stayed here: ${native.problem} ${label} continues from the conversation.`
+                : null);
           return {
             sequence: archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
             targetThreadId: target.threadId,
@@ -975,8 +1016,9 @@ const make = Effect.gen(function* () {
               environmentLabel: target.environmentLabel,
               workspace: sent === null ? null : (landed.workspace ?? null),
               ...(landed.evidence !== undefined && { evidence: landed.evidence }),
-              ...(sent?.nativeSession !== undefined && {
-                nativeSession: landed.nativeSession ?? null,
+              ...(native !== null && {
+                nativeSession:
+                  sent?.nativeSession === undefined ? null : (landed.nativeSession ?? null),
               }),
               ...(notice !== null && { notice }),
             },
@@ -1135,10 +1177,15 @@ const make = Effect.gen(function* () {
       return { accepted: true, workspace: { uploads } } as const;
     }
     const nativeRefusal = nativeSessionRefusal(workspace.nativeSession);
+    // The session is optional, so links it cannot have, such as over the link's quota, refuse
+    // only the session.
     const nativeSession =
       nativeRefusal !== null
         ? { refused: nativeRefusal }
-        : { uploads: yield* Effect.forEach(workspace.nativeSession.files, issue) };
+        : yield* Effect.forEach(workspace.nativeSession.files, issue).pipe(
+            Effect.map((nativeUploads) => ({ uploads: nativeUploads })),
+            Effect.catch((error) => Effect.succeed({ refused: error.message })),
+          );
     return { accepted: true, workspace: { uploads, nativeSession } } as const;
   });
 
@@ -1236,9 +1283,26 @@ const make = Effect.gen(function* () {
         shell.modelSelection.instanceId,
       );
       if (instance === null) return yield* notRestored(`no usable ${label} provider is set up.`);
-      const sessionsHome = yield* sessionHome(driver, instance.instanceId);
-      if (Option.isNone(sessionsHome)) {
-        return yield* notRestored(`the ${label} provider's settings could not be read.`);
+      const providerThreadId = idAllocator.derive.providerThread({
+        driver,
+        providerInstanceId: instance.instanceId,
+        nativeThreadId: nativeSession.nativeId,
+      });
+      // An earlier attempt bound the session and lost its answer: the binding is the receipt.
+      const { projection: current } = yield* snapshotOf(threadId);
+      const active = current.providerThreads.find(
+        (candidate) => candidate.id === current.thread.activeProviderThreadId,
+      );
+      if (
+        active?.id === providerThreadId &&
+        active.nativeThreadRef?.nativeId === nativeSession.nativeId &&
+        active.nativeMetadata?.importedHistory === true
+      ) {
+        return { receipt: { driver: active.driver }, problem: null };
+      }
+      const sessionsHome = yield* sessionHome(instance.instanceId);
+      if (sessionsHome === undefined) {
+        return yield* notRestored(`the ${label} provider's folder is unknown here.`);
       }
       const files = yield* Effect.forEach(nativeSession.files, (file) =>
         blobs.take(file.blob).pipe(
@@ -1253,7 +1317,7 @@ const make = Effect.gen(function* () {
       const installed = yield* natives
         .install({
           driver,
-          home: sessionsHome.value,
+          home: sessionsHome,
           nativeId: nativeSession.nativeId,
           worktreePath: input.worktreePath,
           files: files.success,
@@ -1261,58 +1325,68 @@ const make = Effect.gen(function* () {
         .pipe(Effect.result);
       if (installed._tag === "Failure") return yield* notRestored(installed.failure.message);
       const now = yield* DateTime.now;
-      const providerThread = importedProviderThread({
-        id: idAllocator.derive.providerThread({
-          driver,
+      const providerThread = {
+        ...importedProviderThread({
+          id: providerThreadId,
+          appThreadId: threadId,
+          driver: instance.driver,
           providerInstanceId: instance.instanceId,
           nativeThreadId: nativeSession.nativeId,
+          createdAt: now,
+          updatedAt: now,
         }),
-        appThreadId: threadId,
-        driver: instance.driver,
-        providerInstanceId: instance.instanceId,
-        nativeThreadId: nativeSession.nativeId,
-        createdAt: now,
-        updatedAt: now,
-      });
+        nativeMetadata: { importedHistory: true as const },
+      };
       // Thread commands write whole thread rows, so the re-read and the write hold their lock.
-      const bound = yield* threadCommands.withLock(
-        threadId,
-        Effect.gen(function* () {
-          const { projection } = yield* snapshotOf(threadId);
-          if (projection.runs.length > 0) return "started" as const;
-          const thread = projection.thread;
-          const committed = yield* sink
-            .write({
-              unlessNativeThreadOwned: providerThread,
-              events: [
-                {
-                  id: EventId.make(`thread-handoff:${threadId}:native-session`),
-                  type: "provider-thread.updated",
-                  threadId,
-                  driver: providerThread.driver,
-                  providerInstanceId: instance.instanceId,
-                  occurredAt: now,
-                  payload: providerThread,
-                },
-                {
-                  id: EventId.make(`thread-handoff:${threadId}:native-session:thread`),
-                  type: "thread.metadata-updated",
-                  threadId,
-                  providerInstanceId: instance.instanceId,
-                  occurredAt: now,
-                  payload: {
-                    ...thread,
+      const bound = yield* threadCommands
+        .withLock(
+          threadId,
+          Effect.gen(function* () {
+            const { projection } = yield* snapshotOf(threadId);
+            if (projection.runs.length > 0) return "started" as const;
+            const thread = projection.thread;
+            const committed = yield* sink
+              .write({
+                unlessNativeThreadOwned: providerThread,
+                events: [
+                  {
+                    id: EventId.make(`thread-handoff:${threadId}:native-session`),
+                    type: "provider-thread.updated",
+                    threadId,
+                    driver: providerThread.driver,
                     providerInstanceId: instance.instanceId,
-                    modelSelection: { instanceId: instance.instanceId, model: nativeSession.model },
-                    activeProviderThreadId: providerThread.id,
+                    occurredAt: now,
+                    payload: providerThread,
                   },
-                },
-              ],
-            })
-            .pipe(Effect.mapError(unavailable));
-          return committed.length === 0 ? ("owned" as const) : ("bound" as const);
-        }),
-      );
+                  {
+                    id: EventId.make(`thread-handoff:${threadId}:native-session:thread`),
+                    type: "thread.metadata-updated",
+                    threadId,
+                    providerInstanceId: instance.instanceId,
+                    occurredAt: now,
+                    payload: {
+                      ...thread,
+                      providerInstanceId: instance.instanceId,
+                      modelSelection: {
+                        instanceId: instance.instanceId,
+                        model: nativeSession.model,
+                      },
+                      activeProviderThreadId: providerThread.id,
+                    },
+                  },
+                ],
+              })
+              .pipe(Effect.mapError(unavailable));
+            return committed.length === 0 ? ("owned" as const) : ("bound" as const);
+          }),
+        )
+        .pipe(
+          // Files no thread points at would block a later import of the same session.
+          Effect.tap((outcome) =>
+            outcome === "bound" ? Effect.void : natives.uninstall(installed.success),
+          ),
+          Effect.tapError(() => natives.uninstall(installed.success)),
+        );
       if (bound === "started") return yield* notRestored("a turn started here first.");
       if (bound === "owned") return yield* notRestored("another thread here already uses it.");
       return { receipt: { driver: providerThread.driver }, problem: null };

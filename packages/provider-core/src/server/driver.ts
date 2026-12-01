@@ -63,6 +63,11 @@ export interface ProviderInstance {
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
+  /**
+   * Where this instance keeps native session files, as its provider process sees it: Claude's
+   * config folder or Codex's shared home. Set by drivers whose sessions can move between machines.
+   */
+  readonly nativeSessionHome?: string;
   readonly auth?: ProviderAuthController;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {

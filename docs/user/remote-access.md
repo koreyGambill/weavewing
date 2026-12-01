@@ -476,11 +476,20 @@ Over a link paired with full access, the thread's work goes with it:
   from the message text. The destination writes it into its own Claude or Codex
   home under the new checkout, and runs it on the same provider instance when it
   has a usable one, otherwise the project's default or the first usable
-  instance of that provider. A session over 100 MiB, or with a file over
-  64 MiB, stays behind. When the session cannot be restored, for example because
-  the destination already has a session with that id or has no usable instance
-  of that provider, the thread continues from the message text and says why.
-  Other providers always continue from the message text.
+  instance of that provider. The session runs under the destination's own
+  permissions: the source's approval, sandbox and permission-mode settings and
+  its injected instructions are left out. Before reading the files, the source
+  ends the thread's idle provider process.
+
+  A session over 100 MiB, or with a file over 64 MiB, stays behind, as does one
+  whose process is still working for another thread, one with a rollback or
+  rewind it has not taken yet, and a forked Codex session. When the session
+  stays behind or cannot be restored, for example because the destination
+  already has a session with that id, its files did not arrive, or it has no
+  usable instance of that provider, the thread continues from the message text
+  and says why. If the restored session is gone when the next turn starts, that
+  turn gets the message text instead. Other providers always continue from the
+  message text.
 
 A session transcript holds what the agent read, which can include secrets such
 as `.env` files or tokens in command output. It travels only over the link to
