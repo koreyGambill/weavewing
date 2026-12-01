@@ -1,5 +1,10 @@
 import { LegendList } from "@legendapp/list/react-native";
-import type { OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,6 +13,7 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
+import { readEnvironmentScope } from "../../../state/session";
 import { useThreadLineage } from "../../../state/thread-lineage";
 import { SheetNote as Note } from "../SheetNote";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -74,17 +80,21 @@ export function ThreadLineageSheet(props: {
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const navigation = useDismissThenOpenThread(props.onClose);
-  const { lineage, family, refresh } = useThreadLineage(props.threadRef);
+  const navigation = useDismissThenOpenThread(props.onClose, (target) =>
+    readEnvironmentScope(target.environmentId, AuthOrchestrationReadScope),
+  );
+  const { lineage, family, canRead, refresh } = useThreadLineage(props.threadRef);
   const view = answerArtifactView(family);
   const denied = view.kind === "denied";
-  const items = denied ? [] : lineageItems(lineage, view.kind === "loading");
+  const items = denied || !canRead ? [] : lineageItems(lineage, view.kind === "loading");
   const openThread = (threadId: ThreadId) =>
     navigation.openThread({ environmentId: props.threadRef.environmentId, threadId });
 
   let status: ReactNode = null;
   if (denied) {
     status = <Note text="This device can no longer read this thread." />;
+  } else if (!canRead) {
+    status = <Note text="Loading lineage…" />;
   } else if (view.kind === "failed" || view.kind === "missing" || view.kind === "older-server") {
     status = (
       <Note
@@ -111,6 +121,7 @@ export function ThreadLineageSheet(props: {
         keyExtractor={(item) => item.key}
         getItemType={(item) => item.kind}
         estimatedItemSize={60}
+        recycleItems={false}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           paddingHorizontal: 16,

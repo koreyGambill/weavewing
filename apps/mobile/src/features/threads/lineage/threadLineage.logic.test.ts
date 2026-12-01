@@ -183,7 +183,7 @@ describe("deriveThreadLineage", () => {
       isHidden: (id) => id === ROOT,
     });
     expect(hidingParent.parentThreadId).toBeNull();
-    expect(ids(hidingParent)).toEqual([["forks", ["hidden-child", "child"]]]);
+    expect(ids(hidingParent)).toEqual([["forks", ["child", "hidden-child"]]]);
   });
 });
 

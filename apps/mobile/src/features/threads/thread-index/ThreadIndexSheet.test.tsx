@@ -188,7 +188,7 @@ async function render(
         <ThreadHostRouteFocus value={hostFocus}>
           <ThreadIndexSheet
             view={view}
-            threadRef={threadRef}
+            threadRef={{ ...threadRef }}
             workspaceRoot={null}
             onClose={onClose}
           />

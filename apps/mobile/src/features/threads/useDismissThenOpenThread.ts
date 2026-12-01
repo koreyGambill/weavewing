@@ -11,7 +11,10 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
  * underneath it. Leaving the screen before then cancels the open, and a second open while one
  * is pending does nothing. Pass `open` to the sheet and call `onSheetClose` from its dismissal.
  */
-export function useDismissThenOpenThread(onClose: () => void) {
+export function useDismissThenOpenThread(
+  onClose: () => void,
+  canOpenThread?: (target: ScopedThreadRef) => boolean,
+) {
   const navigation = useNavigation();
   const routeFocus = use(ThreadHostRouteFocus) ?? navigation;
   const openLinkedThread = useOpenLinkedThread();
@@ -33,12 +36,19 @@ export function useDismissThenOpenThread(onClose: () => void) {
   const finish = () => {
     const link = pending.current;
     onClose();
-    if (link && !link.cancelled && routeFocus.isFocused()) openLinkedThread(link.target);
+    if (
+      link &&
+      !link.cancelled &&
+      routeFocus.isFocused() &&
+      canOpenThread?.(link.target) !== false
+    ) {
+      openLinkedThread(link.target);
+    }
   };
   return {
     open,
     openThread: (target: ScopedThreadRef) => {
-      if (pending.current || !routeFocus.isFocused()) return;
+      if (pending.current || !routeFocus.isFocused() || canOpenThread?.(target) === false) return;
       pending.current = { target, cancelled: false };
       setOpen(false);
       dismissal.arm(finish);

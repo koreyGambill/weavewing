@@ -30,6 +30,7 @@ const harness = vi.hoisted(() => ({
   read: null as unknown as LineageRead,
   refresh: vi.fn(),
   openThread: vi.fn(),
+  readScope: true,
   focused: true,
   onBlur: null as (() => void) | null,
 }));
@@ -96,6 +97,7 @@ vi.mock("../../../components/ui/Sheet", () => ({
 }));
 vi.mock("../ThreadGlyph", () => ({ ThreadGlyph: () => null }));
 vi.mock("../../../state/thread-lineage", () => ({ useThreadLineage: () => harness.read }));
+vi.mock("../../../state/session", () => ({ readEnvironmentScope: () => harness.readScope }));
 vi.mock("../useOpenLinkedThread", () => ({ useOpenLinkedThread: () => harness.openThread }));
 
 import { ThreadLineageSheet } from "./ThreadLineageSheet";
@@ -264,6 +266,25 @@ it("shows loading while the first read is pending and nothing is known", async (
   harness.read = read(EMPTY_THREAD_LINEAGE, { data: null, isPending: true });
   await using sheet = await render();
   expect(sheet.container.textContent).toContain("Loading lineage…");
+});
+
+it("hides cached lineage while read access is being confirmed", async () => {
+  harness.read = { ...read(FULL, { data: null, isPending: true }), canRead: false };
+  await using sheet = await render();
+  expect(sheet.container.textContent).toContain("Loading lineage…");
+  expect(sheet.container.querySelector("button[aria-label^='Open ']")).toBeNull();
+});
+
+it("cancels a queued branch open when read access is lost during dismissal", async () => {
+  await using sheet = await render();
+  await sheet.press("Open side, Side chat");
+  harness.readScope = false;
+  try {
+    await sheet.press("Native dismissal");
+    expect(harness.openThread).not.toHaveBeenCalled();
+  } finally {
+    harness.readScope = true;
+  }
 });
 
 it("names the next step when the thread has no lineage", async () => {
