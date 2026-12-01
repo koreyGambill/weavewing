@@ -103,7 +103,7 @@ const IMPORT_CHUNK_MESSAGES = 500;
 const IMPORT_PREFIX = "thread-handoff";
 const INLINE_TOO_LARGE =
   "This conversation is too large for the other machine's older version. Update it there, then try again.";
-const TOO_LARGE = `This conversation is too large to hand off: it holds more than ${HISTORY_MAX_MESSAGES} messages or ${HISTORY_MAX_BYTES / (1024 * 1024)} MiB of text.`;
+const TOO_LARGE = `This conversation is too large to hand off: it holds more than ${HISTORY_MAX_MESSAGES.toLocaleString("en-US")} messages, or more than ${HISTORY_MAX_BYTES / (1024 * 1024)} MiB of message text or tool output.`;
 const STOP_SETTLE_WAIT = "10 seconds";
 const STOP_REASON = "Stopped to continue on another machine";
 const STOP_PROGRESS_EVENTS: ReadonlySet<string> = new Set([

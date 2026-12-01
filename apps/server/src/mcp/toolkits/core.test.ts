@@ -718,7 +718,10 @@ it.effect(
       const check = yield* server
         .callTool({
           name: "t3_thread_handoff_check",
-          arguments: { projectId: "project", conversation: { title: "Thread", messages: [] } },
+          arguments: {
+            projectId: "project",
+            conversation: { title: "Thread", history: { sha256: "0".repeat(64), messageCount: 0 } },
+          },
         })
         .pipe(
           Effect.flip,
@@ -743,7 +746,10 @@ it.effect(
       const accepted = yield* server
         .callTool({
           name: "t3_thread_handoff_check",
-          arguments: { projectId: "project", conversation: { title: "Thread", messages: [] } },
+          arguments: {
+            projectId: "project",
+            conversation: { title: "Thread", history: { sha256: "0".repeat(64), messageCount: 0 } },
+          },
         })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, linked),
