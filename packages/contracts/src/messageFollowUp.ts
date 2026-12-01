@@ -62,14 +62,14 @@ export const MessageFollowUpUpdateInput = Schema.Struct({
   /** With `note`, the bookmark's new note; blank or absent removes it. */
   note: Schema.optional(Schema.String.check(Schema.isMaxLength(MESSAGE_BOOKMARK_NOTE_MAX_LENGTH))),
   /** With `remind`, when the reminder is due; absent cancels it. */
-  remindAt: Schema.optional(IsoDateTime),
+  remindAt: Schema.optional(IsoDateTime.check(Schema.isMaxLength(64))),
 });
 export type MessageFollowUpUpdateInput = typeof MessageFollowUpUpdateInput.Type;
 
 export class MessageFollowUpError extends Schema.TaggedError<MessageFollowUpError>()(
   "MessageFollowUpError",
   {
-    code: Schema.Literals(["not_found", "storage"]),
+    code: Schema.Literals(["not_found", "storage", "invalid_reminder"]),
     message: Schema.String,
   },
 ) {}

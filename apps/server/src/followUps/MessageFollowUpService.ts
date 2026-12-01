@@ -26,6 +26,18 @@ import { messageSearchText } from "../orchestration-v2/messageSearchIndex.ts";
 
 const REMINDER_RETRY = Duration.minutes(1);
 const REMINDER_BATCH = 100;
+const REMINDER_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+function normalizeReminderTime(input: string): string | null {
+  if (!REMINDER_TIMESTAMP.test(input)) return null;
+  const date = input.slice(0, 10);
+  const midnight = DateTime.make(`${date}T00:00:00Z`);
+  if (Option.isNone(midnight) || DateTime.formatIso(midnight.value).slice(0, 10) !== date)
+    return null;
+  const utc = Option.map(DateTime.make(input), DateTime.formatIso);
+  return Option.getOrNull(Option.filter(utc, (value) => value.length === 24));
+}
 
 /** Per-environment message bookmarks for the user. No MCP tool or provider context reads this. */
 export class MessageFollowUpService extends Context.Service<
@@ -170,15 +182,16 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE message_bookmarks SET remind_at = NULL
         WHERE bookmark_id = ${reminder.bookmarkId} AND remind_at = ${reminder.remindAt}`;
     }
-    const [next] = yield* sql<{ readonly at: string | null }>`SELECT min(f.remind_at) AS at
+    const [next] = yield* sql<{ readonly at: string }>`SELECT f.remind_at AS at
       FROM message_bookmarks f
       JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
-      WHERE ${live} AND julianday(f.remind_at) > julianday(${now})`;
+      WHERE ${live} AND julianday(f.remind_at) > julianday(${now})
+      ORDER BY julianday(f.remind_at) LIMIT 1`;
     const at = Option.flatMap(Option.fromNullishOr(next?.at), DateTime.make);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const untilNext = Option.isNone(at) ? null : DateTime.toEpochMillis(at.value) - nowMs;
     const retryMs = Duration.toMillis(REMINDER_RETRY);
-    if (!retry) return untilNext;
+    if (!retry && (next === undefined || Option.isSome(at))) return untilNext;
     return untilNext === null ? retryMs : Math.min(untilNext, retryMs);
   });
   const reminderLoop = Effect.gen(function* () {
@@ -248,8 +261,15 @@ const make = Effect.gen(function* () {
           return yield* selectOne(sql`f.bookmark_id = ${row.bookmark_id}`);
         }
         case "remind": {
+          const remindAt =
+            input.remindAt === undefined ? null : normalizeReminderTime(input.remindAt);
+          if (input.remindAt !== undefined && remindAt === null)
+            return yield* new MessageFollowUpError({
+              code: "invalid_reminder",
+              message: "Choose a valid reminder time with a time zone.",
+            });
           const [row] = yield* sql<{ readonly bookmark_id: string }>`UPDATE message_bookmarks AS f
-            SET remind_at = ${input.remindAt ?? null} WHERE ${key} RETURNING bookmark_id`;
+            SET remind_at = ${remindAt} WHERE ${key} RETURNING bookmark_id`;
           if (row === undefined) return yield* notFound(input);
           yield* scheduleReminders;
           return yield* selectOne(sql`f.bookmark_id = ${row.bookmark_id}`);

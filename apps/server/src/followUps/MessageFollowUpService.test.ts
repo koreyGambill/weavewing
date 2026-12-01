@@ -332,6 +332,24 @@ it.effect("sets, reschedules and cancels a reminder on one bookmark only", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("rejects an invalid reminder and normalizes a valid offset before scheduling", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const saved = yield* update("t1", "m1", "flag", { todo: false });
+    const target = { bookmarkId: saved!.id! };
+    const scheduled = yield* update("t1", "m1", "remind", {
+      ...target,
+      remindAt: "2026-01-02T03:04:05+02:00",
+    });
+    assert.strictEqual(scheduled?.remindAt, "2026-01-02T01:04:05.000Z");
+    for (const remindAt of ["not a date", "2026-02-30T00:00:00Z"]) {
+      const result = yield* Effect.flip(update("t1", "m1", "remind", { ...target, remindAt }));
+      assert.strictEqual(result.code, "invalid_reminder");
+    }
+    assert.strictEqual((yield* list("t1", true))[0]?.remindAt, scheduled?.remindAt);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("raises a generic due reminder even when the thread title comes from the message", () =>
   Effect.gen(function* () {
     yield* seed;
