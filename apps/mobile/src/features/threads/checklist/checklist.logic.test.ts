@@ -113,10 +113,7 @@ describe("checklistDraftBlocked", () => {
 
   it("allows saving when only another item changed", () => {
     expect(
-      checklistDraftBlocked({ kind: "edit", item: base }, [
-        base,
-        item("other", { state: "done" }),
-      ]),
+      checklistDraftBlocked({ kind: "edit", item: base }, [base, item("other", { state: "done" })]),
     ).toBeNull();
   });
 
