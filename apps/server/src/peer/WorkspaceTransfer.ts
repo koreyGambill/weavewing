@@ -19,7 +19,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 export const WORKSPACE_BUNDLE_MAX_BYTES = 200 * 1024 * 1024;
 
 /** Git 2.48 is the first release whose bundle fetches run fsck over the incoming objects. */
-export const MIN_IMPORT_GIT_VERSION = [2, 48, 0] as const;
+const MIN_IMPORT_GIT_VERSION = [2, 48, 0] as const;
 
 const SNAPSHOT_REF_PREFIX = "refs/t3/handoff/";
 const INCOMING_REF_PREFIX = "refs/t3/handoff-in/";
