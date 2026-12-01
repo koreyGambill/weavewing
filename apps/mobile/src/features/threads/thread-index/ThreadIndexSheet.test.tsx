@@ -436,7 +436,7 @@ it("shows every service again when a refresh drops the chosen one", async () => 
 });
 
 it("copies one link with its UTC time, service and description", async () => {
-  const url = "sample-app://first\r\nsecond";
+  const url = "sample-app://first\r\nsecond\vthird\ffourth\u0085fifth\u2028sixth\u2029last";
   harness.links = ready([
     mark({
       url,
@@ -449,7 +449,7 @@ it("copies one link with its UTC time, service and description", async () => {
   await using sheet = await render("links");
   await sheet.press("Sample app: Copy with details");
   expect(harness.copy).toHaveBeenCalledExactlyOnceWith(
-    "2026-01-02 14:05 UTC Docs sample-app://first%0D%0Asecond Install guide",
+    "2026-01-02 14:05 UTC Docs sample-app://first%0D%0Asecond%0Bthird%0Cfourth%C2%85fifth%E2%80%A8sixth%E2%80%A9last Install guide",
     { target: "link details" },
   );
   await sheet.press("Sample app: Copy link");
