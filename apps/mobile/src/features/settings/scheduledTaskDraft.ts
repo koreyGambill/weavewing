@@ -1,4 +1,9 @@
-import { isWebhookDedupeTemplate, scheduledTaskThreadMode } from "@t3tools/contracts";
+import {
+  isWebhookDedupeTemplate,
+  MAX_EVENT_FILTER_THREADS,
+  scheduledTaskEventProjectIds,
+  scheduledTaskThreadMode,
+} from "@t3tools/contracts";
 import type {
   ModelSelection,
   ServerConfig,
@@ -9,6 +14,7 @@ import type {
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookSignature,
+  StatusState,
   ThreadId,
   WorktreeProvider,
 } from "@t3tools/contracts";
@@ -69,9 +75,164 @@ export type ScheduleDraft = {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-  /** Event triggers are edited on the web and through agents; mobile keeps them as they are. */
-  readonly event?: ScheduledTaskEventSchedule;
+  /** Set only for a task saved with an event trigger; its event kind stays fixed. */
+  readonly event?: EventTriggerDraft;
 };
+
+export type EventTriggerDraft = {
+  /** The stored trigger. Filters the form leaves unchanged are saved as stored. */
+  readonly saved: ScheduledTaskEventSchedule;
+  /** Projects whose threads trigger the task; `null` matches every project. */
+  readonly projectIds: ReadonlyArray<ProjectId> | null;
+  readonly threadIds: ReadonlyArray<ThreadId>;
+  readonly includeDescendants: boolean;
+  /** Empty matches any source. */
+  readonly statusSource: string;
+  readonly toState: StatusState | "";
+  readonly cooldownSeconds: string;
+  readonly coalesceSeconds: string;
+};
+
+/** A trigger with no project filter matches every project, so it opens as "All projects". */
+export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTriggerDraft {
+  return {
+    saved: schedule,
+    projectIds:
+      schedule.projectId === undefined && schedule.projectIds === undefined
+        ? null
+        : scheduledTaskEventProjectIds(schedule),
+    threadIds: schedule.threadIds ?? [],
+    includeDescendants: schedule.includeDescendants === true,
+    statusSource: schedule.statusSource ?? "",
+    toState: schedule.toState ?? "",
+    cooldownSeconds: schedule.cooldownSeconds === undefined ? "" : String(schedule.cooldownSeconds),
+    coalesceSeconds: schedule.coalesceSeconds === undefined ? "" : String(schedule.coalesceSeconds),
+  };
+}
+
+function sameIds(
+  left: ReadonlyArray<string> | null,
+  right: ReadonlyArray<string> | null,
+): boolean {
+  if (left === null || right === null) return left === right;
+  const set = new Set(left);
+  return set.size === new Set(right).size && right.every((id) => set.has(id));
+}
+
+/** Blank is `undefined`; anything but whole seconds within bounds is `null`. */
+function parseWholeSeconds(value: string, maximum: number): number | null | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= maximum ? parsed : null;
+}
+
+export function eventTriggerErrors(event: EventTriggerDraft): ReadonlyArray<string> {
+  const errors: string[] = [];
+  if (parseWholeSeconds(event.cooldownSeconds, 86_400) === null)
+    errors.push("Cooldown must be whole seconds from 0 to 86400, or blank.");
+  if (parseWholeSeconds(event.coalesceSeconds, 3600) === null)
+    errors.push("Coalesce must be whole seconds from 0 to 3600, or blank.");
+  if (event.saved.event !== "status_transition") {
+    if (event.projectIds?.length === 0)
+      errors.push("Choose at least one trigger project, or All projects.");
+    if (event.threadIds.length > MAX_EVENT_FILTER_THREADS)
+      errors.push(`Watch at most ${MAX_EVENT_FILTER_THREADS} threads.`);
+  }
+  return errors;
+}
+
+/** Whether a save would send several trigger projects to a server that honors only the first. */
+export function eventTriggerNeedsMultipleProjects(event: EventTriggerDraft): boolean {
+  return (
+    (event.projectIds?.length ?? 0) > 1 &&
+    !sameIds(event.projectIds, eventTriggerDraft(event.saved).projectIds)
+  );
+}
+
+/** Toggles a trigger project; `null` toggles "All projects". One project at a time unless `multiple`. */
+export function toggleEventTriggerProject(
+  event: EventTriggerDraft,
+  projectId: ProjectId | null,
+  multiple: boolean,
+): EventTriggerDraft {
+  if (projectId === null) return { ...event, projectIds: event.projectIds === null ? [] : null };
+  const selected = event.projectIds ?? [];
+  if (selected.includes(projectId))
+    return { ...event, projectIds: selected.filter((id) => id !== projectId) };
+  return { ...event, projectIds: multiple ? [...selected, projectId] : [projectId] };
+}
+
+export function toggleEventTriggerThread(
+  event: EventTriggerDraft,
+  threadId: ThreadId,
+): EventTriggerDraft {
+  if (event.threadIds.includes(threadId))
+    return { ...event, threadIds: event.threadIds.filter((id) => id !== threadId) };
+  if (event.threadIds.length >= MAX_EVENT_FILTER_THREADS) return event;
+  return { ...event, threadIds: [...event.threadIds, threadId] };
+}
+
+export function updateEventTrigger(
+  draft: ScheduledTaskDraft,
+  update: (event: EventTriggerDraft) => EventTriggerDraft,
+): ScheduledTaskDraft {
+  const event = draft.schedule.event;
+  return event ? { ...draft, schedule: { ...draft.schedule, event: update(event) } } : draft;
+}
+
+export function eventScheduleFromDraft(
+  event: EventTriggerDraft,
+): ScheduledTaskEventSchedule | null {
+  if (eventTriggerErrors(event).length > 0) return null;
+  const { saved } = event;
+  const cooldownSeconds = parseWholeSeconds(event.cooldownSeconds, 86_400) ?? undefined;
+  const coalesceSeconds = parseWholeSeconds(event.coalesceSeconds, 3600) ?? undefined;
+  const timing = {
+    ...(cooldownSeconds === undefined ? {} : { cooldownSeconds }),
+    ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
+  };
+  if (saved.event === "status_transition") {
+    const statusSource = event.statusSource.trim();
+    return {
+      type: "event",
+      event: saved.event,
+      ...(statusSource ? { statusSource } : {}),
+      ...(event.toState ? { toState: event.toState } : {}),
+      ...timing,
+    };
+  }
+  const opened = eventTriggerDraft(saved);
+  const selectedProjects = event.projectIds ?? [];
+  const [firstProject] = selectedProjects;
+  const projects = sameIds(opened.projectIds, event.projectIds)
+    ? {
+        ...(saved.projectId === undefined ? {} : { projectId: saved.projectId }),
+        ...(saved.projectIds === undefined ? {} : { projectIds: saved.projectIds }),
+      }
+    : {
+        // Older servers honor the first project and ignore the rest of the selection.
+        ...(firstProject === undefined ? {} : { projectId: firstProject }),
+        ...(selectedProjects.length > 1 ? { projectIds: selectedProjects } : {}),
+      };
+  const threadsUnchanged = sameIds(opened.threadIds, event.threadIds);
+  const threads = threadsUnchanged
+    ? saved.threadIds === undefined
+      ? {}
+      : { threadIds: saved.threadIds }
+    : event.threadIds.length > 0
+      ? { threadIds: event.threadIds }
+      : {};
+  const descendants =
+    threadsUnchanged && event.includeDescendants === opened.includeDescendants
+      ? saved.includeDescendants === undefined
+        ? {}
+        : { includeDescendants: saved.includeDescendants }
+      : event.threadIds.length > 0 && event.includeDescendants
+        ? { includeDescendants: true }
+        : {};
+  return { type: "event", event: saved.event, ...projects, ...threads, ...descendants, ...timing };
+}
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
@@ -107,7 +268,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
         intervalMinutes: String(Math.max(1, task.schedule.everyMs / 60_000)),
       };
     case "event":
-      return { ...DEFAULT_SCHEDULE, mode: "event", event: task.schedule };
+      return { ...DEFAULT_SCHEDULE, mode: "event", event: eventTriggerDraft(task.schedule) };
     case "webhook":
       return {
         ...DEFAULT_SCHEDULE,
@@ -134,7 +295,7 @@ export function parseIntervalMinutes(value: string): number {
 }
 
 export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
-  if (draft.mode === "event") return draft.event ?? null;
+  if (draft.mode === "event") return draft.event ? eventScheduleFromDraft(draft.event) : null;
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     if (maxDeliveryAgeMinutes === undefined) return null;
@@ -260,6 +421,19 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.coalesceKey,
     draft.schedule.coalesceWindowSeconds,
     draft.schedule.filters.map(({ path, op, value }) => [path, op, value]),
+    draft.schedule.event
+      ? [
+          draft.schedule.event.projectIds === null
+            ? null
+            : [...draft.schedule.event.projectIds].sort(),
+          [...draft.schedule.event.threadIds].sort(),
+          draft.schedule.event.includeDescendants,
+          draft.schedule.event.statusSource,
+          draft.schedule.event.toState,
+          draft.schedule.event.cooldownSeconds,
+          draft.schedule.event.coalesceSeconds,
+        ]
+      : null,
     draft.threadMode,
     draft.workspace,
     draft.baseRef,

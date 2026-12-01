@@ -1,19 +1,28 @@
-import { scheduledTaskEventLabel } from "@t3tools/contracts";
+import {
+  DEFAULT_RUN_ENDED_COOLDOWN_SECONDS,
+  MAX_EVENT_FILTER_THREADS,
+  scheduledTaskEventLabel,
+  type StatusState,
+} from "@t3tools/contracts";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   clampManagedRuntimeMode,
   managedCapabilityDenial,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { statusSourcesForEnvironments } from "../../state/status-sources";
+import { AsyncResult } from "effect/reactivity";
 import type {
   EnvironmentId,
   ProjectId,
   ScheduledTask,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -79,10 +88,16 @@ import {
   changeDraftProject,
   draftWorkspace,
   editDraft,
+  eventTriggerErrors,
+  eventTriggerNeedsMultipleProjects,
   parseIntervalMinutes,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
+  toggleEventTriggerProject,
+  toggleEventTriggerThread,
   unbindDraftFromThread,
+  updateEventTrigger,
+  type EventTriggerDraft,
   type ScheduledTaskDraft as Draft,
 } from "./scheduledTaskDraft";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
@@ -107,6 +122,7 @@ type ScheduledTaskRoutes = {
   SettingsScheduledTaskModel: undefined;
   SettingsScheduledTaskBranch: undefined;
   SettingsScheduledTaskThread: undefined;
+  SettingsScheduledTaskEventThreads: undefined;
 };
 
 const DAYS = [
@@ -359,6 +375,277 @@ function WebhookFilterRows(props: {
           one of” values with commas; a value can't contain a comma.
         </Text>
       ) : null}
+    </>
+  );
+}
+
+const STATUS_STATE_LABELS: Record<StatusState, string> = {
+  ok: "OK",
+  warn: "Warning",
+  fail: "Failing",
+  unknown: "Unknown",
+};
+
+// Not a valid project or status source id, so it cannot collide with one.
+const ANY_OPTION = " any";
+
+function EventThreadRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly disabled: boolean;
+  readonly onRemove: () => void;
+}) {
+  const thread = useScheduledTaskThread(props.environmentId, props.threadId);
+  const title = thread?.title.trim() || `Thread ${props.threadId}`;
+  return (
+    <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+      <Text textRole="body" className="min-w-0 flex-1 text-foreground" numberOfLines={2}>
+        {title}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Remove ${title}`}
+        disabled={props.disabled}
+        hitSlop={8}
+        onPress={props.onRemove}
+        className="active:opacity-70 disabled:opacity-50"
+      >
+        <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
+      </Pressable>
+    </View>
+  );
+}
+
+/** The event kind stays as saved; only its filters and timing are edited here. */
+function EventTriggerFields(props: {
+  readonly environmentId: EnvironmentId;
+  readonly event: EventTriggerDraft;
+  readonly supportsMultipleProjects: boolean;
+  readonly supportsStatusSources: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (update: (event: EventTriggerDraft) => EventTriggerDraft) => void;
+  readonly onAddThreads: () => void;
+}) {
+  const { environmentId, event, disabled, onChange } = props;
+  const statusEvent = event.saved.event === "status_transition";
+  const canReadStatus = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [sources] = useAtomValue(
+    statusSourcesForEnvironments(
+      statusEvent && props.supportsStatusSources && canReadStatus ? environmentId : "",
+    ),
+  );
+  const projects = useProjects().filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      (project.archivedAt == null || event.projectIds?.includes(project.id)),
+  );
+  const projectTitles = new Map<string, string>(
+    projects.map((project) => [project.id, project.title]),
+  );
+  // Selected projects this environment no longer lists stay selected until removed.
+  for (const id of event.projectIds ?? []) {
+    if (!projectTitles.has(id)) projectTitles.set(id, `${id} (unavailable)`);
+  }
+  const [onlyProject] = event.projectIds ?? [];
+  const projectLabel =
+    event.projectIds === null
+      ? "All projects"
+      : event.projectIds.length === 0
+        ? "Choose projects"
+        : event.projectIds.length === 1 && onlyProject !== undefined
+          ? (projectTitles.get(onlyProject) ?? onlyProject)
+          : `${event.projectIds.length} projects`;
+  const sourceTitles = new Map<string, string>();
+  const sourcesLoaded = sources !== undefined && AsyncResult.isSuccess(sources);
+  // Automations follow only this environment's own checks.
+  if (sourcesLoaded)
+    for (const source of sources.value)
+      if (!source.origin) sourceTitles.set(source.config.id, source.config.name);
+  // A saved source missing from the list stays selected, so the form never changes it silently.
+  if (event.statusSource && !sourceTitles.has(event.statusSource))
+    sourceTitles.set(
+      event.statusSource,
+      sourcesLoaded ? `${event.statusSource} (removed)` : event.statusSource,
+    );
+  const errors = eventTriggerErrors(event);
+  const atThreadLimit = event.threadIds.length >= MAX_EVENT_FILTER_THREADS;
+  return (
+    <>
+      <SelectRow
+        label="Runs when"
+        value={scheduledTaskEventLabel(event.saved)}
+        actions={[]}
+        borderTop
+      />
+      {statusEvent ? (
+        <>
+          <SelectRow
+            label="Status source"
+            value={
+              event.statusSource
+                ? (sourceTitles.get(event.statusSource) ?? event.statusSource)
+                : "Any source"
+            }
+            borderTop
+            actions={
+              disabled
+                ? []
+                : [
+                    {
+                      id: ANY_OPTION,
+                      title: "Any source",
+                      state: event.statusSource ? undefined : ("on" as const),
+                    },
+                    ...[...sourceTitles].map(([id, title]) => ({
+                      id,
+                      title,
+                      state: id === event.statusSource ? ("on" as const) : undefined,
+                    })),
+                  ]
+            }
+            onSelect={(id) =>
+              onChange((current) => ({
+                ...current,
+                statusSource: id === ANY_OPTION ? "" : id,
+              }))
+            }
+          />
+          <SelectRow
+            label="Changes to"
+            value={event.toState ? STATUS_STATE_LABELS[event.toState] : "Any state"}
+            borderTop
+            actions={
+              disabled
+                ? []
+                : [
+                    {
+                      id: ANY_OPTION,
+                      title: "Any state",
+                      state: event.toState ? undefined : ("on" as const),
+                    },
+                    ...(Object.keys(STATUS_STATE_LABELS) as StatusState[]).map((state) => ({
+                      id: state,
+                      title: STATUS_STATE_LABELS[state],
+                      state: state === event.toState ? ("on" as const) : undefined,
+                    })),
+                  ]
+            }
+            onSelect={(id) => {
+              const toState = (Object.keys(STATUS_STATE_LABELS) as StatusState[]).find(
+                (state) => state === id,
+              );
+              if (id === ANY_OPTION || toState !== undefined)
+                onChange((current) => ({ ...current, toState: toState ?? "" }));
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <SelectRow
+            label="Trigger projects"
+            value={projectLabel}
+            borderTop
+            actions={
+              disabled
+                ? []
+                : [
+                    {
+                      id: ANY_OPTION,
+                      title: "All projects",
+                      state: event.projectIds === null ? ("on" as const) : undefined,
+                    },
+                    ...[...projectTitles].map(([id, title]) => ({
+                      id,
+                      title,
+                      ...(props.supportsMultipleProjects
+                        ? { attributes: { keepsMenuPresented: true } }
+                        : {}),
+                      state: event.projectIds?.includes(id as ProjectId)
+                        ? ("on" as const)
+                        : undefined,
+                    })),
+                  ]
+            }
+            onSelect={(id) =>
+              onChange((current) =>
+                toggleEventTriggerProject(
+                  current,
+                  id === ANY_OPTION ? null : (id as ProjectId),
+                  props.supportsMultipleProjects,
+                ),
+              )
+            }
+          />
+          {event.threadIds.map((threadId) => (
+            <EventThreadRow
+              key={threadId}
+              environmentId={environmentId}
+              threadId={threadId}
+              disabled={disabled}
+              onRemove={() => onChange((current) => toggleEventTriggerThread(current, threadId))}
+            />
+          ))}
+          <PickerRow
+            label={event.threadIds.length === 0 ? "Threads" : "Add thread"}
+            value={
+              event.threadIds.length === 0
+                ? "Any thread"
+                : atThreadLimit
+                  ? `${MAX_EVENT_FILTER_THREADS} max`
+                  : ""
+            }
+            borderTop
+            disabled={disabled || event.projectIds?.length === 0 || atThreadLimit}
+            onPress={props.onAddThreads}
+          />
+          {event.threadIds.length > 0 ? (
+            <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+              <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+                Include forks, subagents and delegated threads
+              </Text>
+              <ThemedSwitch
+                accessibilityLabel="Include forks, subagents and delegated threads"
+                value={event.includeDescendants}
+                disabled={disabled}
+                onValueChange={(includeDescendants) =>
+                  onChange((current) => ({ ...current, includeDescendants }))
+                }
+              />
+            </View>
+          ) : null}
+        </>
+      )}
+      <FormField
+        label="Cooldown (seconds)"
+        value={event.cooldownSeconds}
+        placeholder={String(
+          event.saved.event === "run_ended" ? DEFAULT_RUN_ENDED_COOLDOWN_SECONDS : 0,
+        )}
+        keyboardType="number-pad"
+        disabled={disabled}
+        borderTop
+        onChange={(cooldownSeconds) => onChange((current) => ({ ...current, cooldownSeconds }))}
+      />
+      <FormField
+        label="Coalesce (seconds)"
+        value={event.coalesceSeconds}
+        placeholder="0"
+        keyboardType="number-pad"
+        disabled={disabled}
+        borderTop
+        onChange={(coalesceSeconds) => onChange((current) => ({ ...current, coalesceSeconds }))}
+      />
+      <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        {statusEvent
+          ? "Cooldown and coalescing apply per status source."
+          : "Cooldown and coalescing apply per thread. Threads this task starts never trigger it."}{" "}
+        Events over the hourly run limit wait. The run's prompt ends with what happened.
+      </Text>
+      {errors.map((error) => (
+        <Text key={error} className="px-4 pb-3 text-sm text-danger-foreground">
+          {error}
+        </Text>
+      ))}
     </>
   );
 }
@@ -747,6 +1034,8 @@ function TaskForm({
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const supportsMultipleTriggerProjects =
+    config?.environment.capabilities.automationTriggerProjects === true;
   const worktreeProvider = config?.settings?.worktreeProvider ?? "t3";
   const workspace = draftWorkspace(draft, worktreeProvider);
   const allowsNewWorktree = worktreeProvider === "t3";
@@ -793,6 +1082,22 @@ function TaskForm({
     const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters);
     if (draft.schedule.mode === "webhook" && "error" in parsedFilters) {
       Dialog.alert("Invalid filter", parsedFilters.error);
+      return;
+    }
+    const event = draft.schedule.mode === "event" ? draft.schedule.event : undefined;
+    if (event !== undefined && eventTriggerErrors(event).length > 0) {
+      Dialog.alert("Invalid event trigger", eventTriggerErrors(event).join("\n"));
+      return;
+    }
+    if (
+      event !== undefined &&
+      !supportsMultipleTriggerProjects &&
+      eventTriggerNeedsMultipleProjects(event)
+    ) {
+      Dialog.alert(
+        "One trigger project only",
+        `This environment runs an older version of ${APP_BASE_NAME} that watches one trigger project. Update it, or choose one project.`,
+      );
       return;
     }
     if (draft.schedule.mode === "webhook" && schedule === null) {
@@ -1271,11 +1576,17 @@ function TaskForm({
               );
             })
           ) : draft.schedule.mode === "event" ? (
-            <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
-              {draft.schedule.event === undefined
-                ? "Event trigger"
-                : `${scheduledTaskEventLabel(draft.schedule.event)}. Edit event filters on the web.`}
-            </Text>
+            draft.schedule.event === undefined ? null : (
+              <EventTriggerFields
+                environmentId={environmentId}
+                event={draft.schedule.event}
+                supportsMultipleProjects={supportsMultipleTriggerProjects}
+                supportsStatusSources={config?.environment.capabilities.statusSources === true}
+                disabled={!canOperate || saving || environmentUnavailable}
+                onChange={(update) => setDraft((current) => updateEventTrigger(current, update))}
+                onAddThreads={() => navigation.navigate("SettingsScheduledTaskEventThreads")}
+              />
+            )
           ) : draft.schedule.mode === "webhook" ? (
             <>
               <WebhookScheduleDetails

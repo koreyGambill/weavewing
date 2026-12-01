@@ -1,7 +1,8 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage, MAX_EVENT_FILTER_THREADS } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -26,7 +27,12 @@ import {
   useScheduledTaskThread,
   useScheduledTaskEditor,
 } from "./scheduled-task-editor";
-import { moveDraftToThread, unbindDraftFromThread } from "./scheduledTaskDraft";
+import {
+  moveDraftToThread,
+  toggleEventTriggerThread,
+  unbindDraftFromThread,
+  updateEventTrigger,
+} from "./scheduledTaskDraft";
 
 function MissingTaskDraft() {
   return (
@@ -296,6 +302,149 @@ export function ScheduledTaskThreadPickerRouteScreen() {
             }}
           />
         )}
+      />
+    </SettingsScreen>
+  );
+}
+
+/** A watched thread with no loaded row still shows, so it can be removed. */
+function SelectedEventThreadRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly onPress: () => void;
+}) {
+  const thread = useScheduledTaskThread(props.environmentId, props.threadId);
+  return (
+    <SelectionRow
+      role="checkbox"
+      title={thread?.title.trim() || `Thread ${props.threadId}`}
+      selected
+      isFirst={props.isFirst}
+      isLast={props.isLast}
+      onPress={props.onPress}
+    />
+  );
+}
+
+export function ScheduledTaskEventThreadPickerRouteScreen() {
+  const insets = useSafeAreaInsets();
+  const { editor, setEditor } = useScheduledTaskEditor();
+  const environmentId = editor?.environmentId ?? null;
+  const event = editor?.draft.schedule.event;
+  const projectIds = event?.projectIds ?? null;
+  const selected = event?.threadIds ?? [];
+  const shells = useVisibleThreadShells();
+  const [query, setQuery] = useState("");
+  const search = {
+    value: query,
+    onChangeText: setQuery,
+    placeholder: THREAD_SEARCH_PLACEHOLDER,
+    accessibilityLabel: "Search threads",
+    clearAccessibilityLabel: "Clear thread search",
+    mode: "inline" as const,
+    compactToolbar: true,
+  };
+  const searchToolbarInset = useSearchToolbarInset(search);
+  // Mounts older settled threads matching the query, which shells may leave out.
+  useThreadSearch(
+    environmentId !== null && event !== undefined ? [environmentId] : [],
+    query,
+    projectIds === null ? { titlesOnly: true } : { titlesOnly: true, projectIds },
+  );
+
+  if (!editor || environmentId === null || event === undefined) return <MissingTaskDraft />;
+
+  const toggle = (threadId: ThreadId) => {
+    void Haptics.selectionAsync();
+    setEditor((current) =>
+      current?.environmentId === environmentId
+        ? {
+            ...current,
+            draft: updateEventTrigger(current.draft, (trigger) =>
+              toggleEventTriggerThread(trigger, threadId),
+            ),
+          }
+        : current,
+    );
+  };
+  const needle = query.trim().toLocaleLowerCase();
+  const atLimit = selected.length >= MAX_EVENT_FILTER_THREADS;
+  const rows = [
+    ...selected.map((threadId) => ({ key: threadId, threadId, title: null, selected: true })),
+    ...shells
+      .filter(
+        (thread) =>
+          thread.environmentId === environmentId &&
+          (projectIds === null || projectIds.includes(thread.projectId)) &&
+          !selected.includes(thread.id) &&
+          thread.archivedAt === null &&
+          isListedThreadLineage(thread.lineage) &&
+          thread.title.toLocaleLowerCase().includes(needle),
+      )
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      .map((thread) => ({
+        key: thread.id,
+        threadId: thread.id,
+        title: thread.title.trim() || "Untitled thread",
+        selected: false,
+      })),
+  ];
+
+  return (
+    <SettingsScreen title="Trigger threads" search={search}>
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        data={rows}
+        keyExtractor={(row) => row.key}
+        extraData={selected}
+        estimatedItemSize={56}
+        recycleItems
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: searchToolbarInset
+            ? searchToolbarInset + 16
+            : Math.max(insets.bottom, 16) + 16,
+        }}
+        ListHeaderComponent={
+          atLimit ? (
+            <Text className="px-1 pb-3 text-sm text-foreground-muted">
+              {`Watching the most threads allowed (${MAX_EVENT_FILTER_THREADS}). Remove one to add another.`}
+            </Text>
+          ) : null
+        }
+        ListEmptyComponent={
+          <Text className="p-5 text-center text-sm text-foreground-muted">No matching threads</Text>
+        }
+        renderItem={({ item, index }) =>
+          item.title === null ? (
+            <SelectedEventThreadRow
+              environmentId={environmentId}
+              threadId={item.threadId}
+              isFirst={index === 0}
+              isLast={index === rows.length - 1}
+              onPress={() => toggle(item.threadId)}
+            />
+          ) : (
+            <SelectionRow
+              role="checkbox"
+              title={item.title}
+              selected={item.selected}
+              disabled={atLimit}
+              isFirst={index === 0}
+              isLast={index === rows.length - 1}
+              onPress={() => toggle(item.threadId)}
+            />
+          )
+        }
       />
     </SettingsScreen>
   );

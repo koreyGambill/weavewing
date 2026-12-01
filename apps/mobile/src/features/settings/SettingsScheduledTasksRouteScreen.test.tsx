@@ -161,8 +161,14 @@ vi.mock("../../lib/modelOptions", () => ({
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
+vi.mock("../../state/status-sources", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const none = Atom.make([]);
+  return { statusSourcesForEnvironments: () => none };
+});
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     scheduledTasksLive: () => "tasks",
@@ -251,6 +257,20 @@ function button(label: string) {
   );
   if (!element) throw new Error(`Missing button: ${label}`);
   return element;
+}
+function lastButton(label: string) {
+  const element = Array.from(container.querySelectorAll("button"))
+    .filter((button) => button.textContent === label)
+    .at(-1);
+  if (!element) throw new Error(`Missing button: ${label}`);
+  return element;
+}
+function editEventTask(schedule: ScheduledTask["schedule"]) {
+  const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+  if (!editor?.draft.task) throw new Error("Missing task editor");
+  const task = { ...editor.draft.task, schedule };
+  mocks.tasks = [task];
+  startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
 }
 function bindMovedThread() {
   const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
@@ -370,5 +390,51 @@ describe("scheduled task batched edits", () => {
       environmentId: "target",
       draft: { projectId: "target-project", schedule: { mode: "interval" } },
     });
+  });
+});
+
+describe("event trigger editing", () => {
+  it("saves an untouched event trigger as stored", async () => {
+    const schedule = {
+      type: "event" as const,
+      event: "run_ended" as const,
+      projectIds: [ProjectId.make("project-gone")],
+      cooldownSeconds: 30,
+    };
+    act(() => editEventTask(schedule));
+    expect(container.textContent).not.toContain("on the web");
+    expect(container.textContent).toContain("project-gone (unavailable)");
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({ projectId: "project", schedule }),
+    });
+  });
+
+  it("changes the trigger project without moving where the task runs", async () => {
+    act(() =>
+      editEventTask({ type: "event", event: "run_ended", projectId: ProjectId.make("project") }),
+    );
+    act(() => lastButton("Select Moved project").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        projectId: "project",
+        schedule: { type: "event", event: "run_ended", projectId: "moved" },
+      }),
+    });
+  });
+
+  it("refuses to save a trigger with no projects selected", async () => {
+    act(() => editEventTask({ type: "event", event: "thread_created" }));
+    act(() => lastButton("Select All projects").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Invalid event trigger",
+      "Choose at least one trigger project, or All projects.",
+    );
   });
 });

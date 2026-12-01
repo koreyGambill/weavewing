@@ -5,13 +5,26 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  MAX_EVENT_FILTER_THREADS,
+  type ScheduledTask,
+  type ScheduledTaskEventSchedule,
 } from "@t3tools/contracts";
 import {
   draftWorkspace,
+  editDraft,
+  eventTriggerNeedsMultipleProjects,
+  hasScheduledTaskDraftChanges,
   scheduledTaskDefaultModel,
   DEFAULT_SCHEDULE,
   scheduleDraftForTask,
   scheduleFromDraft,
+  toggleEventTriggerProject,
+  toggleEventTriggerThread,
+  updateEventTrigger,
+  type EventTriggerDraft,
+  type ScheduleDraft,
 } from "./scheduledTaskDraft";
 
 describe("draftWorkspace", () => {
@@ -222,4 +235,156 @@ it("rejects dedupe keys without valid request placeholders", () => {
   expect(
     scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "webhook", coalesceKey: "{{body.bad" }),
   ).toBeNull();
+});
+
+describe("event trigger drafts", () => {
+  const first = ProjectId.make("project-a");
+  const second = ProjectId.make("project-b");
+  const gone = ProjectId.make("project-gone");
+  const thread = ThreadId.make("thread-a");
+  const withEvent = (
+    schedule: ScheduledTaskEventSchedule,
+    edit: (event: EventTriggerDraft) => EventTriggerDraft = (event) => event,
+  ): ScheduleDraft => {
+    const draft = scheduleDraftForTask({ schedule });
+    if (!draft.event) throw new Error("Missing event draft");
+    return { ...draft, event: edit(draft.event) };
+  };
+
+  it.each<ScheduledTaskEventSchedule>([
+    { type: "event", event: "run_ended" },
+    { type: "event", event: "thread_settled", projectId: gone },
+    { type: "event", event: "thread_created", projectIds: [first] },
+    { type: "event", event: "run_ended", projectId: first, projectIds: [first, gone] },
+    { type: "event", event: "run_ended", threadIds: [], includeDescendants: false },
+    { type: "event", event: "run_ended", threadIds: [thread], includeDescendants: true },
+    { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
+    { type: "event", event: "status_transition", statusSource: "removed-source", toState: "fail" },
+  ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
+    expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);
+  });
+
+  it("keeps unchanged project filters, including unavailable ones, when threads change", () => {
+    const schedule: ScheduledTaskEventSchedule = {
+      type: "event",
+      event: "run_ended",
+      projectIds: [gone],
+    };
+    expect(
+      scheduleFromDraft(
+        withEvent(schedule, (event) => ({
+          ...toggleEventTriggerThread(event, thread),
+          includeDescendants: true,
+        })),
+      ),
+    ).toEqual({ ...schedule, threadIds: [thread], includeDescendants: true });
+  });
+
+  it("sends the first project for older servers and the full list for newer ones", () => {
+    const schedule: ScheduledTaskEventSchedule = {
+      type: "event",
+      event: "run_ended",
+      projectId: first,
+    };
+    expect(
+      scheduleFromDraft(
+        withEvent(schedule, (event) => toggleEventTriggerProject(event, second, true)),
+      ),
+    ).toEqual({ ...schedule, projectId: first, projectIds: [first, second] });
+    expect(
+      scheduleFromDraft(
+        withEvent(schedule, (event) => toggleEventTriggerProject(event, second, false)),
+      ),
+    ).toEqual({ ...schedule, projectId: second });
+    expect(
+      scheduleFromDraft(
+        withEvent(schedule, (event) => toggleEventTriggerProject(event, null, true)),
+      ),
+    ).toEqual({ type: "event", event: "run_ended" });
+  });
+
+  it("refuses an empty project selection and out-of-range timing", () => {
+    const schedule: ScheduledTaskEventSchedule = { type: "event", event: "run_ended" };
+    expect(
+      scheduleFromDraft(
+        withEvent(schedule, (event) => toggleEventTriggerProject(event, null, true)),
+      ),
+    ).toBeNull();
+    for (const cooldownSeconds of ["-1", "1.5", "86401", "soon"])
+      expect(
+        scheduleFromDraft(withEvent(schedule, (event) => ({ ...event, cooldownSeconds }))),
+      ).toBeNull();
+    for (const coalesceSeconds of ["-1", "3601"])
+      expect(
+        scheduleFromDraft(withEvent(schedule, (event) => ({ ...event, coalesceSeconds }))),
+      ).toBeNull();
+    expect(
+      scheduleFromDraft(
+        withEvent({ ...schedule, cooldownSeconds: 30 }, (event) => ({
+          ...event,
+          cooldownSeconds: " ",
+          coalesceSeconds: "3600",
+        })),
+      ),
+    ).toEqual({ ...schedule, coalesceSeconds: 3600 });
+  });
+
+  it("edits status filters and clears them back to any", () => {
+    const schedule: ScheduledTaskEventSchedule = {
+      type: "event",
+      event: "status_transition",
+      statusSource: "source-a",
+    };
+    expect(
+      scheduleFromDraft(
+        withEvent(schedule, (event) => ({ ...event, statusSource: "", toState: "warn" })),
+      ),
+    ).toEqual({ type: "event", event: "status_transition", toState: "warn" });
+  });
+
+  it("stops adding watched threads at the limit", () => {
+    let event = withEvent({ type: "event", event: "run_ended" }).event;
+    if (!event) throw new Error("Missing event draft");
+    for (let index = 0; index <= MAX_EVENT_FILTER_THREADS; index += 1)
+      event = toggleEventTriggerThread(event, ThreadId.make(`thread-${index}`));
+    expect(event.threadIds).toHaveLength(MAX_EVENT_FILTER_THREADS);
+  });
+
+  it("flags only a newly chosen multi-project selection", () => {
+    const stored = withEvent({ type: "event", event: "run_ended", projectIds: [first, second] });
+    if (!stored.event) throw new Error("Missing event draft");
+    expect(eventTriggerNeedsMultipleProjects(stored.event)).toBe(false);
+    const added = withEvent({ type: "event", event: "run_ended", projectId: first }, (event) =>
+      toggleEventTriggerProject(event, second, true),
+    );
+    if (!added.event) throw new Error("Missing event draft");
+    expect(eventTriggerNeedsMultipleProjects(added.event)).toBe(true);
+  });
+
+  it("counts event filter edits as unsaved changes", () => {
+    const task = {
+      id: ScheduledTaskId.make("task"),
+      title: "Task",
+      prompt: "Prompt",
+      enabled: true,
+      schedule: { type: "event", event: "run_ended", projectIds: [first, second] },
+      projectId: first,
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as unknown as ScheduledTask;
+    const initial = editDraft(task);
+    const edit = (update: (event: EventTriggerDraft) => EventTriggerDraft) =>
+      hasScheduledTaskDraftChanges(initial, updateEventTrigger(initial, update));
+    expect(edit((event) => ({ ...event, projectIds: [second, first] }))).toBe(false);
+    expect(edit((event) => toggleEventTriggerProject(event, second, true))).toBe(true);
+    expect(edit((event) => toggleEventTriggerThread(event, thread))).toBe(true);
+    expect(edit((event) => ({ ...event, includeDescendants: true }))).toBe(true);
+    expect(edit((event) => ({ ...event, cooldownSeconds: "5" }))).toBe(true);
+    expect(edit((event) => ({ ...event, coalesceSeconds: "5" }))).toBe(true);
+    expect(edit((event) => ({ ...event, statusSource: "source-a" }))).toBe(true);
+    expect(edit((event) => ({ ...event, toState: "ok" }))).toBe(true);
+  });
 });
