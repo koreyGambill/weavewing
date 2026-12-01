@@ -3,20 +3,20 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  MessageId,
-  OrchestrationV2ProjectedTurnItem,
-  RunId,
-  ThreadId,
+import {
+  isDelegatedAppThread,
+  type MessageId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProjectedTurnItem,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import {
   rewindToReplyPointRefusal,
   rewindToReplyThreadRefusal,
   type RewindToReplyProjection,
 } from "@t3tools/shared/orchestrationV2RewindToReply";
-import { Atom } from "effect/reactivity";
-
-import { appAtomRegistry } from "../../state/atom-registry";
+import { beginThreadSubmission } from "../../state/thread-submission";
 
 export const REWIND_WITH_SUMMARY_CONFIRMATION = {
   title: "Rewind and keep a summary?",
@@ -71,15 +71,25 @@ export type RewindWithSummaryState =
  */
 export function resolveRewindWithSummaryState(input: {
   readonly supported: boolean;
+  readonly thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom"> | null;
   readonly live: boolean;
   readonly canOperate: boolean;
   readonly projection: RewindToReplyProjection | null;
   readonly runId: RunId;
   readonly messageId: MessageId;
-  readonly hasQueuedMessages: boolean;
+  readonly hasPendingSend: boolean;
   readonly inFlightMessageId: MessageId | null;
 }): RewindWithSummaryState {
-  if (!input.supported || !input.canOperate || input.projection === null) return { kind: "hidden" };
+  if (
+    !input.supported ||
+    !input.canOperate ||
+    input.thread === null ||
+    input.thread.lineage.sideChat === true ||
+    isDelegatedAppThread(input.thread) ||
+    input.projection === null
+  ) {
+    return { kind: "hidden" };
+  }
   if (input.inFlightMessageId === input.messageId) return { kind: "running" };
   if (rewindToReplyPointRefusal(input.projection, input.runId, input.messageId) !== null) {
     return { kind: "hidden" };
@@ -98,23 +108,8 @@ export function resolveRewindWithSummaryState(input: {
   }
   const threadRefusal = rewindToReplyThreadRefusal(input.projection);
   if (threadRefusal !== null) return { kind: "blocked", reason: threadRefusal };
-  if (input.hasQueuedMessages) return { kind: "blocked", reason: BUSY_REASON };
+  if (input.hasPendingSend) return { kind: "blocked", reason: BUSY_REASON };
   return { kind: "ready" };
-}
-
-const inFlightAtomFamily = Atom.family((_threadKey: string) =>
-  Atom.make<MessageId | null>(null).pipe(
-    Atom.keepAlive,
-    Atom.withLabel("mobile:rewind-with-summary-in-flight"),
-  ),
-);
-
-/**
- * The reply whose summary rewind this client is waiting on in a thread, keyed by scoped thread
- * key. It outlives the screen, so a thread reopened mid-summary still blocks sends.
- */
-export function rewindWithSummaryInFlightAtom(threadKey: string) {
-  return inFlightAtomFamily(threadKey);
 }
 
 /**
@@ -128,9 +123,12 @@ export async function runRewindWithSummary(input: {
   readonly ready: () => boolean;
   readonly rewind: () => Promise<AtomCommandResult<unknown, unknown>>;
 }): Promise<string | null> {
-  const inFlight = inFlightAtomFamily(input.threadKey);
-  if (appAtomRegistry.get(inFlight) !== null || !input.ready()) return null;
-  appAtomRegistry.set(inFlight, input.messageId);
+  if (!input.ready()) return null;
+  const release = beginThreadSubmission(input.threadKey, {
+    kind: "rewind",
+    messageId: input.messageId,
+  });
+  if (!release) return null;
   try {
     const result = await input.rewind();
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
@@ -139,6 +137,6 @@ export async function runRewindWithSummary(input: {
       ? error.message
       : "Could not rewind to this reply with a summary.";
   } finally {
-    appAtomRegistry.set(inFlight, null);
+    release();
   }
 }

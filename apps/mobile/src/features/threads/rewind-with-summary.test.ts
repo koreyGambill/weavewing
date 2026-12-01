@@ -1,5 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
+  EnvironmentId,
   MessageId,
   RunId,
   ThreadId,
@@ -11,10 +12,10 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { beginThreadSubmission, threadSubmissionAtom } from "../../state/thread-submission";
 import {
   resolveRewindWithSummaryState,
   rewindSummaryPresentation,
-  rewindWithSummaryInFlightAtom,
   rewindWithSummaryReply,
   runRewindWithSummary,
 } from "./rewind-with-summary";
@@ -94,11 +95,14 @@ function projection(
 const ready = {
   supported: true,
   live: true,
+  thread: {
+    lineage: { rootThreadId: THREAD, parentThreadId: null, relationshipToParent: null },
+  },
   canOperate: true,
   projection: projection(),
   runId: RUN_1,
   messageId: REPLY_1,
-  hasQueuedMessages: false,
+  hasPendingSend: false,
   inFlightMessageId: null,
 };
 
@@ -151,6 +155,33 @@ describe("resolveRewindWithSummaryState", () => {
     expect(resolveRewindWithSummaryState({ ...ready, ...overrides })).toEqual({ kind: "hidden" });
   });
 
+  it.each([
+    ["a side chat", { lineage: { ...ready.thread.lineage, sideChat: true } }],
+    [
+      "a subagent",
+      {
+        lineage: {
+          ...ready.thread.lineage,
+          parentThreadId: ThreadId.make("parent-thread"),
+          relationshipToParent: "subagent" as const,
+        },
+      },
+    ],
+    [
+      "a remotely delegated thread",
+      {
+        lineage: ready.thread.lineage,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("another-environment"),
+          threadId: ThreadId.make("remote-parent-thread"),
+          title: "Remote parent",
+        },
+      },
+    ],
+  ])("hides the action on %s", (_label, thread) => {
+    expect(resolveRewindWithSummaryState({ ...ready, thread })).toEqual({ kind: "hidden" });
+  });
+
   it("blocks while the thread is disconnected or catching up", () => {
     expect(resolveRewindWithSummaryState({ ...ready, live: false })).toEqual({
       kind: "blocked",
@@ -169,7 +200,7 @@ describe("resolveRewindWithSummaryState", () => {
   });
 
   it("blocks while this client holds unsent queued messages for the thread", () => {
-    expect(resolveRewindWithSummaryState({ ...ready, hasQueuedMessages: true })).toEqual({
+    expect(resolveRewindWithSummaryState({ ...ready, hasPendingSend: true })).toEqual({
       kind: "blocked",
       reason: "Finish the current turn and queued work before rewinding.",
     });
@@ -191,6 +222,24 @@ describe("resolveRewindWithSummaryState", () => {
 describe("runRewindWithSummary", () => {
   const success = AsyncResult.success(undefined) as AtomCommandResult<unknown, unknown>;
 
+  it("cannot start after confirmation while a send is preparing for the same thread", async () => {
+    const threadKey = "env-a:thread-preparing";
+    const release = beginThreadSubmission(threadKey, { kind: "send" });
+    if (!release) throw new Error("Expected the send to own the thread");
+    const rewind = vi.fn(async () => success);
+    const request = { threadKey, messageId: REPLY_1, ready: () => true, rewind };
+
+    try {
+      await runRewindWithSummary(request);
+      expect(rewind).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+
+    await runRewindWithSummary(request);
+    expect(rewind).toHaveBeenCalledOnce();
+  });
+
   it("sends one rewind per thread at a time and releases the thread after", async () => {
     const threadKey = "env-a:thread-concurrent";
     let finish!: (result: AtomCommandResult<unknown, unknown>) => void;
@@ -203,7 +252,11 @@ describe("runRewindWithSummary", () => {
       ready: () => true,
       rewind,
     });
-    expect(appAtomRegistry.get(rewindWithSummaryInFlightAtom(threadKey))).toBe(REPLY_1);
+    expect(appAtomRegistry.get(threadSubmissionAtom(threadKey))).toEqual({
+      kind: "rewind",
+      messageId: REPLY_1,
+    });
+    expect(beginThreadSubmission(threadKey, { kind: "send" })).toBeNull();
 
     await expect(
       runRewindWithSummary({ threadKey, messageId: REPLY_1, ready: () => true, rewind }),
@@ -212,7 +265,7 @@ describe("runRewindWithSummary", () => {
 
     finish(success);
     await expect(first).resolves.toBeNull();
-    expect(appAtomRegistry.get(rewindWithSummaryInFlightAtom(threadKey))).toBeNull();
+    expect(appAtomRegistry.get(threadSubmissionAtom(threadKey))).toBeUndefined();
   });
 
   it("does not send when the reply stopped being ready during confirmation", async () => {
@@ -235,7 +288,7 @@ describe("runRewindWithSummary", () => {
       rewind: async () => AsyncResult.failure(Cause.fail(new Error("The summary turn failed."))),
     });
     expect(error).toBe("The summary turn failed.");
-    expect(appAtomRegistry.get(rewindWithSummaryInFlightAtom(threadKey))).toBeNull();
+    expect(appAtomRegistry.get(threadSubmissionAtom(threadKey))).toBeUndefined();
   });
 
   it("stays quiet when the request is interrupted", async () => {

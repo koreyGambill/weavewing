@@ -121,6 +121,7 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { threadSubmissionAtom } from "./thread-submission";
 import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
@@ -602,6 +603,7 @@ export function useThreadComposerState(input: {
     }
 
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+    if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
     // Before the snapshot, so nothing typed while the save runs is left out of it.
     const savedNotes = await saveDiscussedDrafts(getComposerDraftSnapshot(threadKey).context);
     const draft = getComposerDraftSnapshot(threadKey);
@@ -819,6 +821,7 @@ export function useThreadComposerState(input: {
             : "auto";
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
+    if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({

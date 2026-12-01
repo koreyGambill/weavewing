@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -8,6 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { Platform, Pressable, type ColorValue } from "react-native";
 
@@ -15,18 +17,19 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
-import { environmentThreadDetails } from "../../state/threads";
+import { threadSubmissionAtom } from "../../state/thread-submission";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentConnectedAtom } from "../../state/use-remote-environment-registry";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import {
   REWIND_WITH_SUMMARY_CONFIRMATION,
   resolveRewindWithSummaryState,
-  rewindWithSummaryInFlightAtom,
   runRewindWithSummary,
   type RewindWithSummaryState,
 } from "./rewind-with-summary";
@@ -46,7 +49,15 @@ const stateAtomFamily = Atom.family((key: string) => {
   const threadKey = scopedThreadKey(reply.environmentId, reply.threadId);
   let previous: RewindWithSummaryState = { kind: "hidden" };
   return Atom.make((get): RewindWithSummaryState => {
+    const submission = get(threadSubmissionAtom(threadKey));
+    const acknowledged = get(acknowledgedThreadMessagesAtom).filter(
+      (message) =>
+        message.environmentId === reply.environmentId && message.threadId === reply.threadId,
+    );
+    const detail =
+      acknowledged.length > 0 ? get(environmentThreadDetails.stateAtom(ref)) : undefined;
     const next = resolveRewindWithSummaryState({
+      thread: get(environmentThreadShells.threadShellAtom(ref))?.source ?? null,
       supported:
         get(serverEnvironment.configValueAtom(reply.environmentId))?.environment.capabilities
           .rewindWithSummary === true,
@@ -59,8 +70,18 @@ const stateAtomFamily = Atom.family((key: string) => {
       projection: get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
       runId: reply.runId,
       messageId: reply.messageId,
-      hasQueuedMessages: get(queuedThreadKeysAtom).has(threadKey),
-      inFlightMessageId: get(rewindWithSummaryInFlightAtom(threadKey)),
+      hasPendingSend:
+        submission?.kind === "send" ||
+        get(queuedThreadKeysAtom).has(threadKey) ||
+        (detail !== undefined &&
+          acknowledged.some(
+            (message) =>
+              !threadHasCaughtUpTo(message, {
+                sequence: detail.sequence,
+                messages: Option.getOrUndefined(detail.data)?.messages,
+              }),
+          )),
+      inFlightMessageId: submission?.kind === "rewind" ? submission.messageId : null,
     });
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
     return previous;

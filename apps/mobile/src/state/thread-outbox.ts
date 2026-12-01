@@ -1,3 +1,5 @@
+import { scopedThreadKey } from "../lib/scopedEntities";
+import { threadSubmissionAtom } from "./thread-submission";
 import { appAtomRegistry } from "./atom-registry";
 import { createThreadOutboxManager } from "./thread-outbox-manager";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
@@ -17,6 +19,10 @@ export async function flushThreadOutbox(): Promise<void> {
 }
 
 export function enqueueThreadOutboxMessage(message: QueuedThreadMessage): Promise<void> {
+  const threadKey = scopedThreadKey(message.environmentId, message.threadId);
+  if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") {
+    return Promise.reject(new Error("Wait for the rewind summary before sending."));
+  }
   return threadOutboxManager.enqueue(message);
 }
 

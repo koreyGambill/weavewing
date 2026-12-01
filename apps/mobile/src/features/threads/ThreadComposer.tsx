@@ -113,7 +113,8 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
-import { rewindWithSummaryInFlightAtom } from "./rewind-with-summary";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { beginThreadSubmission, threadSubmissionAtom } from "../../state/thread-submission";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
@@ -498,7 +499,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
-  const inFlightThreadIdsRef = useRef(new Set<string>());
 
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
@@ -671,7 +671,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const contextImports = useAtomValue(composerContextImportsAtom);
   const rewindingWithSummary =
-    useAtomValue(rewindWithSummaryInFlightAtom(composerOwnerKey)) !== null;
+    useAtomValue(threadSubmissionAtom(composerOwnerKey))?.kind === "rewind";
   const sendBlockedReason =
     (queuedEdit?.saving === true ? "Saving…" : null) ??
     props.sendBlockedReason ??
@@ -732,7 +732,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleCompactContext = () => {
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-    if (!inFlightThreadIdsRef.current.has(threadKey)) props.compactContext?.onCompact();
+    if (!appAtomRegistry.get(threadSubmissionAtom(threadKey))) props.compactContext?.onCompact();
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (
@@ -747,24 +747,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-    if (inFlightThreadIdsRef.current.has(threadKey)) return;
-    inFlightThreadIdsRef.current.add(threadKey);
-    await inputRef.current?.flushPendingInput();
-    const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
-    const stillSendable = () => {
-      const draft = getComposerDraftSnapshot(composerDraftKey);
-      return (
-        pendingPastedTextAttachmentCountRef.current === 0 &&
-        pendingNativeImagePasteCountRef.current === 0 &&
-        draft.text === draftAtSend.text &&
-        draft.attachments.length === draftAtSend.attachments.length &&
-        draft.attachments.every(
-          (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
-        )
-      );
-    };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
-    inFlightThreadIdsRef.current.delete(threadKey);
+    const release = beginThreadSubmission(threadKey, { kind: "send" });
+    if (!release) return;
+    const sent = await settlePromise(async () => {
+      await inputRef.current?.flushPendingInput();
+      const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+      const stillSendable = () => {
+        const draft = getComposerDraftSnapshot(composerDraftKey);
+        return (
+          pendingPastedTextAttachmentCountRef.current === 0 &&
+          pendingNativeImagePasteCountRef.current === 0 &&
+          draft.text === draftAtSend.text &&
+          draft.attachments.length === draftAtSend.attachments.length &&
+          draft.attachments.every(
+            (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
+          )
+        );
+      };
+      return onSendMessage(followUp, stillSendable);
+    }).finally(release);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
       return;
