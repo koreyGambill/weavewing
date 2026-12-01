@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
+  AuthDiagnosticsReadScope,
+  AuthStandardClientScopes,
   MessageId,
   ThreadId,
   WS_METHODS,
@@ -1045,7 +1045,7 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
     async () => {
       useToolSidebarStore.setState({ open: true, pinned: true, view: "throughput" });
     },
-    [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    AuthStandardClientScopes.filter((scope) => scope !== AuthDiagnosticsReadScope),
   );
   await using _app = stack;
   const panel = screen.getByRole("complementary", { name: "Side panel" });
