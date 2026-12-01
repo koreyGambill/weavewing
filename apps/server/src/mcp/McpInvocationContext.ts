@@ -46,6 +46,11 @@ export interface McpClientCaller {
    */
   readonly linked?: boolean | undefined;
   /**
+   * The environment a linked client's session was approved for. It comes from the link
+   * record, never from a request, so it can name where that client's own work lives.
+   */
+  readonly peerEnvironmentId?: EnvironmentId | undefined;
+  /**
    * Narrower modes the client asked for on this request (`T3-Mode-Limit`):
    * another environment passing on the limits of the agent it calls for.
    */

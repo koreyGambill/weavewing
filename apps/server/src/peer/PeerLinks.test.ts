@@ -44,8 +44,12 @@ import * as TailscaleClient from "../tailnet/TailscaleClient.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 
-/** What B's probe saw: the calling client and the modes it may start work with. */
-const Probe = Schema.Struct({ caller: Schema.String, modes: Schema.String });
+/** What B's probe saw: the calling client, its environment and the modes it may start work with. */
+const Probe = Schema.Struct({
+  caller: Schema.String,
+  environment: Schema.String,
+  modes: Schema.String,
+});
 
 const ProbeToolkit = Toolkit.make(
   Tool.make("probe", {
@@ -70,6 +74,7 @@ const probeHandlers = McpToolAccess.toLayer(ProbeToolkit, {
         const modes = McpInvocationContext.clientModeCeiling(scope.client);
         return {
           caller: scope.client?.label ?? "none",
+          environment: scope.client?.peerEnvironmentId ?? "none",
           modes: `${modes.runtimeMode}/${modes.interactionMode}`,
         };
       }),
@@ -248,9 +253,11 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       // The caller's limits narrow the link's access; they never widen it.
       expect(
         yield* probe(a, { runtimeMode: "approval-required", interactionMode: "plan" }),
-      ).toEqual({ caller: "Linked environment · Laptop", modes: "approval-required/plan" });
+      ).toMatchObject({ caller: "Linked environment · Laptop", modes: "approval-required/plan" });
+      // B knows which environment the link speaks for from the session it approved.
       expect(yield* probe(a)).toEqual({
         caller: "Linked environment · Laptop",
+        environment: laptop.environmentId,
         modes: "auto/default",
       });
 
@@ -293,7 +300,7 @@ it.effect(
         expect(waiting.code).toBe("orchestration_error");
         expect(waiting.message).toContain("has Linked environments turned off");
         yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: true });
-        expect(yield* probe(a)).toEqual({
+        expect(yield* probe(a)).toMatchObject({
           caller: "Linked environment · Laptop",
           modes: "auto/default",
         });

@@ -24,7 +24,7 @@ import {
   type DpopFailureReason as DpopFailureReasonType,
   mcpClientScopes,
   MCP_PEER_LINK_SUBJECT_PREFIX,
-  type EnvironmentId,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
@@ -92,6 +92,8 @@ export interface McpClientSession {
   readonly access: AuthMcpClientAccess;
   /** Another T3 Code environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
+  /** The environment the link was approved for, as its session records it. */
+  readonly peerEnvironmentId?: EnvironmentId;
 }
 
 export interface AuthenticatedSession {
@@ -1540,6 +1542,13 @@ export const make = Effect.gen(function* () {
                 ? (session.runtimeModeCeiling ?? "approval-required")
                 : "read-only",
               peerLink: session.peerLink === true,
+              ...(session.peerLink === true &&
+                session.subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX) &&
+                session.subject.length > MCP_PEER_LINK_SUBJECT_PREFIX.length && {
+                  peerEnvironmentId: EnvironmentId.make(
+                    session.subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length),
+                  ),
+                }),
             } satisfies McpClientSession)
           : Effect.fail(
               new ServerAuthInvalidCredentialError({

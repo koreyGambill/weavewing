@@ -789,6 +789,96 @@ it.effect(
   },
 );
 
+it.effect("a linked machine pulls a thread only to the machine its link was approved for", () => {
+  const moves: Array<{ readonly threadId: ThreadId; readonly destination: EnvironmentId }> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const laptop = EnvironmentId.make("laptop");
+    const studio = EnvironmentId.make("studio");
+    const linked = (
+      access: McpInvocationContext.McpClientCaller["access"],
+      claimed = laptop,
+    ): McpInvocationContext.McpInvocationScope => ({
+      ...clientScope(access),
+      client: {
+        sessionId: "link-session",
+        label: "Laptop",
+        access,
+        linked: true,
+        peerEnvironmentId: laptop,
+        senderThread: {
+          environmentId: claimed,
+          threadId: ThreadId.make("laptop-thread"),
+          title: "Thread",
+        },
+      },
+    });
+    const call = (
+      callerScope: McpInvocationContext.McpInvocationScope,
+      args: Record<string, unknown> = {},
+    ) =>
+      server
+        .callTool({
+          name: "t3_thread_transfer",
+          arguments: { action: "handoff", threadId: "other-thread", ...args },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, callerScope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    expect((yield* call(linked("full-access"), { destination: laptop })).isError).not.toBe(true);
+    expect(moves).toMatchObject([{ threadId: "other-thread", destination: laptop }]);
+
+    // A third machine, even one the sender header claims to be, is not where the link leads.
+    for (const refused of [
+      call(linked("full-access"), { destination: studio }),
+      call(linked("full-access", studio), { destination: studio }),
+    ]) {
+      expect(declaredFailure(yield* refused)).toMatchObject({
+        code: "capability_denied",
+        message:
+          "A linked machine can only pull a thread to itself: pass its own environment as destination.",
+      });
+    }
+    expect((yield* call(linked("auto"), { destination: laptop })).isError).toBe(true);
+    const unrecorded = linked("full-access");
+    const { peerEnvironmentId: _, ...withoutRecord } = unrecorded.client!;
+    expect(
+      declaredFailure(yield* call({ ...unrecorded, client: withoutRecord }, { destination: laptop })),
+    ).toMatchObject({
+      code: "capability_denied",
+      message: "A linked caller cannot send conversations to other environments.",
+    });
+    expect(moves).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadHandoff.ThreadHandoff)({
+            move: (input) =>
+              Effect.sync(() => {
+                moves.push(input);
+                return { sequence: 1, targetThreadId: ThreadId.make("arrived") };
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

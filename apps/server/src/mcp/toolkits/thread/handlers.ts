@@ -4,6 +4,7 @@ import * as NotificationService from "../../../notifications/NotificationService
 import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type CommandId,
+  type EnvironmentId,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -27,6 +28,7 @@ import {
   readThread,
   threadNotFound,
   assertFullAccess,
+  type Caller,
   unavailable,
 } from "../../threadAccess.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -125,6 +127,27 @@ const linkedHandoffSender = Effect.fn("ThreadToolkit.linkedHandoffSender")(funct
     });
   }
   return { thread: client.senderThread, origin: linkOrigin };
+});
+/**
+ * A linked machine may hand off only to itself, pulling the thread there. Which machine that is
+ * comes from its link's session record, never from the request.
+ */
+const handoffDestination = Effect.fn("ThreadToolkit.handoffDestination")(function* (
+  caller: Caller,
+  destination: EnvironmentId | undefined,
+) {
+  const wanted = yield* required(destination, "destination");
+  if (callerLinkOrigin(caller) === undefined) return wanted;
+  const own =
+    caller.scope.client?.linked === true ? caller.scope.client.peerEnvironmentId : undefined;
+  if (own !== undefined && wanted === own) return wanted;
+  return yield* new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message:
+      own === undefined
+        ? "A linked caller cannot send conversations to other environments."
+        : "A linked machine can only pull a thread to itself: pass its own environment as destination.",
+  });
 });
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
@@ -337,13 +360,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             if (input.action === "handoff") {
               const caller = yield* readCaller();
               yield* assertFullAccess(caller, "Handing off a conversation requires full access.");
-              if (callerLinkOrigin(caller) !== undefined) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "capability_denied",
-                  message: "A linked caller cannot send conversations to other environments.",
-                });
-              }
-              const destination = yield* required(input.destination, "destination");
+              const destination = yield* handoffDestination(caller, input.destination);
               const { projection } = yield* readThread(input.threadId);
               // Stopping its own turn would end this call before the handoff completes.
               if (input.stopFirst === true && caller.caller?.id === projection.thread.id) {

@@ -587,6 +587,23 @@ original thread. To bring newer messages back, use **Continue on another
 machine** on the destination thread and pick the original machine. That needs a
 link in the other direction.
 
+### Pull a thread to this machine
+
+An agent on this machine can bring a thread over from a linked machine, for
+example when you ask it to "pull my reconnect thread from the PC". It calls
+`t3_thread_transfer` with `action: "handoff"`, the other machine as
+`environmentId` and this machine as `destination`. The other machine then hands
+the thread off exactly as **Continue on another machine** does there, with the
+same checks, the same **Stop and continue** behavior, and the same archive once
+this machine confirms what arrived.
+
+- The other machine sends a pulled thread only to the machine that asked. It
+  knows which machine that is from the link it approved, not from the request,
+  and refuses any other destination.
+- Asking needs this machine's link to the other one paired with full access.
+  The thread then travels over the other machine's link back to this one, so
+  that link must exist too, with full access for the files to come along.
+
 ## Manage or revoke access
 
 **Settings → Environments** lists who comes in to each server, the pairing
