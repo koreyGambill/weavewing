@@ -1076,9 +1076,8 @@ function TaskForm({
 }) {
   const { readEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
-  const tasks = useEnvironmentQuery(
-    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
-  );
+  const tasksAtom = serverEnvironment.scheduledTasksLive({ environmentId, input: {} });
+  const tasks = useEnvironmentQuery(tasksAtom);
   const boundThread = useScheduledTaskThread(environmentId, storedDraft.threadId);
   const withLiveProject = (current: Draft) =>
     boundThread !== null && boundThread.id === current.threadId
@@ -1164,8 +1163,10 @@ function TaskForm({
       environmentUnavailable
     )
       return;
-    // Preserve signatures edited on other clients by sending the task's current value.
-    const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+    // A task update can be delivered before React commits the matching render.
+    const taskResult = appAtomRegistry.get(tasksAtom);
+    const liveTasks = AsyncResult.getOrElse(taskResult, () => null);
+    const liveTask = liveTasks?.tasks.find((task) => task.id === draft.task?.id);
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
@@ -1230,7 +1231,17 @@ function TaskForm({
     }
     const limitsEdited = draftOffersLimits(draft) && editedLimitFields(draft).length > 0;
     if (limitsEdited) {
-      if (!draftOffersLimits({ task: liveTask ?? draft.task })) {
+      if (
+        draft.task !== null &&
+        (!AsyncResult.isSuccess(taskResult) || taskResult.waiting || liveTask === undefined)
+      ) {
+        Dialog.alert(
+          "Current limits unavailable",
+          "Wait for this task's settings to load, then try saving again.",
+        );
+        return;
+      }
+      if (!draftOffersLimits({ task: liveTask ?? null })) {
         Dialog.alert(
           "Task changed to a review automation",
           "Reopen the task to see its current settings.",
@@ -1283,7 +1294,7 @@ function TaskForm({
       return;
     }
     // Edited limits apply over the live grant, so fields changed elsewhere since opening stay.
-    const grant = grantUpdateFromDraft(draft, (liveTask ?? draft.task)?.grant);
+    const grant = grantUpdateFromDraft(draft, liveTask?.grant);
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),

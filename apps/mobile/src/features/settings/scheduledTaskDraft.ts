@@ -398,9 +398,9 @@ function limitsDraft(grant: ScheduledTaskGrant | null | undefined): LimitsDraft 
 }
 
 function parseCost(value: string): number | null | undefined {
-  const trimmed = value.trim().replace(/^\$/, "").replace(",", ".");
+  const trimmed = value.trim();
   if (!trimmed) return undefined;
-  const parsed = Number(trimmed);
+  const parsed = Number(trimmed.replace(/^\$/, "").replace(",", "."));
   return Number.isFinite(parsed) && parsed >= 0.01 && parsed <= 50 ? parsed : null;
 }
 

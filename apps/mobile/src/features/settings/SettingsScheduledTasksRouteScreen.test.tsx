@@ -9,8 +9,9 @@ import {
   ThreadId,
   type ScheduledTask,
   type ScheduledTaskGrant,
+  type ScheduledTaskListResult,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -25,7 +26,6 @@ const { Children, mocks } = vi.hoisted(() => ({
     connected: true,
     canRead: true,
     canOperate: true,
-    tasks: [] as ScheduledTask[],
     capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
     config: null as { environment: { capabilities: object; platform: object } } | null,
     thread: null as {
@@ -237,16 +237,10 @@ vi.mock("../../state/status-sources", async () => {
 });
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
-    scheduledTasksLive: () => "tasks",
-    scheduledTaskRuns: () => "runs",
+    scheduledTasksLive: () => tasksAtom,
+    scheduledTaskRuns: () => runsAtom,
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
-}));
-vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: (kind: string) => ({
-    data: kind === "runs" ? { runs: [], hasMore: false } : { tasks: mocks.tasks, threads: [] },
-    refresh: () => {},
-  }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
 
@@ -268,6 +262,18 @@ import {
 
 let root: Root;
 let container: HTMLDivElement;
+const tasksAtom = Atom.make<AsyncResult.AsyncResult<ScheduledTaskListResult, never>>(
+  AsyncResult.initial(),
+).pipe(Atom.keepAlive);
+const runsAtom = Atom.make(AsyncResult.success({ runs: [], hasMore: false }));
+
+function deliverTask(task: ScheduledTask) {
+  appAtomRegistry.set(tasksAtom, AsyncResult.success({ tasks: [task] }));
+}
+
+function deliveredTask() {
+  return AsyncResult.getOrThrow(appAtomRegistry.get(tasksAtom)).tasks[0]!;
+}
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
@@ -308,7 +314,7 @@ beforeEach(() => {
     lastRunError: null,
     runCount: 0,
   };
-  mocks.tasks = [task];
+  deliverTask(task);
   const draft = editDraft(task);
   startScheduledTaskEditor({
     environmentId: EnvironmentId.make("environment"),
@@ -345,7 +351,7 @@ function editEventTask(schedule: ScheduledTask["schedule"]) {
   const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
   if (!editor?.draft.task) throw new Error("Missing task editor");
   const task = { ...editor.draft.task, schedule };
-  mocks.tasks = [task];
+  deliverTask(task);
   startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
 }
 function bindMovedThread() {
@@ -362,7 +368,7 @@ function bindMovedThread() {
     projectId: ProjectId.make("moved"),
     modelSelection: task.modelSelection,
   };
-  mocks.tasks = [task];
+  deliverTask(task);
   startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
 }
 
@@ -600,7 +606,7 @@ describe("automation limits", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
     if (!editor?.draft.task) throw new Error("Missing task editor");
     const task = { ...editor.draft.task, grant };
-    mocks.tasks = [task];
+    deliverTask(task);
     startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
   }
   function setLimit(field: "maxCostUsd" | "maxRunsPerHour", value: string) {
@@ -623,18 +629,22 @@ describe("automation limits", () => {
 
   it("leaves limits changed elsewhere alone when saving an unrelated edit", async () => {
     act(() => editWithLimits(stored));
-    mocks.tasks = [{ ...mocks.tasks[0]!, grant: { ...stored, maxRunsPerHour: 30 } }];
-    act(() => button("Toggle enabled").click());
+    act(() => {
+      deliverTask({ ...deliveredTask(), grant: { ...stored, maxRunsPerHour: 30 } });
+      button("Toggle enabled").click();
+    });
     await act(async () => button("Save changes").click());
     expect(mocks.upsert).toHaveBeenCalledOnce();
     expect(mocks.upsert.mock.lastCall?.[0].input).not.toHaveProperty("grant");
   });
 
-  it("applies an edited limit over the task's current grant", async () => {
+  it("preserves a grant update delivered between rendering and saving", async () => {
     act(() => editWithLimits(stored));
-    mocks.tasks = [{ ...mocks.tasks[0]!, grant: { ...stored, maxRunsPerHour: 30 } }];
     act(() => setLimit("maxCostUsd", "2"));
-    await act(async () => button("Save changes").click());
+    await act(async () => {
+      deliverTask({ ...deliveredTask(), grant: { ...stored, maxRunsPerHour: 30 } });
+      button("Save changes").click();
+    });
     expect(mocks.alert).not.toHaveBeenCalled();
     expect(mocks.upsert.mock.lastCall?.[0].input.grant).toEqual({
       ...stored,
@@ -666,9 +676,10 @@ describe("automation limits", () => {
 
   it("does not overwrite limits after the task becomes a review automation", async () => {
     act(() => editWithLimits(stored));
-    mocks.tasks = [
-      {
-        ...mocks.tasks[0]!,
+    act(() => setLimit("maxCostUsd", "2"));
+    await act(async () => {
+      deliverTask({
+        ...deliveredTask(),
         agent: {
           type: "review",
           kind: "standards",
@@ -676,10 +687,19 @@ describe("automation limits", () => {
           targets: DEFAULT_REVIEW_TARGETS,
           delivery: "alerts",
         },
-      },
-    ];
+      });
+      button("Save changes").click();
+    });
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it("waits for delivered task details before writing edited limits", async () => {
+    act(() => editWithLimits(stored));
     act(() => setLimit("maxCostUsd", "2"));
-    await act(async () => button("Save changes").click());
+    await act(async () => {
+      appAtomRegistry.set(tasksAtom, AsyncResult.initial(true));
+      button("Save changes").click();
+    });
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
 });

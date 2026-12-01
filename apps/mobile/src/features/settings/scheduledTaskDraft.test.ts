@@ -495,6 +495,7 @@ describe("automation limits", () => {
         (error) => error.field,
       );
     expect(errors({})).toEqual([]);
+    expect(errors({ maxCostUsd: "$" })).toEqual(["maxCostUsd"]);
     expect(
       errors({ maxCostUsd: "0.01", maxTokens: "1", maxSubagents: "0", maxRunsPerHour: "1" }),
     ).toEqual([]);
