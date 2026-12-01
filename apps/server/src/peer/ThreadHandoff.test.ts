@@ -22,6 +22,8 @@ import {
   type PeerLink,
   type Project,
   type RepositoryIdentity,
+  SourceControlProviderKind,
+  SourceControlRepositoryError,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -47,6 +49,7 @@ import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { localRepositoryIdentity } from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -123,6 +126,8 @@ const layerFor = (options?: {
   readonly repository?: RepositoryIdentity;
   /** This machine's checkouts by folder, for an incoming repository it has no project for. */
   readonly checkouts?: Readonly<Record<string, RepositoryIdentity>>;
+  /** Replaces the checkout lookup, as the real resolver does in the clone tests. */
+  readonly resolver?: Layer.Layer<RepositoryIdentityResolver.RepositoryIdentityResolver>;
   readonly projects?: Partial<
     Pick<ProjectService.ProjectService["Service"], "listPage" | "create">
   >;
@@ -159,14 +164,15 @@ const layerFor = (options?: {
           getById: () => Effect.succeedSome(project),
           ...options?.projects,
         }),
-        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-          resolve: (cwd) =>
-            Effect.succeed(
-              options?.checkouts === undefined
-                ? (options?.repository ?? null)
-                : (options.checkouts[cwd] ?? null),
-            ),
-        }),
+        options?.resolver ??
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: (cwd) =>
+              Effect.succeed(
+                options?.checkouts === undefined
+                  ? (options?.repository ?? null)
+                  : (options.checkouts[cwd] ?? null),
+              ),
+          }),
         options?.repositories ??
           Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
         Layer.mock(PeerLinks.PeerLinks)({
@@ -912,17 +918,86 @@ const conversationFor = (repository: RepositoryIdentity) => ({
   title: input.title,
   messages: input.messages,
 });
+/** Projects that `create` adds, which later listings return; the first `failures` creates fail. */
 const recordingCreate = (
   created: Array<{ readonly title: string; readonly workspaceRoot: string }>,
-) =>
-  ({
-    listPage: () => Effect.succeed({ projects: [], nextCursor: null }),
-    create: (request) =>
-      Effect.sync(() => {
+  failures = 0,
+) => {
+  const added: Array<Project> = [];
+  let failing = failures;
+  return {
+    listPage: () => Effect.sync(() => ({ projects: [...added], nextCursor: null })),
+    create: (request) => {
+      if (failing > 0) {
+        failing--;
+        return Effect.fail(
+          new ProjectService.ProjectInvalidError({
+            projectId: request.projectId,
+            detail: "The project store is busy.",
+          }),
+        );
+      }
+      return Effect.sync(() => {
         created.push({ title: request.title, workspaceRoot: request.workspaceRoot });
-        return { ...project, id: request.projectId, workspaceRoot: request.workspaceRoot };
-      }),
-  }) satisfies Partial<ProjectService.ProjectService["Service"]>;
+        const next = {
+          ...project,
+          id: request.projectId,
+          workspaceRoot: request.workspaceRoot,
+          repositoryIdentity: incoming,
+        };
+        added.push(next);
+        return next;
+      });
+    },
+  } satisfies Partial<ProjectService.ProjectService["Service"]>;
+};
+
+/**
+ * A clone into `destinationPath` that marks it as a checkout of `incoming`, with what each
+ * attempt does first: hold until released, or write part of a clone and fail.
+ */
+const fakeClones = (
+  attempts: Array<"complete" | "partial" | Deferred.Deferred<void>>,
+  started: Deferred.Deferred<void>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let count = 0;
+    const layer = Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
+      cloneRepository: (request) =>
+        Effect.gen(function* () {
+          const attempt = attempts[count++] ?? "complete";
+          yield* fs.makeDirectory(request.destinationPath, { recursive: true }).pipe(Effect.orDie);
+          yield* fs
+            .writeFileString(path.join(request.destinationPath, "README.md"), "app\n")
+            .pipe(Effect.orDie);
+          if (attempt === "partial") {
+            return yield* new SourceControlRepositoryError({
+              provider: SourceControlProviderKind.make("unknown"),
+              operation: "cloneRepository",
+              detail: "The connection dropped.",
+            });
+          }
+          if (attempt !== "complete") {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(attempt);
+          }
+          yield* fs
+            .writeFileString(path.join(request.destinationPath, ".cloned"), "")
+            .pipe(Effect.orDie);
+          return { cwd: request.destinationPath, remoteUrl: request.remoteUrl!, repository: null };
+        }),
+    });
+    const resolver = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+      resolve: (cwd) =>
+        fs.exists(path.join(cwd, ".cloned")).pipe(
+          Effect.map((cloned) => (cloned ? incoming : null)),
+          Effect.orDie,
+        ),
+    });
+    return { layer, resolver, count: () => count };
+  });
 
 it.effect("registers this machine's checkout of a repository it has no project for", () =>
   Effect.gen(function* () {
@@ -997,71 +1072,256 @@ it.effect("refuses a folder that holds something else and leaves it as it is", (
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+/** `url` names this machine's https remote; a test's Git reads it from `bare` instead. */
+const cloneUrl = "https://example.test/me/app.git";
+const cloned = {
+  ...incoming,
+  ...localRepositoryIdentity(`remote.origin.url ${cloneUrl}`, "/"),
+  name: "app",
+  displayName: "me/app",
+} as RepositoryIdentity;
+
+/** The real clone service and resolver, with Git reading each https `url` from `bare`. */
+const realClones = (
+  git: GitVcsDriver.GitVcsDriver["Service"],
+  bare: string,
+  urls: ReadonlyArray<string>,
+) => ({
+  resolver: RepositoryIdentityResolver.layer.pipe(Layer.provide(NodeServices.layer)),
+  repositories: SourceControlRepositoryService.layer.pipe(
+    Layer.provide(
+      Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+        resolveLink: () => undefined,
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(GitVcsDriver.GitVcsDriver, {
+        ...git,
+        execute: (request) =>
+          git.execute(
+            request.args[0] === "clone"
+              ? {
+                  ...request,
+                  args: [
+                    ...urls.flatMap((url) => ["-c", `url.${bare}.insteadOf=${url}`]),
+                    ...request.args,
+                  ],
+                }
+              : request,
+          ),
+      }),
+    ),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-clone-config-" })),
+    Layer.provide(NodeServices.layer),
+    Layer.orDie,
+  ),
+});
+
+/** A bare repository with one commit, and the folder for new projects beside it. */
+const bareOrigin = Effect.fn("test.bareOrigin")(function* (
+  git: GitVcsDriver.GitVcsDriver["Service"],
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-clone-" });
+  const work = path.join(base, "work");
+  const bare = path.join(base, "origin.git");
+  const run = (cwd: string, args: ReadonlyArray<string>) =>
+    git.execute({ operation: "test.git", cwd, args });
+  yield* run(base, ["init", "--initial-branch=main", work]);
+  yield* run(work, [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "init",
+  ]);
+  yield* run(base, ["clone", "--bare", work, bare]);
+  return { bare, projectsFolder: path.join(base, "code"), run };
+});
+
+const layerRealGit = GitVcsDriver.layer.pipe(
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-config-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
 it.effect("clones a repository this machine lacks into the folder for new projects", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const git = yield* GitVcsDriver.GitVcsDriver;
-    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-clone-" });
-    const work = path.join(base, "work");
-    const bare = path.join(base, "origin.git");
-    const run = (cwd: string, args: ReadonlyArray<string>) =>
-      git.execute({ operation: "test.git", cwd, args });
-    yield* run(base, ["init", "--initial-branch=main", work]);
-    yield* run(work, [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "init",
-    ]);
-    yield* run(base, ["clone", "--bare", work, bare]);
-    const projectsFolder = path.join(base, "code");
+    const { bare, projectsFolder, run } = yield* bareOrigin(git);
     const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
     yield* Effect.gen(function* () {
       const handoff = yield* ThreadHandoff.ThreadHandoff;
-      const accepted = yield* handoff.check(
-        conversationFor({ ...incoming, locator: { ...incoming.locator, remoteUrl: bare } }),
-        source,
-        fullAccess,
-      );
+      const accepted = yield* handoff.check(conversationFor(cloned), source, fullAccess);
       expect(accepted.projectId).toBeDefined();
     }).pipe(
       Effect.provide(
         layerFor({
           addProjectBaseDirectory: projectsFolder,
           projects: recordingCreate(created),
-          repositories: SourceControlRepositoryService.layer.pipe(
-            Layer.provide(
-              Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-                resolveLink: () => undefined,
-              }),
-            ),
-            Layer.provide(Layer.succeed(GitVcsDriver.GitVcsDriver, git)),
-            Layer.provide(
-              ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-clone-config-" }),
-            ),
-            Layer.provide(NodeServices.layer),
-            Layer.orDie,
-          ),
+          ...realClones(git, bare, [cloneUrl]),
         }),
       ),
     );
     const checkout = path.join(projectsFolder, "app");
     expect(created).toEqual([{ title: "app", workspaceRoot: checkout }]);
-    const log = yield* run(checkout, ["log", "--format=%s"]);
-    expect(log.stdout.trim()).toBe("init");
-  }).pipe(
-    Effect.provide(
-      GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-config-" })),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    expect((yield* run(checkout, ["log", "--format=%s"])).stdout.trim()).toBe("init");
+    expect(yield* fs.readDirectory(projectsFolder)).toEqual(["app"]);
+  }).pipe(Effect.provide(layerRealGit)),
+);
+
+it.effect("clones only an https or ssh origin, and keeps no clone of another repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const { bare, projectsFolder } = yield* bareOrigin(git);
+    const elsewhere = "https://example.test/someone/app.git";
+    const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+    const refusals = yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const refusal = (remoteUrl: string) =>
+        handoff
+          .check(
+            conversationFor({ ...cloned, locator: { ...cloned.locator, remoteUrl } }),
+            source,
+            fullAccess,
+          )
+          .pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          );
+      return yield* Effect.forEach(
+        [
+          bare,
+          `file://${bare}`,
+          "ext::sh -c touch% app",
+          "http://example.test/me/app.git",
+          elsewhere,
+        ],
+        refusal,
+      );
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          addProjectBaseDirectory: projectsFolder,
+          projects: recordingCreate(created),
+          ...realClones(git, bare, [elsewhere]),
+        }),
       ),
-    ),
-  ),
+    );
+    const notCloneable =
+      "Add this repository as a project on the other machine, then try again. It clones only https and ssh addresses, and this repository's origin is neither.";
+    // A transport helper names no repository folder, so it is refused before the address check.
+    expect(refusals.slice(0, 4)).toEqual([
+      notCloneable,
+      notCloneable,
+      "Add this repository as a project on the other machine, then try again.",
+      notCloneable,
+    ]);
+    expect(refusals[4]).toBe(
+      `The other machine cloned ${elsewhere}, but it is not me/app, so it removed the clone.`,
+    );
+    expect(created).toEqual([]);
+    expect(
+      yield* fs
+        .exists(projectsFolder)
+        .pipe(
+          Effect.flatMap((there) =>
+            there ? fs.readDirectory(projectsFolder) : Effect.succeed([]),
+          ),
+        ),
+    ).toEqual([]);
+  }).pipe(Effect.provide(layerRealGit)),
+);
+
+it.effect("adds a missing project once when two handoffs need it at the same time", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-concurrent-" });
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const clones = yield* fakeClones([release], started);
+    const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+    const projects = recordingCreate(created);
+    // The second handoff lists projects while the first is still cloning, then the clone ends.
+    let cloning = false;
+    const secondListed = yield* Deferred.make<void>();
+    const listing = () =>
+      projects
+        .listPage()
+        .pipe(
+          Effect.tap(() => (cloning ? Deferred.succeed(secondListed, undefined) : Effect.void)),
+        );
+    const answers = yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const first = yield* handoff
+        .check(conversationFor(incoming), source, fullAccess)
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      cloning = true;
+      const second = yield* handoff
+        .check({ ...conversationFor(incoming), title: "Another thread" }, source, fullAccess)
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(secondListed);
+      yield* Deferred.succeed(release, undefined);
+      return [yield* Fiber.join(first), yield* Fiber.join(second)];
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          addProjectBaseDirectory: base,
+          projects: { ...projects, listPage: listing },
+          resolver: clones.resolver,
+          repositories: clones.layer,
+        }),
+      ),
+    );
+    expect(clones.count()).toBe(1);
+    expect(created).toEqual([{ title: "app", workspaceRoot: path.join(base, "app") }]);
+    expect(answers[0]?.projectId).toBe(answers[1]?.projectId);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("publishes only a finished clone, and keeps it when registering it fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-partial-" });
+    const checkout = path.join(base, "app");
+    const clones = yield* fakeClones(["partial", "complete"], yield* Deferred.make<void>());
+    const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+    yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const attempt = handoff.check(conversationFor(incoming), source, fullAccess);
+
+      const cut = yield* attempt.pipe(Effect.flip);
+      expect(cut.message).toContain("could not clone me/app");
+      expect(yield* fs.readDirectory(base)).toEqual([]);
+
+      const unregistered = yield* attempt.pipe(Effect.flip);
+      expect(unregistered.message).toContain("could not add");
+      expect(yield* fs.exists(path.join(checkout, ".cloned"))).toBe(true);
+
+      yield* attempt;
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          addProjectBaseDirectory: base,
+          projects: recordingCreate(created, 1),
+          resolver: clones.resolver,
+          repositories: clones.layer,
+        }),
+      ),
+    );
+    expect(clones.count()).toBe(2);
+    expect(created).toEqual([{ title: "app", workspaceRoot: checkout }]);
+    expect(yield* fs.readDirectory(base)).toEqual(["app"]);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("asks the destination to add the project before handing off to it", () => {

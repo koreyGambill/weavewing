@@ -133,6 +133,21 @@ const PEER_TEXT_MAX = 200;
 const DEFAULT_CHECKOUT_FOLDER = "~/code";
 // The other machine names the folder, so only a plain repository name becomes one.
 const CHECKOUT_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+/** How long adding a missing project may spend cloning it. */
+const CLONE_TIMEOUT_MS = 10 * 60 * 1000;
+// https, ssh and scp-style addresses only: never a local path, file:// or a transport helper.
+const CLONEABLE_URL =
+  /^(?:https:\/\/|ssh:\/\/|(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*:(?![\\/:]))/;
+
+/** The repository's own name in a clone address: its last path segment without `.git`. */
+function repositoryNameOf(url: string) {
+  return url
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "")
+    .split(/[/:]/)
+    .at(-1)
+    ?.replace(/\.git$/, "");
+}
 const ADD_PROJECT = "Add this repository as a project on the other machine, then try again.";
 const SEVERAL_PROJECTS =
   "Several projects on the other machine match this repository. Specify a destination project with t3_thread_transfer.";
@@ -530,6 +545,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<ThreadId>();
+  const checkoutLocks = yield* KeyedLock.make<string>();
 
   /** Where an instance here keeps its native sessions, as its own provider process sees it. */
   const sessionHome = (instanceId: ProviderInstanceId) =>
@@ -1286,6 +1302,66 @@ const make = Effect.gen(function* () {
     return { repositoryPath, remote: repositoryGroupingRemoteOf(identity) };
   });
 
+  /** This machine's one project for `repository`, if it has one. */
+  const projectFor = Effect.fn("ThreadHandoff.projectFor")(function* (
+    repository: RepositoryIdentity,
+  ) {
+    const matches = yield* listMatchingLinkedProjects(repository, (cursor) =>
+      projects.listPage({ cursor, limit: 100 }).pipe(Effect.mapError(unavailable)),
+    );
+    if (matches.length > 1) return yield* refused(SEVERAL_PROJECTS);
+    return matches[0]?.id;
+  });
+
+  /**
+   * Clones `url` beside `checkout` and moves it there only once it is complete and is a checkout
+   * of `repository`, so `checkout` never holds a partial or wrong clone, and nothing already
+   * there is replaced. The temporary folder goes either way.
+   */
+  const cloneInto = Effect.fn("ThreadHandoff.cloneInto")(function* (input: {
+    readonly checkout: string;
+    readonly url: string;
+    readonly repository: RepositoryIdentity;
+    readonly label: string;
+  }) {
+    const { checkout, label } = input;
+    const temporary = path.join(
+      path.dirname(checkout),
+      `.${path.basename(checkout)}.t3-handoff-${yield* random.uuidV4()}`,
+    );
+    yield* Effect.gen(function* () {
+      yield* repositories
+        .cloneRepository(
+          { remoteUrl: input.url, destinationPath: temporary },
+          { timeoutMs: CLONE_TIMEOUT_MS },
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            refused(`The other machine could not clone ${label} into ${checkout}: ${error.detail}`),
+          ),
+        );
+      const cloned = yield* repositoryIdentities.resolve(temporary);
+      if (
+        cloned === null ||
+        repositoryGroupingKeyOf(cloned) !== repositoryGroupingKeyOf(input.repository)
+      ) {
+        return yield* refused(
+          `The other machine cloned ${peerText(input.url)}, but it is not ${label}, so it removed the clone.`,
+        );
+      }
+      if (yield* fileSystem.exists(checkout).pipe(Effect.mapError(unavailable))) {
+        return yield* refused(
+          `${checkout} appeared on the other machine while it cloned, so it was left as it is. Try again.`,
+        );
+      }
+      yield* fileSystem.rename(temporary, checkout).pipe(Effect.mapError(unavailable));
+    }).pipe(
+      Effect.ensuring(
+        fileSystem.remove(temporary, { recursive: true, force: true }).pipe(Effect.ignore),
+      ),
+    );
+  });
+
   /**
    * This machine's project for `repository`: the one it has, else its checkout in the folder for
    * new projects, registered, else a clone of the repository's origin there. A folder there that
@@ -1295,68 +1371,64 @@ const make = Effect.gen(function* () {
     repository: RepositoryIdentity,
     origin: OrchestrationV2LinkOrigin,
   ) {
-    const matches = yield* listMatchingLinkedProjects(repository, (cursor) =>
-      projects.listPage({ cursor, limit: 100 }).pipe(Effect.mapError(unavailable)),
-    );
-    const [match] = matches;
-    if (matches.length === 1 && match) return match.id;
-    if (matches.length > 1) {
-      return yield* refused(SEVERAL_PROJECTS);
-    }
+    const found = yield* projectFor(repository);
+    if (found !== undefined) return found;
     // Adding a project lets the link write a folder and run Git with this machine's credentials.
     if (origin.access !== "full-access") {
       return yield* refused(`${ADD_PROJECT} It adds one itself only over a full-access link.`);
     }
-    const name = repository.name;
+    // The folder and title come from the address it would clone, so they name that repository.
+    const url = repository.origin?.remoteUrl ?? repository.locator.remoteUrl;
+    const name = repositoryNameOf(url);
     if (name === undefined || !CHECKOUT_NAME.test(name)) return yield* refused(ADD_PROJECT);
     const label = peerText(repository.displayName ?? repository.canonicalKey);
     const { addProjectBaseDirectory } = yield* settings.getSettings.pipe(
       Effect.mapError(unavailable),
     );
-    const checkout = path.join(
+    const checkout = path.resolve(
       expandHomePath(addProjectBaseDirectory || DEFAULT_CHECKOUT_FOLDER, home),
       name,
     );
-    if (yield* fileSystem.exists(checkout).pipe(Effect.mapError(unavailable))) {
-      const found = yield* repositoryIdentities.resolve(checkout);
-      if (
-        found === null ||
-        repositoryGroupingKeyOf(found) !== repositoryGroupingKeyOf(repository)
-      ) {
-        return yield* refused(
-          `${checkout} on the other machine is not a checkout of ${label}, so it was left as it is. Move it, or add the project there yourself, then try again.`,
-        );
-      }
-    } else {
-      yield* repositories
-        .cloneRepository(
-          {
-            remoteUrl: repository.origin?.remoteUrl ?? repository.locator.remoteUrl,
-            destinationPath: checkout,
-          },
-          // Cloning takes as long as it takes; the source waits on this check before it stops.
-          { timeoutMs: null },
-        )
-        .pipe(
-          Effect.mapError((error) =>
-            refused(`The other machine could not clone ${label} into ${checkout}: ${error.detail}`),
-          ),
-        );
-    }
-    const id = yield* random.uuidV4();
-    const project = yield* projects
-      .create({
-        commandId: CommandId.make(`thread-handoff-project:${id}`),
-        projectId: ProjectId.make(id),
-        title: name,
-        workspaceRoot: checkout,
-      })
-      .pipe(
-        Effect.mapError((error) =>
-          refused(`The other machine could not add ${checkout} as a project: ${error.message}`),
-        ),
-      );
-    return project.id;
+    // One handoff at a time prepares a folder; the next finds what the first added.
+    return yield* checkoutLocks.withLock(
+      checkout,
+      Effect.gen(function* () {
+        const added = yield* projectFor(repository);
+        if (added !== undefined) return added;
+        if (yield* fileSystem.exists(checkout).pipe(Effect.mapError(unavailable))) {
+          const there = yield* repositoryIdentities.resolve(checkout);
+          if (
+            there === null ||
+            repositoryGroupingKeyOf(there) !== repositoryGroupingKeyOf(repository)
+          ) {
+            return yield* refused(
+              `${checkout} on the other machine is not a checkout of ${label}, so it was left as it is. Move it, or add the project there yourself, then try again.`,
+            );
+          }
+        } else if (!CLONEABLE_URL.test(url)) {
+          return yield* refused(
+            `${ADD_PROJECT} It clones only https and ssh addresses, and this repository's origin is neither.`,
+          );
+        } else {
+          yield* cloneInto({ checkout, url, repository, label });
+        }
+        // A clone stays when registering fails, so a retry registers it without cloning again.
+        const id = yield* random.uuidV4();
+        const project = yield* projects
+          .create({
+            commandId: CommandId.make(`thread-handoff-project:${id}`),
+            projectId: ProjectId.make(id),
+            title: name,
+            workspaceRoot: checkout,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              refused(`The other machine could not add ${checkout} as a project: ${error.message}`),
+            ),
+          );
+        return project.id;
+      }),
+    );
   });
 
   const check = Effect.fn("ThreadHandoff.check")(function* (

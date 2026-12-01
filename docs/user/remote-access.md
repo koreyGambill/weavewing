@@ -455,8 +455,11 @@ source stops or sends anything, as long as the link is paired with full access:
   project. **Settings → Threads → Add project starts in** on the destination
   replaces `~/code` when it is set.
 - When that folder does not exist, the destination clones the repository's
-  origin there with its own Git credentials, then adds it. The dialog says it
-  may be preparing the project, because a first clone can take minutes.
+  origin with its own Git credentials, then adds it. It clones only an `https`,
+  `ssh` or `user@host:path` origin, gives up after 10 minutes, and moves the
+  clone into place only once it is complete and is the same repository, so the
+  folder never holds part of a clone. The dialog says it may be preparing the
+  project, because a first clone can take minutes.
 - A folder there that holds anything else, such as another repository or files
   that are not a checkout, is left as it is, and the handoff is refused with
   the folder's path.
