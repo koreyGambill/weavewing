@@ -2,7 +2,11 @@ import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { sentContextSections, sentReferenceQuestionId } from "@t3tools/shared/sentContext";
+import {
+  sentContextSections,
+  sentReferenceQuestionId,
+  type SentContextBlock,
+} from "@t3tools/shared/sentContext";
 import type { ReactNode } from "react";
 import type {
   ArtifactAnswerContextRecord,
@@ -34,6 +38,7 @@ import { ContextField } from "./ContextField";
 import { SentQuestionDetails } from "../features/threads/questions/SentQuestionDetails";
 import type { QuestionThreadRef } from "../state/thread-questions";
 import { Sheet } from "./ui/Sheet";
+import { SymbolView } from "./ui/AppSymbol";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
 
@@ -68,6 +73,13 @@ export function ComposerContextSheet(props: {
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
   /** The sent message holding the reference, so a question reference shows its question. */
   readonly sentMessage?: { readonly threadRef: QuestionThreadRef; readonly messageId?: string };
+  /** Lists what a sent message's references carried instead of one record's details. */
+  readonly overview?: {
+    readonly entries: readonly SentContextBlock[];
+    readonly onOpen: (entry: SentContextBlock) => void;
+  };
+  /** Returns to the overview a record was opened from. */
+  readonly onBack?: () => void;
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -79,6 +91,45 @@ export function ComposerContextSheet(props: {
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const terminalTheme = getMobileTerminalTheme(themeId, themeAppearance);
+  const contentContainerStyle = {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    gap: 16,
+    paddingBottom: Math.max(20, insets.bottom),
+  };
+  if (props.overview) {
+    const { entries, onOpen } = props.overview;
+    return (
+      <Sheet title={props.label} onClose={props.onClose}>
+        <ScrollView
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ ...contentContainerStyle, gap: 8 }}
+        >
+          {entries.map((entry) => (
+            <Pressable
+              key={entry.contextId}
+              accessibilityRole="button"
+              accessibilityLabel={entry.label}
+              accessibilityHint="Shows what this reference sent."
+              onPress={() => onOpen(entry)}
+              className="min-h-11 flex-row items-center gap-3 rounded-xl bg-subtle px-4 py-3 active:opacity-70"
+            >
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text numberOfLines={1} className="font-t3-medium text-base text-foreground">
+                  {entry.label}
+                </Text>
+                <Text numberOfLines={2} className="text-sm text-foreground-muted">
+                  {entry.sections[0]?.text.trim()}
+                </Text>
+              </View>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          ))}
+        </ScrollView>
+      </Sheet>
+    );
+  }
   const record = props.record;
   const localAttachment =
     record && "attachmentId" in record
@@ -168,17 +219,16 @@ export function ComposerContextSheet(props: {
   ).changeRequest.singular;
   const terminal = record?.kind === "terminal" && !("payload" in record) ? record : null;
   return (
-    <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
+    <Sheet
+      title={terminal?.terminalLabel ?? props.label}
+      onClose={props.onClose}
+      {...(props.onBack ? { onBack: props.onBack } : {})}
+    >
       <ScrollView
         nestedScrollEnabled
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          paddingHorizontal: 20,
-          paddingTop: 12,
-          gap: 16,
-          paddingBottom: Math.max(20, insets.bottom),
-        }}
+        contentContainerStyle={contentContainerStyle}
       >
         {terminal ? (
           <Text className="text-sm text-foreground-muted">
@@ -415,6 +465,9 @@ export function ComposerContextSheet(props: {
         ) : null}
         {props.onRemove ? (
           <Button label="Remove from draft" tone="secondary" onPress={props.onRemove} fullWidth />
+        ) : null}
+        {props.onBack ? (
+          <Button label="All sent context" tone="secondary" onPress={props.onBack} fullWidth />
         ) : null}
       </ScrollView>
     </Sheet>
