@@ -192,9 +192,11 @@ async function render() {
   const onClose = vi.fn();
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(<ThreadTimelineSheet threadRef={threadRef} onClose={onClose} />),
-  );
+  const rerender = () =>
+    act(async () =>
+      root.render(<ThreadTimelineSheet threadRef={{ ...threadRef }} onClose={onClose} />),
+    );
+  await rerender();
   const find = (label: string) => container.querySelector(`[aria-label="${label}"]`);
   const press = (label: string) =>
     act(async () => {
@@ -213,6 +215,7 @@ async function render() {
     runLabels,
     onClose,
     open: () => container.querySelector("section")?.getAttribute("data-open") === "true",
+    rerender,
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
   };
 }
@@ -245,6 +248,10 @@ it("expands the only lane by default", async () => {
   await using sheet = await render();
   expect(sheet.runLabels()).toEqual(["Run 1, Failed, 5m 0s, Started 09:00 · gpt-5"]);
   expect(sheet.find("Open Fix login")).toBeNull();
+  await sheet.press("Fix login, This thread · 1 run");
+  harness.read = read();
+  await sheet.rerender();
+  expect(sheet.runLabels()).toEqual([]);
 });
 
 it("opens a child lane's thread after the sheet closes", async () => {
@@ -299,13 +306,13 @@ it("keeps known lanes beside a failed read and retries it", async () => {
 
 it("says an older host cannot show the timeline", async () => {
   harness.read = read({
-    data: null,
     error: "Unknown request tag: threadInsights.timeline",
     failure: "Unknown request tag: threadInsights.timeline",
   });
   await using sheet = await render();
   expect(sheet.container.textContent).toContain("too old to show a run timeline");
   expect(sheet.find("Try again")).toBeNull();
+  expect(sheet.find("Review, Delegate · 1 run")).toBeNull();
 });
 
 it("shows no lanes once the device can no longer read the thread", async () => {

@@ -97,12 +97,12 @@ export function ThreadTimelineSheet(props: {
   const now = useNowMinuteMs();
   const formatTime = useMessageTimeFormatter();
   // Keyed by thread, because a refreshed answer can renumber its lanes.
-  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
-  const timeline = view.kind === "denied" ? null : read.data;
+  const [laneExpansion, setLaneExpansion] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const timeline = view.kind === "ready" || view.kind === "failed" ? read.data : null;
   const layout = timeline && timeline.runs.length > 0 ? layoutTimeline(timeline, now) : null;
   const time = (ms: number) => formatTime(new Date(ms).toISOString(), now);
-  const expanded = (lane: TimelineLane) =>
-    toggled.has(lane.threadId) !== (layout?.lanes.length === 1);
+  const expandSingleLane = layout?.lanes.length === 1;
+  const expanded = (lane: TimelineLane) => laneExpansion.get(lane.threadId) ?? expandSingleLane;
   const items: TimelineItem[] = (layout?.lanes ?? []).flatMap((lane) => [
     { kind: "lane" as const, key: `lane:${lane.threadId}`, lane },
     ...(expanded(lane)
@@ -114,9 +114,9 @@ export function ThreadTimelineSheet(props: {
       : []),
   ]);
   const toggle = (threadId: string) =>
-    setToggled((current) => {
-      const next = new Set(current);
-      if (!next.delete(threadId)) next.add(threadId);
+    setLaneExpansion((current) => {
+      const next = new Map(current);
+      next.set(threadId, !(current.get(threadId) ?? expandSingleLane));
       return next;
     });
   const openLane = (threadId: string) =>
@@ -129,7 +129,9 @@ export function ThreadTimelineSheet(props: {
   if (view.kind === "denied") {
     status = <Note text="This device can no longer read this thread." />;
   } else if (view.kind === "older-server") {
-    status = <Note text="This environment's server is too old to show a run timeline. Update it, or open the thread on web or desktop." />;
+    status = (
+      <Note text="This environment's server is too old to show a run timeline. Update it, or open the thread on web or desktop." />
+    );
   } else if (view.kind === "failed" || view.kind === "missing") {
     status = (
       <Note
@@ -286,10 +288,7 @@ function LaneRow(props: {
     .filter(Boolean)
     .join(" · ");
   return (
-    <View
-      className="flex-row items-center border-b border-border-subtle"
-      style={{ paddingLeft: lane.indent * 12 }}
-    >
+    <View className="relative border-b border-border-subtle">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${lane.title}, ${detail}`}
@@ -299,7 +298,10 @@ function LaneRow(props: {
         onPress={() => props.onToggle(lane.threadId)}
         className="min-h-14 min-w-0 flex-1 gap-1.5 px-1 py-2 active:opacity-60"
       >
-        <View className="flex-row items-start gap-1.5">
+        <View
+          className={cn("flex-row items-start gap-1.5", props.canOpen && "pr-11")}
+          style={{ paddingLeft: lane.indent * 12 }}
+        >
           <View className="pt-1">
             <SymbolView
               name={props.expanded ? "chevron.down" : "chevron.right"}
@@ -325,7 +327,7 @@ function LaneRow(props: {
           accessibilityRole="button"
           accessibilityLabel={`Open ${lane.title}`}
           onPress={() => props.onOpen(lane.threadId)}
-          className="h-11 w-11 items-center justify-center active:opacity-60"
+          className="absolute top-0 right-0 h-11 w-11 items-center justify-center active:opacity-60"
         >
           <SymbolView
             name="arrow.up.right"
