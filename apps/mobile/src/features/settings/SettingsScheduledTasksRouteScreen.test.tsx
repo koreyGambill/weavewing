@@ -129,6 +129,7 @@ vi.mock("../../components/ui/ThemedSwitch", () => ({
   ),
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: Children }));
+vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: <Item,>({
     data,

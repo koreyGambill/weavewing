@@ -16,10 +16,12 @@ import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   useEnvironmentServerConfig,
@@ -387,11 +389,16 @@ export function ScheduledTaskEventThreadPickerRouteScreen() {
   if (!connected || !readAllowed) {
     return (
       <SettingsScreen title="Trigger threads">
-        <Text className="p-5 text-base text-foreground-muted">
-          {connected
-            ? "This connection cannot read threads."
-            : "Reconnect to this environment to choose trigger threads."}
-        </Text>
+        <NativeStackScreenOptions
+          options={{ headerSearchBarOptions: undefined, unstable_headerToolbarItems: () => [] }}
+        />
+        <ScreenScrollView className="flex-1" contentInsetAdjustmentBehavior="automatic">
+          <Text className="p-5 text-base text-foreground-muted">
+            {connected
+              ? "This connection cannot read threads."
+              : "Reconnect to this environment to choose trigger threads."}
+          </Text>
+        </ScreenScrollView>
       </SettingsScreen>
     );
   }
