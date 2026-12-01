@@ -1271,7 +1271,8 @@ it.effect("clones only an https or ssh origin, and keeps no clone of another rep
     const fs = yield* FileSystem.FileSystem;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const { bare, projectsFolder } = yield* bareOrigin(git);
-    const elsewhere = "https://example.test/someone/app.git";
+    // The address carries a credential, which no refusal may repeat.
+    const elsewhere = "https://token:s3cret@example.test/someone/app.git";
     const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
     const refusals = yield* Effect.gen(function* () {
       const handoff = yield* ThreadHandoff.ThreadHandoff;
@@ -1315,8 +1316,9 @@ it.effect("clones only an https or ssh origin, and keeps no clone of another rep
       notCloneable,
     ]);
     expect(refusals[4]).toBe(
-      `The other machine cloned ${elsewhere}, but it is not me/app, so it removed the clone.`,
+      "The other machine cloned this repository's origin, but it is not me/app, so it removed the clone.",
     );
+    expect(refusals.join("\n")).not.toContain("s3cret");
     expect(created).toEqual([]);
     expect(
       yield* fs

@@ -1346,7 +1346,7 @@ const make = Effect.gen(function* () {
         repositoryGroupingKeyOf(cloned) !== repositoryGroupingKeyOf(input.repository)
       ) {
         return yield* refused(
-          `The other machine cloned ${peerText(input.url)}, but it is not ${label}, so it removed the clone.`,
+          `The other machine cloned this repository's origin, but it is not ${label}, so it removed the clone.`,
         );
       }
       if (yield* fileSystem.exists(checkout).pipe(Effect.mapError(unavailable))) {
