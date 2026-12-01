@@ -7,8 +7,7 @@ import {
   insightsRequest,
   LATEST_RUN,
   loadRow,
-  parseRunMenuId,
-  runMenuId,
+  runSelectionKey,
   usageForAnswer,
   usageRows,
   usageTotals,
@@ -50,14 +49,14 @@ const point = (overrides: Partial<ThreadUsagePoint> = {}): ThreadUsagePoint => (
 
 describe("run selection", () => {
   it("keeps run ids that look like Latest or All tagged as runs", () => {
-    for (const id of ["latest", "all", "run:x"]) {
-      const selection = { kind: "run" as const, runId: RunId.make(id) };
-      expect(parseRunMenuId(runMenuId(selection))).toEqual(selection);
-    }
-    expect(parseRunMenuId(runMenuId(LATEST_RUN))).toEqual(LATEST_RUN);
-    expect(parseRunMenuId(runMenuId({ kind: "all" }))).toEqual({ kind: "all" });
-    expect(parseRunMenuId("run:")).toBeNull();
-    expect(parseRunMenuId("run-1")).toBeNull();
+    const keys = [
+      runSelectionKey(LATEST_RUN),
+      runSelectionKey({ kind: "all" }),
+      ...["latest", "all", "run:all"].map((runId) =>
+        runSelectionKey({ kind: "run", runId: RunId.make(runId) }),
+      ),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it("asks for each selection distinctly and reads Latest for Loads while All is chosen", () => {
@@ -92,6 +91,11 @@ describe("loadRow", () => {
       output: null,
       failed: false,
     });
+    expect(loadRow(load({ paths: ["/README.md", "/sample/docs/README.md"] }))).toMatchObject({
+      title: "README.md",
+      parent: "/",
+      others: "/sample/docs/README.md",
+    });
   });
 
   it("names a skill by its folder and shows output only where known", () => {
@@ -108,7 +112,7 @@ describe("loadRow", () => {
     );
     expect(row).toMatchObject({
       title: "review / SKILL.md",
-      others: "extra.md",
+      others: "/work/sample/skills/review/extra.md",
       label: null,
       evidence: "Inferred",
       failed: true,
@@ -183,5 +187,13 @@ describe("usage", () => {
       outputBar: null,
     });
     expect(local).toMatchObject({ summary: "Local command, excluded", inputBar: null });
+  });
+
+  it("scales a history beyond the engine's argument limit", () => {
+    const history = Array.from({ length: 100_000 }, () =>
+      point({ status: "unavailable", inputTokens: null, outputTokens: null }),
+    );
+    const rows = usageRows([...history, point()]);
+    expect(rows.at(-1)?.inputBar?.total).toBe(1);
   });
 });

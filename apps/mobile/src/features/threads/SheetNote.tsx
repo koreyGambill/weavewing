@@ -9,11 +9,12 @@ export function SheetNote(props: {
   readonly onRetry?: () => void;
   readonly retrying?: boolean;
   readonly danger?: boolean;
+  readonly selectable?: boolean;
 }) {
   return (
     <View className="items-start gap-2 px-1 py-2">
       <Text
-        selectable
+        selectable={props.selectable ?? true}
         className={
           props.danger
             ? "font-sans text-sm text-danger-foreground"

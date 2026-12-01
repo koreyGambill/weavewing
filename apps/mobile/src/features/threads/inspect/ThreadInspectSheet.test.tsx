@@ -31,6 +31,27 @@ vi.mock("react-native", () => ({
   View: (props: { children?: ReactNode; accessibilityLabel?: string }) => (
     <div aria-label={props.accessibilityLabel}>{props.children}</div>
   ),
+  Pressable: (props: {
+    children?: ReactNode;
+    accessibilityLabel?: string;
+    accessibilityRole?: string;
+    accessibilityState?: { selected?: boolean; checked?: boolean; expanded?: boolean };
+    disabled?: boolean;
+    onPress?: () => void;
+  }) => (
+    <button
+      type="button"
+      role={props.accessibilityRole}
+      aria-label={props.accessibilityLabel}
+      aria-selected={props.accessibilityState?.selected}
+      aria-checked={props.accessibilityState?.checked}
+      aria-expanded={props.accessibilityState?.expanded}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.children}
+    </button>
+  ),
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: <Item,>(props: {
@@ -65,47 +86,6 @@ vi.mock("../../../components/ui/Button", () => ({
     >
       {props.label}
     </button>
-  ),
-}));
-vi.mock("../../../components/ui/Menu", () => ({
-  Menu: (props: {
-    children?: ReactNode;
-    accessibilityLabel?: string;
-    accessibilityRole?: string;
-    actions: ReadonlyArray<{ id: string; title: string; state?: string }>;
-    onPressAction: (event: { nativeEvent: { event: string } }) => void;
-  }) => (
-    <div>
-      <div role={props.accessibilityRole} aria-label={props.accessibilityLabel}>
-        {props.children}
-      </div>
-      {props.actions.map((action) => (
-        <button
-          key={action.id}
-          type="button"
-          aria-label={`Choose ${action.title}`}
-          aria-pressed={action.state === "on"}
-          onClick={() => props.onPressAction({ nativeEvent: { event: action.id } })}
-        />
-      ))}
-    </div>
-  ),
-}));
-vi.mock("../../../components/ui/SegmentedControl", () => ({
-  SegmentedControl: (props: {
-    options: ReadonlyArray<{ value: string; label: string }>;
-    onSelect: (value: string) => void;
-  }) => (
-    <div>
-      {props.options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-label={option.label}
-          onClick={() => props.onSelect(option.value)}
-        />
-      ))}
-    </div>
   ),
 }));
 vi.mock("../../../components/ui/Sheet", () => ({
@@ -245,23 +225,29 @@ it("lists the latest run's loads with evidence and known output as plain text", 
   expect(sheet.text()).toContain("400 bytes · ~100 tokens");
   expect(sheet.text()).toContain("<script>alert(1)</script>");
   expect(sheet.container.querySelector("script")).toBeNull();
-  expect(sheet.find("Choose All runs")).toBeNull();
+  expect(sheet.find("Latest run")).toBeNull();
 });
 
 it("asks for a chosen run by id and keeps it distinct from Latest and All", async () => {
   await using sheet = await render();
+  await sheet.press("Inspect run, Latest · Run 2");
+  expect(sheet.find("Latest run")?.getAttribute("aria-checked")).toBe("true");
+  expect(sheet.find("All runs")).toBeNull();
   harness.read = read({ data: { ...INSIGHTS, selectedRunId: RUN_1, loads: [] } });
-  await sheet.press("Choose Run 1");
+  await sheet.press("Run 1, Started 09:00");
   expect(sheet.lastRequest()).toEqual({ runId: RUN_1 });
   expect(sheet.find("Inspect run, Run 1")).not.toBeNull();
+  expect(sheet.find("Run 1, Started 09:00")).toBeNull();
   expect(sheet.text()).toContain("No file or skill activity was identified for this run.");
 });
 
 it("offers All runs for Tokens and reads Latest for Loads while All is chosen", async () => {
   await using sheet = await render();
   await sheet.press("Tokens");
+  expect(sheet.find("Tokens")?.getAttribute("aria-selected")).toBe("true");
+  await sheet.press("Inspect run, Latest · Run 2");
   harness.read = read({ data: { ...INSIGHTS, selectedRunId: null } });
-  await sheet.press("Choose All runs");
+  await sheet.press("All runs");
   expect(sheet.lastRequest()).toEqual({ allRuns: true });
   expect(sheet.text()).toContain("1,900");
   expect(sheet.text()).toContain("2 measured turns · Partial or unavailable");
@@ -282,11 +268,34 @@ it("shows one run's turns with unknown counts and cache reads", async () => {
   expect(sheet.text()).not.toContain("Turn 1");
 });
 
+it("keeps the unknown totals when a saved run has no usage points", async () => {
+  harness.read = read({ data: { ...INSIGHTS, usage: [] } });
+  await using sheet = await render();
+  await sheet.press("Tokens");
+  expect(sheet.find("Main input Unknown")).not.toBeNull();
+  expect(sheet.find("Main output Unknown")).not.toBeNull();
+  expect(sheet.text()).toContain("0 measured turns · Partial or unavailable");
+  expect(sheet.text()).toContain("No provider usage recorded for this run.");
+});
+
 it("does not show another run's answer as the chosen run", async () => {
   await using sheet = await render();
-  await sheet.press("Choose Run 1");
+  await sheet.press("Inspect run, Latest · Run 2");
+  await sheet.press("Run 1, Started 09:00");
   expect(sheet.text()).toContain("answered for a different run");
   expect(sheet.text()).not.toContain("notes.md");
+});
+
+it("lets the user return to Latest after a run disappears", async () => {
+  await using sheet = await render();
+  await sheet.press("Inspect run, Latest · Run 2");
+  harness.read = read({ data: null, error: "The selected run does not belong to this thread." });
+  await sheet.press("Run 1, Started 09:00");
+  await sheet.press("Inspect run, Selected run");
+  harness.read = read();
+  await sheet.press("Latest run");
+  expect(sheet.lastRequest()).toEqual({});
+  expect(sheet.text()).toContain("notes.md");
 });
 
 it("refreshes and retries a failed read beside the rows it had", async () => {

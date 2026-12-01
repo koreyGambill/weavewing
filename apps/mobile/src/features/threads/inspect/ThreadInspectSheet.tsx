@@ -1,14 +1,12 @@
-import { LegendList } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import type { ScopedThreadRef, ThreadInsights } from "@t3tools/contracts";
-import { useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
-import { Menu } from "../../../components/ui/Menu";
-import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 import { useNowMinuteMs } from "../../../lib/clock";
@@ -24,8 +22,7 @@ import {
   insightsRequest,
   LATEST_RUN,
   loadRow,
-  parseRunMenuId,
-  runMenuId,
+  runSelectionKey,
   runSelectionLabel,
   usageForAnswer,
   usageRows,
@@ -42,6 +39,13 @@ const SECTIONS = [
 ] as const satisfies ReadonlyArray<{ value: InspectSection; label: string }>;
 
 type InspectItem =
+  | {
+      readonly kind: "run";
+      readonly key: string;
+      readonly title: string;
+      readonly startedAt: string | null;
+      readonly selection: InspectRunSelection;
+    }
   | { readonly kind: "load"; readonly key: string; readonly row: LoadRow }
   | { readonly kind: "turn"; readonly key: string; readonly row: UsageRow };
 
@@ -54,8 +58,10 @@ export function ThreadInspectSheet(props: {
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const list = useRef<LegendListRef>(null);
   const [section, setSection] = useState<InspectSection>("loads");
   const [selection, setSelection] = useState<InspectRunSelection>(LATEST_RUN);
+  const [choosingRun, setChoosingRun] = useState(false);
   const effective = effectiveRunSelection(section, selection);
   const read = useThreadInsights(props.threadRef, insightsRequest(effective));
   const view = answerArtifactView(read);
@@ -65,16 +71,28 @@ export function ThreadInspectSheet(props: {
   const answer = view.kind === "ready" || view.kind === "failed" ? read.data : null;
   const mismatched = answer !== null && !answerMatchesSelection(answer, effective);
   const shown = mismatched ? null : answer;
+  const canChooseRun =
+    view.kind !== "denied" &&
+    view.kind !== "older-server" &&
+    ((answer?.runs.length ?? 0) > 0 || effective.kind !== "latest");
+  const showRunChoices = choosingRun && canChooseRun;
+  const selectedKey = runSelectionKey(effective);
+  const closeChoices = () => {
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+    setChoosingRun(false);
+  };
 
   const usage = shown && section === "tokens" ? usageForAnswer(shown) : [];
-  const items: InspectItem[] = !shown
-    ? []
-    : section === "loads"
-      ? shown.loads.map((event) => {
-          const row = loadRow(event);
-          return { kind: "load", key: `load:${row.key}`, row };
-        })
-      : usageRows(usage).map((row) => ({ kind: "turn", key: `turn:${row.key}`, row }));
+  const items: InspectItem[] = showRunChoices
+    ? runChoices(section, answer?.runs ?? [])
+    : !shown
+      ? []
+      : section === "loads"
+        ? shown.loads.map((event) => {
+            const row = loadRow(event);
+            return { kind: "load", key: `load:${row.key}`, row };
+          })
+        : usageRows(usage).map((row) => ({ kind: "turn", key: `turn:${row.key}`, row }));
 
   let status: ReactNode = null;
   if (view.kind === "denied") {
@@ -90,6 +108,7 @@ export function ThreadInspectSheet(props: {
         onRetry={read.refresh}
         retrying={read.isPending}
         danger
+        selectable={false}
       />
     );
   } else if (!answer) {
@@ -105,6 +124,7 @@ export function ThreadInspectSheet(props: {
   return (
     <Sheet title="Inspect" onClose={props.onClose}>
       <LegendList
+        ref={list}
         renderScrollComponent={NativeScrollView}
         data={items}
         keyExtractor={(item) => item.key}
@@ -119,24 +139,25 @@ export function ThreadInspectSheet(props: {
         }}
         ListHeaderComponent={
           <View className="gap-2 pb-2">
-            <SegmentedControl
-              role="tab"
+            <InspectSections
               selected={section}
-              onSelect={setSection}
-              options={SECTIONS}
+              onSelect={(next) => {
+                closeChoices();
+                setSection(next);
+              }}
             />
             <InspectControls
-              section={section}
               selection={effective}
               answer={answer}
-              time={time}
+              showRunChoices={showRunChoices}
+              canChooseRun={canChooseRun}
               refreshing={read.isPending}
               canRefresh={view.kind !== "denied" && view.kind !== "older-server"}
-              onSelect={setSelection}
+              onToggleRuns={() => setChoosingRun(!showRunChoices)}
               onRefresh={read.refresh}
             />
             {status}
-            {shown && shown.runs.length > 0 ? (
+            {!showRunChoices && shown && shown.runs.length > 0 ? (
               section === "loads" ? (
                 <LoadsSummary loads={shown.loads.length} />
               ) : (
@@ -146,7 +167,7 @@ export function ThreadInspectSheet(props: {
           </View>
         }
         ListFooterComponent={
-          shown && shown.runs.length > 0 ? (
+          !showRunChoices && shown && shown.runs.length > 0 ? (
             <Text className="px-1 pt-3 font-sans text-xs text-foreground-muted">
               {section === "loads"
                 ? `Loads include failed requests. An inferred shell read does not prove the whole file reached the model, and provider instruction loads may be missing. Output measures tool-result text, not file size or billed input. ${shown.estimateMethod}`
@@ -154,71 +175,127 @@ export function ThreadInspectSheet(props: {
             </Text>
           ) : null
         }
-        renderItem={({ item }) =>
-          item.kind === "load" ? (
+        extraData={selectedKey}
+        renderItem={({ item }) => {
+          if (item.kind === "run") {
+            const selected = item.key === selectedKey;
+            const started = item.startedAt ? `Started ${time(item.startedAt)}` : null;
+            return (
+              <Pressable
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                accessibilityLabel={started ? `${item.title}, ${started}` : item.title}
+                className="min-h-11 flex-row items-center gap-2 border-b border-border-subtle px-1 py-2 active:opacity-70"
+                onPress={() => {
+                  closeChoices();
+                  setSelection(item.selection);
+                }}
+              >
+                <View className="min-w-0 flex-1">
+                  <Text className="font-t3-medium text-sm text-foreground">{item.title}</Text>
+                  {started ? (
+                    <Text className="font-sans text-xs text-foreground-muted">{started}</Text>
+                  ) : null}
+                </View>
+                {selected ? (
+                  <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
+                ) : null}
+              </Pressable>
+            );
+          }
+          return item.kind === "load" ? (
             <LoadRowView row={item.row} time={time} />
           ) : (
             <TurnRowView row={item.row} time={time} />
-          )
-        }
+          );
+        }}
       />
     </Sheet>
   );
 }
 
+function InspectSections(props: {
+  readonly selected: InspectSection;
+  readonly onSelect: (section: InspectSection) => void;
+}) {
+  return (
+    <View accessibilityRole="tablist" className="flex-row rounded-full bg-subtle">
+      {SECTIONS.map(({ value, label }) => {
+        const selected = value === props.selected;
+        return (
+          <Pressable
+            key={value}
+            accessibilityRole="tab"
+            accessibilityLabel={label}
+            accessibilityState={{ selected }}
+            className={cn(
+              "min-h-11 flex-1 items-center justify-center rounded-full active:opacity-70",
+              selected && "bg-subtle-strong",
+            )}
+            onPress={() => props.onSelect(value)}
+          >
+            <Text
+              className={
+                selected ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted"
+              }
+            >
+              {label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function runChoices(section: InspectSection, runs: ThreadInsights["runs"]): InspectItem[] {
+  const choice = (
+    selection: InspectRunSelection,
+    title: string,
+    startedAt: string | null = null,
+  ): InspectItem => ({ kind: "run", key: runSelectionKey(selection), selection, title, startedAt });
+  const choices = [choice(LATEST_RUN, "Latest run")];
+  if (section === "tokens") choices.push(choice({ kind: "all" }, "All runs"));
+  for (let index = runs.length - 1; index >= 0; index--) {
+    const run = runs[index]!;
+    choices.push(choice({ kind: "run", runId: run.id }, `Run ${run.ordinal}`, run.startedAt));
+  }
+  return choices;
+}
+
 function InspectControls(props: {
-  readonly section: InspectSection;
   readonly selection: InspectRunSelection;
   readonly answer: ThreadInsights | null;
-  readonly time: (iso: string) => string;
+  readonly showRunChoices: boolean;
+  readonly canChooseRun: boolean;
   readonly refreshing: boolean;
   readonly canRefresh: boolean;
-  readonly onSelect: (selection: InspectRunSelection) => void;
+  readonly onToggleRuns: () => void;
   readonly onRefresh: () => void;
 }) {
-  const current = runMenuId(props.selection);
-  const choices = [
-    { id: runMenuId(LATEST_RUN), title: "Latest run" },
-    ...(props.section === "tokens" ? [{ id: runMenuId({ kind: "all" }), title: "All runs" }] : []),
-    ...[...(props.answer?.runs ?? [])].reverse().map((run) => ({
-      id: runMenuId({ kind: "run", runId: run.id }),
-      title: `Run ${run.ordinal}`,
-      ...(run.startedAt ? { subtitle: `Started ${props.time(run.startedAt)}` } : {}),
-    })),
-  ];
   const label = runSelectionLabel(props.selection, props.answer);
   return (
     <View className="min-h-11 flex-row items-center gap-3 px-1">
-      <Menu
-        accessible
+      <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Inspect run, ${label}`}
-        title="Inspect run"
-        style={{ flex: 1, minWidth: 0 }}
-        actions={choices.map((choice) => ({
-          ...choice,
-          ...(choice.id === current ? { state: "on" as const } : {}),
-        }))}
-        onPressAction={({ nativeEvent }) => {
-          const next = parseRunMenuId(nativeEvent.event);
-          if (next) props.onSelect(next);
-        }}
+        accessibilityState={{ expanded: props.showRunChoices, disabled: !props.canChooseRun }}
+        disabled={!props.canChooseRun}
+        onPress={props.onToggleRuns}
+        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
       >
-        <View className="min-h-11 min-w-0 flex-row items-center gap-2">
-          <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground" numberOfLines={1}>
-            {label}
-          </Text>
+        <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">{label}</Text>
+        {props.canChooseRun ? (
           <SymbolView
-            name="chevron.down"
+            name={props.showRunChoices ? "chevron.up" : "chevron.down"}
             size={14}
             tintColorClassName="accent-chevron"
             type="monochrome"
           />
-        </View>
-      </Menu>
+        ) : null}
+      </Pressable>
       <Button
         label="Refresh"
-        size="compact"
         tone="secondary"
         disabled={!props.canRefresh}
         loading={props.refreshing}
@@ -243,15 +320,6 @@ function TokensSummary(props: {
   readonly allRuns: boolean;
 }) {
   const totals = usageTotals(props.usage);
-  if (props.usage.length === 0) {
-    return (
-      <Text className="px-1 font-sans text-xs text-foreground-muted">
-        {props.allRuns
-          ? "No provider usage recorded for this thread."
-          : "No provider usage recorded for this run."}
-      </Text>
-    );
-  }
   const turns = `${totals.measuredTurns} measured ${totals.measuredTurns === 1 ? "turn" : "turns"}`;
   return (
     <View className="gap-2 px-1">
@@ -281,6 +349,13 @@ function TokensSummary(props: {
       <Text className="font-sans text-xs text-foreground-muted">
         {turns} · {totals.complete ? "Complete" : "Partial or unavailable"}
       </Text>
+      {props.usage.length === 0 ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {props.allRuns
+            ? "No provider usage recorded for this thread."
+            : "No provider usage recorded for this run."}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -291,7 +366,15 @@ function LoadRowView(props: { readonly row: LoadRow; readonly time: (iso: string
   return (
     <View
       accessible
-      accessibilityLabel={[row.title, row.status, row.parent, meta, row.output]
+      accessibilityLabel={[
+        row.title,
+        row.status,
+        row.parent,
+        row.others,
+        row.label,
+        meta,
+        row.output,
+      ]
         .filter(Boolean)
         .join(", ")}
       className="min-h-12 gap-0.5 border-b border-border-subtle px-1 py-2"
@@ -307,11 +390,11 @@ function LoadRowView(props: { readonly row: LoadRow; readonly time: (iso: string
           {row.status}
         </Text>
       </View>
-      {row.others ? (
-        <Text className="font-sans text-xs text-foreground-secondary">{row.others}</Text>
-      ) : null}
       {row.parent ? (
         <Text className="font-sans text-xs text-foreground-muted">{row.parent}</Text>
+      ) : null}
+      {row.others ? (
+        <Text className="font-sans text-xs text-foreground-secondary">{row.others}</Text>
       ) : null}
       {row.label ? (
         <Text className="font-sans text-xs text-foreground-secondary">{row.label}</Text>

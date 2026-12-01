@@ -1,9 +1,9 @@
-import {
+import type {
   RunId,
-  type ThreadInsights,
-  type ThreadInsightsGetInput,
-  type ThreadLoadEvent,
-  type ThreadUsagePoint,
+  ThreadInsights,
+  ThreadInsightsGetInput,
+  ThreadLoadEvent,
+  ThreadUsagePoint,
 } from "@t3tools/contracts";
 
 export type InspectSection = "loads" | "tokens";
@@ -37,20 +37,8 @@ export function insightsRequest(
   }
 }
 
-const RUN_MENU_PREFIX = "run:";
-
-export function runMenuId(selection: InspectRunSelection) {
-  return selection.kind === "run" ? `${RUN_MENU_PREFIX}${selection.runId}` : selection.kind;
-}
-
-/** The selection a run-menu action id names, or null for an id the menu never offered. */
-export function parseRunMenuId(id: string): InspectRunSelection | null {
-  if (id === "latest") return LATEST_RUN;
-  if (id === "all") return { kind: "all" };
-  if (id.startsWith(RUN_MENU_PREFIX) && id.length > RUN_MENU_PREFIX.length) {
-    return { kind: "run", runId: RunId.make(id.slice(RUN_MENU_PREFIX.length)) };
-  }
-  return null;
+export function runSelectionKey(selection: InspectRunSelection) {
+  return selection.kind === "run" ? `run:${selection.runId}` : selection.kind;
 }
 
 /**
@@ -100,7 +88,7 @@ export interface LoadRow {
   readonly title: string;
   /** The first path's directory, shown in full. */
   readonly parent: string | null;
-  /** Names of any further paths. */
+  /** Additional paths. */
   readonly others: string | null;
   /** The server's label when it says more than the title. */
   readonly label: string | null;
@@ -128,15 +116,13 @@ const baseName = (path: string) => path.split(SEPARATOR).filter(Boolean).at(-1);
 export function loadRow(event: ThreadLoadEvent): LoadRow {
   const path = event.paths[0];
   const name = (path === undefined ? undefined : baseName(path)) ?? event.label;
-  const parent = path?.replace(/[\\/][^\\/]+$/, "") || null;
+  const directory = path?.match(/^(.*[\\/])[^\\/]+[\\/]*$/)?.[1];
+  const parent = directory?.replace(/([^\\/:])[\\/]$/, "$1") ?? null;
   const title =
     event.kind === "skill" && name === "SKILL.md" && parent
       ? `${baseName(parent) ?? parent} / ${name}`
       : name;
-  const others = event.paths
-    .slice(1)
-    .map((entry) => baseName(entry) ?? entry)
-    .join(" · ");
+  const others = event.paths.slice(1).join("\n");
   const output = [
     event.outputBytes === null ? null : `${formatCount(event.outputBytes)} bytes`,
     event.estimatedOutputTokens === null
@@ -146,7 +132,7 @@ export function loadRow(event: ThreadLoadEvent): LoadRow {
   return {
     key: event.itemId,
     title,
-    parent: parent === path ? null : parent,
+    parent,
     others: others || null,
     label: event.label && event.label !== title && event.label !== path ? event.label : null,
     kind: LOAD_KIND_LABELS[event.kind],
@@ -226,12 +212,12 @@ function bar(total: number | null, subset: number | null, max: number) {
 }
 
 export function usageRows(points: ReadonlyArray<ThreadUsagePoint>): UsageRow[] {
-  const max = Math.max(
-    1,
-    ...points
-      .filter((point) => !point.localCommand)
-      .flatMap((point) => [point.inputTokens ?? 0, point.outputTokens ?? 0]),
-  );
+  let max = 1;
+  for (const point of points) {
+    if (!point.localCommand) {
+      max = Math.max(max, point.inputTokens ?? 0, point.outputTokens ?? 0);
+    }
+  }
   return points.map((point) => {
     const unreported = point.inputTokens === null && point.outputTokens === null;
     const summary = point.localCommand
