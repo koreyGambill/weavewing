@@ -210,6 +210,7 @@ import {
 } from "./floating-working-control";
 import {
   backgroundWorkFloatingStatus,
+  backgroundWorkStopTargets,
   connectionFloatingStatus,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
@@ -654,6 +655,11 @@ function ThreadDetailBody(
       ? NO_DELEGATED_TASK_GROUPS_ATOM
       : environmentThreadDetails.pendingDelegatedTaskGroupsAtom(props.selectedThreadDetailRef),
   );
+  const backgroundStopTargets = backgroundWorkStopTargets(
+    props.selectedThread.pendingBackgroundTasks,
+    pendingDelegatedTaskGroups,
+    props.serverConfig?.environment.capabilities.threadStop === true,
+  );
   // A background Stop matters only while that work is still pending.
   const runStop =
     anyRunStop?.background && props.selectedThread.pendingBackgroundTasks.length === 0
@@ -697,7 +703,7 @@ function ThreadDetailBody(
   const statusPending = isBackgroundWorkStopPending(
     statusRequest,
     selectedThreadKey,
-    props.selectedThread.pendingBackgroundTasks,
+    backgroundStopTargets,
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
   const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
@@ -744,12 +750,10 @@ function ThreadDetailBody(
   });
   const runStatusAction = async (action: "stop" | "wake" | "unsettle" | "dismiss") => {
     if (statusPending || !props.canOperateThread) return;
+    if (action === "stop" && backgroundStopTargets.length === 0) return;
     const request: BackgroundWorkStopRequest = {
       threadKey: selectedThreadKey,
-      taskIds:
-        action === "stop"
-          ? props.selectedThread.pendingBackgroundTasks.map((task) => task.taskId)
-          : [],
+      taskIds: action === "stop" ? backgroundStopTargets.map((task) => task.taskId) : [],
       retryAt: null,
     };
     props.setStatusRequests((current) => ({ ...current, [request.threadKey]: request }));
@@ -889,7 +893,6 @@ function ThreadDetailBody(
     }
     const backgroundStatus = backgroundWorkFloatingStatus({
       presentation: pendingBackgroundWork,
-      hasStoppableWork: props.selectedThread.pendingBackgroundTasks.length > 0,
       onPress: () => {
         Keyboard.dismiss();
         navigation.navigate("ThreadBackgroundWork", {
@@ -897,12 +900,20 @@ function ThreadDetailBody(
           threadId: props.selectedThread.id,
         });
       },
-      stop: {
-        label: statusPending ? "Stopping..." : "Stop",
-        accessibilityLabel: "Stop background work",
-        disabled: !props.canOperateThread || statusPending,
-        onPress: () => void runStatusAction("stop"),
-      },
+      stop:
+        backgroundStopTargets.length === 0
+          ? null
+          : {
+              label: statusPending
+                ? "Stopping..."
+                : pendingDelegatedTaskGroups.length > 0
+                  ? "Stop thread"
+                  : "Stop",
+              accessibilityLabel:
+                pendingDelegatedTaskGroups.length > 0 ? "Stop thread" : "Stop background work",
+              disabled: !props.canOperateThread || statusPending,
+              onPress: () => void runStatusAction("stop"),
+            },
     });
     if (backgroundStatus !== null && contentPresentationKind === "ready") {
       return backgroundStatus;

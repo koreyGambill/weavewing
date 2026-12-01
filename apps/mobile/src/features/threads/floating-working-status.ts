@@ -1,6 +1,9 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { PendingBackgroundWorkPresentation } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  PendingBackgroundWorkPresentation,
+  PendingDelegatedTaskGroup,
+} from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
 
 export interface FloatingStatusAction {
   readonly label: string;
@@ -48,11 +51,30 @@ export type FloatingWorkingStatus =
       readonly onPress: () => void;
     };
 
+export function backgroundWorkStopTargets(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  groups: ReadonlyArray<PendingDelegatedTaskGroup>,
+  supportsThreadStop: boolean,
+): ReadonlyArray<{ readonly taskId: string }> {
+  if (groups.length === 0) return tasks;
+  const groupedItems = groups.flatMap((group) => group.items);
+  const groupedIds = new Set(groupedItems.map((item) => item.taskId));
+  const providerTasks = tasks.filter((task) => !groupedIds.has(task.taskId));
+  // Only thread.stop reaches local children after the parent turn ends.
+  return supportsThreadStop
+    ? [
+        ...providerTasks,
+        ...groupedItems.filter(
+          (item) => item.childThreadId !== undefined && item.environmentId === undefined,
+        ),
+      ]
+    : providerTasks;
+}
+
 export function backgroundWorkFloatingStatus(input: {
   readonly presentation: PendingBackgroundWorkPresentation | null;
-  readonly hasStoppableWork: boolean;
   readonly onPress: () => void;
-  readonly stop: FloatingStatusAction;
+  readonly stop: FloatingStatusAction | null;
 }): FloatingWorkingStatus | null {
   const { presentation } = input;
   if (presentation === null) return null;
@@ -65,7 +87,7 @@ export function backgroundWorkFloatingStatus(input: {
         : `${presentation.title}: ${presentation.items.map((item) => item.label).join(", ")}`,
     waiting: presentation.waiting,
     onPress: input.onPress,
-    action: input.hasStoppableWork ? input.stop : null,
+    action: input.stop,
   };
 }
 

@@ -2,10 +2,15 @@ import {
   presentPendingBackgroundWork,
   type PendingDelegatedTaskGroup,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { RunId, ThreadId, type OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2PendingBackgroundTask,
+} from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { backgroundWorkFloatingStatus } from "./floating-working-status";
+import { backgroundWorkFloatingStatus, backgroundWorkStopTargets } from "./floating-working-status";
 
 const group: PendingDelegatedTaskGroup = {
   runId: RunId.make("run-1"),
@@ -22,22 +27,34 @@ const command: OrchestrationV2PendingBackgroundTask = {
   description: "Run tests",
   awaited: false,
 };
+const overlappingTask: OrchestrationV2PendingBackgroundTask = {
+  taskId: "task-b",
+  kind: "subagent",
+  childThreadId: ThreadId.make("b"),
+};
+const remoteGroup: PendingDelegatedTaskGroup = {
+  ...group,
+  items: group.items.map((item) => ({
+    ...item,
+    environmentId: EnvironmentId.make("remote-environment"),
+  })),
+};
 const stop = { label: "Stop", accessibilityLabel: "Stop", disabled: false, onPress: () => {} };
 
 function status(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   groups: ReadonlyArray<PendingDelegatedTaskGroup>,
+  supportsThreadStop = true,
 ) {
   return backgroundWorkFloatingStatus({
     presentation: presentPendingBackgroundWork(tasks, undefined, groups),
-    hasStoppableWork: tasks.length > 0,
     onPress: () => {},
-    stop,
+    stop: backgroundWorkStopTargets(tasks, groups, supportsThreadStop).length > 0 ? stop : null,
   });
 }
 
-it("shows an ended turn waiting on a task group without offering Stop", () => {
-  expect(status([], [group])).toMatchObject({
+it("shows remote group progress without Stop when a grouped task also appears in the shell", () => {
+  expect(status([overlappingTask], [remoteGroup])).toMatchObject({
     kind: "background",
     label: "1 of 3 done · waiting on Review, Docs",
     accessibilityLabel: "1 of 3 done · waiting on Review, Docs",
@@ -46,8 +63,16 @@ it("shows an ended turn waiting on a task group without offering Stop", () => {
   });
 });
 
+it("offers thread Stop for linked local children even without shell tasks", () => {
+  expect(status([], [group])).toMatchObject({ action: stop });
+  expect(status([overlappingTask], [group], false)).toMatchObject({ action: null });
+  expect(
+    backgroundWorkStopTargets([overlappingTask], [group], true).map((task) => task.taskId),
+  ).toEqual(["task-b", "task-c"]);
+});
+
 it("keeps Stop when provider background tasks run beside a task group", () => {
-  expect(status([command], [group])).toMatchObject({
+  expect(status([overlappingTask, command], [remoteGroup])).toMatchObject({
     label: "1 of 3 done · waiting on Review, Docs · Running · Run tests",
     action: stop,
   });
