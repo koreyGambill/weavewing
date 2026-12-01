@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- Fixtures write journal and log timestamps the way Sparkwing does.
 import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
