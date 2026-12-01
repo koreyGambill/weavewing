@@ -21,6 +21,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { environmentConnectedAtom } from "../../state/use-remote-environment-registry";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import {
   REWIND_WITH_SUMMARY_CONFIRMATION,
@@ -52,6 +53,9 @@ const stateAtomFamily = Atom.family((key: string) => {
       canOperate: get(
         orchestrationEnvironment.rewindWithSummary.permissionAtom(reply.environmentId),
       ),
+      live:
+        get(environmentConnectedAtom(reply.environmentId)) &&
+        get(environmentThreadDetails.statusAtom(ref)) === "live",
       projection: get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
       runId: reply.runId,
       messageId: reply.messageId,

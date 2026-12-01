@@ -71,6 +71,7 @@ export type RewindWithSummaryState =
  */
 export function resolveRewindWithSummaryState(input: {
   readonly supported: boolean;
+  readonly live: boolean;
   readonly canOperate: boolean;
   readonly projection: RewindToReplyProjection | null;
   readonly runId: RunId;
@@ -87,6 +88,12 @@ export function resolveRewindWithSummaryState(input: {
     return {
       kind: "blocked",
       reason: "A rewind with a summary is already running in this thread.",
+    };
+  }
+  if (!input.live) {
+    return {
+      kind: "blocked",
+      reason: "Wait for the thread to reconnect and finish syncing before rewinding.",
     };
   }
   const threadRefusal = rewindToReplyThreadRefusal(input.projection);

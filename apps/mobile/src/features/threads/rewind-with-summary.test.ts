@@ -93,6 +93,7 @@ function projection(
 
 const ready = {
   supported: true,
+  live: true,
   canOperate: true,
   projection: projection(),
   runId: RUN_1,
@@ -102,7 +103,7 @@ const ready = {
 };
 
 function projectedReply(
-  item: Partial<ReturnType<typeof reply>> & { readonly runId: RunId | null },
+  item: Partial<Omit<ReturnType<typeof reply>, "runId">> & { readonly runId: RunId | null },
   sourceThreadId = THREAD,
 ): OrchestrationV2ProjectedTurnItem {
   return {
@@ -148,6 +149,13 @@ describe("resolveRewindWithSummaryState", () => {
     ["the reply ends the conversation", { runId: RUN_2, messageId: REPLY_2 }],
   ])("hides the action when %s", (_label, overrides) => {
     expect(resolveRewindWithSummaryState({ ...ready, ...overrides })).toEqual({ kind: "hidden" });
+  });
+
+  it("blocks while the thread is disconnected or catching up", () => {
+    expect(resolveRewindWithSummaryState({ ...ready, live: false })).toEqual({
+      kind: "blocked",
+      reason: "Wait for the thread to reconnect and finish syncing before rewinding.",
+    });
   });
 
   it("blocks while a turn runs", () => {
