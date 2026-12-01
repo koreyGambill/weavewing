@@ -10,9 +10,24 @@ const harness = vi.hoisted(() => ({
   workspace: null as { questions: ReadonlyArray<Question> } | null,
   error: null as string | null,
   readDenied: false,
+  visibleRows: undefined as number | undefined,
   refresh: vi.fn(),
 }));
 
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <Item,>(props: {
+    data: ReadonlyArray<Item>;
+    keyExtractor: (item: Item) => string;
+    renderItem: (props: { item: Item }) => ReactNode;
+    ListEmptyComponent?: ReactNode;
+  }) =>
+    props.data.length === 0
+      ? props.ListEmptyComponent
+      : props.data
+          .slice(0, harness.visibleRows)
+          .map((item) => <div key={props.keyExtractor(item)}>{props.renderItem({ item })}</div>),
+}));
+vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("react-native", () => ({
   ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -103,6 +118,29 @@ it("closes once a card puts its answer or reference in the composer", async () =
     await act(async () => container.querySelector<HTMLElement>("[data-card]")?.click());
     expect(onClose).toHaveBeenCalledOnce();
   } finally {
+    await unmount();
+  }
+});
+
+it("leaves offscreen history cards to the list's render window", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  harness.visibleRows = 6;
+  harness.workspace = {
+    questions: Array.from({ length: 250 }, (_, index) => ({
+      id: `Q${index + 1}`,
+      state: "answered",
+      closedAt: "2026-01-01T00:00:00.000Z",
+    })),
+  };
+  const { container, unmount } = await renderSheet();
+  try {
+    const cards = [...container.querySelectorAll("[data-card]")].map((card) =>
+      card.getAttribute("data-card"),
+    );
+    expect(cards).toEqual(["Q250", "Q249", "Q248", "Q247", "Q246"]);
+  } finally {
+    harness.visibleRows = undefined;
     await unmount();
   }
 });
