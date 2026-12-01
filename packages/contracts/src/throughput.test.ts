@@ -19,6 +19,7 @@ describe("ThroughputSummary", () => {
       generatedAt: 1,
       machine: notMeasured("a-reason-added-later"),
       scheduler: notMeasured("stopped"),
+      cpuShare: notMeasured("incomplete"),
       gates: notMeasured("missing"),
       landings: notMeasured("no-project"),
       controllerCpu: notMeasured("unsupported"),

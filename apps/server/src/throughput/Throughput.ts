@@ -17,27 +17,29 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   bucketLandings,
+  cpuShare,
   parseControllerLogLine,
+  parseJournal,
   parseProcCpuTicks,
   parseSchedulerQueue,
-  parseJournal,
+  summarizeControllerLog,
   summarizeDispatch,
   summarizeGates,
-  summarizeLatency,
 } from "./throughputReaders.ts";
 
 export class Throughput extends Context.Service<
   Throughput,
   {
     /**
-     * Reads each source at most once per its cache period; a source that fails or runs past its
-     * timeout becomes "not measured" instead of holding the response.
+     * Reads each source at most once per its cache period and answers within a fixed deadline;
+     * a source that fails or runs past its timeout becomes "not measured" instead.
      */
     readonly summary: (input: ThroughputSummaryInput) => Effect.Effect<ThroughputSummary>;
   }
@@ -58,13 +60,18 @@ const READER_TIMEOUT_MS = 2_000;
 // A stopped or wedged controller must not use up the readers' share of the request.
 const STATUS_TIMEOUT_MS = 500;
 const CPU_SAMPLE_MS = 1_000;
+// Status, then the slowest reader, with room to spare; past it every section reads timed out.
+const REQUEST_DEADLINE_MS = 3_000;
 
-const SUMMARY_CACHE_MS = 5_000;
-const STATUS_CACHE_MS = 30_000;
+const MACHINE_CACHE_MS = 5_000;
 const LATENCY_CACHE_MS = 30_000;
-// One journal read costs Sparkwing about 190 MB and 0.6 s, so it is shared for a minute.
-const GATES_CACHE_MS = 60_000;
+// One journal read costs Sparkwing about 190 MB and 0.7 s, so it is shared for a minute.
+const JOURNAL_CACHE_MS = 60_000;
+const LANDINGS_CACHE_MS = 30_000;
+const LANDINGS_CACHE_ENTRIES = 16;
+const LANDINGS_CONCURRENCY = 2;
 const BRANCH_CACHE_MS = 10 * 60_000;
+const BRANCH_CACHE_ENTRIES = 32;
 
 const DAY_MS = 86_400_000;
 const LATENCY_WINDOW_MS = 15 * 60_000;
@@ -76,6 +83,7 @@ const CLOCK_TICKS_PER_SECOND = 100;
 const SOURCE = {
   machine: "This machine",
   scheduler: "Sparkwing queue",
+  cpuShare: "Sparkwing estimate",
   gates: "Sparkwing admission journal",
   landings: "Git reflog",
   controllerCpu: "Sparkwing controller process",
@@ -88,6 +96,18 @@ const ControllerStatus = Schema.Struct({
   pid: Schema.optional(Schema.Int),
 });
 const decodeControllerStatus = Schema.decodeUnknownOption(Schema.fromJsonString(ControllerStatus));
+
+/** What `sparkwing daemon status` said, read immediately before the queue. */
+type Controller =
+  | { readonly state: "running"; readonly pid: number | null }
+  | { readonly state: "stopped" | "missing" | "no-answer" | "failed" };
+
+const CONTROLLER_DETAIL = {
+  stopped: "Sparkwing's controller is not running, so nothing is being admitted.",
+  missing: SPARKWING_MISSING,
+  "no-answer": "Sparkwing's controller did not answer in time.",
+  failed: "Sparkwing's controller status could not be read.",
+} as const;
 
 const notMeasured = (
   source: string,
@@ -142,6 +162,32 @@ const bounded = <A, E, R>(source: string, missing: string, reader: Effect.Effect
     Effect.catch((error) => failure(source, missing, error)),
   );
 
+const isNotMeasured = (value: unknown): value is ThroughputNotMeasured =>
+  typeof value === "object" && value !== null && "status" in value;
+
+/** Every section of a summary that ran out of time. */
+const timedOutSummary = (now: number): ThroughputSummary => {
+  const late = (source: string) =>
+    notMeasured(
+      source,
+      now,
+      "timed-out",
+      `The summary took longer than ${REQUEST_DEADLINE_MS / 1000} seconds.`,
+    );
+  return {
+    generatedAt: now,
+    machine: late(SOURCE.machine),
+    scheduler: late(SOURCE.scheduler),
+    cpuShare: late(SOURCE.cpuShare),
+    gates: late(SOURCE.gates),
+    landings: late(SOURCE.landings),
+    controllerCpu: late(SOURCE.controllerCpu),
+    dispatch: late(SOURCE.gates),
+    controllerLatency15m: late(SOURCE.controllerLog),
+    controllerLatency24h: late(SOURCE.controllerLog),
+  };
+};
+
 const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -156,6 +202,7 @@ const make = Effect.gen(function* () {
     string,
     { readonly remote: string; readonly branch: string | null; readonly at: number }
   >();
+  const landingReads = yield* Semaphore.make(LANDINGS_CONCURRENCY);
 
   const sparkwing = (args: ReadonlyArray<string>, maxOutputBytes: number, timeoutMs: number) =>
     runner.run({
@@ -167,16 +214,30 @@ const make = Effect.gen(function* () {
       outputMode: "truncate",
     });
 
-  const readControllerStatus = Effect.fn("Throughput.readControllerStatus")(function* () {
+  const readController = Effect.fn("Throughput.readController")(function* () {
     const output = yield* sparkwing(
       ["daemon", "status", "-o", "json"],
       64 * 1024,
       STATUS_TIMEOUT_MS,
     );
     const status = Option.getOrNull(decodeControllerStatus(output.stdout.trim()));
-    if (output.code !== 0 || status === null) return { running: false, pid: null } as const;
-    return { running: status.state === "running", pid: status.pid ?? null } as const;
+    if (output.code !== 0 || status === null) return { state: "failed" } as const;
+    if (status.state !== "running") return { state: "stopped" } as const;
+    return { state: "running", pid: status.pid ?? null } as const;
   });
+
+  const controllerNow: Effect.Effect<Controller> = readController().pipe(
+    Effect.timeout(`${STATUS_TIMEOUT_MS} millis`),
+    Effect.catch((error): Effect.Effect<Controller> => {
+      const tag =
+        typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined;
+      if (tag === "ProcessSpawnError") return Effect.succeed({ state: "missing" });
+      if (tag === "ProcessTimeoutError" || Cause.isTimeoutError(error)) {
+        return Effect.succeed({ state: "no-answer" });
+      }
+      return Effect.succeed({ state: "failed" });
+    }),
+  );
 
   const readTicks = (pid: number | null) =>
     pid === null || platform !== "linux"
@@ -201,8 +262,8 @@ const make = Effect.gen(function* () {
     const busyCores =
       total > 0 && idle >= 0 ? Math.min(cores, Math.max(0, (1 - idle / total) * cores)) : null;
     const controllerCores =
-      ticksBefore !== null && ticksAfter !== null && elapsedMs > 0
-        ? Math.max(0, (ticksAfter - ticksBefore) / CLOCK_TICKS_PER_SECOND / (elapsedMs / 1000))
+      ticksBefore !== null && ticksAfter !== null && elapsedMs > 0 && ticksAfter >= ticksBefore
+        ? (ticksAfter - ticksBefore) / CLOCK_TICKS_PER_SECOND / (elapsedMs / 1000)
         : null;
     return { cores, busyCores, controllerCores, elapsedMs };
   });
@@ -225,18 +286,17 @@ const make = Effect.gen(function* () {
       READER_TIMEOUT_MS,
     );
     const now = yield* Clock.currentTimeMillis;
-    const journal = output.code === 0 ? parseJournal(output.stdout, output.stdoutTruncated) : null;
-    if (journal === null) {
-      const failed =
-        output.code !== 0
-          ? notMeasured(SOURCE.gates, now, "failed", "Sparkwing could not read its journal.")
-          : notMeasured(
-              SOURCE.gates,
-              now,
-              "unreadable",
-              "The journal's format was not recognized.",
-            );
-      return { gates: failed, dispatch: failed };
+    const journal =
+      output.code === 0 ? parseJournal(output.stdout, output.stdoutTruncated) : "failed";
+    if (typeof journal === "string") {
+      const detail = {
+        failed: "Sparkwing could not read its journal.",
+        "output-truncated": "The journal was larger than one read may take.",
+        "no-page": "The journal's answer was empty or cut off.",
+        malformed: "Too many of the journal's records were unusable.",
+      }[journal];
+      const gap = notMeasured(SOURCE.gates, now, journal, detail);
+      return { gates: gap, dispatch: gap };
     }
     const dispatch = summarizeDispatch(journal, { now, windowMs: DISPATCH_WINDOW_MS });
     return {
@@ -253,32 +313,10 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** The queue snapshot; `busyCores` is the machine's own busy CPU at about the same moment. */
-  const readScheduler = Effect.fn("Throughput.readScheduler")(function* (
-    busyCores: Effect.Effect<number | null>,
-  ) {
-    const output = yield* sparkwing(
-      ["queue", "list", "-o", "json"],
-      QUEUE_BYTES,
-      READER_TIMEOUT_MS,
-    );
-    const busy = yield* busyCores;
-    const now = yield* Clock.currentTimeMillis;
-    if (output.code !== 0 || output.stdoutTruncated) {
-      return notMeasured(SOURCE.scheduler, now, "failed", "Sparkwing could not read its queue.");
-    }
-    const scheduler = parseSchedulerQueue(output.stdout, busy);
-    return scheduler === null
-      ? notMeasured(SOURCE.scheduler, now, "unreadable", "The queue's format was not recognized.")
-      : measured(SOURCE.scheduler, now, scheduler);
-  });
-
-  /** Reads the log backwards a chunk at a time, stopping at the window's start or the byte cap. */
+  /** The controller log's newest lines, in file order, back to the window's start or the cap. */
   const readControllerLatency = Effect.fn("Throughput.readControllerLatency")(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const durations: Array<number> = [];
-    let unparsed = 0;
-    let oldest = now;
+    const chunks: Array<ReadonlyArray<string>> = [];
     yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* fileSystem.open(path.join(sparkwingHome, "wingd", "d.log"), {
@@ -288,49 +326,34 @@ const make = Effect.gen(function* () {
         const floor = Math.max(0, size - LOG_TAIL_BYTES);
         let end = size;
         let carry = "";
-        while (end > floor && oldest >= now - LATENCY_WINDOW_MS) {
+        let reachedWindowStart = false;
+        while (end > floor && !reachedWindowStart) {
           const start = Math.max(floor, end - LOG_CHUNK_BYTES);
           const bytes = yield* file.readAlloc(end - start, { position: BigInt(start) });
           const text = new TextDecoder().decode(Option.getOrElse(bytes, () => new Uint8Array()));
           const lines = (text + carry).split("\n");
           // The first piece may be the end of a line that starts before this chunk.
           carry = start > 0 ? (lines.shift() ?? "") : "";
-          for (const line of lines) {
-            if (!line.includes("dur_ms=")) continue;
-            const request = parseControllerLogLine(line);
-            if (request === null) {
-              unparsed++;
-              continue;
-            }
-            oldest = Math.min(oldest, request.at);
-            if (request.at >= now - LATENCY_WINDOW_MS) durations.push(request.durMs);
-          }
+          chunks.unshift(lines);
+          const first = lines.find((line) => line.includes("dur_ms="));
+          const firstAt = first === undefined ? null : (parseControllerLogLine(first)?.at ?? null);
+          // A chunk that starts before the window means older chunks hold nothing we count.
+          reachedWindowStart = firstAt !== null && firstAt < now - LATENCY_WINDOW_MS;
           end = start;
           // Parsing a chunk takes a few milliseconds; let other requests run between chunks.
           yield* Effect.yieldNow;
         }
       }),
     );
-    if (unparsed > durations.length) {
-      return notMeasured(
-        SOURCE.controllerLog,
-        now,
-        "unreadable",
-        "The controller's log format was not recognized.",
-      );
-    }
-    const latency = summarizeLatency(
-      durations,
-      Math.min(LATENCY_WINDOW_MS, Math.max(0, now - oldest)),
-    );
-    return latency === null
-      ? notMeasured(
-          SOURCE.controllerLog,
-          now,
-          "idle",
-          "The controller logged no requests in the last 15 minutes.",
-        )
-      : measured(SOURCE.controllerLog, now, latency);
+    const result = summarizeControllerLog(chunks.flat(), now, LATENCY_WINDOW_MS);
+    if (typeof result !== "string") return measured(SOURCE.controllerLog, now, result);
+    const detail = {
+      unreadable: "The controller's log format was not recognized.",
+      "no-records": "No request records in the last 15 minutes of the controller's log.",
+      "clock-change": "The local clock changed its UTC offset within the last 15 minutes.",
+      "out-of-order": "The controller's log times run backwards, so its window is unknown.",
+    }[result];
+    return notMeasured(SOURCE.controllerLog, now, result, detail);
   });
 
   const resolveBranch = Effect.fn("Throughput.resolveBranch")(function* (root: string) {
@@ -340,22 +363,19 @@ const make = Effect.gen(function* () {
     const remote = yield* git.resolvePrimaryRemoteName(root);
     const branch = yield* git.resolveDefaultBranchName(root, remote);
     const entry = { remote, branch, at: now };
+    branches.delete(root);
     branches.set(root, entry);
+    // A Map iterates in insertion order, so the first key is the least recently resolved.
+    while (branches.size > BRANCH_CACHE_ENTRIES) {
+      const oldest = branches.keys().next().value;
+      if (oldest === undefined) break;
+      branches.delete(oldest);
+    }
     return entry;
   });
 
-  const readLandings = Effect.fn("Throughput.readLandings")(function* (
-    projectId: ProjectId | undefined,
-  ) {
+  const readLandings = Effect.fn("Throughput.readLandings")(function* (projectId: ProjectId) {
     const now = yield* Clock.currentTimeMillis;
-    if (projectId === undefined) {
-      return notMeasured(
-        SOURCE.landings,
-        now,
-        "no-project",
-        "Open this view beside a thread to count its project's landings.",
-      );
-    }
     const project = Option.getOrNull(yield* projects.getById(projectId));
     if (project === null) {
       return notMeasured(SOURCE.landings, now, "no-project", "The project no longer exists.");
@@ -386,6 +406,14 @@ const make = Effect.gen(function* () {
       timeoutMs: READER_TIMEOUT_MS,
       maxOutputBytes: REFLOG_BYTES,
     });
+    if (result.stdoutTruncated) {
+      return notMeasured(
+        SOURCE.landings,
+        now,
+        "output-truncated",
+        "The checkout's history was larger than one read may take.",
+      );
+    }
     const landings = result.exitCode === 0 ? bucketLandings(result.stdout, now) : null;
     return landings === null
       ? notMeasured(
@@ -397,22 +425,13 @@ const make = Effect.gen(function* () {
       : measured(SOURCE.landings, now, { projectTitle: project.title, branch, ...landings });
   });
 
-  const statusCache = yield* Cache.make({
-    capacity: 1,
-    lookup: (_key: "status") =>
-      readControllerStatus().pipe(
-        Effect.timeout(`${STATUS_TIMEOUT_MS} millis`),
-        Effect.orElseSucceed(() => ({ running: false, pid: null }) as const),
-      ),
-    timeToLive: `${STATUS_CACHE_MS} millis`,
-  });
   const journalCache = yield* Cache.make({
     capacity: 1,
     lookup: (_key: "journal") =>
       bounded(SOURCE.gates, SPARKWING_MISSING, readJournal()).pipe(
-        Effect.map((read) => ("status" in read ? { gates: read, dispatch: read } : read)),
+        Effect.map((read) => (isNotMeasured(read) ? { gates: read, dispatch: read } : read)),
       ),
-    timeToLive: `${GATES_CACHE_MS} millis`,
+    timeToLive: `${JOURNAL_CACHE_MS} millis`,
   });
   const latencyCache = yield* Cache.make({
     capacity: 1,
@@ -425,50 +444,94 @@ const make = Effect.gen(function* () {
     timeToLive: `${LATENCY_CACHE_MS} millis`,
   });
 
-  const compute = Effect.fn("Throughput.compute")(function* (projectKey: ProjectId | "") {
-    const status = yield* Cache.get(statusCache, "status");
-    const sample = yield* Effect.cached(sampleCpu(status.pid));
-    const stopped = Effect.map(Clock.currentTimeMillis, (now) =>
-      notMeasured(
-        SOURCE.scheduler,
-        now,
-        "stopped",
-        "Sparkwing's controller is not running or not installed, so nothing is being admitted.",
-      ),
-    );
-    const [cpu, scheduler, journal, landings, latency] = yield* Effect.all(
+  /** Everything about the machine, shared by every caller whatever project it asks about. */
+  const readMachine = Effect.fn("Throughput.readMachine")(function* () {
+    // Read right before the queue, because asking a stopped controller's queue starts it.
+    const controller = yield* controllerNow;
+    const pid = controller.state === "running" ? controller.pid : null;
+    const [cpu, queue, journal, latency] = yield* Effect.all(
       [
-        sample,
-        status.running
+        bounded(SOURCE.machine, "The machine's CPU could not be read.", sampleCpu(pid)),
+        controller.state === "running"
           ? bounded(
               SOURCE.scheduler,
               SPARKWING_MISSING,
-              readScheduler(Effect.map(sample, (value) => value.busyCores)),
+              sparkwing(["queue", "list", "-o", "json"], QUEUE_BYTES, READER_TIMEOUT_MS),
             )
-          : stopped,
+          : Effect.succeed(null),
         Cache.get(journalCache, "journal"),
-        bounded(
-          SOURCE.landings,
-          "Git is not installed on this machine.",
-          readLandings(projectKey === "" ? undefined : projectKey),
-        ),
         Cache.get(latencyCache, "latency"),
       ],
       { concurrency: "unbounded" },
     );
     const now = yield* Clock.currentTimeMillis;
     const [load1 = 0, load5 = 0, load15 = 0] = NodeOS.loadavg();
+    const sample = isNotMeasured(cpu) ? null : cpu;
 
-    const machine: Section<"machine"> =
-      platform === "win32"
-        ? notMeasured(SOURCE.machine, now, "unsupported", "Windows reports no load average.")
-        : measured(SOURCE.machine, now, {
-            cores: cpu.cores,
-            load1,
-            load5,
-            load15,
-            busyCores: cpu.busyCores,
-          });
+    let machine: Section<"machine">;
+    if (platform === "win32") {
+      machine = notMeasured(SOURCE.machine, now, "unsupported", "Windows reports no load average.");
+    } else if (isNotMeasured(cpu)) {
+      machine = cpu;
+    } else {
+      machine = measured(SOURCE.machine, now, {
+        cores: cpu.cores,
+        load1,
+        load5,
+        load15,
+        busyCores: cpu.busyCores,
+      });
+    }
+
+    let scheduler: Section<"scheduler">;
+    let share: Section<"cpuShare">;
+    const reading =
+      controller.state === "running" &&
+      queue !== null &&
+      !isNotMeasured(queue) &&
+      queue.code === 0 &&
+      !queue.stdoutTruncated
+        ? parseSchedulerQueue(queue.stdout)
+        : null;
+    if (reading === null) {
+      let gap: ThroughputNotMeasured;
+      if (controller.state !== "running") {
+        gap = notMeasured(
+          SOURCE.scheduler,
+          now,
+          controller.state,
+          CONTROLLER_DETAIL[controller.state],
+        );
+      } else if (queue !== null && isNotMeasured(queue)) {
+        gap = queue;
+      } else {
+        gap = notMeasured(
+          SOURCE.scheduler,
+          now,
+          "unreadable",
+          "The queue's answer was not recognized.",
+        );
+      }
+      scheduler = gap;
+      share = { ...gap, source: SOURCE.cpuShare };
+    } else {
+      scheduler = measured(SOURCE.scheduler, now, reading.scheduler);
+      const estimate = cpuShare(reading.scheduler);
+      const sampledAt = now - (reading.measurementAgeMs ?? 0);
+      share =
+        typeof estimate !== "string"
+          ? measured(SOURCE.cpuShare, sampledAt, estimate)
+          : notMeasured(
+              SOURCE.cpuShare,
+              sampledAt,
+              estimate,
+              {
+                incomplete: "Sparkwing has not yet sampled every admitted job's CPU.",
+                "no-external": "Sparkwing reported no figure for CPU outside admitted jobs.",
+                "no-cpu": "Sparkwing measured no CPU use to divide.",
+              }[estimate],
+            );
+    }
 
     let controllerCpu: Section<"controllerCpu">;
     if (platform !== "linux") {
@@ -478,14 +541,14 @@ const make = Effect.gen(function* () {
         "unsupported",
         "Measured on Linux only.",
       );
-    } else if (!status.running) {
+    } else if (controller.state !== "running") {
       controllerCpu = notMeasured(
         SOURCE.controllerCpu,
         now,
-        "stopped",
-        "Sparkwing's controller is not running or not installed.",
+        controller.state,
+        CONTROLLER_DETAIL[controller.state],
       );
-    } else if (cpu.controllerCores === null) {
+    } else if (sample === null || sample.controllerCores === null) {
       controllerCpu = notMeasured(
         SOURCE.controllerCpu,
         now,
@@ -494,9 +557,9 @@ const make = Effect.gen(function* () {
       );
     } else {
       controllerCpu = measured(SOURCE.controllerCpu, now, {
-        cores: cpu.controllerCores,
-        share: cpu.cores > 0 ? Math.min(1, cpu.controllerCores / cpu.cores) : 0,
-        sampleMs: cpu.elapsedMs,
+        cores: sample.controllerCores,
+        share: sample.cores > 0 ? Math.min(1, sample.controllerCores / sample.cores) : 0,
+        sampleMs: sample.elapsedMs,
       });
     }
 
@@ -504,31 +567,61 @@ const make = Effect.gen(function* () {
       generatedAt: now,
       machine,
       scheduler,
+      cpuShare: share,
       gates: journal.gates,
       dispatch: journal.dispatch,
-      landings,
       controllerCpu,
       controllerLatency15m: latency,
       controllerLatency24h: notMeasured(
         SOURCE.controllerLog,
         now,
         "too-costly",
-        "The controller logs about 130 MB a day, more than one request may read, and Sparkwing does not report this figure itself.",
+        `A request reads at most ${LOG_TAIL_BYTES / 1024 / 1024} MiB of the controller's log, which covers minutes on a busy machine, and Sparkwing does not report this figure itself.`,
       ),
-    } satisfies ThroughputSummary;
+    } satisfies Omit<ThroughputSummary, "landings">;
   });
 
-  const summaryCache = yield* Cache.make({
-    capacity: 16,
-    lookup: compute,
-    timeToLive: `${SUMMARY_CACHE_MS} millis`,
+  const machineCache = yield* Cache.make({
+    capacity: 1,
+    lookup: (_key: "machine") => readMachine(),
+    timeToLive: `${MACHINE_CACHE_MS} millis`,
+  });
+  // Only an existing project reaches git, and at most a few projects read their reflogs at once.
+  const landingsCache = yield* Cache.make({
+    capacity: LANDINGS_CACHE_ENTRIES,
+    lookup: (projectId: ProjectId) =>
+      landingReads.withPermit(
+        bounded(SOURCE.landings, "Git is not installed on this machine.", readLandings(projectId)),
+      ),
+    timeToLive: `${LANDINGS_CACHE_MS} millis`,
   });
 
-  return Throughput.of({
-    summary: Effect.fn("Throughput.summary")(function* (input) {
-      return yield* Cache.get(summaryCache, input.projectId ?? "");
-    }),
+  const summary = Effect.fn("Throughput.summary")(function* (input: ThroughputSummaryInput) {
+    const read = Effect.all(
+      [
+        Cache.get(machineCache, "machine"),
+        input.projectId === undefined
+          ? Effect.map(Clock.currentTimeMillis, (now) =>
+              notMeasured(
+                SOURCE.landings,
+                now,
+                "no-project",
+                "Open this view beside a thread to count its project's landings.",
+              ),
+            )
+          : Cache.get(landingsCache, input.projectId),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map(([machine, landings]): ThroughputSummary => ({ ...machine, landings })),
+      Effect.timeout(`${REQUEST_DEADLINE_MS} millis`),
+    );
+    return yield* read.pipe(
+      Effect.catch(() => Effect.map(Clock.currentTimeMillis, timedOutSummary)),
+    );
   });
+
+  return Throughput.of({ summary });
 });
 
 export const layer = Layer.effect(Throughput, make);

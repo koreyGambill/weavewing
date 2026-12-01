@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Fixtures write journal and log timestamps the way Sparkwing does.
 import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -21,6 +20,7 @@ import * as Throughput from "./Throughput.ts";
 
 const NOW = Date.parse("2026-11-30T18:30:00Z");
 const PROJECT_ID = ProjectId.make("project-throughput");
+const OTHER_PROJECT_ID = ProjectId.make("project-other");
 
 type Reply = { readonly stdout: string; readonly code?: number } | "missing" | "hang";
 
@@ -33,22 +33,22 @@ interface Fixture {
   readonly log?: string;
 }
 
+// @effect-diagnostics-next-line globalDate:off -- Fixtures write ISO times the way Sparkwing does.
+const iso = (at: number) => new Date(at).toISOString();
+
 const RUNNING: Reply = { stdout: JSON.stringify({ state: "running", pid: process.pid }) };
 const QUEUE: Reply = {
   stdout: JSON.stringify({
     resources: [{ key: "cores", capacity: 16, held: 4, external: 6 }],
     holders: [{ usage: { cpu_measured: true, current_cpu_cores: 2 } }],
     waiters: [{}],
+    external_measurement_age_ms: 4_000,
   }),
 };
 const EVENTS: Reply = {
   stdout: [
-    {
-      ts: new Date(NOW - 600_000).toISOString(),
-      kind: "grant",
-      data: { lease_id: "a", wait_ms: 1_000 },
-    },
-    { ts: new Date(NOW - 300_000).toISOString(), kind: "release", data: { lease_id: "a" } },
+    { ts: iso(NOW - 600_000), kind: "grant", data: { lease_id: "a", wait_ms: 1_000 } },
+    { ts: iso(NOW - 300_000), kind: "release", data: { lease_id: "a" } },
     { kind: "page", truncated: false },
   ]
     .map((record) => JSON.stringify(record))
@@ -56,6 +56,7 @@ const EVENTS: Reply = {
 };
 
 function logTime(at: number) {
+  // @effect-diagnostics-next-line globalDate:off -- The controller writes local wall-clock time.
   const date = new Date(at);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
@@ -63,12 +64,20 @@ function logTime(at: number) {
 const logLine = (at: number, durMs: number) =>
   `${logTime(at)} INFO http request_id=r method=GET route=/api/v1/runs status=200 dur_ms=${durMs}\n`;
 
+/** What the service asked of its processes, git and the log file. */
+interface Calls {
+  readonly processes: Map<string, number>;
+  git: number;
+  /** Bytes and positions requested from the controller's log. */
+  readonly logReads: Array<{ readonly bytes: number; readonly position: number }>;
+}
+
 /** Runs `body` against the service with fake Sparkwing, Git and project readers and a temp home. */
 function withThroughput<A, E>(
   fixture: Fixture,
   body: (
     service: Throughput.Throughput["Service"],
-    calls: Map<string, number>,
+    calls: Calls,
     home: string,
   ) => Effect.Effect<A, E>,
 ) {
@@ -87,11 +96,11 @@ function withThroughput<A, E>(
         fixture.log,
       );
     }
-    const calls = new Map<string, number>();
+    const calls: Calls = { processes: new Map(), git: 0, logReads: [] };
     const runner = ProcessRunner.ProcessRunner.of({
       run: (input) => {
         const key = input.args.slice(0, 2).join(" ");
-        calls.set(key, (calls.get(key) ?? 0) + 1);
+        calls.processes.set(key, (calls.processes.get(key) ?? 0) + 1);
         const reply =
           key === "daemon status"
             ? (fixture.status ?? RUNNING)
@@ -121,49 +130,80 @@ function withThroughput<A, E>(
       },
     });
     const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
-      resolvePrimaryRemoteName: () => Effect.succeed("origin"),
-      resolveDefaultBranchName: () => Effect.succeed("main"),
+      resolvePrimaryRemoteName: () => Effect.sync(() => (calls.git++, "origin")),
+      resolveDefaultBranchName: () => Effect.sync(() => (calls.git++, "main")),
       execute: (input) =>
-        fixture.reflog === "fail"
-          ? Effect.fail(
-              new GitCommandError({
-                operation: input.operation,
-                command: "git",
-                cwd: input.cwd,
-                detail: `fatal: not a git repository: ${input.cwd}`,
-              }),
-            )
-          : Effect.succeed({
-              exitCode: ChildProcessSpawner.ExitCode(0),
-              stdout:
-                fixture.reflog ??
-                `origin/main@{${Math.floor((NOW - 60_000) / 1000)}}\tupdate by push`,
-              stderr: "",
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            }),
+        Effect.suspend(() => {
+          calls.git++;
+          return fixture.reflog === "fail"
+            ? Effect.fail(
+                new GitCommandError({
+                  operation: input.operation,
+                  command: "git",
+                  cwd: input.cwd,
+                  detail: `fatal: not a git repository: ${input.cwd}`,
+                }),
+              )
+            : Effect.succeed({
+                exitCode: ChildProcessSpawner.ExitCode(0),
+                stdout:
+                  fixture.reflog ??
+                  `origin/main@{${Math.floor((NOW - 60_000) / 1000)}}\tupdate by push`,
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              });
+        }),
+    });
+    const project = (id: ProjectId, title: string) => ({
+      id,
+      title,
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      deletedAt: null,
     });
     const projects = Layer.mock(ProjectService.ProjectService)({
       getById: (id) =>
         Effect.succeed(
           id === PROJECT_ID
-            ? Option.some({
-                id,
-                title: "Weavewing",
-                workspaceRoot,
-                defaultModelSelection: null,
-                scripts: [],
-                createdAt: "2026-11-01T00:00:00.000Z",
-                updatedAt: "2026-11-01T00:00:00.000Z",
-                deletedAt: null,
-              })
-            : Option.none(),
+            ? Option.some(project(id, "Weavewing"))
+            : id === OTHER_PROJECT_ID
+              ? Option.some(project(id, "Other"))
+              : Option.none(),
+        ),
+    });
+    // Records what the service asks of the log file, so a whole-file read would show here.
+    const recordingFileSystem = FileSystem.FileSystem.of({
+      ...fileSystem,
+      open: (file, options) =>
+        Effect.map(
+          fileSystem.open(file, options),
+          (handle) =>
+            new Proxy(handle, {
+              get(target, property) {
+                if (property === "readAlloc") {
+                  return (size: number, readOptions?: FileSystem.File.ReadOptions) => {
+                    calls.logReads.push({
+                      bytes: size,
+                      position: Number(readOptions?.position ?? 0),
+                    });
+                    return target.readAlloc(size, readOptions);
+                  };
+                }
+                const value: unknown = Reflect.get(target, property);
+                return typeof value === "function" ? value.bind(target) : value;
+              },
+            }),
         ),
     });
     const layer = Throughput.layer.pipe(
       Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner)),
       Layer.provide(git),
       Layer.provide(projects),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, recordingFileSystem)),
     );
     return yield* Effect.gen(function* () {
       return yield* body(yield* Throughput.Throughput, calls, home);
@@ -188,42 +228,29 @@ const summarize = (
     return yield* Fiber.join(pending);
   });
 
-const statuses = (summary: ThroughputSummary) => ({
-  machine: summary.machine.status,
-  scheduler: summary.scheduler.status,
-  gates: summary.gates.status,
-  landings: summary.landings.status,
-  controllerLatency15m: summary.controllerLatency15m.status,
-  controllerLatency24h: summary.controllerLatency24h.status,
-});
-
 describe("Throughput", () => {
   it.effect("measures every section from its source, each with its time and source", () =>
     withThroughput({ log: logLine(NOW - 60_000, 80) + logLine(NOW - 30_000, 120) }, (service) =>
       Effect.gen(function* () {
         const summary = yield* summarize(service);
-        expect(statuses(summary)).toEqual({
-          machine: "measured",
-          scheduler: "measured",
-          gates: "measured",
-          landings: "measured",
-          controllerLatency15m: "measured",
-          controllerLatency24h: "not-measured",
-        });
+        expect(summary.machine.status).toBe("measured");
         expect(summary.scheduler).toMatchObject({
           source: "Sparkwing queue",
           measuredAt: NOW + 1_000,
           data: { capacityCores: 16, heldCores: 4, admittedCores: 2, externalCores: 6, waiting: 1 },
         });
+        // Sparkwing's own figures only, dated when Sparkwing measured them.
+        expect(summary.cpuShare).toMatchObject({
+          source: "Sparkwing estimate",
+          measuredAt: NOW + 1_000 - 4_000,
+          data: { share: 0.75 },
+        });
         expect(summary.gates).toMatchObject({
           data: { admitted: 1, waitP50Ms: 1_000, finished: 1, runP50Ms: 300_000 },
         });
-        expect(summary.dispatch).toMatchObject({
-          source: "Sparkwing admission journal",
-          data: { windowMs: 900_000, grants: 1 },
-        });
+        expect(summary.dispatch).toMatchObject({ data: { windowMs: 900_000, grants: 1 } });
         expect(summary.landings).toMatchObject({
-          data: { projectTitle: "Weavewing", branch: "main", byPush: 1, byFetch: 0 },
+          data: { projectTitle: "Weavewing", branch: "main", byPush: 1, byFetch: 0, byOther: 0 },
         });
         expect(summary.controllerLatency15m).toMatchObject({
           data: { requests: 2, meanMs: 100, windowMs: 60_000 },
@@ -236,28 +263,42 @@ describe("Throughput", () => {
   it.effect("reads each missing source as not measured, never as zero", () =>
     withThroughput(
       { status: "missing", queue: "missing", events: "missing", reflog: "fail" },
-      (service) =>
+      (service, calls) =>
         Effect.gen(function* () {
           const summary = yield* summarize(service);
-          expect(summary.scheduler).toMatchObject({ status: "not-measured", reason: "stopped" });
+          expect(summary.scheduler).toMatchObject({ status: "not-measured", reason: "missing" });
+          expect(summary.cpuShare).toMatchObject({ status: "not-measured", reason: "missing" });
           expect(summary.gates).toMatchObject({ status: "not-measured", reason: "missing" });
           expect(summary.dispatch).toMatchObject({ status: "not-measured", reason: "missing" });
           expect(summary.landings).toMatchObject({ status: "not-measured", reason: "failed" });
-          expect(summary.controllerCpu).toMatchObject({
-            status: "not-measured",
-            reason: "stopped",
-          });
-          expect(summary.controllerLatency15m).toMatchObject({
-            status: "not-measured",
-            reason: "missing",
-          });
-          // A stopped controller is never asked for its queue, which would start it.
-          expect(summary.machine.status).toBe("measured");
+          expect(summary.controllerCpu).toMatchObject({ reason: "missing" });
+          expect(summary.controllerLatency15m).toMatchObject({ reason: "missing" });
+          // A controller that is not there is never asked for its queue, which would start it.
+          expect(calls.processes.get("queue list")).toBeUndefined();
         }),
     ),
   );
 
-  it.effect("reads unrecognized output as unreadable", () =>
+  it.effect("reads the share as not measured while an admitted job has no CPU sample", () =>
+    withThroughput(
+      {
+        queue: {
+          stdout: JSON.stringify({
+            resources: [{ key: "cores", capacity: 16, held: 2, external: 6 }],
+            holders: [{ usage: { cpu_measured: false } }],
+          }),
+        },
+      },
+      (service) =>
+        Effect.gen(function* () {
+          const summary = yield* summarize(service);
+          expect(summary.scheduler.status).toBe("measured");
+          expect(summary.cpuShare).toMatchObject({ status: "not-measured", reason: "incomplete" });
+        }),
+    ),
+  );
+
+  it.effect("reads unrecognized output as not measured", () =>
     withThroughput(
       {
         queue: { stdout: "{}" },
@@ -268,7 +309,7 @@ describe("Throughput", () => {
         Effect.gen(function* () {
           const summary = yield* summarize(service);
           expect(summary.scheduler).toMatchObject({ reason: "unreadable" });
-          expect(summary.gates).toMatchObject({ reason: "unreadable" });
+          expect(summary.gates).toMatchObject({ reason: "no-page" });
           expect(summary.controllerLatency15m).toMatchObject({ reason: "unreadable" });
         }),
     ),
@@ -285,51 +326,85 @@ describe("Throughput", () => {
     ),
   );
 
-  it.effect("treats a controller that does not answer its status as stopped", () =>
-    withThroughput({ status: "hang" }, (service, calls) =>
-      Effect.gen(function* () {
-        const summary = yield* summarize(service, { projectId: PROJECT_ID }, "2 seconds");
-        expect(summary.scheduler).toMatchObject({ reason: "stopped" });
-        expect(calls.get("queue list")).toBeUndefined();
-      }),
-    ),
-  );
-
   it.effect(
-    "shares one reading between concurrent requests and keeps the journal for a minute",
+    "says the controller did not answer when its status times out, and skips its queue",
     () =>
-      withThroughput({}, (service, calls) =>
+      withThroughput({ status: "hang" }, (service, calls) =>
         Effect.gen(function* () {
-          const first = yield* service.summary({ projectId: PROJECT_ID }).pipe(Effect.forkChild);
-          const second = yield* service.summary({ projectId: PROJECT_ID }).pipe(Effect.forkChild);
-          yield* TestClock.adjust("1 second");
-          expect(yield* Fiber.join(first)).toBe(yield* Fiber.join(second));
-          expect(calls.get("queue list")).toBe(1);
-          expect(calls.get("daemon events")).toBe(1);
-
-          yield* TestClock.adjust("10 seconds");
-          yield* summarize(service);
-          expect(calls.get("queue list")).toBe(2);
-          expect(calls.get("daemon events")).toBe(1);
-
-          yield* TestClock.adjust("1 minute");
-          yield* summarize(service);
-          expect(calls.get("daemon events")).toBe(2);
+          const summary = yield* summarize(service, { projectId: PROJECT_ID }, "2 seconds");
+          expect(summary.scheduler).toMatchObject({
+            reason: "no-answer",
+            detail: "Sparkwing's controller did not answer in time.",
+          });
+          expect(calls.processes.get("queue list")).toBeUndefined();
         }),
       ),
   );
 
-  it.effect("never reads the controller's log past its byte cap", () => {
+  it.effect("shares one machine reading between requests for different projects", () =>
+    withThroughput({}, (service, calls) =>
+      Effect.gen(function* () {
+        const first = yield* service.summary({ projectId: PROJECT_ID }).pipe(Effect.forkChild);
+        const second = yield* service
+          .summary({ projectId: OTHER_PROJECT_ID })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        const [a, b] = [yield* Fiber.join(first), yield* Fiber.join(second)];
+        expect(a.landings).toMatchObject({ data: { projectTitle: "Weavewing" } });
+        expect(b.landings).toMatchObject({ data: { projectTitle: "Other" } });
+        // One status read precedes each machine reading and its CPU sample.
+        expect(calls.processes.get("daemon status")).toBe(1);
+        expect(calls.processes.get("queue list")).toBe(1);
+        expect(calls.processes.get("daemon events")).toBe(1);
+      }),
+    ),
+  );
+
+  it.effect("does no git work for a project that does not exist", () =>
+    withThroughput({}, (service, calls) =>
+      Effect.gen(function* () {
+        const summary = yield* summarize(service, { projectId: ProjectId.make("project-gone") });
+        expect(summary.landings).toMatchObject({ status: "not-measured", reason: "no-project" });
+        expect(calls.git).toBe(0);
+      }),
+    ),
+  );
+
+  it.effect("keeps the journal for a minute and the controller log for half a minute", () =>
+    withThroughput({ log: logLine(NOW - 30_000, 7) }, (service, calls) =>
+      Effect.gen(function* () {
+        yield* summarize(service);
+        const logReads = calls.logReads.length;
+        expect(logReads).toBeGreaterThan(0);
+        yield* TestClock.adjust("10 seconds");
+        yield* summarize(service);
+        expect(calls.processes.get("queue list")).toBe(2);
+        expect(calls.processes.get("daemon events")).toBe(1);
+        expect(calls.logReads.length).toBe(logReads);
+        yield* TestClock.adjust("30 seconds");
+        yield* summarize(service);
+        expect(calls.logReads.length).toBeGreaterThan(logReads);
+        yield* TestClock.adjust("1 minute");
+        yield* summarize(service);
+        expect(calls.processes.get("daemon events")).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect("never asks the controller's log for more than its byte cap", () => {
     const line = logLine(NOW - 30_000, 7);
-    const old = logLine(NOW - 60_000, 99_999);
     const recent = line.repeat(Math.ceil(Throughput.LOG_TAIL_BYTES / line.length) + 10);
-    return withThroughput({ log: old.repeat(20_000) + recent }, (service) =>
+    const old = logLine(NOW - 60_000, 99_999).repeat(20_000);
+    const size = old.length + recent.length;
+    return withThroughput({ log: old + recent }, (service, calls) =>
       Effect.gen(function* () {
         const summary = yield* summarize(service);
-        expect(summary.controllerLatency15m).toMatchObject({
-          status: "measured",
-          data: { meanMs: 7, p90Ms: 7 },
-        });
+        expect(summary.controllerLatency15m).toMatchObject({ data: { meanMs: 7, p90Ms: 7 } });
+        const requested = calls.logReads.reduce((sum, read) => sum + read.bytes, 0);
+        expect(requested).toBeLessThanOrEqual(Throughput.LOG_TAIL_BYTES);
+        expect(Math.min(...calls.logReads.map((read) => read.position))).toBeGreaterThanOrEqual(
+          size - Throughput.LOG_TAIL_BYTES,
+        );
       }),
     );
   });

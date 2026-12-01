@@ -44,25 +44,37 @@ export type ThroughputMachine = typeof ThroughputMachine.Type;
 
 const ThroughputScheduler = Schema.Struct({
   capacityCores: Cores,
-  /** Cores admitted runs hold as leases. */
+  /** Cores reserved by the leases of admitted jobs. */
   heldCores: Cores,
-  /** CPU admitted runs used, as the scheduler measured it. */
+  /** CPU admitted jobs used when Sparkwing last sampled them. */
   admittedCores: Cores,
-  /** False when some admitted run has no CPU measurement yet. */
+  /** False when some admitted job has no CPU sample yet. */
   admittedMeasured: Schema.Boolean,
-  /** CPU used outside admitted runs, as the scheduler measured it. */
-  externalCores: Cores,
+  /** CPU used outside admitted jobs, Sparkwing's smoothed estimate; null when it reports none. */
+  externalCores: Schema.NullOr(Cores),
+  /** Jobs that asked the machine's admission for cores and are still waiting. */
   waiting: NonNegativeInt,
-  /** Share of busy CPU outside admitted runs; null when busy CPU is unknown or zero. */
-  outsideShare: Schema.NullOr(Share),
 });
 export type ThroughputScheduler = typeof ThroughputScheduler.Type;
+
+/**
+ * Sparkwing's own estimate of the CPU outside admitted jobs, `external / (admitted + external)`,
+ * from one queue snapshot; `measuredAt` is when Sparkwing measured it.
+ */
+const ThroughputCpuShare = Schema.Struct({
+  share: Share,
+  admittedCores: Cores,
+  externalCores: Cores,
+});
+export type ThroughputCpuShare = typeof ThroughputCpuShare.Type;
 
 const ThroughputGates = Schema.Struct({
   /** The span the records cover: 24 hours, or less when the read stopped at its cap. */
   windowMs: NonNegativeInt,
   /** Jobs the scheduler admitted in the window. */
   admitted: NonNegativeInt,
+  /** Admitted jobs whose grant reported a wait; the wait statistics cover only these. */
+  waitSamples: NonNegativeInt,
   waitP50Ms: Schema.NullOr(NonNegativeInt),
   waitP90Ms: Schema.NullOr(NonNegativeInt),
   waitedOver5Min: NonNegativeInt,
@@ -101,6 +113,8 @@ const ThroughputLandings = Schema.Struct({
   byPush: NonNegativeInt,
   /** Updates recorded when this checkout fetched, which fold several landings into one. */
   byFetch: NonNegativeInt,
+  /** Updates whose reflog message is neither a push nor a fetch, such as a manual update. */
+  byOther: NonNegativeInt,
   lastUpdateAt: Schema.NullOr(EpochMillis),
   /** The checkout's history of the branch starts here; earlier buckets are null. */
   measuredSince: EpochMillis,
@@ -132,6 +146,7 @@ export type ThroughputSummaryInput = typeof ThroughputSummaryInput.Type;
 
 const ThroughputMachineSection = throughputSection(ThroughputMachine);
 const ThroughputSchedulerSection = throughputSection(ThroughputScheduler);
+const ThroughputCpuShareSection = throughputSection(ThroughputCpuShare);
 const ThroughputGatesSection = throughputSection(ThroughputGates);
 const ThroughputLandingsSection = throughputSection(ThroughputLandings);
 const ThroughputControllerCpuSection = throughputSection(ThroughputControllerCpu);
@@ -143,6 +158,7 @@ export const ThroughputSummary = Schema.Struct({
   generatedAt: EpochMillis,
   machine: ThroughputMachineSection,
   scheduler: ThroughputSchedulerSection,
+  cpuShare: ThroughputCpuShareSection,
   gates: ThroughputGatesSection,
   landings: ThroughputLandingsSection,
   controllerCpu: ThroughputControllerCpuSection,

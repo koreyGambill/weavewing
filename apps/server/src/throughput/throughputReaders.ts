@@ -1,6 +1,6 @@
-// @effect-diagnostics globalDate:off -- Hour and day buckets and the controller's log lines use the host's local time zone.
 import type {
   ThroughputBucket,
+  ThroughputCpuShare,
   ThroughputDispatch,
   ThroughputGates,
   ThroughputLatency,
@@ -11,18 +11,16 @@ import * as Schema from "effect/Schema";
 
 const HOUR_MS = 3_600_000;
 const FIVE_MINUTES_MS = 300_000;
+// A journal with more unusable records than this is not trusted at all.
+const MAX_SKIPPED_SHARE = 0.05;
+// Log lines a few seconds out of order are concurrent writers; more means the clock moved.
+const LOG_ORDER_TOLERANCE_MS = 2_000;
 
 /** Nearest-rank percentile of an ascending list, or null when it is empty. */
 export function percentile(sorted: ReadonlyArray<number>, fraction: number): number | null {
   if (sorted.length === 0) return null;
   const rank = Math.max(1, Math.ceil(fraction * sorted.length));
   return sorted[Math.min(sorted.length, rank) - 1] ?? null;
-}
-
-/** Share of busy CPU that admitted runs did not use; null when busy CPU is unknown or zero. */
-export function outsideShare(admittedCores: number, busyCores: number | null): number | null {
-  if (busyCores === null || !(busyCores > 0)) return null;
-  return Math.min(1, Math.max(0, 1 - Math.min(admittedCores, busyCores) / busyCores));
 }
 
 const QueueSnapshot = Schema.Struct({
@@ -49,18 +47,18 @@ const QueueSnapshot = Schema.Struct({
     ),
   ),
   waiters: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+  external_measurement_age_ms: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 const decodeQueueSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(QueueSnapshot));
 
-/**
- * Reads `sparkwing queue list -o json`. `busyCores` is the machine's own busy CPU over the same
- * moment; without it the scheduler's admitted and external split stands in, as the throughput
- * report does. Null when the output is not a queue snapshot with a cores resource.
- */
-export function parseSchedulerQueue(
-  stdout: string,
-  busyCores: number | null,
-): ThroughputScheduler | null {
+/** One queue snapshot and how old Sparkwing's external measurement in it was. */
+export interface QueueReading {
+  readonly scheduler: ThroughputScheduler;
+  readonly measurementAgeMs: number | null;
+}
+
+/** Reads `sparkwing queue list -o json`; null when it is not a snapshot with a cores resource. */
+export function parseSchedulerQueue(stdout: string): QueueReading | null {
   const snapshot = Option.getOrNull(decodeQueueSnapshot(stdout.trim()));
   const cores = snapshot?.resources.find((resource) => resource.key === "cores");
   if (!snapshot || !cores) return null;
@@ -69,19 +67,48 @@ export function parseSchedulerQueue(
     (sum, holder) => sum + Math.max(0, holder.usage?.current_cpu_cores ?? 0),
     0,
   );
-  const externalCores = Math.max(0, cores.external ?? 0);
-  const busy = busyCores ?? admittedCores + externalCores;
+  const age = snapshot.external_measurement_age_ms;
   return {
-    capacityCores: Math.max(0, cores.capacity),
-    heldCores: Math.max(0, cores.held),
-    admittedCores,
-    admittedMeasured: holders.every((holder) => holder.usage?.cpu_measured === true),
-    externalCores,
-    waiting: snapshot.waiters?.length ?? 0,
-    outsideShare: outsideShare(admittedCores, busy),
+    scheduler: {
+      capacityCores: Math.max(0, cores.capacity),
+      heldCores: Math.max(0, cores.held),
+      admittedCores,
+      // A holder without a sample yet would count as zero, so its absence makes the split partial.
+      admittedMeasured: holders.every(
+        (holder) =>
+          holder.usage?.cpu_measured === true && typeof holder.usage.current_cpu_cores === "number",
+      ),
+      externalCores:
+        typeof cores.external === "number" && Number.isFinite(cores.external)
+          ? Math.max(0, cores.external)
+          : null,
+      waiting: snapshot.waiters?.length ?? 0,
+    },
+    measurementAgeMs: typeof age === "number" && Number.isFinite(age) && age >= 0 ? age : null,
   };
 }
 
+/** Why Sparkwing's CPU split cannot be divided into a share. */
+export type CpuShareGap = "incomplete" | "no-external" | "no-cpu";
+
+/**
+ * Sparkwing's estimate of the CPU outside admitted jobs, from its own admitted and external
+ * figures only; never mixed with another sampler's busy CPU.
+ */
+export function cpuShare(scheduler: ThroughputScheduler): ThroughputCpuShare | CpuShareGap {
+  if (!scheduler.admittedMeasured) return "incomplete";
+  if (scheduler.externalCores === null) return "no-external";
+  const total = scheduler.admittedCores + scheduler.externalCores;
+  if (!(total > 0)) return "no-cpu";
+  return {
+    share: scheduler.externalCores / total,
+    admittedCores: scheduler.admittedCores,
+    externalCores: scheduler.externalCores,
+  };
+}
+
+const JournalPage = Schema.Struct({ kind: Schema.Literal("page"), truncated: Schema.Boolean });
+const decodeJournalPage = Schema.decodeUnknownOption(Schema.fromJsonString(JournalPage));
 const JournalLine = Schema.Struct({
   ts: Schema.String,
   kind: Schema.String,
@@ -92,52 +119,65 @@ const JournalLine = Schema.Struct({
     }),
   ),
 });
-const decodeJournalRecord = Schema.decodeUnknownOption(Schema.fromJsonString(JournalLine));
+const decodeJournalLine = Schema.decodeUnknownOption(Schema.fromJsonString(JournalLine));
 
 interface JournalRecord {
   readonly at: number;
-  readonly kind: string;
-  readonly lease: string | undefined;
-  readonly waitMs: number;
+  readonly kind: "grant" | "release";
+  readonly lease: string;
+  /** Absent when the grant did not report its wait. */
+  readonly waitMs: number | null;
 }
 
-/** A read of the admission journal: its records, oldest first, and whether it stopped at a cap. */
+/** A read of the admission journal: its usable records, oldest first, and whether it was capped. */
 export interface Journal {
   readonly records: ReadonlyArray<JournalRecord>;
   readonly truncated: boolean;
+  readonly skipped: number;
 }
 
+/** Why a journal read is not trusted. */
+export type JournalGap = "output-truncated" | "no-page" | "malformed";
+
 /**
- * Parses `sparkwing daemon events --kind grant,release -o json`. Null when no line is a journal
- * record and no page record closes the output, so a changed format reads as unreadable rather
- * than as an idle day.
+ * Parses `sparkwing daemon events --kind grant,release -o json`. Its last line must be the page
+ * record, so an empty but complete answer is a real quiet day while a blank or cut-off one is not.
+ * A grant or release without its lease or time is skipped and counted.
  */
-export function parseJournal(stdout: string, outputTruncated: boolean): Journal | null {
+export function parseJournal(stdout: string, outputTruncated: boolean): Journal | JournalGap {
+  if (outputTruncated) return "output-truncated";
+  const lines = stdout.split("\n").filter((line) => line.trim() !== "");
+  const page = Option.getOrNull(decodeJournalPage(lines.at(-1) ?? ""));
+  if (page === null) return "no-page";
   const records: Array<JournalRecord> = [];
-  let page = false;
-  let pageTruncated = false;
-  for (const line of stdout.split("\n")) {
-    if (line.trim() === "") continue;
-    if (line.includes('"kind":"page"')) {
-      page = true;
-      pageTruncated = line.includes('"truncated":true');
+  let skipped = 0;
+  for (const line of lines.slice(0, -1)) {
+    const record = Option.getOrNull(decodeJournalLine(line));
+    const at = record === null ? Number.NaN : Date.parse(record.ts);
+    const lease = record?.data?.lease_id;
+    if (
+      record === null ||
+      (record.kind !== "grant" && record.kind !== "release") ||
+      !Number.isFinite(at) ||
+      lease === undefined ||
+      lease === ""
+    ) {
+      skipped++;
       continue;
     }
-    const record = Option.getOrNull(decodeJournalRecord(line));
-    const at = record === null ? Number.NaN : Date.parse(record.ts);
-    if (record === null || !Number.isFinite(at)) continue;
+    const wait = record.data?.wait_ms;
     records.push({
       at,
       kind: record.kind,
-      lease: record.data?.lease_id,
-      waitMs: Math.max(0, Math.round(record.data?.wait_ms ?? 0)),
+      lease,
+      waitMs:
+        record.kind === "grant" && typeof wait === "number" && Number.isFinite(wait) && wait >= 0
+          ? Math.round(wait)
+          : null,
     });
   }
-  if (records.length === 0 && !page && stdout.trim() !== "") return null;
-  return {
-    records: records.toSorted((a, b) => a.at - b.at),
-    truncated: outputTruncated || pageTruncated,
-  };
+  if (skipped > 0 && skipped / (records.length + skipped) > MAX_SKIPPED_SHARE) return "malformed";
+  return { records: records.toSorted((a, b) => a.at - b.at), truncated: page.truncated, skipped };
 }
 
 /**
@@ -150,38 +190,46 @@ function coveredMs(journal: Journal, now: number, windowMs: number): number {
   return Math.min(windowMs, Math.max(0, now - oldest));
 }
 
+/** Records inside `(now - windowMs, now]`; later ones come from a clock ahead of ours. */
+function inWindow(journal: Journal, now: number, windowMs: number) {
+  return journal.records.filter((record) => record.at > now - windowMs && record.at <= now);
+}
+
 /**
- * Admission statistics: each grant is one admitted job with its queue wait, and the release of
- * its lease ends its run.
+ * Admission statistics: each grant is one admitted job, and the first release of its lease ends
+ * its run. Waits cover only grants that reported one.
  */
 export function summarizeGates(
   journal: Journal,
   input: { readonly now: number; readonly windowMs: number },
 ): ThroughputGates {
-  const grants = new Map<string, { readonly at: number; readonly waitMs: number }>();
-  const unleased: Array<number> = [];
+  const grants = new Map<string, number>();
+  const released = new Set<string>();
+  const waits: Array<number> = [];
   const runs: Array<number> = [];
-  for (const record of journal.records) {
-    if (record.at < input.now - input.windowMs) continue;
+  let admitted = 0;
+  for (const record of inWindow(journal, input.now, input.windowMs)) {
     if (record.kind === "grant") {
-      if (record.lease === undefined) unleased.push(record.waitMs);
-      else grants.set(record.lease, { at: record.at, waitMs: record.waitMs });
-    } else if (record.kind === "release" && record.lease !== undefined) {
-      const grant = grants.get(record.lease);
-      if (grant !== undefined && record.at >= grant.at) runs.push(record.at - grant.at);
+      admitted++;
+      grants.set(record.lease, record.at);
+      if (record.waitMs !== null) waits.push(record.waitMs);
+    } else if (!released.has(record.lease)) {
+      const grantedAt = grants.get(record.lease);
+      if (grantedAt === undefined) continue;
+      released.add(record.lease);
+      runs.push(record.at - grantedAt);
     }
   }
-  const waits = [...[...grants.values()].map((grant) => grant.waitMs), ...unleased].toSorted(
-    (a, b) => a - b,
-  );
+  const sortedWaits = waits.toSorted((a, b) => a - b);
   const sortedRuns = runs.toSorted((a, b) => a - b);
   return {
     // A capped read would undercount the day; report the span the records do cover instead.
     windowMs: coveredMs(journal, input.now, input.windowMs),
-    admitted: waits.length,
-    waitP50Ms: percentile(waits, 0.5),
-    waitP90Ms: percentile(waits, 0.9),
-    waitedOver5Min: waits.filter((wait) => wait > FIVE_MINUTES_MS).length,
+    admitted,
+    waitSamples: sortedWaits.length,
+    waitP50Ms: percentile(sortedWaits, 0.5),
+    waitP90Ms: percentile(sortedWaits, 0.9),
+    waitedOver5Min: sortedWaits.filter((wait) => wait > FIVE_MINUTES_MS).length,
     finished: sortedRuns.length,
     runP50Ms: percentile(sortedRuns, 0.5),
     runP90Ms: percentile(sortedRuns, 0.9),
@@ -198,17 +246,32 @@ export function summarizeDispatch(
   input: { readonly now: number; readonly windowMs: number },
 ): ThroughputDispatch | null {
   if (coveredMs(journal, input.now, input.windowMs) < input.windowMs) return null;
-  const grants = journal.records.filter(
-    (record) =>
-      record.kind === "grant" && record.at >= input.now - input.windowMs && record.at <= input.now,
+  const grants = inWindow(journal, input.now, input.windowMs).filter(
+    (record) => record.kind === "grant",
   ).length;
   return { windowMs: input.windowMs, grants, perMinute: grants / (input.windowMs / 60_000) };
 }
 
 /** The start of the server-local day `offsetDays` days from the day holding `at`. */
 function localDayStart(at: number, offsetDays: number): number {
+  // @effect-diagnostics-next-line globalDate:off -- Day buckets follow the host's local calendar.
   const date = new Date(at);
+  // @effect-diagnostics-next-line globalDate:off -- Day buckets follow the host's local calendar.
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offsetDays).getTime();
+}
+
+/** How a reflog entry of a remote-tracking ref came to be written. */
+export type ReflogOrigin = "push" | "fetch" | "other";
+
+/**
+ * Git writes "update by push" when a push updates the remote-tracking ref (transport.c), and a
+ * fetch writes its reflog action, "fetch ..." or "pull ..." for a pull, as the message prefix
+ * (builtin/fetch.c, builtin/pull.c). Anything else, such as a manual `update-ref`, is other.
+ */
+export function reflogOrigin(subject: string): ReflogOrigin {
+  if (subject.startsWith("update by push")) return "push";
+  if (/^(fetch|pull)(\s|:|$)/.test(subject)) return "fetch";
+  return "other";
 }
 
 /**
@@ -225,15 +288,16 @@ export function bucketLandings(
   readonly perDay: ReadonlyArray<ThroughputBucket>;
   readonly byPush: number;
   readonly byFetch: number;
+  readonly byOther: number;
   readonly lastUpdateAt: number | null;
   readonly measuredSince: number;
 } | null {
-  const updates: Array<{ readonly at: number; readonly push: boolean }> = [];
+  const updates: Array<{ readonly at: number; readonly origin: ReflogOrigin }> = [];
   for (const line of stdout.split("\n")) {
     const match = /@\{(\d+)\}\t(.*)$/.exec(line);
     const at = Number(match?.[1]) * 1000;
     if (!match || !Number.isFinite(at) || at > now) continue;
-    updates.push({ at, push: (match[2] ?? "").startsWith("update by push") });
+    updates.push({ at, origin: reflogOrigin(match[2] ?? "") });
   }
   if (updates.length === 0) return null;
   const firstHour = Math.floor(now / HOUR_MS) * HOUR_MS - 23 * HOUR_MS;
@@ -254,18 +318,24 @@ export function bucketLandings(
     const target = buckets.findLast((entry) => entry.startAt <= at);
     if (target && target.count !== null) target.count++;
   };
-  let byPush = 0;
-  let byFetch = 0;
+  const byOrigin = { push: 0, fetch: 0, other: 0 };
   let lastUpdateAt: number | null = null;
   for (const update of updates) {
     if (update.at < (dayStarts[0] ?? 0)) continue;
     lastUpdateAt = Math.max(lastUpdateAt ?? 0, update.at);
-    if (update.push) byPush++;
-    else byFetch++;
+    byOrigin[update.origin]++;
     count(perDay, update.at);
     if (update.at >= firstHour) count(perHour, update.at);
   }
-  return { perHour, perDay, byPush, byFetch, lastUpdateAt, measuredSince };
+  return {
+    perHour,
+    perDay,
+    byPush: byOrigin.push,
+    byFetch: byOrigin.fetch,
+    byOther: byOrigin.other,
+    lastUpdateAt,
+    measuredSince,
+  };
 }
 
 const LOG_LINE = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2}) .*\bdur_ms=(\d+)\b/;
@@ -277,6 +347,7 @@ export function parseControllerLogLine(
   const match = LOG_LINE.exec(line);
   if (!match) return null;
   const [, year, month, day, hour, minute, second, durMs] = match.map(Number);
+  // @effect-diagnostics-next-line globalDate:off -- The controller writes local wall-clock time.
   const at = new Date(
     year ?? 0,
     (month ?? 1) - 1,
@@ -301,6 +372,49 @@ export function summarizeLatency(
     meanMs: sorted.reduce((sum, value) => sum + value, 0) / sorted.length,
     p90Ms: percentile(sorted, 0.9) ?? 0,
   };
+}
+
+/** Why a read of the controller's log gives no latency. */
+export type ControllerLogGap = "unreadable" | "no-records" | "clock-change" | "out-of-order";
+
+/** The UTC offset in effect at `at`, in minutes. */
+function utcOffsetMinutes(at: number): number {
+  // @effect-diagnostics-next-line globalDate:off -- The log's local times depend on the host's offset.
+  return new Date(at).getTimezoneOffset();
+}
+
+/**
+ * Latency over the window ending at `now` from the controller log's newest lines, in file order.
+ * Lines after `now` are dropped. A window that crosses a change of the local UTC offset, or lines
+ * that run backwards in time, read as not measured rather than as a guess at the wall clock.
+ */
+export function summarizeControllerLog(
+  lines: ReadonlyArray<string>,
+  now: number,
+  windowMs: number,
+): ThroughputLatency | ControllerLogGap {
+  if (utcOffsetMinutes(now) !== utcOffsetMinutes(now - windowMs)) return "clock-change";
+  let candidates = 0;
+  let malformed = 0;
+  let latest = Number.NEGATIVE_INFINITY;
+  let oldest = now;
+  const durations: Array<number> = [];
+  for (const line of lines) {
+    if (!line.includes("dur_ms=")) continue;
+    candidates++;
+    const request = parseControllerLogLine(line);
+    if (request === null) {
+      malformed++;
+      continue;
+    }
+    if (request.at < latest - LOG_ORDER_TOLERANCE_MS) return "out-of-order";
+    latest = Math.max(latest, request.at);
+    if (request.at > now || request.at < now - windowMs) continue;
+    oldest = Math.min(oldest, request.at);
+    durations.push(request.durMs);
+  }
+  if (malformed * 2 > candidates) return "unreadable";
+  return summarizeLatency(durations, Math.max(0, now - oldest)) ?? "no-records";
 }
 
 /** User plus system CPU ticks from a `/proc/<pid>/stat` line; null when it does not parse. */
