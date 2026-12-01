@@ -4,6 +4,7 @@
 import {
   type AssetCreateUrlResult,
   AuthStandardClientScopes,
+  type AuthEnvironmentScope,
   EnvironmentId,
   EventId,
   ExecutionEnvironmentDescriptor,
@@ -602,6 +603,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** The session's grants; the standard client grants when omitted. */
+    readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   },
 ): Disposable {
   threads = fixtures;
@@ -649,7 +652,8 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        scopes: options?.scopes ?? AuthStandardClientScopes,
+        ...(options?.scopes ? { permissions: options.scopes } : {}),
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
