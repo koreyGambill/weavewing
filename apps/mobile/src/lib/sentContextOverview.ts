@@ -10,13 +10,17 @@ import {
  * entries open from. Messages sent before structured context are upgraded from their text, so
  * their records come from the upgrade, not `message.context`. No entries means nothing to show.
  */
-export function sentContextOverview(message: {
-  readonly text: string;
-  readonly context?: Pick<OrchestrationMessageContext, "records"> | undefined;
-}): {
+export function sentContextOverview(
+  message: {
+    readonly text: string;
+    readonly context?: Pick<OrchestrationMessageContext, "records"> | undefined;
+  },
+  acknowledged: boolean,
+): {
   readonly entries: readonly SentContextBlock[];
   readonly records: ReadonlyArray<ComposerContextRecord>;
-} {
+} | null {
+  if (!acknowledged) return null;
   const resolved = sentMessageContext(message);
   return { entries: sentContextBlocks(resolved), records: resolved.records };
 }

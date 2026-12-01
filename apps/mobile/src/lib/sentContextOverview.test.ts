@@ -28,26 +28,41 @@ describe("sentContextOverview", () => {
     const text = [terminal, mention, terminal]
       .map((record) => formatComposerContextReference(record))
       .join(" ");
-    const overview = sentContextOverview({ text, context: { records: [mention, terminal] } });
+    const overview = sentContextOverview({ text, context: { records: [mention, terminal] } }, true);
 
-    expect(overview.entries.map((entry) => entry.contextId)).toEqual(["terminal_t1"]);
-    expect(overview.records).toEqual([mention, terminal]);
+    expect(overview?.entries.map((entry) => entry.contextId)).toEqual(["terminal_t1"]);
+    expect(overview?.records).toEqual([mention, terminal]);
+  });
+
+  it("only lists context after the message is acknowledged", () => {
+    const message = {
+      text: formatComposerContextReference(terminal),
+      context: { records: [terminal] },
+    };
+
+    expect(sentContextOverview(message, false)).toBeNull();
+    expect(sentContextOverview(message, true)?.entries).toHaveLength(1);
   });
 
   it("upgrades a message sent before structured context into entries with their records", () => {
-    const overview = sentContextOverview({
-      text: "Why?\n<terminal_context>\n- Build line 7:\n  exit 1\n</terminal_context>",
-    });
+    const overview = sentContextOverview(
+      {
+        text: "Why?\n<terminal_context>\n- Build line 7:\n  exit 1\n</terminal_context>",
+      },
+      true,
+    );
 
-    expect(overview.entries).toHaveLength(1);
-    expect(overview.entries[0]?.sections.map((section) => section.text)).toEqual(["7 | exit 1"]);
-    expect(overview.records.map((record) => record.contextId)).toEqual([
-      overview.entries[0]?.contextId,
+    expect(overview?.entries).toHaveLength(1);
+    expect(overview?.entries[0]?.sections.map((section) => section.text)).toEqual(["7 | exit 1"]);
+    expect(overview?.records.map((record) => record.contextId)).toEqual([
+      overview?.entries[0]?.contextId,
     ]);
   });
 
   it("has no entries when references carry nothing beyond their chip", () => {
     const text = formatComposerContextReference(mention);
-    expect(sentContextOverview({ text, context: { records: [mention] } }).entries).toEqual([]);
+    expect(sentContextOverview({ text, context: { records: [mention] } }, true)?.entries).toEqual(
+      [],
+    );
   });
 });

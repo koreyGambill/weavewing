@@ -376,32 +376,10 @@ export function ComposerContextSheet(props: {
               <SentQuestionReference
                 record={record}
                 sentMessage={props.sentMessage}
-                fallback={
-                  <>
-                    {sentContextSections(record).map((section, index) =>
-                      section.label === null ? (
-                        <Text
-                          // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
-                          key={index}
-                          selectable
-                          className="text-base text-foreground"
-                        >
-                          {section.text}
-                        </Text>
-                      ) : (
-                        <ContextField
-                          // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
-                          key={index}
-                          label={section.label}
-                          value={section.text}
-                          code={section.preformatted}
-                        />
-                      ),
-                    )}
-                  </>
-                }
+                fallback={<SentRecordSections record={record} />}
               />
             ) : null}
+            {record.kind === "response" ? <SentRecordSections record={record} /> : null}
             {record.kind === "skill" ? (
               <View className="gap-3">
                 <ContextField label="Skill" value={record.name} />
@@ -475,6 +453,33 @@ export function ComposerContextSheet(props: {
 }
 
 /** A question reference in a sent message shows its question; anything else shows `fallback`. */
+function SentRecordSections(props: { readonly record: ComposerContextRecord }) {
+  return (
+    <>
+      {sentContextSections(props.record).map((section, index) =>
+        section.label === null ? (
+          <Text
+            // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
+            key={index}
+            selectable
+            className="text-base text-foreground"
+          >
+            {section.text}
+          </Text>
+        ) : (
+          <ContextField
+            // oxlint-disable-next-line react/no-array-index-key -- The sections are a fixed list derived from one record.
+            key={index}
+            label={section.label}
+            value={section.text}
+            code={section.preformatted}
+          />
+        ),
+      )}
+    </>
+  );
+}
+
 function SentQuestionReference(props: {
   readonly record: ArtifactAnswerContextRecord | WaitingItemContextRecord;
   readonly sentMessage:
