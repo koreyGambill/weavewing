@@ -365,10 +365,10 @@ it.effect("archives only after the linked server accepts the conversation", () =
     }),
     call: (request) =>
       Effect.gen(function* () {
-        expect(request.tool).toBe("t3_thread_transfer");
+        expect(request.tool).toBe("t3_thread_handoff_receive");
+        expect(request.arguments).not.toHaveProperty("workspace");
         expect(request.arguments).toMatchObject({
           projectId: project.id,
-          action: "handoff",
           conversation: {
             title: source.title,
             messages: input.messages,
@@ -692,7 +692,7 @@ const stopFirstScenario = (
     call: (request) =>
       Effect.gen(function* () {
         const check = request.tool === "t3_thread_handoff_check";
-        peerActions.push(check ? "check" : request.arguments.action);
+        peerActions.push(check ? "check" : "handoff");
         if (!check) {
           return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
         }
@@ -1540,7 +1540,7 @@ it.effect("asks the destination to add the project before handing off to it", ()
         tool: "t3_thread_handoff_check",
         arguments: { repository: incoming, conversation: { title: source.title } },
       },
-      { tool: "t3_thread_transfer", arguments: { action: "handoff", projectId: "added" } },
+      { tool: "t3_thread_handoff_receive", arguments: { projectId: "added" } },
     ]);
   }).pipe(Effect.provide(layer));
 });
@@ -1549,6 +1549,7 @@ it.effect(
   "routes a handoff by repository only to a machine that names forks by their origin",
   () => {
     const tools: Array<string> = [];
+    const sent: Array<unknown> = [];
     const layer = layerFor({
       threads: () => ({
         dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
@@ -1558,6 +1559,7 @@ it.effect(
       call: (request) =>
         Effect.sync(() => {
           tools.push(request.tool);
+          sent.push(request.arguments);
           return {
             sequence: 1,
             targetThreadId: ThreadId.make("arrived"),
@@ -1582,6 +1584,13 @@ it.effect(
         workspace: "skip",
       });
       expect(tools).toEqual(["t3_thread_transfer"]);
+      expect(sent).toEqual([
+        {
+          action: "handoff",
+          projectId: project.id,
+          conversation: { title: source.title, messages: input.messages },
+        },
+      ]);
     }).pipe(Effect.provide(layer));
   },
 );

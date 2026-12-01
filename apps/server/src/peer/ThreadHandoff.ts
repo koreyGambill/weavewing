@@ -16,7 +16,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   ThreadHandoffAcceptance,
   ThreadTransferTarget,
-  type ThreadHandoffConversation,
+  type ThreadHandoffLinkedConversation,
   type ThreadHandoffEvidenceReceipt,
   type ThreadHandoffNativeSession,
   type ThreadHandoffWorkspace,
@@ -169,11 +169,11 @@ type TransferDestination = Pick<
   OrchestrationV2ThreadTransferCommand,
   "threadId" | "destination" | "projectId" | "stopFirst" | "workspace" | "nativeSession"
 >;
-type IncomingConversation = ThreadHandoffConversation & { readonly projectId: ProjectId };
+type IncomingConversation = ThreadHandoffLinkedConversation & { readonly projectId: ProjectId };
 /** A conversation to check, for a project here or for the repository it should land in. */
 type CheckedConversation =
   | IncomingConversation
-  | (ThreadHandoffConversation & { readonly repository: RepositoryIdentity });
+  | (ThreadHandoffLinkedConversation & { readonly repository: RepositoryIdentity });
 type Selection = { readonly instanceId: ProviderInstanceId; readonly model: string };
 
 export class ThreadHandoff extends Context.Service<
@@ -1136,16 +1136,34 @@ const make = Effect.gen(function* () {
               };
             }
           }
-          // A workspace goes through the linked-only receive; a conversation alone keeps the
-          // older shape every version answers.
+          // Linked servers receive through the linked-only tool, which carries the thread's model;
+          // older destinations get the agent tool's shape, without it.
+          const linkedReceive =
+            sent !== null ||
+            (yield* links.resolve(input.destination).pipe(
+              Effect.map(
+                ({ capabilities }) =>
+                  capabilities.threadHandoffWorkspace === true ||
+                  capabilities.forkAwareRepositoryIdentity === true,
+              ),
+              Effect.mapError((error) => refused(error.message)),
+            ));
+          const { modelSelection: _model, ...olderConversation } = conversation.conversation;
           const landed = yield* peer
             .call({
               ...receiver,
-              ...(sent === null
-                ? { tool: "t3_thread_transfer", arguments: { action: "handoff", ...conversation } }
-                : {
+              ...(linkedReceive
+                ? {
                     tool: "t3_thread_handoff_receive",
-                    arguments: { ...conversation, workspace: sent },
+                    arguments: { ...conversation, ...(sent !== null && { workspace: sent }) },
+                  }
+                : {
+                    tool: "t3_thread_transfer",
+                    arguments: {
+                      action: "handoff",
+                      projectId: conversation.projectId,
+                      conversation: olderConversation,
+                    },
                   }),
               success: ThreadTransferTarget,
             })

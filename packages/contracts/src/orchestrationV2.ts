@@ -4499,13 +4499,19 @@ export const ThreadHandoffConversation = Schema.Struct({
       createdAt: IsoDateTime,
     }),
   ).check(Schema.isMaxLength(2_000)),
+});
+export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
+
+/** A conversation as linked servers send it, outside the schema agents see. */
+export const ThreadHandoffLinkedConversation = Schema.Struct({
+  ...ThreadHandoffConversation.fields,
   /**
    * The source thread's provider instance and model, which the destination keeps when that
    * instance is usable there. Older servers omit it.
    */
   modelSelection: Schema.optionalKey(ModelSelection),
 });
-export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
+export type ThreadHandoffLinkedConversation = typeof ThreadHandoffLinkedConversation.Type;
 
 /** A file staged on the destination through a handoff upload link. */
 const ThreadHandoffBlob = Schema.Struct({

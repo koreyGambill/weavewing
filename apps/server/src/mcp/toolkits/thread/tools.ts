@@ -4,6 +4,7 @@ import * as NotificationService from "../../../notifications/NotificationService
 import {
   OrchestratorMcpEnvironmentTarget,
   ThreadHandoffConversation,
+  ThreadHandoffLinkedConversation,
   ThreadHandoffWorkspace,
   ThreadHandoffWorkspaceRequest,
   ThreadHandoffAcceptance,
@@ -345,7 +346,7 @@ const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
   parameters: Schema.Struct({
     projectId: Schema.optionalKey(ProjectId),
     repository: Schema.optionalKey(RepositoryIdentity),
-    conversation: ThreadHandoffConversation,
+    conversation: ThreadHandoffLinkedConversation,
     workspace: Schema.optionalKey(ThreadHandoffWorkspaceRequest),
   }),
   success: ThreadHandoffAcceptance,
@@ -355,11 +356,11 @@ const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
 const ThreadHandoffReceiveTool = Tool.make("t3_thread_handoff_receive", {
   ...commandTool,
   description:
-    "For linked servers: continue a handed-off conversation here with the workspace it staged through t3_thread_handoff_check.",
+    "For linked servers: continue a handed-off conversation here, with the workspace it staged through t3_thread_handoff_check when it sends one.",
   parameters: Schema.Struct({
     projectId: ProjectId,
-    conversation: ThreadHandoffConversation,
-    workspace: ThreadHandoffWorkspace,
+    conversation: ThreadHandoffLinkedConversation,
+    workspace: Schema.optionalKey(ThreadHandoffWorkspace),
   }),
   success: ThreadTransferTarget,
 })
