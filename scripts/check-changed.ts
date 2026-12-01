@@ -265,6 +265,44 @@ export const crossFileTests = (files: ReadonlyArray<string>) => [
     : []),
 ];
 
+// effect-tsgo emits an advisory brand suggestion (TS377141) per schema class, so
+// a monorepo typecheck buries its one real error under ~1000 of them. Drop the
+// suggestion blocks, keep headers, errors and the run summary, and count both so
+// the caller can flag a failure with no error. The piped gate output is uncolored.
+const diagnosticLine = /(?: - |\): )(suggestion|error|warning|message) TS\d+/;
+// Lines that end a suggestion block even without a new diagnostic: a package
+// header, the `vp run` summary, and the `---` separator between them.
+const typecheckStructuralLine = /\$ effect-tsgo|^vp run:|^---/;
+export const summarizeTypecheck = (output: string) => {
+  const kept: Array<string> = [];
+  let suggestions = 0;
+  let errors = 0;
+  // Snippet and blank lines after a suggestion header belong to it; drop them too.
+  let droppingSuggestion = false;
+  for (const line of output.split("\n")) {
+    const diagnostic = diagnosticLine.exec(line);
+    if (diagnostic) {
+      if (diagnostic[1] === "suggestion") {
+        suggestions++;
+        droppingSuggestion = true;
+        continue;
+      }
+      if (diagnostic[1] === "error") errors++;
+      droppingSuggestion = false;
+      kept.push(line);
+      continue;
+    }
+    if (typecheckStructuralLine.test(line)) {
+      droppingSuggestion = false;
+      kept.push(line);
+      continue;
+    }
+    if (droppingSuggestion) continue;
+    kept.push(line);
+  }
+  return { display: kept.join("\n").trimEnd(), suggestions, errors };
+};
+
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -469,6 +507,47 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
+  // The gate tees check:changed to SW_LOG; save the unfiltered typecheck output
+  // beside it so the suggestions the summary hides stay recoverable. A local run
+  // has no gate log, so keep it with the other build state under node_modules.
+  const swLog = yield* Config.option(Config.String("SW_LOG"));
+  const typecheckRawPath = Option.match(swLog, {
+    onSome: (log) => path.join(path.dirname(log), "check-changed-typecheck.log"),
+    onNone: () => inRoot("node_modules/.cache/check-changed-typecheck.log"),
+  });
+  const runTypecheck = (args: ReadonlyArray<string>) =>
+    vp(args).pipe(
+      Effect.flatMap(({ ok, output }) =>
+        Effect.gen(function* () {
+          const { display, suggestions, errors } = summarizeTypecheck(output);
+          // The raw file is a convenience, never a reason to fail the step.
+          const saved = yield* fs
+            .makeDirectory(path.dirname(typecheckRawPath), { recursive: true })
+            .pipe(
+              Effect.andThen(fs.writeFileString(typecheckRawPath, output)),
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+          const notes: Array<string> = [];
+          if (suggestions > 0) {
+            notes.push(
+              `${suggestions} brand suggestion${suggestions === 1 ? "" : "s"} hidden` +
+                (saved ? `; full typecheck output: ${typecheckRawPath}` : ""),
+            );
+          }
+          if (!ok && errors === 0) {
+            notes.push(
+              "typecheck failed but printed no error diagnostics: a package exited nonzero " +
+                "without a TS error. Check the per-package summary above for the unsuccessful " +
+                `package${saved ? `, and read ${typecheckRawPath}` : ""}.`,
+            );
+          }
+          const trailer = notes.length > 0 ? `\n\n${notes.join("\n")}` : "";
+          return { ok, output: `${display}${trailer}` };
+        }),
+      ),
+    );
+
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
   // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
@@ -534,7 +613,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           {
             // `effect-tsgo tsrs --noEmit` writes nothing another package reads, so dependency order
             // only made dependents wait: --parallel cut a contracts change from 13 s to 9 s.
-            ...command(`typecheck (${affected.length} packages)`, [
+            name: `typecheck (${affected.length} packages)`,
+            run: runTypecheck([
               "run",
               "--cache",
               "--parallel",

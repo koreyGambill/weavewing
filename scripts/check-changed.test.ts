@@ -23,6 +23,7 @@ import {
   ignoredCheckInputs,
   runSteps,
   splitTests,
+  summarizeTypecheck,
   type Step,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
@@ -167,6 +168,56 @@ describe("check:changed", () => {
         ],
       },
     );
+  });
+
+  it("hides brand suggestions but keeps the error that failed the typecheck step", () => {
+    const output = [
+      "~/apps/desktop$ effect-tsgo tsrs --noEmit ◉ cache hit, replaying",
+      "src/app/DesktopApp.ts:61:76 - suggestion TS377141: Add a brand. effect(schemaClassMissingBrand)",
+      "",
+      "61 export class DesktopBackendPortUnavailableError extends Schema.TaggedError<DesktopBackendPortUnavailableError>()(",
+      "                                                                             ~~~~~~~~~~~~~~~",
+      "",
+      "src/app/DesktopApp.ts:74:84 - suggestion TS377141: Add a brand. effect(schemaClassMissingBrand)",
+      "",
+      "74 export class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedError<Desktop>()(",
+      "                                                                   ~~~~~~~~~~~~~~~",
+      "",
+      "~/apps/server$ effect-tsgo tsrs --noEmit",
+      "src/ws.ts:12:7 - error TS2322: Type 'string' is not assignable to type 'number'.",
+      "",
+      "12   const port: number = host;",
+      "           ~~~~",
+      "",
+      "vp run: 36/37 cache hit (97%), 36/37 successful",
+    ].join("\n");
+    const { display, suggestions, errors } = summarizeTypecheck(output);
+    assert.strictEqual(suggestions, 2);
+    assert.strictEqual(errors, 1);
+    assert.notInclude(display, "suggestion TS377141");
+    assert.notInclude(display, "DesktopBackendPortUnavailableError");
+    assert.include(display, "error TS2322: Type 'string' is not assignable to type 'number'.");
+    assert.include(display, "const port: number = host;");
+    assert.include(display, "~/apps/server$ effect-tsgo tsrs --noEmit");
+    assert.include(display, "vp run: 36/37 cache hit (97%), 36/37 successful");
+  });
+
+  it("counts zero errors when a package fails printing only suggestions, keeping the summary", () => {
+    // The real failure: apps/server exited nonzero without a diagnostic, so the
+    // one actionable fact is the run summary, not the 1000 suggestions above it.
+    const output = [
+      "~/apps/server$ effect-tsgo tsrs --noEmit",
+      "~/packages/contracts$ effect-tsgo tsrs --noEmit ◉ cache hit, replaying",
+      "src/peerLink.ts(20,54): suggestion TS377141: Add a brand. effect(schemaClassMissingBrand)",
+      "src/peerLink.ts(33,10): suggestion TS377141: Add a brand. effect(schemaClassMissingBrand)",
+      "vp run: 36/37 cache hit (97%), 36/37 successful",
+    ].join("\n");
+    const { display, suggestions, errors } = summarizeTypecheck(output);
+    assert.strictEqual(suggestions, 2);
+    assert.strictEqual(errors, 0);
+    assert.notInclude(display, "suggestion TS377141");
+    assert.include(display, "~/apps/server$ effect-tsgo tsrs --noEmit");
+    assert.include(display, "vp run: 36/37 cache hit (97%), 36/37 successful");
   });
 
   it.effect("fails instead of returning an empty file list when git exits nonzero", () => {
@@ -416,6 +467,19 @@ function launcherFixture() {
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
+    if (args[0] === 'run' && args.includes('typecheck')) {
+      console.log('~/packages/example$ effect-tsgo tsrs --noEmit');
+      console.log('src/example.ts:1:40 - suggestion TS377141: Add a brand. effect(schemaClassMissingBrand)');
+      console.log('');
+      console.log('1 export class ExampleError extends Schema.TaggedError<ExampleError>()(');
+      console.log('                                     ~~~~~~~~~~~~');
+      console.log('');
+      if (process.env.TYPECHECK_EMIT === 'error') {
+        console.log("src/example.ts:5:7 - error TS2322: Type 'string' is not assignable to type 'number'.");
+        console.log('');
+      }
+      console.log('vp run: 0/1 successful');
+    }
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
@@ -459,11 +523,11 @@ function launcherFixture() {
     root,
     source,
     write,
-    run(failStep = "") {
+    run(failStep = "", extraEnv: Record<string, string> = {}) {
       return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
         cwd: root,
         encoding: "utf8",
-        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
+        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep, ...extraEnv },
       });
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
@@ -533,4 +597,24 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
+});
+
+it("hides typecheck suggestions from the gate log, saves the raw output, and flags a failure with no error", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  const swLog = NodePath.join(project.root, "check-changed.log");
+  const result = project.run("run", { SW_LOG: swLog });
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  // The gate's stdout (teed to check-changed.log) no longer carries the noise.
+  expect(result.stdout).not.toContain("suggestion TS377141");
+  expect(result.stdout).toContain("1 brand suggestion hidden");
+  expect(result.stdout).toContain("typecheck failed but printed no error diagnostics");
+  expect(result.stdout).toContain("vp run: 0/1 successful");
+  // The complete output, suggestions included, sits beside check-changed.log.
+  const raw = NodeFS.readFileSync(
+    NodePath.join(project.root, "check-changed-typecheck.log"),
+    "utf8",
+  );
+  expect(raw).toContain("suggestion TS377141");
+  expect(raw).toContain("vp run: 0/1 successful");
 });
