@@ -21,9 +21,10 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
   t3_xwing_environment_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const caller = yield* readCaller();
-      // A linked machine, or another client outside a thread, sees every environment here.
+      // Only a linked machine's own server lists every environment here.
+      const linkedServer = caller.scope.client?.linked === true && caller.caller === undefined;
       const projectId =
-        input.projectId === undefined && caller.caller === undefined
+        input.projectId === undefined && linkedServer
           ? undefined
           : yield* resolveProjectId(caller, input.projectId);
       const environments = yield* DevelopmentEnvironments.DevelopmentEnvironments;
@@ -45,22 +46,24 @@ export const layer = McpToolAccess.toLayer(XwingToolkit, {
       return yield* pulls.pull(input);
     }),
   ),
-  [XwingEnvironmentPull.CAPTURE_TOOL]: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const caller = yield* readCaller();
-      const origin =
-        caller.scope.client?.linked === true && caller.caller === undefined
-          ? callerLinkOrigin(caller)
-          : undefined;
-      if (origin === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: "Only a linked environment can pull an Xwing environment from here.",
-        });
-      }
-      const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
-      return yield* pulls.capture(input, origin);
-    }),
+  [XwingEnvironmentPull.CAPTURE_TOOL]: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const origin =
+          caller.scope.client?.linked === true && caller.caller === undefined
+            ? callerLinkOrigin(caller)
+            : undefined;
+        if (origin === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment can pull an Xwing environment from here.",
+          });
+        }
+        const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
+        return yield* pulls.capture(input, origin);
+      }),
+    { linkedCallers: "allowed" },
   ),
   t3_xwing_environment_select: McpToolAccess.writesThreads(
     (input) => [input.threadId],

@@ -472,8 +472,9 @@ Over a link paired with full access, the thread's work goes with it:
 
 The destination thread names any other Xwing environments the thread edited;
 those stay on the source machine. To bring one over later, ask an agent on the
-destination to pull it. Its notice shows the `t3_xwing_environment_pull` call
-for each one.
+destination to pull it. When the destination has its own link to the source,
+the notice also shows a copyable `t3_xwing_environment_pull` call for each of
+the first five whose ids are plain letters, digits, `-` and `_`.
 
 ### Pull an Xwing environment from another machine
 
@@ -481,13 +482,31 @@ An agent can copy an Xwing environment from a linked machine to this one with
 `t3_xwing_environment_pull`. Pulling copies every repository in the
 environment that has a project on this machine, matched by repository like a
 handoff. Each repository brings its branch, the commits its origin lacks and
-its uncommitted edits. They land in one new Xwing environment here, with the
-edits still uncommitted. Repositories without a matching project are listed
-and skipped. Nothing is pushed, the other machine's checkout is left as it
-was, and a branch name this machine already has gets the same
-`<branch>-from-<machine>-<commit>` name as a handoff. No thread moves into the
-new environment until you or an agent picks it, for example with
+its uncommitted edits. They land in one Xwing environment here, with the edits
+still uncommitted. Nothing is pushed, and a branch name this machine already
+has gets the same `<branch>-from-<machine>-<commit>` name as a handoff. The
+other machine's checkout and branch stay as they were; the pull records the
+edits there only as a hidden ref, as a handoff does. No thread moves into the
+environment until you or an agent picks it, for example with
 `t3_xwing_environment_select`.
+
+Some repositories are left out, and the result says why for each:
+
+- one with no project on this machine;
+- one with several projects here that are separate clones, until you archive
+  all but one;
+- two or more copies of one repository in the source environment, which would
+  share one checkout here.
+
+A pull can also stop partway, for example when Xwing fails to add one
+repository. The result lists what landed and what failed, and names the
+environment as soon as it exists. Pulling the same environment again finishes
+the job in that same environment. A repository that already landed is left as
+it is, along with any work done in it since. Each one that has not landed yet
+is checked out, or its edits are restored into a checkout an earlier attempt
+made. A checkout that already holds other work is never overwritten. The
+result then says to delete that environment here and pull again. Once a pull
+finishes, the next pull of the same environment makes a new environment.
 
 This machine fetches the work over its own link, so it needs a link to the
 other machine paired with full access, and both machines need a version that

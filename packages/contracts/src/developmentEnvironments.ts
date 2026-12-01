@@ -268,8 +268,17 @@ export type XwingEnvironmentPullRepository = typeof XwingEnvironmentPullReposito
 
 export const XwingEnvironmentPullResult = Schema.Struct({
   source: XwingEnvironmentName,
-  /** The new environment here, absent when no repository landed. Nothing is bound to it. */
-  environment: Schema.optionalKey(XwingEnvironmentName),
+  /**
+   * The environment here, once Xwing prepared it, even when a repository then failed. Nothing is
+   * bound to it. Its number and name are absent when Xwing's catalog could not be read.
+   */
+  environment: Schema.optionalKey(
+    Schema.Struct({
+      xwingEnvironmentId: XwingEnvironmentId,
+      number: Schema.optionalKey(Schema.Number),
+      name: Schema.optionalKey(Schema.String),
+    }),
+  ),
   repositories: Schema.Array(XwingEnvironmentPullRepository),
 });
 export type XwingEnvironmentPullResult = typeof XwingEnvironmentPullResult.Type;

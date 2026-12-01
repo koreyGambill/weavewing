@@ -1,20 +1,21 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a streaming sha256 of the download has no Effect API.
+// @effect-diagnostics nodeBuiltinImport:off -- streaming sha256s of the download and record names.
 import * as NodeCrypto from "node:crypto";
 
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
   type OrchestrationV2LinkOrigin,
-  type ProjectId,
+  ProjectId,
   XwingEnvironmentCapture,
   type XwingEnvironmentCapturedRepository,
   type XwingEnvironmentPullRepository,
   type XwingEnvironmentPullResult,
+  type XwingEnvironmentId,
   type XwingEnvironmentSummary,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -23,13 +24,16 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
+import { makeGitCheckoutLookup } from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
-import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -40,7 +44,41 @@ import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 /** The linked-only tool a pulling machine calls on the machine it pulls from. */
 export const CAPTURE_TOOL = "t3_xwing_environment_capture";
 
+/** The most repository identities one capture is asked for. */
+export const MAX_PULL_REPOSITORIES = 500;
+
+const DOWNLOAD_TIMEOUT = "10 minutes";
 const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Where one repository of a pull lands, decided once so every retry rebuilds the same thing. */
+const PlannedRepository = Schema.Struct({
+  tip: Schema.String,
+  projectId: ProjectId,
+  branch: Schema.String,
+  commit: Schema.String,
+  restoreSnapshot: Schema.NullOr(Schema.String),
+  renamedFrom: Schema.NullOr(Schema.String),
+  /** Its checkout holds the pulled work, so a retry reports it and leaves it alone. */
+  landed: Schema.Boolean,
+});
+type PlannedRepository = typeof PlannedRepository.Type;
+
+/**
+ * One source environment's pulls from one linked machine. Retries of an incomplete pull keep its
+ * generation, and so its Xwing environment; a pull after a complete one starts the next.
+ */
+const PullRecord = Schema.Struct({
+  version: Schema.Literal(1),
+  generation: Schema.Number,
+  complete: Schema.Boolean,
+  environmentId: Schema.NullOr(Schema.String),
+  repositories: Schema.Record(Schema.String, PlannedRepository),
+});
+const PullRecordJson = Schema.fromJsonString(PullRecord);
+const decodePullRecord = Schema.decodeUnknownOption(PullRecordJson);
+const encodePullRecord = Schema.encodeSync(PullRecordJson);
+
+const sha256Of = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -61,8 +99,6 @@ const messageOf = (error: unknown, fallback: string) =>
     "WorkspaceImportError",
     "HandoffBlobError",
     "DevelopmentEnvironmentLifecycleError",
-    "DevelopmentEnvironmentCheckoutUnavailableError",
-    "DevelopmentEnvironmentProjectNotFoundError",
   ].includes(String(error._tag)) &&
   "message" in error
     ? String(error.message)
@@ -94,10 +130,9 @@ export class XwingEnvironmentPull extends Context.Service<
   XwingEnvironmentPull,
   {
     /**
-     * Pulls `xwingEnvironment` (its number, id or name) from `source` into a new, unbound Xwing
+     * Pulls `xwingEnvironment` (its number, id or name) from `source` into an unbound Xwing
      * environment here, edits left uncommitted. Needs this machine's full-access link to
-     * `source`. Skips repositories no project here matches; a taken branch name gets the
-     * handoff's `-from-<machine>-<sha>` suffix.
+     * `source`. A retry of a partial pull finishes it in the same environment.
      */
     readonly pull: (input: {
       readonly source: EnvironmentId;
@@ -118,6 +153,13 @@ export class XwingEnvironmentPull extends Context.Service<
   }
 >()("t3/peer/XwingEnvironmentPull") {}
 
+type LocalRepository = {
+  readonly projectId: ProjectId;
+  readonly topLevel: string;
+  readonly commonDir: string;
+  readonly remote: string;
+};
+
 const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const links = yield* PeerLinks.PeerLinks;
@@ -128,16 +170,51 @@ const make = Effect.gen(function* () {
   const blobs = yield* HandoffBlobs.HandoffBlobs;
   const xwing = yield* XwingEnvironments.XwingEnvironments;
   const lifecycle = yield* DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle;
-  const developmentEnvironments = yield* DevelopmentEnvironments.DevelopmentEnvironments;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const config = yield* ServerConfig.ServerConfig;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const random = yield* SecureRandom.SecureRandom;
+  const { repositoryOf } = yield* makeGitCheckoutLookup;
+  const locks = yield* KeyedLock.make<string>();
+
+  const recordsDirectory = path.join(config.stateDir, "xwing-pulls");
+  const recordFile = (key: string) => path.join(recordsDirectory, `${sha256Of(key)}.json`);
+  const recordUnavailable = () =>
+    new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: "This machine could not save the pull's progress. Try again.",
+    });
+  const readRecord = (key: string) =>
+    fileSystem.readFileString(recordFile(key)).pipe(
+      Effect.map((text) => Option.getOrNull(decodePullRecord(text))),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+      Effect.mapError(recordUnavailable),
+    );
+  // Written whole and renamed into place, so a reader sees the old record or the new one.
+  const writeRecord = Effect.fn("XwingEnvironmentPull.writeRecord")(function* (
+    key: string,
+    record: typeof PullRecord.Type,
+  ) {
+    yield* fileSystem.makeDirectory(recordsDirectory, { recursive: true, mode: 0o700 });
+    const file = recordFile(key);
+    const partial = `${file}.${NodeCrypto.randomBytes(6).toString("hex")}.part`;
+    yield* fileSystem
+      .writeFileString(partial, encodePullRecord(record), { mode: 0o600 })
+      .pipe(
+        Effect.andThen(fileSystem.rename(partial, file)),
+        Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
+      );
+  }, Effect.mapError(recordUnavailable));
 
   const captureRepository = Effect.fn("XwingEnvironmentPull.captureRepository")(function* (
     found: XwingEnvironmentSummary,
     repository: XwingEnvironmentSummary["repositories"][number],
     wanted: ReadonlySet<string>,
+    taken: Set<string>,
     owner: string,
   ) {
     if (!repository.present) {
@@ -148,6 +225,14 @@ const make = Effect.gen(function* () {
     if (identity === null || canonicalKey === null || !wanted.has(canonicalKey)) {
       return { name: repository.name, canonicalKey };
     }
+    if (taken.has(canonicalKey)) {
+      return {
+        name: repository.name,
+        canonicalKey,
+        problem: "Another repository in this environment is a copy of the same repository.",
+      };
+    }
+    taken.add(canonicalKey);
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const captured = yield* transfer.capture({
@@ -196,6 +281,9 @@ const make = Effect.gen(function* () {
         `${here} sends an Xwing environment only over a link paired with full access.`,
       );
     }
+    if (input.repositories.length > MAX_PULL_REPOSITORIES) {
+      return yield* refused(`A pull asks for at most ${MAX_PULL_REPOSITORIES} repositories.`);
+    }
     const environments = yield* xwing
       .list()
       .pipe(Effect.mapError(() => refused(`Xwing on ${here} could not list its environments.`)));
@@ -211,8 +299,9 @@ const make = Effect.gen(function* () {
       );
     }
     const wanted = new Set(input.repositories);
+    const taken = new Set<string>();
     const repositories = yield* Effect.forEach(found.repositories, (repository) =>
-      captureRepository(found, repository, wanted, origin.sessionId),
+      captureRepository(found, repository, wanted, taken, origin.sessionId),
     );
     return {
       xwingEnvironmentId: found.id,
@@ -248,29 +337,300 @@ const make = Effect.gen(function* () {
     }
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-pull-" });
     const target = path.join(directory, "workspace.bundle");
-    const response = yield* httpClient.execute(HttpClientRequest.get(url.href)).pipe(
-      // The link's token is in the path, so it goes only where the other machine issued it.
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.mapError(() => failed("the download did not start")),
-    );
-    if (response.status !== 200) return yield* failed(`HTTP ${response.status}`);
     const hash = NodeCrypto.createHash("sha256");
     let received = 0;
-    yield* Stream.run(
-      response.stream.pipe(
-        Stream.takeWhile((chunk) => {
-          received += chunk.byteLength;
-          return received <= offered.sizeBytes;
-        }),
-        Stream.tap((chunk) => Effect.sync(() => hash.update(chunk))),
-      ),
-      fileSystem.sink(target, { flag: "wx", mode: 0o600 }),
-    ).pipe(Effect.mapError(() => failed("the download did not finish")));
+    yield* Effect.gen(function* () {
+      const response = yield* httpClient
+        .execute(HttpClientRequest.get(url.href))
+        .pipe(Effect.mapError(() => failed("the download did not start")));
+      if (response.status !== 200) return yield* failed(`HTTP ${response.status}`);
+      yield* Stream.run(
+        response.stream.pipe(
+          Stream.takeWhile((chunk) => {
+            received += chunk.byteLength;
+            return received <= offered.sizeBytes;
+          }),
+          Stream.tap((chunk) => Effect.sync(() => hash.update(chunk))),
+        ),
+        fileSystem.sink(target, { flag: "wx", mode: 0o600 }),
+      ).pipe(Effect.mapError(() => failed("the download did not finish")));
+    }).pipe(
+      // The link's token is in the path, so it goes only where the other machine issued it,
+      // and never into a span.
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeoutOrElse({
+        duration: DOWNLOAD_TIMEOUT,
+        orElse: () => Effect.fail(failed(`it took longer than ${DOWNLOAD_TIMEOUT}`)),
+      }),
+    );
     if (received !== offered.sizeBytes) return yield* failed("not the size it was offered at");
     if (hash.digest("hex") !== offered.sha256) {
       return yield* failed("not the sha256 it was offered with");
     }
     return target;
+  });
+
+  /**
+   * The repository behind each project here, by identity. Projects inside one repository share
+   * it; separate clones of one repository make it ambiguous, since a pull cannot choose.
+   */
+  const localRepositories = Effect.fn("XwingEnvironmentPull.localRepositories")(function* () {
+    const shells = yield* projects
+      .listShells()
+      .pipe(Effect.mapError(() => refused("This machine's projects could not be read.")));
+    const local = new Map<string, LocalRepository | "ambiguous">();
+    for (const shell of shells) {
+      if (shell.archivedAt != null) continue;
+      const identity = yield* repositoryIdentities.resolve(shell.workspaceRoot);
+      if (identity === null) continue;
+      const repository = yield* repositoryOf(shell.workspaceRoot);
+      if (repository === null) continue;
+      const known = local.get(identity.canonicalKey);
+      if (known === undefined) {
+        local.set(identity.canonicalKey, {
+          projectId: shell.id,
+          topLevel: repository.topLevel,
+          commonDir: repository.commonDir,
+          remote: identity.locator.remoteName,
+        });
+      } else if (known !== "ambiguous" && known.commonDir !== repository.commonDir) {
+        local.set(identity.canonicalKey, "ambiguous");
+      }
+    }
+    if (local.size > MAX_PULL_REPOSITORIES) {
+      return yield* refused(
+        `This machine has projects for more than ${MAX_PULL_REPOSITORIES} repositories, more than one pull can match.`,
+      );
+    }
+    return local;
+  });
+
+  /** The environment's checkout of `local`'s repository, from Xwing's catalog. */
+  const checkoutIn = Effect.fn("XwingEnvironmentPull.checkoutIn")(function* (
+    xwingEnvironmentId: string,
+    local: LocalRepository,
+  ) {
+    const found = (yield* xwing.list()).find(
+      (entry) => entry.id === xwingEnvironmentId && entry.status === "active",
+    );
+    if (found === undefined) return { environment: undefined, root: undefined };
+    for (const repository of found.repositories) {
+      if (!repository.present) continue;
+      if ((yield* repositoryOf(repository.sourcePath))?.commonDir === local.commonDir) {
+        return { environment: found, root: path.resolve(repository.path) };
+      }
+    }
+    return { environment: found, root: undefined };
+  });
+
+  const currentBranch = (root: string) =>
+    git
+      .execute({
+        operation: "XwingEnvironmentPull.currentBranch",
+        cwd: root,
+        args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
+
+  const rebuild = Effect.fn("XwingEnvironmentPull.rebuild")(function* (input: {
+    readonly source: EnvironmentId;
+    readonly label: string;
+    readonly peerUrl: string;
+    readonly local: ReadonlyMap<string, LocalRepository | "ambiguous">;
+    readonly captured: XwingEnvironmentCapture;
+  }) {
+    const { captured, label } = input;
+    const recordKey = `${input.source}\n${captured.xwingEnvironmentId}`;
+    const earlier = yield* readRecord(recordKey);
+    const resuming = earlier !== null && !earlier.complete;
+    const generation =
+      earlier === null ? 1 : resuming ? earlier.generation : earlier.generation + 1;
+    const planned = new Map<string, PlannedRepository>(
+      resuming ? Object.entries(earlier.repositories) : [],
+    );
+    let environmentId = resuming ? earlier.environmentId : null;
+    const save = (complete: boolean) =>
+      writeRecord(recordKey, {
+        version: 1,
+        generation,
+        complete,
+        environmentId,
+        repositories: Object.fromEntries(planned),
+      });
+    const launchKey = `xwing-pull:${input.source}:${captured.xwingEnvironmentId}:${generation}`;
+    const sourceName = peerText(captured.name);
+    const title = `${sourceName} (from ${label})`;
+    // Named as soon as Xwing prepares it, so a later failure still reports where work landed.
+    const result: { environment?: NonNullable<XwingEnvironmentPullResult["environment"]> } = {};
+    const noteEnvironment = (found: XwingEnvironmentSummary | XwingEnvironmentId) => {
+      if (typeof found !== "string") {
+        result.environment = {
+          xwingEnvironmentId: found.id,
+          ...(found.number === undefined ? {} : { number: found.number }),
+          name: found.name,
+        };
+      } else if (result.environment?.xwingEnvironmentId !== found) {
+        result.environment = { xwingEnvironmentId: found };
+      }
+    };
+
+    const pullRepository = Effect.fn("XwingEnvironmentPull.pullRepository")(function* (
+      name: string,
+      workspace: NonNullable<XwingEnvironmentCapturedRepository["workspace"]>,
+      local: LocalRepository,
+    ) {
+      let plan = planned.get(name);
+      if (plan?.landed === true) {
+        const earlierCheckout =
+          environmentId === null ? undefined : yield* checkoutIn(environmentId, local);
+        if (earlierCheckout?.root !== undefined && earlierCheckout.environment !== undefined) {
+          noteEnvironment(earlierCheckout.environment);
+          return pulledFrom(name, plan, earlierCheckout.root);
+        }
+        return {
+          name,
+          status: "failed",
+          reason:
+            "An earlier attempt checked it out, but that checkout is gone from this machine. Pull again to copy it into a new environment.",
+        } satisfies XwingEnvironmentPullRepository;
+      }
+      if (plan === undefined || plan.tip !== workspace.tip || plan.projectId !== local.projectId) {
+        const bundle = yield* download(input.peerUrl, workspace.download, label);
+        const imported = yield* transfer.import({
+          repositoryPath: local.topLevel,
+          remote: local.remote,
+          threadId: `${launchKey}:${name}`,
+          bundlePath: bundle,
+          workspace: { tip: workspace.tip, branch: workspace.branch, snapshot: workspace.snapshot },
+          peerLabel: label,
+          unnamedBranch: `${WORKTREE_BRANCH_PREFIX}/${sanitizeBranchFragment(sourceName).slice(0, 40)}-${sha256Of(launchKey).slice(0, 8)}`,
+        });
+        plan = {
+          tip: workspace.tip,
+          projectId: local.projectId,
+          branch: imported.checkout.branch,
+          commit: imported.commit,
+          restoreSnapshot: imported.restoreSnapshot,
+          renamedFrom: imported.renamedFrom,
+          landed: false,
+        };
+        planned.set(name, plan);
+        yield* save(false);
+      }
+      const prepared = yield* lifecycle.prepareLaunch({
+        projectId: plan.projectId,
+        launchKey,
+        title,
+        branch: plan.branch,
+        baseRef: plan.commit,
+        startFromOrigin: false,
+        baseIsCommit: true,
+      });
+      noteEnvironment(prepared.xwingEnvironmentId);
+      if (environmentId !== prepared.xwingEnvironmentId) {
+        environmentId = prepared.xwingEnvironmentId;
+        yield* save(false);
+      }
+      const checkout = yield* checkoutIn(prepared.xwingEnvironmentId, local);
+      if (checkout.environment !== undefined) noteEnvironment(checkout.environment);
+      const environmentName = result.environment?.number ?? prepared.xwingEnvironmentId;
+      if (checkout.root === undefined) {
+        return yield* refused(
+          `Xwing environment ${environmentName} here has no checkout of this repository.`,
+        );
+      }
+      const root = checkout.root;
+      const branch = yield* currentBranch(root);
+      if (branch !== plan.branch) {
+        return yield* refused(
+          `The checkout at ${root} is on ${branch === null ? "no branch" : `'${branch}'`}, not the pulled branch '${plan.branch}', so nothing was restored there. Delete Xwing environment ${environmentName} here and pull again.`,
+        );
+      }
+      const content = yield* transfer.inspectCheckout({
+        worktreePath: root,
+        commit: plan.commit,
+        snapshot: plan.restoreSnapshot,
+      });
+      if (content === "other") {
+        return yield* refused(
+          `The checkout at ${root} holds other work, so the pulled edits were not restored there. Delete Xwing environment ${environmentName} here and pull again.`,
+        );
+      }
+      if (content === "clean" && plan.restoreSnapshot !== null) {
+        yield* transfer.restoreSnapshot({ worktreePath: root, snapshot: plan.restoreSnapshot });
+      }
+      planned.set(name, { ...plan, landed: true });
+      yield* save(false);
+      return pulledFrom(name, plan, root);
+    });
+
+    const identities = new Map<string, Array<string>>();
+    for (const repository of captured.repositories) {
+      if (repository.canonicalKey === null) continue;
+      identities.set(repository.canonicalKey, [
+        ...(identities.get(repository.canonicalKey) ?? []),
+        peerText(repository.name),
+      ]);
+    }
+    const repositories: Array<XwingEnvironmentPullRepository> = [];
+    // Only a failure while rebuilding here keeps the pull open for a retry to finish.
+    let complete = true;
+    for (const repository of captured.repositories) {
+      const name = peerText(repository.name);
+      const copies =
+        repository.canonicalKey === null ? [] : (identities.get(repository.canonicalKey) ?? []);
+      const local =
+        repository.canonicalKey === null ? undefined : input.local.get(repository.canonicalKey);
+      if (copies.length > 1) {
+        repositories.push({
+          name,
+          status: "failed",
+          reason: `${copies.join(", ")} on ${label} are copies of one repository and would share one checkout here, so none of them was pulled.`,
+        });
+      } else if (local === "ambiguous") {
+        repositories.push({
+          name,
+          status: "failed",
+          reason:
+            "Several projects on this machine are separate clones of this repository, so the pull cannot choose one. Archive the ones you do not want, then pull again.",
+        });
+      } else if (repository.workspace === undefined || local === undefined) {
+        repositories.push({
+          name,
+          status: repository.problem === undefined ? "skipped" : "failed",
+          reason:
+            repository.problem === undefined
+              ? "No project on this machine matches this repository. Add it as a project here to pull it."
+              : `${label} could not send it: ${peerText(repository.problem)}`,
+        });
+      } else {
+        const pulled = yield* Effect.scoped(pullRepository(name, repository.workspace, local)).pipe(
+          Effect.result,
+        );
+        if (pulled._tag === "Success") {
+          repositories.push(pulled.success);
+        } else {
+          complete = false;
+          repositories.push({
+            name,
+            status: "failed",
+            reason: messageOf(pulled.failure, "Its work could not be rebuilt here."),
+          });
+        }
+      }
+    }
+    yield* save(complete);
+    return {
+      source: {
+        xwingEnvironmentId: captured.xwingEnvironmentId,
+        ...(captured.number === undefined ? {} : { number: captured.number }),
+        name: sourceName,
+      },
+      ...(result.environment === undefined ? {} : { environment: result.environment }),
+      repositories,
+    } satisfies XwingEnvironmentPullResult;
   });
 
   const pull: XwingEnvironmentPull["Service"]["pull"] = Effect.fn("XwingEnvironmentPull.pull")(
@@ -305,142 +665,33 @@ const make = Effect.gen(function* () {
           `${label} runs an older version that cannot send Xwing environments. Update it, then try again.`,
         );
       }
-
-      // The first project here for each repository, matched by identity like a handoff.
-      const shells = yield* projects
-        .listShells()
-        .pipe(Effect.mapError(() => refused("This machine's projects could not be read.")));
-      const local = new Map<
-        string,
-        { readonly projectId: ProjectId; readonly root: string; readonly remote: string }
-      >();
-      for (const shell of shells) {
-        if (shell.archivedAt != null) continue;
-        const identity = yield* repositoryIdentities.resolve(shell.workspaceRoot);
-        if (identity === null || local.has(identity.canonicalKey)) continue;
-        local.set(identity.canonicalKey, {
-          projectId: shell.id,
-          root: shell.workspaceRoot,
-          remote: identity.locator.remoteName,
-        });
-      }
+      const local = yield* localRepositories();
       const captured = yield* peer.call({
         environmentId: input.source,
         tool: CAPTURE_TOOL,
         arguments: { xwingEnvironment: input.xwingEnvironment, repositories: [...local.keys()] },
-        limits: { runtimeMode: "approval-required", interactionMode: "default" },
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
         success: XwingEnvironmentCapture,
       });
-      const sourceName = peerText(captured.name);
-      const pullId = (yield* random.uuidV4().pipe(Effect.orDie)).replaceAll("-", "");
-      const launchKey = `xwing-pull:${input.source}:${captured.xwingEnvironmentId}:${pullId}`;
-      const title = `${sourceName} (from ${label})`;
-      // Set by the first repository that gets a checkout, even if a later step fails for it.
-      const created: { environment?: NonNullable<XwingEnvironmentPullResult["environment"]> } = {};
-
-      const pullRepository = Effect.fn("XwingEnvironmentPull.pullRepository")(function* (
-        repository: XwingEnvironmentCapturedRepository,
-        workspace: NonNullable<XwingEnvironmentCapturedRepository["workspace"]>,
-        project: { readonly projectId: ProjectId; readonly root: string; readonly remote: string },
-      ) {
-        const bundle = yield* download(resolved.url, workspace.download, label);
-        const plan = yield* transfer.import({
-          repositoryPath: project.root,
-          remote: project.remote,
-          threadId: `xwing-pull:${pullId}:${repository.name}`,
-          bundlePath: bundle,
-          workspace: { tip: workspace.tip, branch: workspace.branch, snapshot: workspace.snapshot },
-          peerLabel: label,
-          unnamedBranch: `${WORKTREE_BRANCH_PREFIX}/${sanitizeBranchFragment(sourceName).slice(0, 40)}-${pullId.slice(0, 8)}`,
-        });
-        const prepared = yield* lifecycle.prepareLaunch({
-          projectId: project.projectId,
-          launchKey,
-          title,
-          branch: plan.checkout.branch,
-          baseRef: plan.commit,
-          startFromOrigin: false,
-          baseIsCommit: true,
-        });
-        const launched = yield* developmentEnvironments.resolveLaunchWorkspace({
-          projectId: project.projectId,
-          xwingEnvironmentId: prepared.xwingEnvironmentId,
-        });
-        created.environment ??= {
-          xwingEnvironmentId: prepared.xwingEnvironmentId,
-          ...(launched.developmentEnvironment.number === null
-            ? {}
-            : { number: launched.developmentEnvironment.number }),
-          name: launched.developmentEnvironment.name,
-        };
-        const worktreePath = launched.workspaceStrategy.worktreePath;
-        if (plan.restoreSnapshot === null) {
-          const content = yield* transfer.inspectCheckout({
-            worktreePath,
-            commit: plan.commit,
-            snapshot: null,
-          });
-          if (content !== "clean") {
-            return yield* new WorkspaceTransfer.WorkspaceImportError({
-              reason: "checkout-not-clean",
-            });
-          }
-        } else {
-          yield* transfer.restoreSnapshot({ worktreePath, snapshot: plan.restoreSnapshot });
-        }
-        return {
-          name: repository.name,
-          status: "pulled",
-          projectId: project.projectId,
-          branch: plan.checkout.branch,
-          worktreePath,
-          ...(plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom }),
-          uncommittedEdits: plan.restoreSnapshot !== null,
-        } satisfies XwingEnvironmentPullRepository;
-      });
-
-      const repositories: Array<XwingEnvironmentPullRepository> = [];
-      for (const repository of captured.repositories) {
-        const name = peerText(repository.name);
-        const project =
-          repository.canonicalKey === null ? undefined : local.get(repository.canonicalKey);
-        if (repository.workspace === undefined || project === undefined) {
-          repositories.push({
-            name,
-            status: repository.problem === undefined ? "skipped" : "failed",
-            reason:
-              repository.problem === undefined
-                ? "No project on this machine matches this repository. Add it as a project here to pull it."
-                : `${label} could not send it: ${peerText(repository.problem)}`,
-          });
-          continue;
-        }
-        const pulled = yield* Effect.scoped(
-          pullRepository({ ...repository, name }, repository.workspace, project),
-        ).pipe(Effect.result);
-        if (pulled._tag === "Success") {
-          repositories.push(pulled.success);
-        } else {
-          repositories.push({
-            name,
-            status: "failed",
-            reason: messageOf(pulled.failure, "Its work could not be rebuilt here."),
-          });
-        }
-      }
-      return {
-        source: {
-          xwingEnvironmentId: captured.xwingEnvironmentId,
-          ...(captured.number === undefined ? {} : { number: captured.number }),
-          name: sourceName,
-        },
-        ...(created.environment === undefined ? {} : { environment: created.environment }),
-        repositories,
-      };
+      return yield* locks.withLock(
+        `${input.source}\n${captured.xwingEnvironmentId}`,
+        rebuild({ source: input.source, label, peerUrl: resolved.url, local, captured }),
+      );
     },
   );
 
   return XwingEnvironmentPull.of({ pull, capture });
 });
+
+const pulledFrom = (name: string, plan: PlannedRepository, worktreePath: string) =>
+  ({
+    name,
+    status: "pulled",
+    projectId: plan.projectId,
+    branch: plan.branch,
+    worktreePath,
+    ...(plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom }),
+    uncommittedEdits: plan.restoreSnapshot !== null,
+  }) satisfies XwingEnvironmentPullRepository;
 
 export const layer = Layer.effect(XwingEnvironmentPull, make);

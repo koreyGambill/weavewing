@@ -35,7 +35,7 @@ const shared = {
 const XwingEnvironmentListTool = Tool.make("t3_xwing_environment_list", {
   ...shared,
   description:
-    "List active Xwing environments on this machine with a checkout of a project (default: yours). For another machine, pass its environmentId from `t3_environment_links` and no projectId: lists every one there. Launch in one with `t3_thread_launch` `workspaceStrategy: {type: 'xwing_environment', xwingEnvironmentId}`.",
+    "For another machine, pass its environmentId from `t3_environment_links` and no projectId to list every Xwing environment there. Without environmentId: this machine's, with a checkout of a project (default: yours). One row per present repository checkout. Launch in one with `t3_thread_launch` `workspaceStrategy: {type: 'xwing_environment', xwingEnvironmentId}`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -110,7 +110,7 @@ const XwingEnvironmentCaptureTool = Tool.make(XwingEnvironmentPull.CAPTURE_TOOL,
     xwingEnvironment: XwingEnvironmentSelector,
     /** Repository identities the puller has projects for; only these are captured. */
     repositories: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
-      Schema.isMaxLength(500),
+      Schema.isMaxLength(XwingEnvironmentPull.MAX_PULL_REPOSITORIES),
     ),
   }),
   success: XwingEnvironmentCapture,
