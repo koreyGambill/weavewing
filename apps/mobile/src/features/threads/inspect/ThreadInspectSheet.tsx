@@ -1,7 +1,7 @@
 import { LegendList } from "@legendapp/list/react-native";
 import type { ScopedThreadRef, ThreadInsights } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -190,6 +190,11 @@ function InspectControls(props: {
   return (
     <View className="min-h-11 flex-row items-center gap-3 px-1">
       <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={`Inspect run, ${label}`}
+        title="Inspect run"
+        style={{ flex: 1, minWidth: 0 }}
         actions={choices.map((choice) => ({
           ...choice,
           ...(choice.id === current ? { state: "on" as const } : {}),
@@ -199,12 +204,7 @@ function InspectControls(props: {
           if (next) props.onSelect(next);
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Inspect run, ${label}`}
-          accessibilityHint="Chooses which run to inspect"
-          className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
-        >
+        <View className="min-h-11 min-w-0 flex-row items-center gap-2">
           <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground" numberOfLines={1}>
             {label}
           </Text>
@@ -214,7 +214,7 @@ function InspectControls(props: {
             tintColorClassName="accent-chevron"
             type="monochrome"
           />
-        </Pressable>
+        </View>
       </Menu>
       <Button
         label="Refresh"

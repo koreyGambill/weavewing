@@ -31,11 +31,6 @@ vi.mock("react-native", () => ({
   View: (props: { children?: ReactNode; accessibilityLabel?: string }) => (
     <div aria-label={props.accessibilityLabel}>{props.children}</div>
   ),
-  Pressable: (props: { children?: ReactNode; accessibilityLabel?: string }) => (
-    <button type="button" aria-label={props.accessibilityLabel}>
-      {props.children}
-    </button>
-  ),
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: <Item,>(props: {
@@ -75,11 +70,15 @@ vi.mock("../../../components/ui/Button", () => ({
 vi.mock("../../../components/ui/Menu", () => ({
   Menu: (props: {
     children?: ReactNode;
+    accessibilityLabel?: string;
+    accessibilityRole?: string;
     actions: ReadonlyArray<{ id: string; title: string; state?: string }>;
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
   }) => (
     <div>
-      {props.children}
+      <div role={props.accessibilityRole} aria-label={props.accessibilityLabel}>
+        {props.children}
+      </div>
       {props.actions.map((action) => (
         <button
           key={action.id}
@@ -239,7 +238,7 @@ async function render() {
 it("lists the latest run's loads with evidence and known output as plain text", async () => {
   await using sheet = await render();
   expect(sheet.lastRequest()).toEqual({});
-  expect(sheet.find("Inspect run, Latest · Run 2")).not.toBeNull();
+  expect(sheet.find("Inspect run, Latest · Run 2")?.getAttribute("role")).toBe("button");
   expect(sheet.text()).toContain("1 event");
   expect(sheet.text()).toContain("notes.md");
   expect(sheet.text()).toContain("File · Inferred · read · 10:01");
