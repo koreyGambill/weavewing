@@ -57,8 +57,6 @@ const NAME_MAX_BYTES = 255;
 const COPY_CHUNK_BYTES = 1024 * 1024;
 const LISTED_PATHS_MAX = 200;
 const COMMAND_TEXT_MAX = 64 * 1024;
-// A segment of a path an agent wrote: no separators, quotes, globs or shell syntax.
-const SEGMENT = String.raw`[^\s/'"\x60$;|&<>()*?{}\[\]\\]+`;
 
 export class EvidenceArchiveError extends Schema.TaggedError<EvidenceArchiveError>()(
   "EvidenceArchiveError",
@@ -126,7 +124,12 @@ const PROGRAM_PREFIXES = new Set(["sudo", "command", "nice", "time"]);
  * A command's words and operators with POSIX quoting and backslash escapes applied, or null when
  * its quoting does not close. Expansions such as `$HOME` stay as written.
  */
-function shellTokens(command: string): ReadonlyArray<ShellToken> | null {
+function shellTokens(
+  command: string,
+  options: { readonly lenient?: boolean } = {},
+): ReadonlyArray<ShellToken> | null {
+  // Leniently, quoting that does not close runs to the end of the command.
+  const unclosed = options.lenient === true ? command.length : -1;
   const tokens: Array<ShellToken> = [];
   let word = "";
   let inWord = false;
@@ -138,14 +141,18 @@ function shellTokens(command: string): ReadonlyArray<ShellToken> | null {
   for (let index = 0; index < command.length; index++) {
     const char = command[index]!;
     if (char === "\\") {
-      if (index + 1 >= command.length) return null;
+      if (index + 1 >= command.length) {
+        if (unclosed === -1) return null;
+        break;
+      }
       const next = command[++index]!;
       if (next !== "\n") {
         word += next;
         inWord = true;
       }
     } else if (char === "'") {
-      const end = command.indexOf("'", index + 1);
+      const found = command.indexOf("'", index + 1);
+      const end = found === -1 ? unclosed : found;
       if (end === -1) return null;
       word += command.slice(index + 1, end);
       inWord = true;
@@ -161,7 +168,7 @@ function shellTokens(command: string): ReadonlyArray<ShellToken> | null {
           word += inner;
         }
       }
-      if (cursor >= command.length) return null;
+      if (cursor >= command.length && unclosed === -1) return null;
       inWord = true;
       index = cursor;
     } else if (/\s/.test(char)) {
@@ -188,15 +195,21 @@ function shellTokens(command: string): ReadonlyArray<ShellToken> | null {
 
 /**
  * The paths a shell command writes: redirection targets, `tee`, `mkdir`, and `cp` or `mv`
- * destinations. Null when the command runs a script, substitutes a command, or does not parse, so
- * no reading of it can be trusted.
+ * destinations. `confident` is false when the command runs a script, substitutes a command, holds
+ * a heredoc or does not parse, so no reading of it can be trusted; its words then come decoded as
+ * far as quoting allows, for a caller to search.
  */
-function commandWriteTargets(command: string): ReadonlyArray<string> | null {
-  if (/\$\(|`/.test(command)) return null;
-  const tokens = shellTokens(command);
-  if (tokens === null || tokens.some((token) => token.kind === "operator" && token.text === "<<")) {
-    return null;
-  }
+function commandWriteTargets(command: string): {
+  readonly targets: ReadonlyArray<string>;
+  readonly confident: boolean;
+  readonly words: ReadonlyArray<string>;
+} {
+  const strict = shellTokens(command);
+  const tokens = strict ?? shellTokens(command, { lenient: true }) ?? [];
+  let confident =
+    strict !== null &&
+    !/\$\(|`/.test(command) &&
+    !tokens.some((token) => token.kind === "operator" && token.text === "<<");
   const targets: Array<string> = [];
   const segments: Array<Array<ShellToken>> = [[]];
   for (const token of tokens) {
@@ -224,14 +237,18 @@ function commandWriteTargets(command: string): ReadonlyArray<string> | null {
       start++;
     }
     const [program, ...rest] = words.slice(start);
-    if (program !== undefined && SCRIPT_RUNNERS.has(program)) return null;
+    if (program !== undefined && SCRIPT_RUNNERS.has(program)) confident = false;
     const operands = rest.filter((word) => !word.startsWith("-"));
     if (program === "tee" || program === "mkdir") targets.push(...operands);
     else if ((program === "cp" || program === "mv") && operands.length >= 2) {
       targets.push(operands.at(-1)!);
     }
   }
-  return targets;
+  return {
+    targets,
+    confident,
+    words: tokens.flatMap((token) => (token.kind === "word" ? [token.text] : [])),
+  };
 }
 
 /**
@@ -247,8 +264,9 @@ export function threadOutsideWrites(input: {
   const home = `(?:~|\\$HOME|\\$\\{HOME\\}|${escapeRegExp(input.home.replace(/\/+$/, ""))})`;
   const evidence = new RegExp(`^${home}/${EVIDENCE_ROOT_NAME}/([^/]+)/([^/]+)`);
   const environment = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/`);
-  // Every evidence path a command names, for commands no reading can be trusted on.
-  const named = new RegExp(`${home}/${EVIDENCE_ROOT_NAME}/(${SEGMENT})/(${SEGMENT})`, "g");
+  // Every evidence path a command names, for commands no reading can be trusted on, found in its
+  // words once quotes and escapes are decoded, so a folder may hold spaces.
+  const namedInWord = new RegExp(`${home}/${EVIDENCE_ROOT_NAME}/([^/'"\\n]+)/([^/'"\\n]+)`, "g");
   const folders = new Set<string>();
   const environments = new Set<string>();
   const addFolder = (project: string | undefined, work: string | undefined) => {
@@ -276,12 +294,13 @@ export function threadOutsideWrites(input: {
       }
     } else if (item.type === "command_execution") {
       const command = item.input.slice(0, COMMAND_TEXT_MAX);
-      const targets = commandWriteTargets(command);
+      const read = commandWriteTargets(command);
+      for (const target of read.targets) addWritten(target);
       // Missing a folder the thread wrote is worse than carrying one it only named.
-      if (targets === null) {
-        for (const [, project, work] of command.matchAll(named)) addFolder(project, work);
-      } else {
-        for (const target of targets) addWritten(target);
+      if (!read.confident) {
+        for (const word of read.words) {
+          for (const [, project, work] of word.matchAll(namedInWord)) addFolder(project, work);
+        }
       }
     }
   }

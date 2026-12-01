@@ -193,6 +193,14 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             type: "command_execution",
             input: "cat > ~/evidence/weavewing/heredoc/notes.md <<'EOF'\nnotes\nEOF",
           },
+          {
+            type: "command_execution",
+            input: `cat > "$HOME/evidence/weavewing/gate logs/out.txt" <<'EOF'\nok\nEOF`,
+          },
+          {
+            type: "command_execution",
+            input: `python3 -c "open('/Users/me/evidence/weavewing/scripted logs/out.txt', 'w')"`,
+          },
         ),
       });
       assert.deepStrictEqual(found, {
@@ -201,11 +209,13 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           "weavewing/copied-to",
           "weavewing/double-quoted",
           "weavewing/escaped space",
+          "weavewing/gate logs",
           "weavewing/heredoc",
           "weavewing/mobile-parity",
           "weavewing/pc",
           "weavewing/redirected",
           "weavewing/scripted",
+          "weavewing/scripted logs",
           "weavewing/single quoted",
         ],
         otherEnvironments: ["2064"],

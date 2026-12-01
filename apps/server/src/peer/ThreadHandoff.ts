@@ -1213,6 +1213,31 @@ const make = Effect.gen(function* () {
           "The destination thread is bound to a checkout this handoff did not make, so its files were not restored there. This thread stays here.",
         );
       }
+      // The environment's name is set before the edits are restored, so the checkout's own
+      // content decides: clean at the planned commit takes the edits now, and the edits already
+      // there count; anything else is not what was sent.
+      const notTheseFiles = () =>
+        refused(
+          "The destination checkout does not hold this thread's files, and it has other changes, so this thread stays here.",
+        );
+      const content = yield* transfer
+        .inspectCheckout({
+          worktreePath: shell.worktreePath,
+          commit: record.plan.commit,
+          snapshot: record.plan.restoreSnapshot,
+        })
+        .pipe(Effect.mapError(notTheseFiles));
+      if (content === "other" || (content === "snapshot" && record.plan.restoreSnapshot === null)) {
+        return yield* notTheseFiles();
+      }
+      if (content === "clean" && record.plan.restoreSnapshot !== null) {
+        yield* transfer
+          .restoreSnapshot({
+            worktreePath: shell.worktreePath,
+            snapshot: record.plan.restoreSnapshot,
+          })
+          .pipe(Effect.mapError(notTheseFiles));
+      }
       const receipt: ThreadHandoffWorkspaceReceipt = {
         branch: shell.branch,
         worktreePath: shell.worktreePath,

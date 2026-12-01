@@ -226,6 +226,16 @@ export class WorkspaceTransfer extends Context.Service<
       readonly worktreePath: string;
       readonly snapshot: string;
     }) => Effect.Effect<void, ImportFailure>;
+    /**
+     * What a checkout holds, read without touching its index: `clean` when it is at `commit`
+     * with no changes, `snapshot` when it is at `commit` and its files (untracked included,
+     * ignored left out) equal `snapshot`'s tree, and `other` for anything else.
+     */
+    readonly inspectCheckout: (input: {
+      readonly worktreePath: string;
+      readonly commit: string;
+      readonly snapshot: string | null;
+    }) => Effect.Effect<"clean" | "snapshot" | "other", ImportFailure>;
   }
 >()("t3/peer/WorkspaceTransfer") {}
 
@@ -838,7 +848,53 @@ const make = Effect.gen(function* () {
     yield* probe(cwd, "restore.refresh", ["update-index", "-q", "--refresh"]);
   });
 
+  const inspectCheckout: WorkspaceTransfer["Service"]["inspectCheckout"] = Effect.fn(
+    "WorkspaceTransfer.inspectCheckout",
+  )(function* (input) {
+    const cwd = input.worktreePath;
+    if ((yield* resolveCommit(cwd, "HEAD")) !== input.commit) return "other" as const;
+    const status = yield* run(cwd, "inspect.status", [
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "--ignore-submodules=none",
+    ]);
+    if (status === "") return "clean" as const;
+    if (input.snapshot === null || !OBJECT_ID.test(input.snapshot)) return "other" as const;
+    const snapshotTree = yield* resolveCommit(cwd, `${input.snapshot}^{commit}`).pipe(
+      Effect.flatMap((commit) =>
+        commit === null
+          ? Effect.succeed(null)
+          : run(cwd, "inspect.snapshotTree", ["rev-parse", `${commit}^{tree}`]),
+      ),
+    );
+    if (snapshotTree === null) return "other" as const;
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scratch = yield* scratchDirectory;
+        const hooksPath = path.join(scratch, "hooks");
+        yield* fileSystem.makeDirectory(hooksPath);
+        const checkout = makeSourceGit(cwd, hooksPath);
+        // A private index read from HEAD, as capture builds one, so the checkout's own stays.
+        const indexEnv = { GIT_INDEX_FILE: path.join(scratch, "index") };
+        yield* checkout.run("inspect.read", ["read-tree", input.commit], { env: indexEnv });
+        yield* checkout.run("inspect.add", ["add", "--all"], { env: indexEnv });
+        const files = yield* checkout.run("inspect.write", ["write-tree"], { env: indexEnv });
+        // What is staged must be the snapshot's edits or none, not a third version.
+        const staged = yield* checkout.execute("inspect.staged", ["write-tree"], {
+          allowNonZeroExit: true,
+        });
+        const head = yield* run(cwd, "inspect.headTree", ["rev-parse", `${input.commit}^{tree}`]);
+        const stagedTree = staged.exitCode === 0 ? staged.stdout.trim() : null;
+        return files === snapshotTree && (stagedTree === head || stagedTree === snapshotTree)
+          ? ("snapshot" as const)
+          : ("other" as const);
+      }),
+    );
+  });
+
   return WorkspaceTransfer.of({
+    inspectCheckout,
     capture,
     preflight,
     requireImportableGit,

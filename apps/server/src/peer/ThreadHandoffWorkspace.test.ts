@@ -223,15 +223,31 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
     Layer.provide(Sqlite.layerMemory),
   );
 
+/** The environment Xwing makes for a launch, named with the launch's marker. */
+const markedEnvironment = (input: {
+  readonly title: string;
+  readonly launchKey: string;
+  readonly repositorySource: string;
+  readonly checkoutPath: string;
+}) => ({
+  xwingEnvironmentId: "1",
+  repositorySource: input.repositorySource,
+  checkoutPath: input.checkoutPath,
+  number: 1,
+  name: `${input.title} [t3 ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`,
+  selectedAt: DateTime.makeUnsafe(now),
+});
+
 /**
  * Stands in for Xwing: a plain `git worktree add` on the planned branch, the real restore, then
- * the thread's binding. `interrupt.afterBind` launches stop right after binding, as a destination
- * that went down then would.
+ * the thread's binding. Launches counted by `interrupt.afterAttach` stop once the checkout exists,
+ * before the edits are restored; those counted by `interrupt.afterBind` stop right after binding,
+ * as a destination that went down then would.
  */
 const fakeXwing = (
   machines: Machines,
   launches: Array<{ branch: string; worktreePath: string }>,
-  interrupt: { afterBind: number },
+  interrupt: { afterAttach?: number; afterBind: number },
 ) =>
   Layer.effect(
     WorktreeMcpService.WorktreeMcpService,
@@ -267,6 +283,11 @@ const fakeXwing = (
                 input.baseCommit,
               ],
             });
+            if ((interrupt.afterAttach ?? 0) > 0) {
+              interrupt.afterAttach!--;
+              launches.push({ branch: input.branch, worktreePath });
+              return yield* Effect.die("the destination stopped before restoring the edits");
+            }
             if (input.restoreSnapshot !== undefined) {
               yield* transfer.restoreSnapshot({ worktreePath, snapshot: input.restoreSnapshot });
             }
@@ -286,15 +307,12 @@ const fakeXwing = (
                       ...thread,
                       branch: input.branch,
                       worktreePath,
-                      // Xwing names the environment a launch creates with the launch's marker.
-                      developmentEnvironment: {
-                        xwingEnvironmentId: "1",
+                      developmentEnvironment: markedEnvironment({
+                        title: input.title,
+                        launchKey: input.launchKey,
                         repositorySource: machines.boxRepo,
                         checkoutPath: worktreePath,
-                        number: 1,
-                        name: `${input.title} [t3 ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`,
-                        selectedAt: DateTime.makeUnsafe(now),
-                      },
+                      }),
                     },
                   },
                 ],
@@ -330,7 +348,7 @@ const serveBox = (
   launches: Array<{ branch: string; worktreePath: string }>,
   options: {
     readonly worktreeProvider?: "xwing" | "t3";
-    readonly interrupt?: { afterBind: number };
+    readonly interrupt?: { afterAttach?: number; afterBind: number };
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -873,6 +891,53 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.isTrue(moved.continuation!.sourceArchived);
       assert.strictEqual(moved.continuation!.workspace?.worktreePath, launches[0]!.worktreePath);
       assert.strictEqual(moved.continuation!.evidence?.merged, 1);
+      assert.strictEqual(launches.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("restores a marked checkout cut short before its edits, never one changed since", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, launches, {
+        interrupt: { afterAttach: 1, afterBind: 0 },
+      });
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched);
+      yield* laptopSide.move().pipe(Effect.flip);
+      const checkout = launches[0]!.worktreePath;
+      const [entry] = yield* boxThreads(box).listActiveShellIndex();
+      const { thread } = yield* boxThreads(box).getThreadProjection(entry!.id);
+      // Someone selects the marked checkout by hand, after editing it.
+      yield* write(path.join(checkout, "stray.txt"), "not from the laptop\n");
+      yield* rebind(box, {
+        ...thread,
+        branch: "feature",
+        worktreePath: checkout,
+        developmentEnvironment: markedEnvironment({
+          title: thread.title,
+          launchKey: `thread-handoff:${thread.id}:workspace`,
+          repositorySource: machines.boxRepo,
+          checkoutPath: checkout,
+        }),
+      });
+
+      const refusal = yield* laptopSide.move().pipe(Effect.flip);
+      assert.include(refusal.message, "does not hold this thread's files");
+      assert.deepStrictEqual(dispatched, []);
+
+      yield* fileSystem.remove(path.join(checkout, "stray.txt"));
+      const moved = yield* laptopSide.move();
+
+      assert.isTrue(moved.continuation!.sourceArchived);
+      assert.strictEqual(moved.continuation!.workspace?.worktreePath, checkout);
+      assert.deepStrictEqual((yield* checkoutState(checkout)).status, [
+        " M README.md",
+        "?? untracked.txt",
+      ]);
+      assert.strictEqual(yield* read(path.join(checkout, "README.md")), "hello, edited\n");
       assert.strictEqual(launches.length, 1);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
