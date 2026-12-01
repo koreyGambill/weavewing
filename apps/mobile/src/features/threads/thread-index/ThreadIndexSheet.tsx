@@ -1,5 +1,4 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { useNavigation } from "@react-navigation/native";
 import {
   ThreadMarksError,
   type ScopedThreadRef,
@@ -7,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,9 +23,8 @@ import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useThreadChecklistRead } from "../../../state/thread-checklist";
 import { useThreadArtifactList, useThreadLinkMarks } from "../../../state/thread-index";
-import { createInboxDismissal } from "../../inbox/inboxDismissal";
-import { ThreadHostRouteFocus } from "../thread-host-route-focus";
-import { useOpenLinkedThread } from "../useOpenLinkedThread";
+import { SheetNote as Note } from "../SheetNote";
+import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "../waiting/AnswerArtifact";
 import { answerArtifactView, type AnswerArtifactView } from "../waiting/answerArtifact.logic";
 import {
@@ -68,39 +66,10 @@ export function ThreadIndexSheet(props: {
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
-  const routeFocus = use(ThreadHostRouteFocus) ?? navigation;
-  const openLinkedThread = useOpenLinkedThread();
   const [artifactId, setArtifactId] = useState<string | null>(null);
-  const [open, setOpen] = useState(true);
-  const pendingLink = useRef<{ target: ScopedThreadRef; cancelled: boolean } | null>(null);
-  const [dismissal] = useState(createInboxDismissal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native blur can supersede a pending dismissal
-  useEffect(() => {
-    const cancelLink = () => {
-      if (pendingLink.current) pendingLink.current.cancelled = true;
-    };
-    const unsubscribe = routeFocus.addListener("blur", cancelLink);
-    return () => {
-      unsubscribe();
-      cancelLink();
-      dismissal.dispose();
-    };
-  }, [dismissal, routeFocus]);
-  const finish = () => {
-    const link = pendingLink.current;
-    props.onClose();
-    if (link && !link.cancelled && routeFocus.isFocused()) openLinkedThread(link.target);
-  };
-  const openThread = (threadId: ThreadId) => {
-    if (pendingLink.current || !routeFocus.isFocused()) return;
-    pendingLink.current = {
-      target: { environmentId: props.threadRef.environmentId, threadId },
-      cancelled: false,
-    };
-    setOpen(false);
-    dismissal.arm(finish);
-  };
+  const navigation = useDismissThenOpenThread(props.onClose);
+  const openThread = (threadId: ThreadId) =>
+    navigation.openThread({ environmentId: props.threadRef.environmentId, threadId });
   const closeArtifact = () => setArtifactId(null);
   const hidden = artifactId !== null;
   const contentStyle = {
@@ -113,8 +82,8 @@ export function ThreadIndexSheet(props: {
   return (
     <Sheet
       title={hidden ? "Artifact" : props.view === "artifacts" ? "Artifacts" : "Links"}
-      open={open}
-      onClose={() => dismissal.complete(finish)}
+      open={navigation.open}
+      onClose={navigation.onSheetClose}
       {...(hidden ? { onBack: closeArtifact } : {})}
     >
       {/* Hidden, not unmounted, so the list keeps its read and filter behind an open artifact. */}
@@ -644,31 +613,6 @@ function ReadState(props: {
         />
       );
   }
-}
-
-function Note(props: {
-  readonly text: string;
-  readonly onRetry?: () => void;
-  readonly retrying?: boolean;
-  readonly danger?: boolean;
-}) {
-  return (
-    <View className="items-start gap-2 px-1 py-2">
-      <Text
-        selectable
-        className={
-          props.danger
-            ? "font-sans text-sm text-danger-foreground"
-            : "font-sans text-sm text-foreground-secondary"
-        }
-      >
-        {props.text}
-      </Text>
-      {props.onRetry ? (
-        <Button label="Try again" size="compact" onPress={props.onRetry} loading={props.retrying} />
-      ) : null}
-    </View>
-  );
 }
 
 function BackToList(props: { readonly onPress: () => void }) {

@@ -690,7 +690,9 @@ After sending a message in a fork, choose **Bring back** in its header to add a
 removable reference to the source thread’s draft.
 
 On mobile, a thread lists its side chats above the composer. Tap one to open it and
-answer its questions.
+answer its questions. Choose **Lineage** from a thread's actions menu to see the thread
+it came from, its side chats and forks, and its parent's other branches; tap one to
+open it. Subagents stay under **Agents**.
 
 ## Rewind conversation context
 
