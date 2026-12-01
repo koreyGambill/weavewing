@@ -229,8 +229,8 @@ that port free even when WSL is disabled. If another program holds it, Settings 
 moving WSL to a new port, and in WSL-only mode the app reports the port and does
 not start. To let WSL choose a new port, quit the desktop app, remove `wslBackendPort` from
 `desktop-settings.json` in the Windows `userdata` folder, and pair your devices
-again. Linked environments find a WSL environment that moved a few ports and
-need no new link.
+again. Linked environments follow WSL to its new port if it lands within a few
+ports of the old one, so they need no new link.
 
 Use the WSL environment's port and pairing link. A link for Windows connects to
 Windows even when both environments run on the same computer. Windows' Tailscale
@@ -426,8 +426,9 @@ an address you trust: the code is sent there.
 - Links last 30 days. Pick a level again on an expired or refused link to renew
   it with a new pairing code.
 - When the other machine stops answering at a link's address, the link looks for
-  it on ports within 8 of that address on the same host. This covers a server
-  that restarted on another port, such as a WSL environment. The link sends its
+  it on ports within 8 of that address on the same host. This covers a desktop
+  app's server or WSL environment that came back on another port after a
+  restart or reinstall. The link sends its
   credential only to a port that answers as the same environment, and keeps
   that address from then on. When no port answers, the agent's error names the
   address it tried.

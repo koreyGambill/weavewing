@@ -64,12 +64,16 @@ export const probeTimeout = (origin: string) =>
  * dropped within this long of Tailscale no longer listing it.
  */
 const TAILNET_MEMBERSHIP_TTL = Duration.seconds(10);
-/** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
+/**
+ * How long a listing waits on a link's addresses, and again on ports near them
+ * when none answers. A real call still gives a waking peer `probeTimeout`.
+ */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 /**
  * How far from a link's port its peer is looked for when it stops answering there.
- * Desktop and `serve` take the next free port when theirs is busy, so a server
- * that restarts, such as a WSL environment, can come back a few ports away.
+ * The desktop app scans up from its default port for its own server, and for a
+ * WSL environment until that has a saved port, so either can come back a few
+ * ports away after a restart or reinstall.
  */
 const NEARBY_PORT_SPAN = 8;
 
@@ -570,7 +574,8 @@ const make = Effect.gen(function* () {
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
     // Anything can answer as a linked machine, so an address alone renews its
-    // link only where the link already reaches it, and never moves it.
+    // link only where the link already reaches it, and relinking never moves
+    // it. `relocate` follows a peer only to a port near the link's own.
     if (input.expectedEnvironmentId === undefined) {
       const row = yield* readRow(peer.environmentId);
       const existing = Option.isSome(row) ? yield* toLink(row.value) : undefined;
@@ -664,24 +669,25 @@ const make = Effect.gen(function* () {
 
   /**
    * The peer at a port near the link's own, for when none of its addresses
-   * answers as it. Only an address this environment would send the token to
-   * is tried, and the link keeps the one that answers in place of its others
-   * on that host, so the next call goes straight there.
+   * answers as it. Only near an address this environment would send the
+   * token to, since a nearby port shares its scheme and host. The link keeps
+   * the port that answers in place of the ones it replaces, so the next call
+   * goes straight there.
    */
   const relocate = Effect.fn("PeerLinks.relocate")(function* (link: PeerLink) {
-    const nearby = yield* Effect.filter(nearbyOrigins(link.urls), (url) =>
+    const trusted = yield* Effect.filter(link.urls, (url) =>
       peerOrigin(url, tailnetAddresses).pipe(Effect.isSuccess),
     );
+    const nearby = nearbyOrigins(trusted);
     // A nearby port is only a guess, so a dropped request there gets no second try.
     const found = yield* firstAnswering(nearby, link.environmentId, 0).pipe(
       Effect.timeoutOption(LIST_PROBE_TIMEOUT),
       Effect.map(Option.flatten),
     );
     if (Option.isNone(found)) return Option.none();
-    const { hostname } = new URL(found.value.url);
     const urls = [
       found.value.url,
-      ...link.urls.filter((url) => URL.parse(url)?.hostname !== hostname),
+      ...link.urls.filter((url) => !nearbyOrigins([url]).includes(found.value.url)),
     ];
     // A relink in the meantime chose its own addresses, so they stay.
     yield* Effect.gen(function* () {
