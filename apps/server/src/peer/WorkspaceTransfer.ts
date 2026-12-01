@@ -141,6 +141,8 @@ export interface CapturedWorkspace {
   readonly snapshot: boolean;
   /** The remote-tracking ref the work is based on, when the checkout has one on the remote. */
   readonly baseRemoteRef: string | null;
+  /** The branch the remote's HEAD names, when this repository records it. */
+  readonly defaultBranch: string | null;
   readonly bundlePath: string;
   readonly sizeBytes: number;
   readonly sha256: string;
@@ -190,6 +192,8 @@ export class WorkspaceTransfer extends Context.Service<
       readonly remote: string;
       readonly sourceThreadId: string;
     }) => Effect.Effect<CapturedWorkspace, CaptureFailure, Scope.Scope>;
+    /** Fails unless this machine's Git checks incoming objects, which `import` needs. */
+    readonly requireImportableGit: (cwd: string) => Effect.Effect<void, ImportFailure>;
     /**
      * Verifies a received bundle, fetches it with fsck into `refs/t3/handoff-in/<threadId>` only,
      * and names a new branch for a new checkout without touching any existing branch. A name that
@@ -467,23 +471,27 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const baseRemoteRefOf = Effect.fn("WorkspaceTransfer.baseRemoteRef")(function* (
+  const remoteRefsOf = Effect.fn("WorkspaceTransfer.remoteRefs")(function* (
     source: ReturnType<typeof makeSourceGit>,
     remote: string,
   ) {
+    const prefix = `refs/remotes/${remote}/`;
+    const remoteHead = yield* source.execute(
+      "remoteHead",
+      ["symbolic-ref", "--quiet", `${prefix}HEAD`],
+      { allowNonZeroExit: true },
+    );
+    const headRef = remoteHead.exitCode === 0 ? remoteHead.stdout.trim() : null;
     const upstream = yield* source.execute(
       "upstream",
       ["rev-parse", "--symbolic-full-name", "@{upstream}"],
       { allowNonZeroExit: true },
     );
     const upstreamRef = upstream.exitCode === 0 ? upstream.stdout.trim() : "";
-    if (upstreamRef.startsWith(`refs/remotes/${remote}/`)) return upstreamRef;
-    const remoteHead = yield* source.execute(
-      "remoteHead",
-      ["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`],
-      { allowNonZeroExit: true },
-    );
-    return remoteHead.exitCode === 0 ? remoteHead.stdout.trim() : null;
+    return {
+      baseRemoteRef: upstreamRef.startsWith(prefix) ? upstreamRef : headRef,
+      defaultBranch: headRef?.startsWith(prefix) ? headRef.slice(prefix.length) : null,
+    };
   });
 
   const capture: WorkspaceTransfer["Service"]["capture"] = Effect.fn("WorkspaceTransfer.capture")(
@@ -575,7 +583,7 @@ const make = Effect.gen(function* () {
         tip,
         branch,
         snapshot,
-        baseRemoteRef: yield* baseRemoteRefOf(source, input.remote),
+        ...(yield* remoteRefsOf(source, input.remote)),
         bundlePath,
         sizeBytes,
         sha256: yield* sha256File(bundlePath),
@@ -636,11 +644,9 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const importWorkspace: WorkspaceTransfer["Service"]["import"] = Effect.fn(
-    "WorkspaceTransfer.import",
-  )(function* (input) {
-    const { workspace } = input;
-    const cwd = input.repositoryPath;
+  const requireImportableGit: WorkspaceTransfer["Service"]["requireImportableGit"] = Effect.fn(
+    "WorkspaceTransfer.requireImportableGit",
+  )(function* (cwd) {
     const version = yield* run(cwd, "version", ["version"]);
     if (!gitVersionSupportsImport(version)) {
       return yield* new WorkspaceImportError({
@@ -648,6 +654,14 @@ const make = Effect.gen(function* () {
         gitVersion: version.replace(/^git version /, "").slice(0, 40),
       });
     }
+  });
+
+  const importWorkspace: WorkspaceTransfer["Service"]["import"] = Effect.fn(
+    "WorkspaceTransfer.import",
+  )(function* (input) {
+    const { workspace } = input;
+    const cwd = input.repositoryPath;
+    yield* requireImportableGit(cwd);
     if (!OBJECT_ID.test(workspace.tip) || !REMOTE_NAME.test(input.remote)) {
       return yield* new WorkspaceImportError({ reason: "invalid-input" });
     }
@@ -787,7 +801,12 @@ const make = Effect.gen(function* () {
     yield* probe(cwd, "restore.refresh", ["update-index", "-q", "--refresh"]);
   });
 
-  return WorkspaceTransfer.of({ capture, import: importWorkspace, restoreSnapshot });
+  return WorkspaceTransfer.of({
+    capture,
+    requireImportableGit,
+    import: importWorkspace,
+    restoreSnapshot,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceTransfer, make);

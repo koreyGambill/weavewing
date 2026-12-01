@@ -61,7 +61,8 @@ export class WorktreeMcpService extends Context.Service<
     /**
      * Creates or reuses the Xwing environment named by `launchKey` on `branch` at `baseCommit`,
      * restores `restoreSnapshot` there as uncommitted edits when set, and binds the thread to it.
-     * An environment it created is removed when a failure provably precedes the binding.
+     * An environment it created is removed when a failure provably precedes the binding. It holds
+     * the thread's handoff guard, so it refuses while a worktree handoff moves the same thread.
      */
     readonly launchIntoXwingEnvironment: (input: {
       readonly threadId: ThreadId;
@@ -77,6 +78,7 @@ export class WorktreeMcpService extends Context.Service<
       {
         readonly worktreePath: string;
         readonly branch: string;
+        readonly xwingEnvironmentId: string;
         readonly dispatched: Orchestrator.OrchestratorV2DispatchResult;
       },
       WorktreeMcpFailure
@@ -326,8 +328,32 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const launchIntoXwingEnvironment: WorktreeMcpService["Service"]["launchIntoXwingEnvironment"] =
-    Effect.fn("WorktreeMcpService.launchIntoXwingEnvironment")(function* (input) {
+  /** Acquires the guard and registers its release atomically, so cancellation cannot strand it. */
+  const withHandoffGuard = <A, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, WorktreeMcpFailure, R>,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        if (handoffThreadsInFlight.has(threadId)) {
+          return Effect.fail(
+            failure(
+              "handoff_in_progress",
+              `A worktree handoff is already in progress for thread '${threadId}'.`,
+            ),
+          );
+        }
+        handoffThreadsInFlight.add(threadId);
+        return restore(effect).pipe(
+          Effect.ensuring(Effect.sync(() => handoffThreadsInFlight.delete(threadId))),
+        );
+      }),
+    );
+
+  /** The launch sequence; its caller holds the thread's handoff guard. */
+  const launchGuarded: WorktreeMcpService["Service"]["launchIntoXwingEnvironment"] = Effect.fn(
+    "WorktreeMcpService.launchGuarded",
+  )(function* (input) {
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const prepared = yield* restore(
@@ -434,10 +460,16 @@ const make = Effect.gen(function* () {
           return {
             worktreePath,
             branch: bound.workspace.workspaceStrategy.branch ?? input.branch,
+            xwingEnvironmentId: prepared.xwingEnvironmentId,
             dispatched: bound.dispatched,
           };
         }),
       );
+    });
+
+  const launchIntoXwingEnvironment: WorktreeMcpService["Service"]["launchIntoXwingEnvironment"] =
+    Effect.fn("WorktreeMcpService.launchIntoXwingEnvironment")(function* (input) {
+      return yield* withHandoffGuard(input.threadId, launchGuarded(input));
     });
 
   const performHandoff = Effect.fn("WorktreeMcpService.performHandoff")(function* (
@@ -552,7 +584,7 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               )).commitSha;
-      const launched = yield* launchIntoXwingEnvironment({
+      const launched = yield* launchGuarded({
         threadId: target.threadId,
         projectId: project.id,
         title: projection.thread.title,
@@ -726,22 +758,9 @@ const make = Effect.gen(function* () {
     if (worktreeProvider === "off") {
       return yield* failure("invalid_request", worktreeProviderRefusal(worktreeProvider));
     }
-    // Acquire and register cleanup atomically so cancellation cannot strand the guard until restart.
-    return yield* Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        if (handoffThreadsInFlight.has(target.threadId)) {
-          return Effect.fail(
-            failure(
-              "handoff_in_progress",
-              `A worktree handoff is already in progress for thread '${target.threadId}'.`,
-            ),
-          );
-        }
-        handoffThreadsInFlight.add(target.threadId);
-        return restore(performHandoff(target, input, worktreeProvider)).pipe(
-          Effect.ensuring(Effect.sync(() => handoffThreadsInFlight.delete(target.threadId))),
-        );
-      }),
+    return yield* withHandoffGuard(
+      target.threadId,
+      performHandoff(target, input, worktreeProvider),
     );
   });
 

@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -24,6 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -44,6 +46,10 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
 import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
+import * as EvidenceTransfer from "./EvidenceTransfer.ts";
+import * as HandoffBlobs from "./HandoffBlobs.ts";
+import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
+import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 
 const now = "2026-11-30T10:00:00.000Z";
 const provider = ProviderInstanceId.make("codex");
@@ -133,6 +139,13 @@ const layerFor = (options?: {
             }),
         }),
         Layer.mock(PeerMcpClient.PeerMcpClient)(options ? { call: options.call } : {}),
+        // Conversation-only handoffs never touch files.
+        Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({}),
+        Layer.mock(EvidenceTransfer.EvidenceTransfer)({}),
+        Layer.mock(HandoffBlobs.HandoffBlobs)({}),
+        Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
+        FetchHttpClient.layer,
+        NodeServices.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
           getTranscriptByteFloor: () => Effect.succeed(0),
         }),
@@ -221,7 +234,12 @@ it.effect("archives only after the linked server accepts the conversation", () =
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
     const { snapshotSequence } = yield* projections.getThreadSnapshot(threadId);
-    const request = { threadId, destination: source.environmentId, projectId: project.id };
+    const request = {
+      threadId,
+      destination: source.environmentId,
+      projectId: project.id,
+      workspace: "skip" as const,
+    };
     expect((yield* handoff.move(request).pipe(Effect.flip)).message).toBe(
       "Destination unavailable.",
     );
@@ -236,6 +254,8 @@ it.effect("archives only after the linked server accepts the conversation", () =
         environmentLabel: origin.label,
         threadId: remoteThread,
         sourceArchived: true,
+        workspace: null,
+        notice: "Only the conversation moved. This thread's files stay on this machine.",
       },
     });
     expect(archives).toMatchObject([
@@ -513,6 +533,7 @@ const receiveThread = (...runs: ReadonlyArray<OrchestrationV2Run["status"]>) =>
       destination: source.environmentId,
       projectId: project.id,
       stopFirst: true,
+      workspace: "skip" as const,
     };
     return { handoff, sink, threadId, request };
   });

@@ -4471,6 +4471,11 @@ export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
    * it. Without it, a thread with unfinished work is refused. Older servers ignore it.
    */
   stopFirst: Schema.optionalKey(Schema.Boolean),
+  /**
+   * `skip` hands off the conversation alone. Without it, a handoff whose workspace cannot travel
+   * is refused with the reason, so nothing is left behind silently. Older servers ignore it.
+   */
+  workspace: Schema.optionalKey(Schema.Literal("skip")),
 });
 export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
 
@@ -4486,24 +4491,106 @@ export const ThreadHandoffConversation = Schema.Struct({
 });
 export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
 
+/** A file staged on the destination through a handoff upload link. */
+const ThreadHandoffBlob = Schema.Struct({
+  blobId: TrimmedNonEmptyString,
+  sizeBytes: NonNegativeInt,
+  sha256: TrimmedNonEmptyString,
+});
+
+const HANDOFF_LISTED_PATHS_MAX = 200;
+const ThreadHandoffPathList = Schema.Array(Schema.String).check(
+  Schema.isMaxLength(HANDOFF_LISTED_PATHS_MAX),
+);
+
+/**
+ * The workspace a source sends with a handoff: a Git bundle of its branch, with uncommitted edits
+ * as a snapshot commit, and an archive of the evidence folders the thread wrote to.
+ */
+export const ThreadHandoffWorkspace = Schema.Struct({
+  bundle: ThreadHandoffBlob,
+  /** The commit to check out: a snapshot of uncommitted edits when `snapshot` is set. */
+  tip: TrimmedNonEmptyString,
+  /** The source branch, or null when the destination should name one. */
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  snapshot: Schema.Boolean,
+  evidence: Schema.optionalKey(
+    Schema.Struct({
+      archive: ThreadHandoffBlob,
+      /** Paths under the evidence folder the source left out, with why, such as size or type. */
+      filtered: ThreadHandoffPathList,
+    }),
+  ),
+  /** Other Xwing environments the thread edited on the source, which stay there. */
+  otherEnvironments: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+});
+export type ThreadHandoffWorkspace = typeof ThreadHandoffWorkspace.Type;
+
+/** What the destination applied from a handed-off workspace. */
+export const ThreadHandoffWorkspaceReceipt = Schema.Struct({
+  branch: Schema.String,
+  /** Null when the checkout or its binding failed; `problem` says why. */
+  worktreePath: Schema.NullOr(Schema.String),
+  xwingEnvironmentId: Schema.optionalKey(Schema.String),
+  /** The source branch name, when a branch of that name already existed here. */
+  renamedFrom: Schema.optionalKey(Schema.String),
+  problem: Schema.optionalKey(Schema.String),
+});
+export type ThreadHandoffWorkspaceReceipt = typeof ThreadHandoffWorkspaceReceipt.Type;
+
+/** What the destination merged into its evidence folder. Paths are relative to that folder. */
+export const ThreadHandoffEvidenceReceipt = Schema.Struct({
+  merged: NonNegativeInt,
+  /** Files that already existed here, which were kept as they were. */
+  skipped: ThreadHandoffPathList,
+  filtered: ThreadHandoffPathList,
+});
+export type ThreadHandoffEvidenceReceipt = typeof ThreadHandoffEvidenceReceipt.Type;
+
 const ThreadHandoffResult = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   sourceArchived: Schema.Boolean,
   environmentLabel: Schema.String,
+  /** What landed of the workspace, or null when only the conversation moved. */
+  workspace: Schema.optionalKey(Schema.NullOr(ThreadHandoffWorkspaceReceipt)),
+  evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  /** Why the source stayed open, or what did not move with the conversation. */
+  notice: Schema.optionalKey(Schema.String),
 });
 export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
 
+/** Asks the destination for upload links, or with no blobs, whether it would take a workspace. */
+export const ThreadHandoffWorkspaceRequest = Schema.Struct({
+  blobs: Schema.Array(Schema.Struct({ sizeBytes: NonNegativeInt, sha256: Schema.String })).check(
+    Schema.isMaxLength(2),
+  ),
+});
+
 /**
  * A receiving server's answer to `t3_thread_handoff_check`: it would import the conversation
- * now. A server without the check has no such tool, so only this answer confirms.
+ * now. A server without the check has no such tool, so only this answer confirms. `workspace`
+ * answers a workspace request: upload links in request order, or why it would not take one.
  */
-export const ThreadHandoffAcceptance = Schema.Struct({ accepted: Schema.Literal(true) });
+export const ThreadHandoffAcceptance = Schema.Struct({
+  accepted: Schema.Literal(true),
+  workspace: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({
+        uploads: Schema.Array(Schema.Struct({ blobId: Schema.String, relativeUrl: Schema.String })),
+      }),
+      Schema.Struct({ refused: Schema.String }),
+    ]),
+  ),
+});
 
 export const ThreadTransferTarget = Schema.Struct({
   sequence: NonNegativeInt,
   targetThreadId: ThreadId,
   continuation: Schema.optionalKey(ThreadHandoffResult),
+  /** The destination's echo of a sent workspace; older servers omit it. */
+  workspace: Schema.optionalKey(Schema.NullOr(ThreadHandoffWorkspaceReceipt)),
+  evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
 });
 
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({
@@ -4792,6 +4879,11 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     commandType: Schema.String,
     message: Schema.String,
     detail: Schema.optional(Schema.String),
+    /**
+     * Set when a thread handoff was refused because its workspace cannot travel: why. Sending
+     * the transfer again with `workspace: "skip"` moves the conversation alone.
+     */
+    conversationOnly: Schema.optionalKey(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

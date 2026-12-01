@@ -10,14 +10,23 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
+  type ProviderInstanceId,
   type ProviderInteractionMode,
   resolveProjectProviderInstanceEnabled,
   ThreadHandoffAcceptance,
   ThreadTransferTarget,
   type ThreadHandoffConversation,
+  type ThreadHandoffEvidenceReceipt,
+  type ThreadHandoffWorkspace,
+  type ThreadHandoffWorkspaceReceipt,
+  type ThreadHandoffWorkspaceRequest,
   type OrchestrationV2ThreadTransferCommand,
+  type PeerLink,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
+import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -25,12 +34,20 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -45,9 +62,12 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as EvidenceTransfer from "./EvidenceTransfer.ts";
+import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { listMatchingLinkedProjects } from "./linkedProjects.ts";
+import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
 const MAX_HISTORY_BYTES = 1024 * 1024;
 const MAX_HISTORY_MESSAGES = 2000;
@@ -83,30 +103,63 @@ const changedDuringCheck = () =>
   );
 const BUSY_MESSAGE =
   "Wait for the thread and its background work to finish before continuing it elsewhere.";
+const REPORTED_NOTICE_PATHS = 5;
+
+/**
+ * A handoff refused because the thread's files cannot travel to the destination. Sending it again
+ * with `workspace: "skip"` moves the conversation alone.
+ */
+export class ThreadHandoffConversationOnly extends Schema.TaggedError<ThreadHandoffConversationOnly>()(
+  "ThreadHandoffConversationOnly",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `Conversation only: ${this.reason} Pass workspace: "skip" to continue with the conversation alone.`;
+  }
+}
 
 type TransferDestination = Pick<
   OrchestrationV2ThreadTransferCommand,
-  "threadId" | "destination" | "projectId" | "stopFirst"
+  "threadId" | "destination" | "projectId" | "stopFirst" | "workspace"
 >;
 type IncomingConversation = ThreadHandoffConversation & { readonly projectId: ProjectId };
 
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
+    /**
+     * Continues a thread on a linked machine with its branch, uncommitted edits and evidence
+     * folders, and archives it here once the destination's receipt covers what was sent. Refuses
+     * with {@link ThreadHandoffConversationOnly} when the files cannot travel, unless
+     * `workspace: "skip"` asks for the conversation alone.
+     */
     readonly move: (
       input: TransferDestination,
-    ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      typeof ThreadTransferTarget.Type,
+      OrchestratorMcpFailure | ThreadHandoffConversationOnly
+    >;
+    /**
+     * Imports a conversation from a linked machine, and its workspace when sent: a new Xwing
+     * checkout with the edits restored, and the evidence merged without replacing any file.
+     * A failed checkout still keeps the conversation, with a notice and a receipt that says so.
+     */
     readonly receive: (
       input: IncomingConversation,
       source: OrchestrationV2LinkedSender,
       origin: OrchestrationV2LinkOrigin,
       interactionMode: ProviderInteractionMode,
+      workspace?: ThreadHandoffWorkspace,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
-    /** Runs every check `receive` does, without importing anything. */
+    /**
+     * Runs every check `receive` does, without importing anything. With `workspace`, answers
+     * whether a workspace would be taken, and issues upload links for its blobs.
+     */
     readonly check: (
       input: IncomingConversation,
       source: OrchestrationV2LinkedSender,
       origin: OrchestrationV2LinkOrigin,
+      workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
     ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>;
   }
 >()("t3/peer/ThreadHandoff") {}
@@ -166,6 +219,72 @@ function historyFits(messages: IncomingConversation["messages"]) {
   );
 }
 
+/** The Xwing environments a thread's own checkout belongs to, which its other edits exclude. */
+function ownEnvironments(thread: OrchestrationV2AppThread) {
+  const fromPath = thread.worktreePath?.match(/\/\.xwing\/envs\/([A-Za-z0-9_-]+)\//)?.[1];
+  return [thread.developmentEnvironment?.xwingEnvironmentId, fromPath].filter(
+    (id): id is string => id !== undefined,
+  );
+}
+
+/** Why a destination's receipt does not cover the workspace sent, or null when it does. */
+function uncovered(
+  sent: ThreadHandoffWorkspace,
+  landed: typeof ThreadTransferTarget.Type,
+  label: string,
+): string | null {
+  if (landed.workspace === undefined || landed.workspace === null) {
+    return `${label} did not confirm it received this thread's files, so this thread stays here.`;
+  }
+  if (landed.workspace.worktreePath === null) {
+    return `${label} has the conversation, but could not check out the files${landed.workspace.problem === undefined ? "." : `: ${landed.workspace.problem}`} This thread stays here with them.`;
+  }
+  if (sent.evidence !== undefined && landed.evidence === undefined) {
+    return `${label} did not confirm it received the evidence folders, so this thread stays here.`;
+  }
+  return null;
+}
+
+const listed = (paths: ReadonlyArray<string>) =>
+  paths.length <= REPORTED_NOTICE_PATHS
+    ? paths.join(", ")
+    : `${paths.slice(0, REPORTED_NOTICE_PATHS).join(", ")} and ${paths.length - REPORTED_NOTICE_PATHS} more`;
+
+/** What a destination thread says about the files that came with it, or null when all landed. */
+function workspaceNotice(input: {
+  readonly sourceLabel: string;
+  readonly repositoryPath: string;
+  readonly receipt: ThreadHandoffWorkspaceReceipt;
+  readonly plan: WorkspaceTransfer.WorkspaceImportPlan;
+  readonly evidence: ThreadHandoffEvidenceReceipt | undefined;
+  readonly otherEnvironments: ReadonlyArray<string>;
+}) {
+  const { receipt, plan } = input;
+  const lines = [
+    receipt.worktreePath === null
+      ? `The files arrived, but no checkout was made: ${receipt.problem ?? "the checkout failed."} The commits are in ${input.repositoryPath}: \`git branch ${receipt.branch} ${plan.commit}\` recreates the branch${plan.restoreSnapshot === null ? "" : `, and commit ${plan.restoreSnapshot} holds the uncommitted edits`}.`
+      : null,
+    receipt.renamedFrom === undefined
+      ? null
+      : `Branch '${receipt.renamedFrom}' already exists here, so this work is on '${receipt.branch}'.`,
+    input.evidence === undefined || input.evidence.skipped.length === 0
+      ? null
+      : `These evidence files already existed here and were kept as they were: ${listed(input.evidence.skipped)}.`,
+    input.evidence === undefined || input.evidence.filtered.length === 0
+      ? null
+      : `These evidence files stayed on ${input.sourceLabel}: ${listed(input.evidence.filtered)}.`,
+    input.otherEnvironments.length === 0
+      ? null
+      : `On ${input.sourceLabel}, this thread also edited Xwing environments ${input.otherEnvironments.join(", ")}. They stay there.`,
+  ].filter((line) => line !== null);
+  return lines.length === 0
+    ? null
+    : {
+        message: lines.join("\n\n"),
+        level: receipt.worktreePath === null ? ("warning" as const) : ("info" as const),
+      };
+}
+
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -178,6 +297,13 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const digest = yield* Digest.Digest;
+  const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
+  const blobs = yield* HandoffBlobs.HandoffBlobs;
+  const evidence = yield* EvidenceTransfer.EvidenceTransfer;
+  const worktrees = yield* WorktreeMcpService.WorktreeMcpService;
+  const httpClient = yield* HttpClient.HttpClient;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const home = yield* HostProcess.HomeDirectory;
   const locks = yield* KeyedLock.make<ThreadId>();
 
   const destinationProject = Effect.fn("ThreadHandoff.destinationProject")(function* (
@@ -310,124 +436,327 @@ const make = Effect.gen(function* () {
       },
     }) as const;
 
+  const conversationOnly = (reason: string) => new ThreadHandoffConversationOnly({ reason });
+
+  /** Where the thread's files live here and the link that can carry them, or why it cannot. */
+  const planWorkspace = Effect.fn("ThreadHandoff.planWorkspace")(function* (
+    thread: OrchestrationV2AppThread,
+    link: PeerLink,
+  ) {
+    const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
+    if (Option.isNone(project)) return yield* refused("This thread's project is unavailable.");
+    const checkout = thread.worktreePath ?? project.value.workspaceRoot;
+    const identity = yield* repositoryIdentities.resolve(checkout);
+    if (identity === null) {
+      return yield* conversationOnly(
+        "This thread's checkout has no Git remote, so its files cannot travel.",
+      );
+    }
+    if (link.access !== "full-access") {
+      return yield* conversationOnly(
+        `The link to ${link.label} is not paired with full access, which carrying files needs.`,
+      );
+    }
+    const resolved = yield* links
+      .resolve(link.environmentId)
+      .pipe(Effect.mapError((error) => refused(error.message)));
+    if (resolved.capabilities.threadHandoffWorkspace !== true) {
+      return yield* conversationOnly(
+        `${link.label} runs an older version that cannot receive files.`,
+      );
+    }
+    return { checkout, remote: identity.locator.remoteName, peerUrl: resolved.url };
+  });
+
+  /** POSTs one file to an upload link the destination issued, only on that destination. */
+  const upload = Effect.fn("ThreadHandoff.upload")(function* (
+    peerUrl: string,
+    relativeUrl: string,
+    file: string,
+    label: string,
+  ) {
+    const failed = (detail: string) =>
+      refused(`Could not send this thread's files to ${label} (${detail}). Try again.`);
+    const url = URL.parse(relativeUrl, peerUrl);
+    if (
+      url === null ||
+      url.origin !== new URL(peerUrl).origin ||
+      !url.pathname.startsWith(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`)
+    ) {
+      return yield* failed("an unexpected upload address");
+    }
+    const status = yield* HttpBody.file(file).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.flatMap((body) =>
+        httpClient.execute(
+          HttpClientRequest.post(url.href).pipe(HttpClientRequest.setBody(body)),
+        ),
+      ),
+      // The link's token is in the path, so it goes only where the destination issued it.
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.map((response) => response.status),
+      Effect.mapError(() => failed("the upload did not finish")),
+    );
+    if (status < 200 || status >= 300) return yield* failed(`HTTP ${status}`);
+  });
+
+  /**
+   * Captures the checkout and evidence, uploads them through links the destination issues, and
+   * returns the descriptor the handoff carries. The bundle stays in this call's scope.
+   */
+  const sendWorkspace = Effect.fn("ThreadHandoff.sendWorkspace")(function* (
+    plan: Effect.Success<ReturnType<typeof planWorkspace>>,
+    projection: OrchestrationV2ThreadProjection,
+    ask: (
+      request: typeof ThreadHandoffWorkspaceRequest.Type,
+    ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>,
+    label: string,
+  ) {
+    const { thread } = projection;
+    const captured = yield* transfer
+      .capture({ cwd: plan.checkout, remote: plan.remote, sourceThreadId: thread.id })
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag !== "WorkspaceCaptureError"
+            ? refused("This thread's files could not be read for the handoff. Try again.")
+            : error.reason === "head-moved"
+              ? refused(error.message)
+              : conversationOnly(error.message),
+        ),
+      );
+    const outside = EvidenceTransfer.threadOutsideWrites({
+      items: projection.visibleTurnItems,
+      home,
+      ownEnvironments: ownEnvironments(thread),
+    });
+    const packed = yield* evidence
+      .pack(outside.evidenceFolders)
+      .pipe(
+        Effect.mapError(() =>
+          refused("This thread's evidence folders could not be read for the handoff."),
+        ),
+      );
+    const files = [
+      { path: captured.bundlePath, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
+      ...(packed === null ? [] : [packed]),
+    ];
+    const answer = yield* ask({
+      blobs: files.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
+    });
+    if (answer.workspace === undefined) {
+      return yield* conversationOnly(`${label} runs an older version that cannot receive files.`);
+    }
+    if ("refused" in answer.workspace) return yield* conversationOnly(answer.workspace.refused);
+    const { uploads } = answer.workspace;
+    if (uploads.length !== files.length) {
+      return yield* refused(`${label} answered with the wrong number of upload links.`);
+    }
+    for (const [index, file] of files.entries()) {
+      yield* upload(plan.peerUrl, uploads[index]!.relativeUrl, file.path, label);
+    }
+    const blobOf = (index: number) => ({
+      blobId: uploads[index]!.blobId,
+      sizeBytes: files[index]!.sizeBytes,
+      sha256: files[index]!.sha256,
+    });
+    // The primary checkout's default branch is shared, so the destination names a new one.
+    const branch =
+      thread.worktreePath === null && captured.branch === captured.defaultBranch
+        ? null
+        : captured.branch;
+    return {
+      bundle: blobOf(0),
+      tip: captured.tip,
+      branch,
+      snapshot: captured.snapshot,
+      ...(packed !== null && {
+        evidence: { archive: blobOf(1), filtered: EvidenceTransfer.listedPaths(packed.filtered) },
+      }),
+      ...(outside.otherEnvironments.length > 0 && {
+        otherEnvironments: outside.otherEnvironments.slice(0, 50),
+      }),
+    } satisfies ThreadHandoffWorkspace;
+  });
+
   const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
     return yield* locks.withLock(
       input.threadId,
-      Effect.gen(function* () {
-        const here = yield* environment.getEnvironmentId;
-        if (!(yield* links.enabled) || input.destination === here) {
-          return yield* refused("Choose another linked environment.");
-        }
-        const link = yield* links.get(input.destination).pipe(Effect.mapError(unavailable));
-        if (Option.isNone(link) || link.value.access === "read-only") {
-          return yield* refused("The destination needs a link with write access.");
-        }
-        yield* threads.ensureLegacyTranscript(input.threadId).pipe(Effect.mapError(unavailable));
-        const byteFloor = yield* orchestrator
-          .getTranscriptByteFloor(input.threadId, MAX_HISTORY_BYTES)
-          .pipe(Effect.mapError(unavailable));
-        if (byteFloor > MAX_HISTORY_BYTES) {
-          return yield* refused("This conversation is too large to hand off.");
-        }
-        let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
-        let projectId: ProjectId | undefined;
-        const stoppingMessages = historyMessages(projection.visibleTurnItems);
-        const stoppable =
-          input.stopFirst === true &&
-          projection.thread.deletedAt === null &&
-          projection.thread.archivedAt === null &&
-          !isChildThread(projection.thread) &&
-          threadWorkInFlight(projection);
-        // Stop holds a queued follow-up, and the guard below would then refuse it.
-        if (stoppable && threadHasHeldQueuedRun(projection)) {
-          return yield* queuedWork();
-        }
-        if (stoppable && historyFits(stoppingMessages)) {
-          // Confirm the destination would take it first, so a refused handoff stops nothing.
-          projectId = yield* destinationProject(input, projection.thread.projectId);
+      Effect.scoped(
+        Effect.gen(function* () {
+          const here = yield* environment.getEnvironmentId;
+          if (!(yield* links.enabled) || input.destination === here) {
+            return yield* refused("Choose another linked environment.");
+          }
+          const link = yield* links.get(input.destination).pipe(Effect.mapError(unavailable));
+          if (Option.isNone(link) || link.value.access === "read-only") {
+            return yield* refused("The destination needs a link with write access.");
+          }
+          const label = link.value.label;
+          yield* threads.ensureLegacyTranscript(input.threadId).pipe(Effect.mapError(unavailable));
+          const byteFloor = yield* orchestrator
+            .getTranscriptByteFloor(input.threadId, MAX_HISTORY_BYTES)
+            .pipe(Effect.mapError(unavailable));
+          if (byteFloor > MAX_HISTORY_BYTES) {
+            return yield* refused("This conversation is too large to hand off.");
+          }
+          let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
+          let projectId: ProjectId | undefined;
+          const active =
+            projection.thread.deletedAt === null && projection.thread.archivedAt === null;
+          // Decided before anything stops, so a thread whose files cannot travel is left running.
+          const workspacePlan =
+            input.workspace === "skip" || !active
+              ? null
+              : yield* planWorkspace(projection.thread, link.value);
+          const stoppingMessages = historyMessages(projection.visibleTurnItems);
+          const stoppable =
+            input.stopFirst === true &&
+            active &&
+            !isChildThread(projection.thread) &&
+            threadWorkInFlight(projection);
+          // Stop holds a queued follow-up, and the guard below would then refuse it.
+          if (stoppable && threadHasHeldQueuedRun(projection)) {
+            return yield* queuedWork();
+          }
+          if ((stoppable || workspacePlan !== null) && historyFits(stoppingMessages)) {
+            // Confirm the destination would take it first, so a refused handoff stops nothing.
+            projectId = yield* destinationProject(input, projection.thread.projectId);
+            const { conversation, ...receiver } = receiverCall({
+              destination: input.destination,
+              here,
+              projectId,
+              thread: projection.thread,
+              messages: stoppingMessages,
+            });
+            const acceptance = yield* peer
+              .call({
+                ...receiver,
+                tool: "t3_thread_handoff_check",
+                arguments: {
+                  ...conversation,
+                  ...(workspacePlan !== null && { workspace: { blobs: [] } }),
+                },
+                success: ThreadHandoffAcceptance,
+              })
+              .pipe(
+                Effect.mapError((failure) =>
+                  stoppable
+                    ? refused(
+                        `The other machine did not accept this thread, so it was not stopped. ${failure.message}`,
+                      )
+                    : failure,
+                ),
+              );
+            if (workspacePlan !== null) {
+              if (acceptance.workspace === undefined) {
+                return yield* conversationOnly(
+                  `${label} runs an older version that cannot receive files.`,
+                );
+              }
+              if ("refused" in acceptance.workspace) {
+                return yield* conversationOnly(acceptance.workspace.refused);
+              }
+            }
+            if (stoppable) {
+              ({ snapshotSequence, projection } = yield* stopForHandoff(
+                projection,
+                snapshotSequence,
+              ));
+            }
+          }
+          const { thread } = projection;
+          if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
+          if (thread.archivedAt !== null) {
+            if (thread.continuedOn?.environmentId === input.destination) {
+              return {
+                sequence: snapshotSequence,
+                targetThreadId: thread.continuedOn.threadId,
+                continuation: { ...thread.continuedOn, sourceArchived: true },
+              };
+            }
+            return yield* refused("Restore this thread before continuing it on another machine.");
+          }
+          if (isChildThread(thread) || threadWorkInFlight(projection)) {
+            return yield* refused(BUSY_MESSAGE);
+          }
+
+          const messages = historyMessages(projection.visibleTurnItems);
+          if (!historyFits(messages))
+            return yield* refused("This conversation is too large to hand off.");
+          projectId ??= yield* destinationProject(input, thread.projectId);
           const { conversation, ...receiver } = receiverCall({
             destination: input.destination,
             here,
             projectId,
-            thread: projection.thread,
-            messages: stoppingMessages,
+            thread,
+            messages,
           });
-          yield* peer
-            .call({
-              ...receiver,
-              tool: "t3_thread_handoff_check",
-              arguments: conversation,
-              success: ThreadHandoffAcceptance,
-            })
-            .pipe(
-              Effect.mapError((failure) =>
-                refused(
-                  `The other machine did not accept this thread, so it was not stopped. ${failure.message}`,
-                ),
-              ),
-            );
-          ({ snapshotSequence, projection } = yield* stopForHandoff(projection, snapshotSequence));
-        }
-        const { thread } = projection;
-        if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
-        if (thread.archivedAt !== null) {
-          if (thread.continuedOn?.environmentId === input.destination) {
-            return {
-              sequence: snapshotSequence,
-              targetThreadId: thread.continuedOn.threadId,
-              continuation: { ...thread.continuedOn, sourceArchived: true },
-            };
-          }
-          return yield* refused("Restore this thread before continuing it on another machine.");
-        }
-        if (isChildThread(thread) || threadWorkInFlight(projection)) {
-          return yield* refused(BUSY_MESSAGE);
-        }
-
-        const messages = historyMessages(projection.visibleTurnItems);
-        if (!historyFits(messages))
-          return yield* refused("This conversation is too large to hand off.");
-        projectId ??= yield* destinationProject(input, thread.projectId);
-        const { conversation, ...receiver } = receiverCall({
-          destination: input.destination,
-          here,
-          projectId,
-          thread,
-          messages,
-        });
-        const landed = yield* peer.call({
-          ...receiver,
-          tool: "t3_thread_transfer",
-          arguments: { action: "handoff", ...conversation },
-          success: ThreadTransferTarget,
-        });
-        const target = {
-          environmentId: input.destination,
-          threadId: landed.targetThreadId,
-          title: thread.title,
-          environmentLabel: link.value.label,
-        };
-        const archived = yield* threads
-          .dispatch({
-            type: "thread.archive",
-            commandId: CommandId.make(
-              `thread-handoff:${thread.id}:${snapshotSequence}:${input.destination}:${landed.targetThreadId}`,
-            ),
-            threadId: thread.id,
-            handoff: { snapshotSequence, target },
-          })
-          .pipe(Effect.result);
-        return {
-          sequence: archived._tag === "Success" ? archived.success.sequence : snapshotSequence,
-          targetThreadId: target.threadId,
-          continuation: {
-            environmentId: target.environmentId,
-            threadId: target.threadId,
-            sourceArchived: archived._tag === "Success",
-            environmentLabel: target.environmentLabel,
-          },
-        };
-      }),
+          const sent =
+            workspacePlan === null
+              ? null
+              : yield* sendWorkspace(
+                  workspacePlan,
+                  projection,
+                  (request) =>
+                    peer.call({
+                      ...receiver,
+                      tool: "t3_thread_handoff_check",
+                      arguments: { ...conversation, workspace: request },
+                      success: ThreadHandoffAcceptance,
+                    }),
+                  label,
+                );
+          const landed = yield* peer.call({
+            ...receiver,
+            tool: "t3_thread_transfer",
+            arguments: {
+              action: "handoff",
+              ...conversation,
+              ...(sent !== null && { workspace: sent }),
+            },
+            success: ThreadTransferTarget,
+          });
+          const problem = sent === null ? null : uncovered(sent, landed, label);
+          const target = {
+            environmentId: input.destination,
+            threadId: landed.targetThreadId,
+            title: thread.title,
+            environmentLabel: label,
+          };
+          const archived =
+            problem !== null
+              ? null
+              : yield* threads
+                  .dispatch({
+                    type: "thread.archive",
+                    commandId: CommandId.make(
+                      `thread-handoff:${thread.id}:${snapshotSequence}:${input.destination}:${landed.targetThreadId}`,
+                    ),
+                    threadId: thread.id,
+                    handoff: { snapshotSequence, target },
+                  })
+                  .pipe(Effect.result);
+          const notice =
+            problem ??
+            (sent === null
+              ? "Only the conversation moved. This thread's files stay on this machine."
+              : null);
+          return {
+            sequence:
+              archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
+            targetThreadId: target.threadId,
+            continuation: {
+              environmentId: target.environmentId,
+              threadId: target.threadId,
+              sourceArchived: archived?._tag === "Success",
+              environmentLabel: target.environmentLabel,
+              workspace: sent === null ? null : (landed.workspace ?? null),
+              ...(landed.evidence !== undefined && { evidence: landed.evidence }),
+              ...(notice !== null && { notice }),
+            },
+          };
+        }),
+      ),
     );
   });
 
@@ -497,13 +826,266 @@ const make = Effect.gen(function* () {
     return { imported: false, selection } as const;
   });
 
+  /** Where this machine would check out a handed-off workspace, or why it would not take one. */
+  const workspaceTarget = Effect.fn("ThreadHandoff.workspaceTarget")(function* (
+    projectId: ProjectId,
+    origin: OrchestrationV2LinkOrigin,
+  ) {
+    if (origin.access !== "full-access") {
+      return { refused: "This machine takes files only over a link paired with full access." };
+    }
+    if ((yield* readWorktreeProvider(settings)) !== "xwing") {
+      return {
+        refused: "This machine does not use Xwing environments, so it cannot check out the files.",
+      };
+    }
+    const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+    if (Option.isNone(project)) return yield* refused("The destination project is unavailable.");
+    const repositoryPath = project.value.workspaceRoot;
+    const identity = yield* repositoryIdentities.resolve(repositoryPath);
+    if (identity === null) {
+      return { refused: "The project on this machine has no Git remote to rebuild the files on." };
+    }
+    const git = yield* transfer.requireImportableGit(repositoryPath).pipe(Effect.result);
+    if (git._tag === "Failure") {
+      return {
+        refused:
+          git.failure._tag === "WorkspaceImportError"
+            ? git.failure.message
+            : "This machine could not run Git to check its version.",
+      };
+    }
+    return { repositoryPath, remote: identity.locator.remoteName };
+  });
+
   const check = Effect.fn("ThreadHandoff.check")(function* (
     input: IncomingConversation,
     source: OrchestrationV2LinkedSender,
     origin: OrchestrationV2LinkOrigin,
+    workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
   ) {
     yield* admit(input, yield* incomingThreadId(input, source), origin);
-    return { accepted: true } as const;
+    if (workspace === undefined) return { accepted: true } as const;
+    const target = yield* workspaceTarget(input.projectId, origin);
+    if ("refused" in target) {
+      return { accepted: true, workspace: { refused: target.refused } } as const;
+    }
+    const uploads = yield* Effect.forEach(workspace.blobs, (blob) =>
+      blobs.issueUpload(blob).pipe(
+        Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
+        Effect.mapError((error) => refused(error.message)),
+      ),
+    );
+    return { accepted: true, workspace: { uploads } } as const;
+  });
+
+  const takeBlob = (blob: ThreadHandoffWorkspace["bundle"], what: string) =>
+    blobs
+      .take(blob)
+      .pipe(
+        Effect.mapError((error) =>
+          refused(`The ${what} did not arrive intact, so nothing was imported. ${error.message}`),
+        ),
+      );
+
+  const mergeEvidence = Effect.fn("ThreadHandoff.mergeEvidence")(function* (
+    workspace: ThreadHandoffWorkspace,
+  ) {
+    if (workspace.evidence === undefined) return undefined;
+    const archive = yield* takeBlob(workspace.evidence.archive, "evidence archive");
+    const merged = yield* evidence
+      .merge(archive)
+      .pipe(
+        Effect.mapError((error) =>
+          refused(
+            error._tag === "EvidenceArchiveError"
+              ? error.message
+              : "The evidence folders could not be written on this machine, so nothing was imported.",
+          ),
+        ),
+      );
+    return {
+      merged: merged.merged,
+      skipped: EvidenceTransfer.listedPaths(merged.skipped),
+      filtered: workspace.evidence.filtered,
+    } satisfies ThreadHandoffEvidenceReceipt;
+  });
+
+  const createThread = Effect.fn("ThreadHandoff.createThread")(function* (input: {
+    readonly conversation: IncomingConversation;
+    readonly threadId: ThreadId;
+    readonly selection: { readonly instanceId: ProviderInstanceId; readonly model: string };
+    readonly source: OrchestrationV2LinkedSender;
+    readonly origin: OrchestrationV2LinkOrigin;
+    readonly interactionMode: ProviderInteractionMode;
+    readonly branch: string | null;
+  }) {
+    const { conversation, threadId, selection, origin } = input;
+    const now = yield* DateTime.now;
+    const thread: OrchestrationV2AppThread = {
+      id: threadId,
+      projectId: conversation.projectId,
+      title: conversation.title,
+      providerInstanceId: selection.instanceId,
+      modelSelection: { instanceId: selection.instanceId, model: selection.model },
+      runtimeMode: "approval-required",
+      interactionMode: input.interactionMode,
+      branch: input.branch,
+      worktreePath: null,
+      linkedPullRequest: null,
+      branchPullRequest: null,
+      activeProviderThreadId: null,
+      historyOrigin: "v1_import",
+      linkOrigin: origin,
+      continuedFrom: { ...input.source, title: conversation.title, environmentLabel: origin.label },
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdBy: "user",
+      creationSource: "server",
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      unsettledAt: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      pinnedAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* sink
+      .write({
+        events: [
+          {
+            id: EventId.make(`thread-handoff:${threadId}:created`),
+            type: "thread.created",
+            threadId,
+            providerInstanceId: selection.instanceId,
+            occurredAt: now,
+            payload: thread,
+          },
+          ...conversation.messages.flatMap((message, index) =>
+            importedMessageEvents({ prefix: "thread-handoff", threadId, index, message }),
+          ),
+        ],
+      })
+      .pipe(Effect.mapError(unavailable));
+  });
+
+  const writeNotice = Effect.fn("ThreadHandoff.writeNotice")(function* (
+    threadId: ThreadId,
+    ordinal: number,
+    notice: { readonly message: string; readonly level: "info" | "warning" },
+  ) {
+    const now = yield* DateTime.now;
+    yield* sink
+      .write({
+        events: [
+          {
+            id: EventId.make(`thread-handoff:${threadId}:notice`),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`thread-handoff:notice:${threadId}`),
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "completed",
+              title: "Continued from another machine",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              message: notice.message,
+              level: notice.level,
+            },
+          },
+        ],
+      })
+      .pipe(Effect.mapError(unavailable));
+  });
+
+  /** Imports the workspace, then checks it out; a failed checkout keeps the conversation. */
+  const receiveWithWorkspace = Effect.fn("ThreadHandoff.receiveWithWorkspace")(function* (input: {
+    readonly conversation: IncomingConversation;
+    readonly threadId: ThreadId;
+    readonly selection: { readonly instanceId: ProviderInstanceId; readonly model: string };
+    readonly source: OrchestrationV2LinkedSender;
+    readonly origin: OrchestrationV2LinkOrigin;
+    readonly interactionMode: ProviderInteractionMode;
+    readonly workspace: ThreadHandoffWorkspace;
+    readonly target: { readonly repositoryPath: string; readonly remote: string };
+  }) {
+    const { conversation, threadId, workspace, target, origin } = input;
+    const bundle = yield* takeBlob(workspace.bundle, "workspace bundle");
+    const plan = yield* transfer
+      .import({
+        repositoryPath: target.repositoryPath,
+        remote: target.remote,
+        threadId,
+        bundlePath: bundle,
+        workspace: { tip: workspace.tip, branch: workspace.branch, snapshot: workspace.snapshot },
+        peerLabel: origin.label,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          refused(
+            error._tag === "WorkspaceImportError"
+              ? error.message
+              : "The workspace could not be imported on this machine.",
+          ),
+        ),
+      );
+    const evidenceReceipt = yield* mergeEvidence(workspace);
+    const branch =
+      plan.checkout.branch ??
+      `${WORKTREE_BRANCH_PREFIX}/${sanitizeBranchFragment(conversation.title).slice(0, 40)}-${workspace.tip.slice(0, 8)}`;
+    yield* createThread({ ...input, branch });
+    const launched = yield* worktrees
+      .launchIntoXwingEnvironment({
+        threadId,
+        projectId: conversation.projectId,
+        title: conversation.title,
+        launchKey: CommandId.make(`thread-handoff:${threadId}:workspace`),
+        branch,
+        baseCommit: plan.commit,
+        expectedXwingEnvironmentId: null,
+        ...(plan.restoreSnapshot !== null && { restoreSnapshot: plan.restoreSnapshot }),
+        binding: {},
+      })
+      .pipe(Effect.result);
+    const renamed = plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom };
+    const receipt: ThreadHandoffWorkspaceReceipt =
+      launched._tag === "Success"
+        ? {
+            branch: launched.success.branch,
+            worktreePath: launched.success.worktreePath,
+            xwingEnvironmentId: launched.success.xwingEnvironmentId,
+            ...renamed,
+          }
+        : { branch, worktreePath: null, ...renamed, problem: launched.failure.message };
+    const notice = workspaceNotice({
+      sourceLabel: origin.label,
+      repositoryPath: target.repositoryPath,
+      receipt,
+      plan,
+      evidence: evidenceReceipt,
+      otherEnvironments: workspace.otherEnvironments ?? [],
+    });
+    if (notice !== null) {
+      yield* writeNotice(threadId, conversation.messages.length + 1, notice);
+    }
+    return {
+      workspace: receipt,
+      ...(evidenceReceipt !== undefined && { evidence: evidenceReceipt }),
+    };
   });
 
   const receive = Effect.fn("ThreadHandoff.receive")(function* (
@@ -511,74 +1093,55 @@ const make = Effect.gen(function* () {
     source: OrchestrationV2LinkedSender,
     origin: OrchestrationV2LinkOrigin,
     interactionMode: ProviderInteractionMode,
+    workspace?: ThreadHandoffWorkspace,
   ) {
     const threadId = yield* incomingThreadId(input, source);
     return yield* locks.withLock(
       threadId,
-      Effect.gen(function* () {
-        const admitted = yield* admit(input, threadId, origin);
-        if (admitted.imported) {
-          return {
-            targetThreadId: threadId,
-            sequence: yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable)),
+      Effect.scoped(
+        Effect.gen(function* () {
+          const admitted = yield* admit(input, threadId, origin);
+          const target =
+            workspace === undefined ? null : yield* workspaceTarget(input.projectId, origin);
+          if (target !== null && "refused" in target) return yield* refused(target.refused);
+          const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
+          if (admitted.imported) {
+            if (workspace === undefined) {
+              return { targetThreadId: threadId, sequence: yield* latest };
+            }
+            // A retry after a lost answer echoes the checkout the first attempt bound.
+            const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+            const evidenceReceipt = yield* mergeEvidence(workspace);
+            const receipt: ThreadHandoffWorkspaceReceipt = {
+              branch: shell?.branch ?? "",
+              worktreePath: shell?.worktreePath ?? null,
+              ...(shell?.developmentEnvironment && {
+                xwingEnvironmentId: shell.developmentEnvironment.xwingEnvironmentId,
+              }),
+            };
+            return {
+              targetThreadId: threadId,
+              sequence: yield* latest,
+              workspace: receipt,
+              ...(evidenceReceipt !== undefined && { evidence: evidenceReceipt }),
+            };
+          }
+          const common = {
+            conversation: input,
+            threadId,
+            selection: admitted.selection,
+            source,
+            origin,
+            interactionMode,
           };
-        }
-        const { selection } = admitted;
-        const now = yield* DateTime.now;
-        const thread: OrchestrationV2AppThread = {
-          id: threadId,
-          projectId: input.projectId,
-          title: input.title,
-          providerInstanceId: selection.instanceId,
-          modelSelection: { instanceId: selection.instanceId, model: selection.model },
-          runtimeMode: "approval-required",
-          interactionMode,
-          branch: null,
-          worktreePath: null,
-          linkedPullRequest: null,
-          branchPullRequest: null,
-          activeProviderThreadId: null,
-          historyOrigin: "v1_import",
-          linkOrigin: origin,
-          continuedFrom: { ...source, title: input.title, environmentLabel: origin.label },
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdBy: "user",
-          creationSource: "server",
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          unsettledAt: null,
-          snoozedUntil: null,
-          snoozedAt: null,
-          pinnedAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        };
-        yield* sink
-          .write({
-            events: [
-              {
-                id: EventId.make(`thread-handoff:${threadId}:created`),
-                type: "thread.created",
-                threadId,
-                providerInstanceId: selection.instanceId,
-                occurredAt: now,
-                payload: thread,
-              },
-              ...input.messages.flatMap((message, index) =>
-                importedMessageEvents({ prefix: "thread-handoff", threadId, index, message }),
-              ),
-            ],
-          })
-          .pipe(Effect.mapError(unavailable));
-        return {
-          targetThreadId: threadId,
-          sequence: yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable)),
-        };
-      }),
+          if (workspace === undefined || target === null) {
+            yield* createThread({ ...common, branch: null });
+            return { targetThreadId: threadId, sequence: yield* latest };
+          }
+          const applied = yield* receiveWithWorkspace({ ...common, workspace, target });
+          return { targetThreadId: threadId, sequence: yield* latest, ...applied };
+        }),
+      ),
     );
   });
 

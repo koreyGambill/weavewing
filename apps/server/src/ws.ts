@@ -2060,6 +2060,9 @@ export const layerWsRpc = (
                           commandType: command.type,
                           message: cause.message,
                           detail: cause.message,
+                          ...(cause._tag === "ThreadHandoffConversationOnly" && {
+                            conversationOnly: cause.reason,
+                          }),
                           cause,
                         }),
                     ),

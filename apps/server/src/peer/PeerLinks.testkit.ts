@@ -62,12 +62,14 @@ export const descriptorOf = (
 /**
  * The environment a link points at, as it runs: its descriptor, MCP OAuth,
  * and `/mcp` with `tools` behind the real client authenticator, on a real
- * socket. The descriptor can be swapped, as when its address comes to answer
- * as another environment, and every bearer it receives is recorded.
+ * socket, plus any other `routes` it serves. The descriptor can be swapped, as
+ * when its address comes to answer as another environment, and every bearer
+ * it receives is recorded.
  */
-export const servePeer = <E, R>(
+export const servePeer = <E, R, RE = never, RR = never>(
   initial: ExecutionEnvironmentDescriptor,
   tools: Layer.Layer<never, E, R>,
+  routes: Layer.Layer<never, RE, RR> = Layer.empty as Layer.Layer<never, RE, RR>,
 ) =>
   Effect.gen(function* () {
     const descriptor = yield* Ref.make(initial);
@@ -141,6 +143,7 @@ export const servePeer = <E, R>(
         ),
         Layer.provide(McpOAuth.layerMcpClientAuthenticator),
       ),
+      routes,
     ).pipe(
       Layer.provide(layerRecordBearers),
       Layer.provide(layerEnvironment),

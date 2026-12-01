@@ -831,6 +831,19 @@ describe("t3_worktree_handoff", () => {
         service.handoffThread(harness.scope.thread!.threadId, { branch: "feature/guard-person" }),
       );
       expectTypedFailure(person, { _tag: "WorktreeMcpFailure", code: "handoff_in_progress" });
+      const launch = yield* Effect.exit(
+        service.launchIntoXwingEnvironment({
+          threadId: harness.scope.thread!.threadId,
+          projectId,
+          title: "Handed-off thread",
+          launchKey: CommandId.make("command:handoff:guarded"),
+          branch: "feature/guard-launch",
+          baseCommit: localBaseCommit,
+          expectedXwingEnvironmentId: null,
+          binding: {},
+        }),
+      );
+      expectTypedFailure(launch, { _tag: "WorktreeMcpFailure", code: "handoff_in_progress" });
       yield* Deferred.succeed(gate, undefined);
       expect(Exit.isSuccess(yield* Fiber.join(agent))).toBe(true);
     }),

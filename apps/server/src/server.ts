@@ -94,6 +94,8 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import * as ThreadHandoff from "./peer/ThreadHandoff.ts";
+import * as EvidenceTransfer from "./peer/EvidenceTransfer.ts";
+import * as WorkspaceTransfer from "./peer/WorkspaceTransfer.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerStatusSources from "./peer/PeerStatusSources.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
@@ -970,7 +972,12 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(ProjectionStoreV2.layer),
     ),
   ),
-  Layer.provide(ThreadHandoff.layer.pipe(Layer.provide(RuntimeLayer.layerEventSink))),
+  Layer.provide(
+    ThreadHandoff.layer.pipe(
+      Layer.provide(RuntimeLayer.layerEventSink),
+      Layer.provide(Layer.merge(WorkspaceTransfer.layer, EvidenceTransfer.layer)),
+    ),
+  ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.

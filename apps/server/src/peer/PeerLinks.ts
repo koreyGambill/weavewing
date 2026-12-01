@@ -122,6 +122,8 @@ export interface ResolvedPeerLink {
   readonly url: string;
   readonly token: string;
   readonly secretName: string;
+  /** What the peer said it can do when it answered, so a caller can skip what it lacks. */
+  readonly capabilities: ExecutionEnvironmentCapabilities;
 }
 
 /** What a call records when the peer refuses the link's token; listing reads it back as `unauthorized`. */
@@ -808,6 +810,7 @@ const make = Effect.gen(function* () {
         url,
         token: new TextDecoder().decode(stored.value),
         secretName: row.value.secret_name,
+        capabilities: peer.capabilities,
       };
     },
   );

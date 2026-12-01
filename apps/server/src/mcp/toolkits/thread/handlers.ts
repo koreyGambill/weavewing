@@ -323,6 +323,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   sender.thread,
                   sender.origin,
                   interactionMode,
+                  typeof input.workspace === "object" ? input.workspace : undefined,
                 );
           }),
         "stamped",
@@ -355,12 +356,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
               return Option.isNone(handoff)
                 ? yield* unavailable()
-                : yield* handoff.value.move({
-                    threadId: projection.thread.id,
-                    destination,
-                    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-                    ...(input.stopFirst === true ? { stopFirst: true } : {}),
-                  });
+                : yield* handoff.value
+                    .move({
+                      threadId: projection.thread.id,
+                      destination,
+                      ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                      ...(input.stopFirst === true ? { stopFirst: true } : {}),
+                      ...(input.workspace === "skip" ? { workspace: "skip" as const } : {}),
+                    })
+                    .pipe(
+                      Effect.catchTags({
+                        ThreadHandoffConversationOnly: (refusal) =>
+                          Effect.fail(
+                            new OrchestratorMcpFailure({
+                              code: "invalid_request",
+                              message: refusal.message,
+                            }),
+                          ),
+                      }),
+                    );
             }
             const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
             const { threads, projection } = yield* readThread(input.threadId);
@@ -412,6 +426,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               { projectId: input.projectId, ...input.conversation },
               sender.thread,
               sender.origin,
+              input.workspace,
             );
       }),
     "stamped",

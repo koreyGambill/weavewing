@@ -218,6 +218,7 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         assert.include(header, `-${base} initial`);
         assert.include(header, `${captured.tip} refs/t3/handoff/thread%3Asource`);
         assert.strictEqual(captured.baseRemoteRef, "refs/remotes/origin/main");
+        assert.strictEqual(captured.defaultBranch, "main");
         assert.notStrictEqual(captured.tip, head);
       }),
     );

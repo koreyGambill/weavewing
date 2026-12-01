@@ -82,6 +82,7 @@ const probeThrough = Effect.fn(function* (
                 url,
                 token: "fixture",
                 secretName: "peer-link-test",
+                capabilities: box.capabilities,
               }),
             recordOutcome: () => Effect.void,
           }),
@@ -327,6 +328,7 @@ it.effect("renews a missing peer session once, where the link resolves now, and 
                       },
                       url,
                       token: "fixture",
+                      capabilities: box.capabilities,
                     });
               },
               recordOutcome: (_, outcome) => Effect.sync(() => outcomes.push(outcome.error)),

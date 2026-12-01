@@ -4,6 +4,8 @@ import * as NotificationService from "../../../notifications/NotificationService
 import {
   OrchestratorMcpEnvironmentTarget,
   ThreadHandoffConversation,
+  ThreadHandoffWorkspace,
+  ThreadHandoffWorkspaceRequest,
   ThreadHandoffAcceptance,
   ThreadTransferTarget,
   OrchestrationV2ThreadTransferCommand,
@@ -205,7 +207,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment; pass destination, and optionally projectId there; stopFirst stops another busy thread first. The source is archived after receipt. conversation is for peer servers.",
+    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment with its branch, uncommitted edits and evidence; pass destination, and optionally projectId there; stopFirst stops another busy thread first. When the files cannot travel it is refused with why; pass workspace: 'skip' to move only the conversation, once the user agrees. The source is archived once the receipt covers what was sent. conversation and a workspace object are for peer servers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status", "handoff"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -216,6 +218,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
     destination: Schema.optional(OrchestrationV2ThreadTransferCommand.fields.destination),
     projectId: OrchestrationV2ThreadTransferCommand.fields.projectId,
     stopFirst: OrchestrationV2ThreadTransferCommand.fields.stopFirst,
+    workspace: Schema.optionalKey(Schema.Union([Schema.Literal("skip"), ThreadHandoffWorkspace])),
     conversation: Schema.optionalKey(ThreadHandoffConversation),
     title: Schema.optional(TrimmedNonEmptyString),
   }),
@@ -336,10 +339,11 @@ const NotifyTool = Tool.make("t3_notify", {
 const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
   ...commandTool,
   description:
-    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. Imports nothing.",
+    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. With workspace, whether its files would be, and upload links for them. Imports nothing.",
   parameters: Schema.Struct({
     projectId: ProjectId,
     conversation: ThreadHandoffConversation,
+    workspace: Schema.optionalKey(ThreadHandoffWorkspaceRequest),
   }),
   success: ThreadHandoffAcceptance,
 }).annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
