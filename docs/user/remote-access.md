@@ -445,8 +445,34 @@ fails with that reason.
 Open the thread's menu and choose **Continue on another machine**. Pick a linked
 machine with write access and one registered project for the same repository.
 The destination opens the user and assistant messages in a fresh session with
-that project's default provider. Your files, attachments, and provider session
-stay on the source machine.
+that project's default provider. Attachments, the provider session and turn
+checkpoints stay on the source machine.
+
+Over a link paired with full access, the thread's work goes with it:
+
+- **The branch.** Commits the source's origin does not have travel over the
+  link, and nothing is pushed. The destination checks the branch out in a new
+  Xwing environment. When it already has a branch of that name, the work lands
+  on `<branch>-from-<machine>-<commit>` instead, and the thread says so. A
+  thread on the project's default branch in the main checkout gets a new branch.
+- **Uncommitted edits.** They arrive as uncommitted edits in the new checkout.
+  The source checkout is left exactly as it was. Ignored folders such as `.t3/`
+  stay behind.
+- **Evidence folders.** Each `~/evidence/<project>/<work>/` folder the thread's
+  commands or edits named is copied to the same place on the destination.
+  Files the destination already has are kept as they are. Database copies
+  (`*.sqlite*`, `*.db`, `*-wal`, `*-shm`), app builds (`*.ipa`, `*.dmg`,
+  `*.app`, `*.apk`, `*.aab`) and files over 25 MiB stay behind.
+
+The destination thread names any other Xwing environments the thread edited;
+those stay on the source machine.
+
+When the files cannot go, the dialog says **Conversation only** and why before
+you continue: the link is not paired with full access, the destination runs an
+older version, does not use Xwing environments, or has Git older than 2.48, or
+the work holds Git LFS files or submodule changes. You can then continue with
+the conversation alone. An agent's `t3_thread_transfer` handoff is refused for
+the same reasons unless it passes `workspace: "skip"`.
 
 A thread that is still working, waiting on an approval or question, or running
 background work or subagents offers **Stop and continue** instead. The other
@@ -463,7 +489,10 @@ that message. The dialog says so and leaves the machines disabled. Queued
 notifications, such as a finished task's result, do not block it: Stop cancels
 them with the rest of the work.
 
-The source moves to Archived after the destination saves the conversation.
+The source moves to Archived after the destination saves the conversation and
+confirms it checked out the files that were sent. When the checkout fails, the
+destination keeps the conversation and says what went wrong, and the source
+stays open with its files.
 Open the archived thread to see where it went, or restore it to continue the
 original thread. To bring newer messages back, use **Continue on another
 machine** on the destination thread and pick the original machine. That needs a
