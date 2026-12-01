@@ -15,9 +15,16 @@ const runSignalAtom = Atom.family((key: string) => {
   const ref = JSON.parse(key) as ScopedThreadRef;
   return Atom.make((get) => {
     const shell = get(environmentThreadShells.threadShellAtom(ref));
-    return shell
-      ? `${shell.latestRunId}:${shell.activeRunId}:${shell.activityRunStatus ?? ""}`
-      : null;
+    if (!shell) return null;
+    const { latestRun, runtime } = shell;
+    return [
+      latestRun?.runId,
+      latestRun?.status,
+      latestRun?.startedAt,
+      latestRun?.completedAt,
+      runtime?.activeRunId,
+      runtime?.status,
+    ].join(":");
   }).pipe(Atom.withLabel(`mobile-thread-timeline:run-signal:${threadKey(ref)}`));
 });
 

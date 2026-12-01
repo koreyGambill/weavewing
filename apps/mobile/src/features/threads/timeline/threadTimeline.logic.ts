@@ -115,7 +115,7 @@ function orderLanes(
   const ordered: Array<{ lane: number; depth: number }> = [];
   const visited = new Set<number>();
   const visit = (parent: number | null, depth: number) => {
-    const siblings = (children.get(parent) ?? []).toSorted(
+    const siblings = (children.get(parent) ?? []).sort(
       (a, b) =>
         Number(b === requestedLane) - Number(a === requestedLane) ||
         (firstStart[a] ?? 0) - (firstStart[b] ?? 0) ||
@@ -192,8 +192,8 @@ export function layoutTimeline(
     shown.length <= laneLimit
       ? new Set(shown.map(({ lane }) => lane))
       : new Set(
-          shown
-            .toSorted(
+          [...shown]
+            .sort(
               (a, b) =>
                 Number(b.lane === requestedLane) - Number(a.lane === requestedLane) ||
                 (lastActive.get(b.lane) ?? 0) - (lastActive.get(a.lane) ?? 0),
@@ -212,7 +212,7 @@ export function layoutTimeline(
         relation: lane.relation,
         indent: Math.min(depth, TIMELINE_INDENT_LIMIT),
         bars: bars.get(index) ?? [],
-        runs: (details.get(index) ?? []).toSorted(
+        runs: (details.get(index) ?? []).sort(
           (a, b) => b.startedAt - a.startedAt || b.ordinal - a.ordinal,
         ),
       },
@@ -248,7 +248,7 @@ export function summarizeTimeline(timeline: ThreadTimeline, now: number): Timeli
     wallMs: totals.firstStartedAt === null ? 0 : Math.max(lastEnd - totals.firstStartedAt, 0),
     agentMs,
     runs: totals.runs,
-    models: [...byModel].map(([model, ms]) => ({ model, ms })).toSorted((a, b) => b.ms - a.ms),
+    models: [...byModel].map(([model, ms]) => ({ model, ms })).sort((a, b) => b.ms - a.ms),
   };
 }
 
