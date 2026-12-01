@@ -34,6 +34,9 @@ import {
   stopLocalRuntime,
 } from "./update-local-desktop.ts";
 
+// Runtime identity and output ownership read /proc, which only Linux (and so WSL) has.
+const hasProcfs = NodeFS.existsSync("/proc/self/stat");
+
 function linkFixture(source = "wsl", target = "windows") {
   const userdata = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-links-"));
   NodeFS.writeFileSync(NodePath.join(userdata, "environment-id"), source);
@@ -217,55 +220,58 @@ it.each([
   expect(selectUpdatePath(commit, force, changed)).toBe(expected);
 });
 
-it("requires the expected runtime executable and original environment identity", async () => {
-  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-runtime-"));
-  const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/t3");
-  NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(home, "userdata"));
-  NodeFS.copyFileSync(process.execPath, runtime);
-  const child = NodeChildProcess.spawn(
-    runtime,
-    ["-e", 'process.stdin.resume(); process.stdout.write("ready")'],
-    { stdio: "pipe" },
-  );
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  try {
-    await new Promise<void>((resolve, reject) => {
-      child.stdout!.once("data", () => resolve());
-      child.once("error", reject);
-    });
-    NodeFS.writeFileSync(
-      NodePath.join(home, "userdata/server-runtime.json"),
-      JSON.stringify({ pid: child.pid, port: 3774 }),
+it.skipIf(!hasProcfs)(
+  "requires the expected runtime executable and original environment identity",
+  async () => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-runtime-"));
+    const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/t3");
+    NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(home, "userdata"));
+    NodeFS.copyFileSync(process.execPath, runtime);
+    const child = NodeChildProcess.spawn(
+      runtime,
+      ["-e", 'process.stdin.resume(); process.stdout.write("ready")'],
+      { stdio: "pipe" },
     );
-    NodeFS.writeFileSync(NodePath.join(home, "userdata/environment-id"), "original");
-    using fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ environmentId: "original" }));
-    expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
-      healthy: true,
-      pid: child.pid,
-      environmentId: "original",
-    });
-    fetch.mockResolvedValue(Response.json({ environmentId: "replacement" }));
-    expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
-      healthy: false,
-      pid: child.pid,
-    });
-    fetch.mockResolvedValue(new Response("not JSON"));
-    expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
-      healthy: false,
-      pid: child.pid,
-    });
-    expect(await runtimeHealth(home, "other", "original")).toEqual({ healthy: false });
-  } finally {
-    child.stdin!.end();
-    await exited;
-    NodeFS.rmSync(home, { recursive: true, force: true });
-  }
-});
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout!.once("data", () => resolve());
+        child.once("error", reject);
+      });
+      NodeFS.writeFileSync(
+        NodePath.join(home, "userdata/server-runtime.json"),
+        JSON.stringify({ pid: child.pid, port: 3774 }),
+      );
+      NodeFS.writeFileSync(NodePath.join(home, "userdata/environment-id"), "original");
+      using fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(Response.json({ environmentId: "original" }));
+      expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
+        healthy: true,
+        pid: child.pid,
+        environmentId: "original",
+      });
+      fetch.mockResolvedValue(Response.json({ environmentId: "replacement" }));
+      expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
+        healthy: false,
+        pid: child.pid,
+      });
+      fetch.mockResolvedValue(new Response("not JSON"));
+      expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
+        healthy: false,
+        pid: child.pid,
+      });
+      expect(await runtimeHealth(home, "other", "original")).toEqual({ healthy: false });
+    } finally {
+      child.stdin!.end();
+      await exited;
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
 
-it.each([false, true])(
+it.skipIf(!hasProcfs).each([false, true])(
   "stops the captured runtime with bounded grace (force=%s)",
   async (force) => {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-stop-"));
@@ -455,7 +461,7 @@ it("excludes ambient build settings and origins from local builds", () => {
   expect(contaminated).not.toHaveProperty("VITE_WS_URL");
 });
 
-it.each([".activation-claimed", ".preparation-active"])(
+it.skipIf(!hasProcfs).each([".activation-claimed", ".preparation-active"])(
   "reclaims %s only when its PID and start time no longer identify an owner",
   async (name) => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prepared-owner-"));
@@ -516,45 +522,48 @@ it("retries preparation interop stalls, bounds attempts, and preserves determini
   expect(invalid).toHaveBeenCalledTimes(1);
 });
 
-it("prunes crashed preparations and activations while retaining a live owner", async () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prune-prepared-"));
-  try {
-    for (let index = 0; index < 6; index++) {
-      const output = NodePath.join(root, String(index));
-      NodeFS.mkdirSync(output);
-      NodeFS.writeFileSync(
-        NodePath.join(output, "config.json"),
-        JSON.stringify({ output, updatePath: "wsl-only" }),
-      );
-      if (index >= 2)
+it.skipIf(!hasProcfs)(
+  "prunes crashed preparations and activations while retaining a live owner",
+  async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prune-prepared-"));
+    try {
+      for (let index = 0; index < 6; index++) {
+        const output = NodePath.join(root, String(index));
+        NodeFS.mkdirSync(output);
         NodeFS.writeFileSync(
-          NodePath.join(output, "build-cache.json"),
-          JSON.stringify({ schema: 1 }),
+          NodePath.join(output, "config.json"),
+          JSON.stringify({ output, updatePath: "wsl-only" }),
         );
-      if (index < 3) {
-        const marker = NodePath.join(
-          output,
-          index === 1 ? ".activation-claimed" : ".preparation-active",
-        );
-        await claimPreparedOutput(marker);
-        if (index < 2)
+        if (index >= 2)
           NodeFS.writeFileSync(
-            NodePath.join(marker, "owner.json"),
-            JSON.stringify({ platform: "linux", pid: 2147483647, startTime: "dead" }),
+            NodePath.join(output, "build-cache.json"),
+            JSON.stringify({ schema: 1 }),
           );
+        if (index < 3) {
+          const marker = NodePath.join(
+            output,
+            index === 1 ? ".activation-claimed" : ".preparation-active",
+          );
+          await claimPreparedOutput(marker);
+          if (index < 2)
+            NodeFS.writeFileSync(
+              NodePath.join(marker, "owner.json"),
+              JSON.stringify({ platform: "linux", pid: 2147483647, startTime: "dead" }),
+            );
+        }
+        NodeFS.utimesSync(output, index + 1, index + 1);
       }
-      NodeFS.utimesSync(output, index + 1, index + 1);
+      await prunePreparedOutputs(root, NodePath.join(root, "5"), NodePath.join(root, "evidence"));
+      expect(NodeFS.existsSync(NodePath.join(root, "0"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(root, "1"))).toBe(false);
+      for (const index of [2, 3, 4, 5])
+        expect(NodeFS.existsSync(NodePath.join(root, String(index)))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(root, "evidence/0/config.json"))).toBe(true);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
     }
-    await prunePreparedOutputs(root, NodePath.join(root, "5"), NodePath.join(root, "evidence"));
-    expect(NodeFS.existsSync(NodePath.join(root, "0"))).toBe(false);
-    expect(NodeFS.existsSync(NodePath.join(root, "1"))).toBe(false);
-    for (const index of [2, 3, 4, 5])
-      expect(NodeFS.existsSync(NodePath.join(root, String(index)))).toBe(true);
-    expect(NodeFS.existsSync(NodePath.join(root, "evidence/0/config.json"))).toBe(true);
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 it("backs up the database unless installed and candidate migrations are provably identical", async () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "migration-backup-"));
