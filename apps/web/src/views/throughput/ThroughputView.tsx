@@ -12,7 +12,7 @@ import { Button } from "../../components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
 import { useProjects, useThreadShell } from "../../state/entities";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironment, useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { throughputSummary } from "../../state/throughput";
 import { useGlobalViewEnvironmentId } from "../globalViewEnvironment";
@@ -62,6 +62,8 @@ export function ThroughputView({
 }) {
   const environmentId = useGlobalViewEnvironmentId(target.threadRef);
   const environment = useEnvironment(environmentId);
+  // A server's label defaults to its host name, so it shows only when there are servers to tell apart.
+  const severalEnvironments = useEnvironments().environments.length > 1;
   const permitted = useAtomValue(throughputSummary.permissionAtom(environmentId));
   const shell = useThreadShell(target.threadRef);
   const projects = useProjects();
@@ -85,7 +87,9 @@ export function ThroughputView({
       <div className="flex flex-col gap-4 p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-muted-foreground text-xs">{environment?.label ?? "This server"}</p>
+            <p className="text-muted-foreground text-xs">
+              {severalEnvironments && environment ? environment.label : "This server"}
+            </p>
             <p className="font-medium text-base">
               {summary
                 ? throughputHeadline(summary)
@@ -346,7 +350,7 @@ function Tile({
 }) {
   return (
     <div className="flex min-w-0 flex-col rounded-md border bg-card px-2.5 py-2">
-      <span className="truncate text-muted-foreground text-xs">{label}</span>
+      <span className="text-muted-foreground text-xs">{label}</span>
       <span
         className={cn("font-semibold text-lg tabular-nums", alert && "text-destructive-foreground")}
       >
@@ -360,7 +364,7 @@ function Tile({
 function NotMeasuredTile({ label, detail }: { readonly label: string; readonly detail: string }) {
   return (
     <div className="flex min-w-0 flex-col rounded-md border border-dashed px-2.5 py-2">
-      <span className="truncate text-muted-foreground text-xs">{label}</span>
+      <span className="text-muted-foreground text-xs">{label}</span>
       <span className="font-medium text-sm">Not measured</span>
       <span className="text-muted-foreground text-xs">{detail}</span>
     </div>

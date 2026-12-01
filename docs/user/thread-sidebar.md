@@ -213,8 +213,8 @@ under **Settings → Status sources**, also linked from the Status view.
 
 **Throughput** shows whether the machine running this server is overloaded and by
 what, using data that already exists. It reads the server of the thread it sits
-beside, or your primary server, and names that server by its label in the
-environment switcher. It loads when you open it, when you press **Refresh**, and
+beside, or your primary server. With more than one server connected, it names
+that server by its label in the environment switcher. It loads when you open it, when you press **Refresh**, and
 once a minute while it is on screen; it stops when hidden or closed. Each section
 names its source and when it was read. A section whose source is missing,
 unreadable or too slow says **Not measured** and why, and never shows a zero in
