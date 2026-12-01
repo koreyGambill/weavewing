@@ -8903,13 +8903,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE discussion.thread_id = t.thread_id
                   AND discussion.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
                   AND (
-                    -- GLOB is case-sensitive, as startsWith is in the projection path.
-                    json_extract(discussion.payload_json, '$.userMessageId')
-                      GLOB ${`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}*`}
+                    -- A literal, case-sensitive prefix test, as startsWith is in the projection path.
+                    instr(json_extract(discussion.payload_json, '$.userMessageId'), ${APPROVAL_DISCUSSION_MESSAGE_PREFIX}) = 1
                     OR EXISTS (
                       SELECT 1
                       FROM json_each(discussion.payload_json, '$.inputMessageIds') input
-                      WHERE input.value GLOB ${`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}*`}
+                      WHERE instr(input.value, ${APPROVAL_DISCUSSION_MESSAGE_PREFIX}) = 1
                     )
                   )
               ) AS discussing_approval,
