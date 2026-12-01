@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -232,6 +234,10 @@ function TimelineListFooter({
     </div>
   );
 }
+
+type TimelineTransitionElement = HTMLElement & {
+  startViewTransition?: (options: { types: string[]; update: () => void }) => ViewTransition;
+};
 
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
@@ -630,6 +636,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ready: boolean;
   } | null>(null);
   const disclosureRevealFrameRef = useRef<number | null>(null);
+  const disclosureTransition = useRef<ViewTransition | null>(null);
+  const readListIdentity = useStableCallback(() => listIdentityKey);
 
   // Anchoring keeps the toggled row still, so content that expands below it
   // near the bottom would otherwise land under the composer.
@@ -695,48 +703,86 @@ const ConversationTimeline = memo(function ConversationTimeline({
     list.anchorVisibleContent({ key: anchorKey });
   };
 
-  // Turn and attempt folds reveal later rows rather than growing their own row.
+  const toggleDisclosure = (anchorKey: string, closing: boolean, update: () => void) => {
+    const toggle = () => {
+      preserveDisclosurePosition(anchorKey);
+      update();
+    };
+    const list = listRef.current;
+    const viewport = list?.getScrollableNode();
+    const scope = viewport?.closest<TimelineTransitionElement>("[data-timeline-transition-scope]");
+    if (!closing || prefersReducedMotion || !viewport || !scope?.startViewTransition) {
+      toggle();
+      return;
+    }
+    const state = list?.getState();
+    const index = state?.indexByKey(anchorKey);
+    const row = index === undefined ? undefined : state?.elementAtIndex(index);
+    const bounds = row?.getBoundingClientRect();
+    const visible = viewport.getBoundingClientRect();
+    if (
+      !bounds ||
+      bounds.bottom <= visible.top + CHAT_TIMELINE_ANCHOR_OFFSET ||
+      bounds.top >= visible.bottom - contentInsetEndAdjustment
+    ) {
+      toggle();
+      return;
+    }
+    // The scroll fade masks the scroller, so the transition needs its unmasked parent.
+    const transition = scope.startViewTransition({
+      types: ["timeline-collapse"],
+      update: () => {
+        if (listRef.current === list && readListIdentity() === listIdentityKey) flushSync(toggle);
+      },
+    });
+    disclosureTransition.current = transition;
+    void transition.ready.catch(() => {});
+    const clearTransition = () => {
+      if (disclosureTransition.current === transition) disclosureTransition.current = null;
+    };
+    void transition.finished.then(clearTransition, clearTransition);
+  };
+
   const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`turn-fold:${runId}`);
-    setExpandedRunIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(runId)) {
-        next.delete(runId);
-      } else {
-        next.add(runId);
-      }
-      return next;
+    const closing = expandedRunIds.has(runId);
+    toggleDisclosure(`turn-fold:${runId}`, closing, () => {
+      setExpandedRunIds((existing) => {
+        const next = new Set(existing);
+        if (closing) next.delete(runId);
+        else next.add(runId);
+        return next;
+      });
     });
   };
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(
-      anchorKey,
-      expandedWorkGroupIds.has(groupId) ? undefined : { contentKey: `${groupId}:details` },
-    );
-    setExpandedWorkGroupIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(groupId)) {
-        next.delete(groupId);
-      } else {
-        next.add(groupId);
-      }
-      return next;
-    });
+    const closing = expandedWorkGroupIds.has(groupId);
+    const update = () => {
+      setExpandedWorkGroupIds((existing) => {
+        const next = new Set(existing);
+        if (closing) next.delete(groupId);
+        else next.add(groupId);
+        return next;
+      });
+    };
+    if (closing) {
+      toggleDisclosure(anchorKey, true, update);
+    } else {
+      preserveDisclosurePosition(anchorKey, { contentKey: `${groupId}:details` });
+      update();
+    }
   };
   const onToggleAttemptFold = (attemptId: RunAttemptId) => {
-    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
-    setExpandedAttemptIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(attemptId)) {
-        next.delete(attemptId);
-      } else {
-        next.add(attemptId);
-      }
-      return next;
+    const closing = expandedAttemptIds.has(attemptId);
+    toggleDisclosure(`attempt-fold:${attemptId}`, closing, () => {
+      setExpandedAttemptIds((existing) => {
+        const next = new Set(existing);
+        if (closing) next.delete(attemptId);
+        else next.add(attemptId);
+        return next;
+      });
     });
   };
 
-  // An interrupted run opens its fold; a newer run closes the previous run's.
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
     runId: latestRun?.runId,
@@ -752,24 +798,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       runId: latestRun?.runId,
       status: latestRun?.status,
     });
-    const previousRunId = observedLatestRun.runId;
     if (
       observedLatestRun.identity === listIdentityKey &&
       latestRun &&
-      previousRunId !== undefined
+      latestRun.runId === observedLatestRun.runId &&
+      observedLatestRun.status === "running" &&
+      latestRun.status === "interrupted"
     ) {
-      if (latestRun.runId === previousRunId) {
-        if (observedLatestRun.status === "running" && latestRun.status === "interrupted") {
-          setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
-        }
-      } else {
-        setExpandedRunIds((existing) => {
-          if (!existing.has(previousRunId)) return existing;
-          const next = new Set(existing);
-          next.delete(previousRunId);
-          return next;
-        });
-      }
+      setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
     }
   }
 
@@ -1492,8 +1528,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef.current = viewport;
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
-    const stopDisclosureReveal = viewport?.subscribe(() => {
+    const stopDisclosureNavigation = viewport?.subscribe(() => {
       disclosureRevealRef.current = null;
+      disclosureTransition.current?.skipTransition();
     });
     let contentSizeFrame: number | null = null;
     // LegendList lays rows out from layout effects; the next frame sees them settled.
@@ -1519,7 +1556,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return () => {
       stopListeningToContentSize?.();
       stopRememberingRelease?.();
-      stopDisclosureReveal?.();
+      stopDisclosureNavigation?.();
+      disclosureTransition.current?.skipTransition();
       if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
       if (disclosureRevealFrameRef.current !== null) {
         cancelAnimationFrame(disclosureRevealFrameRef.current);
@@ -1673,6 +1711,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           <TooltipScrollDismissArea
             ref={attachTimelineViewportElement}
             className={inFlow ? "relative min-w-0" : "relative h-full min-h-0"}
+            data-timeline-transition-scope={inFlow ? undefined : ""}
             data-assistant-citation-viewport="true"
           >
             {onCiteAssistantText && citationThreadRef ? (
