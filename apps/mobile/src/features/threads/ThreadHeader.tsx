@@ -13,6 +13,7 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentServerConfig } from "../../state/entities";
+import { useWaitingCardsEnabled } from "../../state/thread-questions";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -50,6 +51,8 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   /** Opens the thread's "Waiting and history" sheet; absent where the thread has none. */
   readonly onOpenWaiting?: () => void;
+  /** Opens the thread's "Questions" sheet; absent where the thread has none. */
+  readonly onOpenQuestions?: () => void;
   readonly onOpenAgents?: () => void;
   readonly renderInspectorHeader?: (menu: AppBarMenu) => ReactNode;
 }) {
@@ -67,6 +70,7 @@ export function ThreadHeader(props: {
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
     .capabilities;
   const supportsBookmarks = capabilities?.messageBookmarks === true;
+  const waitingCardsEnabled = useWaitingCardsEnabled(props.thread.environmentId);
   const canReadFollowUps = useEnvironmentScope(
     props.thread.environmentId,
     AuthOrchestrationReadScope,
@@ -127,6 +131,14 @@ export function ThreadHeader(props: {
         title: "Bookmarks",
         icon: "bookmark",
         onPress: () => setOpenSheet("bookmark"),
+      });
+    }
+    if (props.onOpenQuestions && waitingCardsEnabled !== false) {
+      items.push({
+        id: "questions",
+        title: "Questions",
+        icon: "questionmark.bubble",
+        onPress: props.onOpenQuestions,
       });
     }
     if (props.hasSavedThread) {
