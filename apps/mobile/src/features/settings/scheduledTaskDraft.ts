@@ -388,7 +388,7 @@ const LIMIT_FIELDS: ReadonlyArray<LimitField> = [
 
 const limitText = (value: number | undefined) => (value === undefined ? "" : String(value));
 
-export function limitsDraft(grant: ScheduledTaskGrant | null | undefined): LimitsDraft {
+function limitsDraft(grant: ScheduledTaskGrant | null | undefined): LimitsDraft {
   return {
     maxCostUsd: limitText(grant?.budget?.maxCostUsd),
     maxTokens: limitText(grant?.budget?.maxTokens),
