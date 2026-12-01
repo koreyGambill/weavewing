@@ -12,6 +12,7 @@ import {
   type ScheduledTaskListResult,
   type ScheduledTaskReviewAgent,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -29,8 +30,8 @@ const { Children, mocks } = vi.hoisted(() => ({
       id: ThreadId;
       title: string;
       projectId: ProjectId;
-      archivedAt: string;
-      updatedAt: string;
+      archivedAt: DateTime.Utc;
+      updatedAt: DateTime.Utc;
       lineage: { relationshipToParent: null };
     }>,
     connected: true,
@@ -88,7 +89,14 @@ vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Child
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: Children }));
 vi.mock("../../components/ui/FitSheet", () => ({ FitSheet: Children }));
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
-vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
+vi.mock("./components/SettingsSection", () => ({
+  SettingsSection: ({ children, footer }: { children?: ReactNode; footer?: ReactNode }) => (
+    <>
+      {children}
+      {footer}
+    </>
+  ),
+}));
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => null,
 }));
@@ -897,8 +905,8 @@ describe("review settings", () => {
       id: ThreadId.make("archived-review-thread"),
       title: "Archived checklist",
       projectId: ProjectId.make("project"),
-      archivedAt: "2026-10-21T00:00:00.000Z",
-      updatedAt: "2026-10-21T00:00:00.000Z",
+      archivedAt: DateTime.makeUnsafe("2026-10-21T00:00:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-10-21T00:00:00.000Z"),
       lineage: { relationshipToParent: null },
     };
     mocks.archivedThreads = [

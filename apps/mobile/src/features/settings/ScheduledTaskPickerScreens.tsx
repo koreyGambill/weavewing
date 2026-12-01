@@ -7,7 +7,6 @@ import {
   isListedThreadLineage,
   MAX_EVENT_FILTER_THREADS,
   type EnvironmentId,
-  type OrchestrationV2ThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -497,7 +496,7 @@ function ThreadFilterPicker(props: {
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project.title]),
   );
-  const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>(
+  const threadsById = new Map(
     archive.threads
       .filter((thread) => thread.archivedAt !== null)
       .map((thread) => [thread.id, thread]),
@@ -507,7 +506,7 @@ function ThreadFilterPicker(props: {
       threadsById.set(thread.id, thread);
     }
   }
-  const toRow = (thread: OrchestrationV2ThreadShell) => {
+  const toRow = (thread: (typeof archive.threads)[number]) => {
     const projectTitle = projectTitles.get(thread.projectId);
     return {
       key: thread.id,

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useMemo, useCallback, type Dispatch, type SetStateAction } from "react";
 
@@ -72,8 +73,19 @@ export function useScheduledTaskArchivedThreads(environmentId: EnvironmentId | n
   const { snapshots, ...status } = useArchivedThreadSnapshots(
     environmentId === null ? [] : [environmentId],
   );
-  const threads =
-    snapshots.find((entry) => entry.environmentId === environmentId)?.snapshot.threads ?? [];
+  const snapshot = snapshots.find((entry) => entry.environmentId === environmentId)?.snapshot;
+  const threads = useMemo(
+    () =>
+      (snapshot?.threads ?? []).map((thread) => ({
+        id: thread.id,
+        projectId: thread.projectId,
+        title: thread.title,
+        lineage: thread.lineage,
+        archivedAt: thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
+        updatedAt: DateTime.formatIso(thread.updatedAt),
+      })),
+    [snapshot],
+  );
   return { threads, ...status };
 }
 
