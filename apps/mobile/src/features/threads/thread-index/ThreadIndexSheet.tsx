@@ -1,0 +1,448 @@
+import type { MenuAction } from "@react-native-menu/menu";
+import { useNavigation } from "@react-navigation/native";
+import type { ScopedThreadRef, ThreadArtifactMetadata, ThreadId } from "@t3tools/contracts";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, View, type TextInputInstance } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { RelativeTime } from "../../../components/RelativeTime";
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { AppText as Text } from "../../../components/ui/AppText";
+import { Button } from "../../../components/ui/Button";
+import { ControlPill } from "../../../components/ui/ControlPill";
+import * as Dialog from "../../../components/ui/Dialog";
+import { Menu } from "../../../components/ui/Menu";
+import { SearchField } from "../../../components/ui/SearchField";
+import { Sheet } from "../../../components/ui/Sheet";
+import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
+import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { useThreadArtifactList, useThreadLinkMarks } from "../../../state/thread-index";
+import { createInboxDismissal } from "../../inbox/inboxDismissal";
+import { ThreadHostRouteFocus } from "../thread-host-route-focus";
+import { useOpenLinkedThread } from "../useOpenLinkedThread";
+import { AnswerArtifact } from "../waiting/AnswerArtifact";
+import { answerArtifactView, type AnswerArtifactView } from "../waiting/answerArtifact.logic";
+import {
+  linksCopyText,
+  visibleArtifacts,
+  visibleLinks,
+  type ThreadLinkRow,
+} from "./threadIndex.logic";
+
+export type ThreadIndexView = "artifacts" | "links";
+
+/**
+ * A read-only index of one thread's artifacts or links. Opening an artifact shows its latest
+ * version in place; a link to another thread closes the sheet and opens that thread.
+ */
+export function ThreadIndexSheet(props: {
+  readonly view: ThreadIndexView;
+  readonly threadRef: ScopedThreadRef;
+  /** Resolves relative file links in Markdown artifacts. */
+  readonly workspaceRoot: string | null;
+  readonly onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const routeFocus = use(ThreadHostRouteFocus) ?? navigation;
+  const openLinkedThread = useOpenLinkedThread();
+  const [artifactId, setArtifactId] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
+  const pendingLink = useRef<{ target: ScopedThreadRef; cancelled: boolean } | null>(null);
+  const [dismissal] = useState(createInboxDismissal);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native blur can supersede a pending dismissal
+  useEffect(() => {
+    const cancelLink = () => {
+      if (pendingLink.current) pendingLink.current.cancelled = true;
+    };
+    const unsubscribe = routeFocus.addListener("blur", cancelLink);
+    return () => {
+      unsubscribe();
+      cancelLink();
+      dismissal.dispose();
+    };
+  }, [dismissal, routeFocus]);
+  const finish = () => {
+    const link = pendingLink.current;
+    props.onClose();
+    if (link && !link.cancelled && routeFocus.isFocused()) openLinkedThread(link.target);
+  };
+  const openThread = (threadId: ThreadId) => {
+    if (pendingLink.current || !routeFocus.isFocused()) return;
+    pendingLink.current = {
+      target: { environmentId: props.threadRef.environmentId, threadId },
+      cancelled: false,
+    };
+    setOpen(false);
+    dismissal.arm(finish);
+  };
+  const closeArtifact = () => setArtifactId(null);
+  const hidden = artifactId !== null;
+  const contentStyle = {
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: Math.max(20, insets.bottom),
+  };
+
+  return (
+    <Sheet
+      title={hidden ? "Artifact" : props.view === "artifacts" ? "Artifacts" : "Links"}
+      open={open}
+      onClose={() => dismissal.complete(finish)}
+      {...(hidden ? { onBack: closeArtifact } : {})}
+    >
+      {/* Hidden, not unmounted, so the list keeps its read and filter behind an open artifact. */}
+      <ScrollView
+        style={hidden ? { display: "none" } : undefined}
+        accessibilityElementsHidden={hidden}
+        importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={contentStyle}
+      >
+        {props.view === "artifacts" ? (
+          <ArtifactList threadRef={props.threadRef} onOpen={setArtifactId} />
+        ) : (
+          <LinkList threadRef={props.threadRef} onOpenThread={openThread} />
+        )}
+      </ScrollView>
+      {artifactId === null ? null : (
+        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={contentStyle}>
+          {Platform.OS === "android" ? null : <BackToList onPress={closeArtifact} />}
+          <AnswerArtifact
+            threadRef={props.threadRef}
+            artifactId={artifactId}
+            workspaceRoot={props.workspaceRoot}
+          />
+        </ScrollView>
+      )}
+    </Sheet>
+  );
+}
+
+function ArtifactList(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpen: (artifactId: string) => void;
+}) {
+  const read = useThreadArtifactList(props.threadRef);
+  const view = answerArtifactView(read);
+  const [filter, setFilter] = useState("");
+  if (view.kind !== "ready") return <ReadState state={view} noun="artifacts" read={read} />;
+  const artifacts = visibleArtifacts(view.version, filter);
+  return (
+    <>
+      <Toolbar
+        noun="artifacts"
+        filter={view.version.length > 0 ? filter : null}
+        onFilter={setFilter}
+        onRefresh={read.refresh}
+        refreshing={read.isPending}
+      />
+      {artifacts.map((artifact) => (
+        <ArtifactRow key={artifact.id} artifact={artifact} onOpen={props.onOpen} />
+      ))}
+      {artifacts.length > 0 ? null : (
+        <Note
+          text={
+            view.version.length > 0
+              ? "No artifacts match."
+              : "Documents agents publish for this thread appear here."
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function ArtifactRow(props: {
+  readonly artifact: typeof ThreadArtifactMetadata.Type;
+  readonly onOpen: (artifactId: string) => void;
+}) {
+  const { artifact } = props;
+  const actions: MenuAction[] = [
+    { id: "open", title: "Open", image: "doc.text" },
+    { id: "copy-title", title: "Copy title", image: "doc.on.doc" },
+    { id: "copy-id", title: "Copy ID", image: "doc.on.doc" },
+  ];
+  return (
+    <Row
+      menuTitle={artifact.title}
+      actions={actions}
+      onAction={(id) => {
+        if (id === "open") props.onOpen(artifact.id);
+        else if (id === "copy-title") copyTextWithHaptic(artifact.title, { target: "title" });
+        else if (id === "copy-id") copyTextWithHaptic(artifact.id, { target: "artifact ID" });
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open artifact ${artifact.title}`}
+        onPress={() => props.onOpen(artifact.id)}
+        className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 py-2 active:opacity-60"
+      >
+        <Text className="font-t3-medium text-sm text-foreground">{artifact.title}</Text>
+        <Text className="font-sans text-xs text-foreground-muted">
+          v{artifact.version} · {artifact.format === "html" ? "HTML" : "Markdown"} ·{" "}
+          <RelativeTime timestamp={artifact.createdAt} />
+          {artifact.unansweredQuestions > 0 ? (
+            <Text className="text-warning-foreground">
+              {" "}
+              · {artifact.unansweredQuestions} unanswered
+            </Text>
+          ) : null}
+        </Text>
+      </Pressable>
+    </Row>
+  );
+}
+
+function LinkList(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const read = useThreadLinkMarks(props.threadRef);
+  const view = answerArtifactView(read);
+  const [filter, setFilter] = useState("");
+  if (view.kind !== "ready") return <ReadState state={view} noun="links" read={read} />;
+  const links = visibleLinks(view.version, filter);
+  const filtered = filter.trim() !== "";
+  return (
+    <>
+      <Toolbar
+        noun="links"
+        filter={view.version.length > 0 ? filter : null}
+        onFilter={setFilter}
+        onRefresh={read.refresh}
+        refreshing={read.isPending}
+      >
+        {links.length > 0 ? (
+          <Button
+            label={filtered ? "Copy shown" : "Copy all"}
+            icon="doc.on.doc"
+            size="compact"
+            onPress={() => copyTextWithHaptic(linksCopyText(links), { target: "links" })}
+          />
+        ) : null}
+      </Toolbar>
+      {links.map((link) => (
+        <LinkRow key={link.url} link={link} onOpenThread={props.onOpenThread} />
+      ))}
+      {links.length > 0 ? null : (
+        <Note
+          text={
+            view.version.length > 0
+              ? "No links match."
+              : "Links from the conversation appear here. Pull requests are under Pull requests."
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function LinkRow(props: {
+  readonly link: ThreadLinkRow;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const { link } = props;
+  const copy = () => copyTextWithHaptic(link.url, { target: "link" });
+  const open = async () => {
+    if (link.target.kind === "thread") props.onOpenThread(link.target.threadId);
+    else if (link.target.kind === "copy") copy();
+    else if (!(await tryOpenExternalUrl(link.url, "markdown-link")))
+      Dialog.alert("Couldn't open this link", "Copy it and open it elsewhere.");
+  };
+  const actions: MenuAction[] = [
+    ...(link.target.kind === "copy"
+      ? []
+      : [
+          {
+            id: "open",
+            title: link.target.kind === "thread" ? "Open thread" : "Open link",
+            image: "arrow.up.right",
+          },
+        ]),
+    { id: "copy", title: "Copy link", image: "doc.on.doc" },
+    ...(link.description
+      ? [{ id: "copy-description", title: "Copy description", image: "doc.on.doc" }]
+      : []),
+  ];
+  return (
+    <Row
+      menuTitle={link.label}
+      actions={actions}
+      onAction={(id) => {
+        if (id === "open") void open();
+        else if (id === "copy") copy();
+        else if (id === "copy-description")
+          copyTextWithHaptic(link.description, { target: "description" });
+      }}
+    >
+      <Pressable
+        accessibilityRole={link.target.kind === "copy" ? "button" : "link"}
+        accessibilityLabel={
+          link.target.kind === "copy" ? `Copy ${link.label}` : `Open ${link.label}`
+        }
+        onPress={() => void open()}
+        className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 py-2 active:opacity-60"
+      >
+        <Text
+          numberOfLines={2}
+          className={
+            link.target.kind === "copy"
+              ? "font-sans text-sm text-foreground"
+              : "font-sans text-sm text-primary-text"
+          }
+        >
+          {link.label}
+        </Text>
+        <Text className="font-sans text-xs text-foreground-muted">
+          {link.service} · <RelativeTime timestamp={link.timestamp} />
+          {link.target.kind === "copy" ? " · Tap to copy" : ""}
+        </Text>
+        {link.description ? (
+          <Text selectable className="font-sans text-xs text-foreground-secondary">
+            {link.description}
+          </Text>
+        ) : null}
+      </Pressable>
+    </Row>
+  );
+}
+
+function Row(props: {
+  readonly menuTitle: string;
+  readonly actions: MenuAction[];
+  readonly onAction: (id: string) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <View className="flex-row items-center gap-2 border-b border-border-subtle">
+      {props.children}
+      <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={`${props.menuTitle} actions`}
+        title={props.menuTitle}
+        actions={props.actions}
+        onPressAction={({ nativeEvent }) => props.onAction(nativeEvent.event)}
+      >
+        <ControlPill icon="ellipsis" accessibilityLabel={`${props.menuTitle} actions`} />
+      </Menu>
+    </View>
+  );
+}
+
+function Toolbar(props: {
+  readonly noun: string;
+  /** Null hides the filter, such as while there is nothing to filter. */
+  readonly filter: string | null;
+  readonly onFilter: (filter: string) => void;
+  readonly onRefresh: () => void;
+  readonly refreshing: boolean;
+  readonly children?: ReactNode;
+}) {
+  const inputRef = useRef<TextInputInstance>(null);
+  return (
+    <View className="gap-2">
+      {props.filter === null ? null : (
+        <SearchField
+          inputRef={inputRef}
+          accessibilityLabel={`Filter ${props.noun}`}
+          clearAccessibilityLabel={`Clear ${props.noun} filter`}
+          placeholder={`Filter ${props.noun}`}
+          value={props.filter}
+          onChangeText={props.onFilter}
+        />
+      )}
+      <View className="flex-row flex-wrap justify-end gap-2">
+        {props.children}
+        <Button
+          label="Refresh"
+          icon="arrow.clockwise"
+          size="compact"
+          loading={props.refreshing}
+          accessibilityLabel={`Refresh ${props.noun}`}
+          onPress={props.onRefresh}
+        />
+      </View>
+    </View>
+  );
+}
+
+function ReadState(props: {
+  readonly state: Exclude<AnswerArtifactView<unknown>, { readonly kind: "ready" }>;
+  readonly noun: string;
+  readonly read: { readonly refresh: () => void; readonly isPending: boolean };
+}) {
+  switch (props.state.kind) {
+    case "loading":
+      return <Note text={`Loading ${props.noun}…`} />;
+    case "denied":
+      return <Note text="This device can no longer read this thread." />;
+    case "older-server":
+      return (
+        <Note
+          text={`This environment's server is too old to list ${props.noun} here. Update it, or open the thread on web or desktop.`}
+        />
+      );
+    case "missing":
+      return (
+        <Note
+          text="This thread is no longer on its server."
+          onRetry={props.read.refresh}
+          retrying={props.read.isPending}
+        />
+      );
+    case "failed":
+      return (
+        <Note
+          text={`Could not load ${props.noun}. ${props.state.message}`}
+          onRetry={props.read.refresh}
+          retrying={props.read.isPending}
+          danger
+        />
+      );
+  }
+}
+
+function Note(props: {
+  readonly text: string;
+  readonly onRetry?: () => void;
+  readonly retrying?: boolean;
+  readonly danger?: boolean;
+}) {
+  return (
+    <View className="items-start gap-2 px-1 py-2">
+      <Text
+        selectable
+        className={
+          props.danger
+            ? "font-sans text-sm text-danger-foreground"
+            : "font-sans text-sm text-foreground-secondary"
+        }
+      >
+        {props.text}
+      </Text>
+      {props.onRetry ? (
+        <Button label="Try again" size="compact" onPress={props.onRetry} loading={props.retrying} />
+      ) : null}
+    </View>
+  );
+}
+
+function BackToList(props: { readonly onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Back to artifacts"
+      onPress={props.onPress}
+      className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
+    >
+      <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
+      <Text className="font-t3-medium text-sm text-primary-text">All artifacts</Text>
+    </Pressable>
+  );
+}

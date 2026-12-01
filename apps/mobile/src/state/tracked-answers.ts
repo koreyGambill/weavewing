@@ -11,7 +11,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
-import { environmentSession, useEnvironmentScope, useEnvironmentScopeDenied } from "./session";
+import { useReadScopedQuery } from "./read-scoped-query";
+import { environmentSession, useEnvironmentScope } from "./session";
 import { environmentThreads } from "./threads";
 
 const answersRevision = Atom.family((key: string) => {
@@ -67,24 +68,10 @@ const readArtifact = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, 
  * answered without the read scope.
  */
 export function useAnswerArtifact(ref: ScopedThreadRef, artifactId: string) {
-  const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
-  const denied = useEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationReadScope);
-  const session = useEnvironmentQuery(
-    !canRead && !denied ? environmentSession.sessionStateAtom(ref.environmentId) : null,
+  return useReadScopedQuery(ref.environmentId, () =>
+    readArtifact({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, id: artifactId },
+    }),
   );
-  const query = useEnvironmentQuery(
-    canRead
-      ? readArtifact({
-          environmentId: ref.environmentId,
-          input: { threadId: ref.threadId, id: artifactId },
-        })
-      : null,
-  );
-  return {
-    ...query,
-    error: query.error ?? session.error,
-    isPending: query.isPending || session.isPending,
-    refresh: canRead ? query.refresh : session.refresh,
-    denied,
-  };
 }
