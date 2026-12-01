@@ -20,6 +20,7 @@ import {
   statusSourceEditInput,
   statusSourcePolls,
   statusSourceProbesUrl,
+  statusSourceTargetOrigin,
   type StatusSourceEditDraft,
 } from "./statusSources.logic";
 
@@ -75,7 +76,9 @@ export function StatusSourceEditSheet(props: {
 
   const polls = statusSourcePolls(kind);
   const probesUrl = statusSourceProbesUrl(kind);
-  const origin = (source ?? props.initialSource).config.target;
+  const origin = probesUrl
+    ? statusSourceTargetOrigin((source ?? props.initialSource).config.target)
+    : null;
   return (
     <Sheet title="Edit status source" open={open} dismissDisabled={pending} onClose={props.onClose}>
       <FitSheet
@@ -158,9 +161,7 @@ export function StatusSourceEditSheet(props: {
             {origin ? (
               <View className="gap-1">
                 <Text className="text-sm text-foreground-muted">Current URL origin</Text>
-                <Text selectable className="text-base text-foreground">
-                  {origin}
-                </Text>
+                <Text className="text-base text-foreground">{origin}</Text>
                 <Text className="text-sm text-foreground-muted">
                   The full URL and headers are stored on the server and never shown.
                 </Text>

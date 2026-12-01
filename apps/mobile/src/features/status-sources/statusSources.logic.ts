@@ -339,7 +339,7 @@ export function statusSourceEditInput(
   let probe: Pick<StatusSourceUpsertInput, "target" | "headers"> = {};
   if (statusSourceProbesUrl(config.kind)) {
     const target = draft.target.trim();
-    if (target && (!isTarget(target) || !isHttpUrl(target)))
+    if (target && (!isTarget(target) || !parseHttpUrl(target)))
       return {
         kind: "invalid",
         message: "Enter an http or https URL, or leave the URL blank to keep the saved one.",
@@ -403,7 +403,7 @@ export function statusSourceAddInput(
   const name = draft.name.trim();
   if (!isName(name)) return { kind: "invalid", message: "Enter a name of up to 200 characters." };
   const target = draft.target.trim();
-  if (!isTarget(target) || !isHttpUrl(target))
+  if (!isTarget(target) || !parseHttpUrl(target))
     return { kind: "invalid", message: "Enter an http or https URL." };
   const intervalSeconds = wholeNumber(draft.intervalSeconds);
   if (intervalSeconds === null || !isInterval(intervalSeconds))
@@ -425,13 +425,19 @@ export function statusSourceAddInput(
   };
 }
 
-function isHttpUrl(text: string): boolean {
+function parseHttpUrl(text: string): URL | null {
   try {
-    const { protocol } = new URL(text);
-    return protocol === "http:" || protocol === "https:";
+    const url = new URL(text);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Older saved targets can include the full URL. Display only its HTTP(S) origin. */
+export function statusSourceTargetOrigin(target: string): string | null {
+  const url = parseHttpUrl(target);
+  return url ? `${url.origin}/` : null;
 }
 
 /**

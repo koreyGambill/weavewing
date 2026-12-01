@@ -251,11 +251,19 @@ it("offers no timing fields for a webhook source and no URL or headers for comma
   }
 });
 
-it("starts the URL and headers blank and replaces both only when filled", async () => {
-  await using sheet = await openSheet(source());
+it("shows only the origin of a legacy URL and replaces URL and headers only when filled", async () => {
+  await using sheet = await openSheet(
+    source({
+      target: "https://fixture-user:fixture-pass@status.example/fixture-path?token=sample#sample",
+    }),
+  );
   expect(sheet.input("Replacement URL")?.value).toBe("");
   expect(sheet.input("Request headers (JSON)")?.value).toBe("");
   expect(sheet.container.textContent).toContain("Current URL origin");
+  expect(sheet.container.textContent).toContain("https://status.example/");
+  expect(sheet.container.textContent).not.toMatch(
+    /fixture-user|fixture-pass|fixture-path|token=|#sample/,
+  );
   harness.save.mockResolvedValue(source());
   await sheet.type("Replacement URL", "http://127.0.0.1:8080/health-b");
   await sheet.type("Request headers (JSON)", '{"X-Fixture-Token": "fake-token-a"}');
