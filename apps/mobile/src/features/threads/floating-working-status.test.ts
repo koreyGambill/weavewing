@@ -30,7 +30,7 @@ function status(
 ) {
   return backgroundWorkFloatingStatus({
     presentation: presentPendingBackgroundWork(tasks, undefined, groups),
-    stoppableTaskCount: tasks.length,
+    hasStoppableWork: tasks.length > 0,
     onPress: () => {},
     stop,
   });
@@ -40,7 +40,7 @@ it("shows an ended turn waiting on a task group without offering Stop", () => {
   expect(status([], [group])).toMatchObject({
     kind: "background",
     label: "1 of 3 done · waiting on Review, Docs",
-    accessibilityLabel: "1 of 3 done · waiting on Review, Docs: Review, Docs",
+    accessibilityLabel: "1 of 3 done · waiting on Review, Docs",
     waiting: true,
     action: null,
   });

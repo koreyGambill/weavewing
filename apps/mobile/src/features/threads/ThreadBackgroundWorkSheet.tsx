@@ -37,15 +37,10 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     undefined,
     groups,
   );
-  const openThread = (item: PendingBackgroundWorkItem, threadId: ThreadId) => {
+  const openThread = (threadId: ThreadId, environmentId = target.environmentId) => {
     void Haptics.selectionAsync();
     // A thread replaces the leaf sheet so workspace back navigation still works.
-    navigation.dispatch(
-      StackActions.replace("Thread", {
-        environmentId: item.environmentId ?? target.environmentId,
-        threadId,
-      }),
-    );
+    navigation.dispatch(StackActions.replace("Thread", { environmentId, threadId }));
   };
   const content = (
     <ScrollView
@@ -81,7 +76,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
 
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
-  readonly onOpen: (item: PendingBackgroundWorkItem, threadId: ThreadId) => void;
+  readonly onOpen: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 }) {
   const { item } = props;
   const childThreadId = item.childThreadId;
@@ -110,7 +105,7 @@ function BackgroundWorkRow(props: {
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={`Open subagent ${item.label}`}
-      onPress={() => props.onOpen(item, childThreadId)}
+      onPress={() => props.onOpen(childThreadId, item.environmentId)}
       className="active:opacity-70"
     >
       {row}

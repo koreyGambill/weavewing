@@ -889,7 +889,7 @@ function ThreadDetailBody(
     }
     const backgroundStatus = backgroundWorkFloatingStatus({
       presentation: pendingBackgroundWork,
-      stoppableTaskCount: props.selectedThread.pendingBackgroundTasks.length,
+      hasStoppableWork: props.selectedThread.pendingBackgroundTasks.length > 0,
       onPress: () => {
         Keyboard.dismiss();
         navigation.navigate("ThreadBackgroundWork", {
