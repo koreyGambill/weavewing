@@ -39,18 +39,60 @@ const CLAUDE_SIDECAR_FOLDERS = [
   { folder: "tool-results", role: "tool-result" },
 ] as const;
 /**
- * Claude records that set the session's permissions, worktree or agent, or describe the source's
- * requests, which must not apply on another machine. File-history records point at backups that
- * stay on the source; resuming reads the message chain, which never links to them.
+ * The Claude records a resume reads: the message chain, kept as Claude Code's own transcript
+ * reader keeps it (`user`, `assistant`, `system`, `attachment`, `progress`), and the summaries
+ * that name it. Every other record, such as a mode, a session owner, a bridge or file history,
+ * describes the source machine and is left out.
  */
-const CLAUDE_DROPPED_RECORDS: ReadonlySet<unknown> = new Set([
-  "permission-mode",
-  "worktree-state",
-  "agent-setting",
-  "api-request-shape",
-  "file-history-snapshot",
-  "file-history-delta",
+const CLAUDE_KEPT_RECORDS: ReadonlySet<unknown> = new Set([
+  "user",
+  "assistant",
+  "system",
+  "attachment",
+  "progress",
+  "summary",
 ]);
+/** The Codex rollout records a resume reads; settings, world state and usage are left out. */
+const CODEX_KEPT_RECORDS: ReadonlySet<unknown> = new Set([
+  "session_meta",
+  "turn_context",
+  "response_item",
+  "event_msg",
+  "compacted",
+]);
+/** The conversation items a resumed Codex thread replays to the model. */
+const CODEX_KEPT_ITEMS: ReadonlySet<unknown> = new Set([
+  "message",
+  "reasoning",
+  "function_call",
+  "function_call_output",
+  "custom_tool_call",
+  "custom_tool_call_output",
+  "local_shell_call",
+  "web_search_call",
+  "agent_message",
+  "compaction",
+]);
+/** The turn events that mark turns and their items; applied settings are not among them. */
+const CODEX_KEPT_EVENTS: ReadonlySet<unknown> = new Set([
+  "task_started",
+  "task_complete",
+  "turn_aborted",
+  "item_completed",
+  "token_count",
+  "user_message",
+  "agent_message",
+  "agent_reasoning",
+]);
+/** What a turn context keeps; its model, effort, permissions and instructions come from here. */
+const CODEX_KEPT_TURN_CONTEXT = [
+  "turn_id",
+  "root_turn_id",
+  "summary",
+  "multi_agent_version",
+  "realtime_active",
+  "comp_hash",
+] as const;
 // Claude Code shortens a longer project folder name and appends a hash of the path.
 const CLAUDE_PROJECT_NAME_MAX = 200;
 
@@ -151,8 +193,8 @@ const parseRecord = (line: string) => {
 };
 
 /**
- * A Claude transcript with every record's working directory moved to `cwd` and the records in
- * `CLAUDE_DROPPED_RECORDS` left out. Each line must be a JSON object, and every session id it
+ * A Claude transcript with every record's working directory moved to `cwd` and only the records
+ * in `CLAUDE_KEPT_RECORDS`. Each line must be a JSON object, and every session id it
  * names must be `nativeId`. Message content is history, so paths inside it stay as they were.
  */
 function rewriteClaudeTranscript(text: string, nativeId: string, cwd: string, what: string) {
@@ -168,7 +210,7 @@ function rewriteClaudeTranscript(text: string, nativeId: string, cwd: string, wh
       }
       named = true;
     }
-    if (CLAUDE_DROPPED_RECORDS.has(record.type)) return [];
+    if (!CLAUDE_KEPT_RECORDS.has(record.type)) return [];
     return [typeof record.cwd === "string" ? JSON.stringify({ ...record, cwd }) : line];
   });
   if (!named) throw invalid(`The ${what} names no session.`);
@@ -183,10 +225,34 @@ function codexSessionProblem(meta: Record<string, unknown>, nativeId: string) {
   return null;
 }
 
+/** A conversation item another machine's settings could not have added: no developer message. */
+const isCodexConversationItem = (item: unknown) =>
+  isObject(item) && CODEX_KEPT_ITEMS.has(item.type) && item.role !== "developer";
+
 /**
- * A Codex rollout for `nativeId` with its working directory moved, applied thread settings left
- * out, and developer and base instructions removed, so the session runs on this machine's
- * settings. A fork of another session is refused.
+ * A compacted history with only conversation items. Its metadata runs alongside the items, so
+ * an entry goes with its item.
+ */
+function codexCompacted(payload: Record<string, unknown>) {
+  const history = payload.replacement_history;
+  if (!Array.isArray(history)) return payload;
+  const metadata = payload.replacement_history_metadata;
+  const kept = history.flatMap((item, index) => (isCodexConversationItem(item) ? [index] : []));
+  return {
+    ...payload,
+    replacement_history: kept.map((index) => history[index]),
+    ...(Array.isArray(metadata) &&
+      metadata.length === history.length && {
+        replacement_history_metadata: kept.map((index) => metadata[index]),
+      }),
+  };
+}
+
+/**
+ * A Codex rollout for `nativeId` holding only what a resume reads, so the session runs on this
+ * machine's settings in `cwd`: no developer messages or tool lists, no applied settings, no
+ * instructions, model, effort or permissions in turn contexts, and no workspace roots. A fork of
+ * another session is refused.
  */
 function rewriteCodexRollout(text: string, nativeId: string, cwd: string) {
   let meta = false;
@@ -196,36 +262,36 @@ function rewriteCodexRollout(text: string, nativeId: string, cwd: string) {
     if (record === undefined)
       throw invalid(`Line ${index + 1} of the rollout is not a JSON object.`);
     const payload = record.payload;
-    if (
-      record.type === "thread_settings_applied" ||
-      (isObject(payload) && payload.type === "thread_settings_applied")
-    ) {
-      return [];
+    if (!CODEX_KEPT_RECORDS.has(record.type) || !isObject(payload)) return [];
+    const withPayload = (next: Record<string, unknown>) => [
+      JSON.stringify({ ...record, payload: next }),
+    ];
+    switch (record.type) {
+      case "session_meta": {
+        const problem = codexSessionProblem(payload, nativeId);
+        if (problem !== null) throw invalid(problem);
+        meta = true;
+        const {
+          base_instructions: _instructions,
+          runtime_workspace_roots: _roots,
+          ...kept
+        } = payload;
+        return withPayload({ ...kept, cwd });
+      }
+      case "turn_context":
+        return withPayload({
+          ...Object.fromEntries(
+            CODEX_KEPT_TURN_CONTEXT.flatMap((key) => (key in payload ? [[key, payload[key]]] : [])),
+          ),
+          cwd,
+        });
+      case "response_item":
+        return isCodexConversationItem(payload) ? [line] : [];
+      case "event_msg":
+        return CODEX_KEPT_EVENTS.has(payload.type) ? [line] : [];
+      default:
+        return withPayload(codexCompacted(payload));
     }
-    if (record.type === "session_meta") {
-      if (!isObject(payload)) throw invalid("The rollout's session record has no payload.");
-      const problem = codexSessionProblem(payload, nativeId);
-      if (problem !== null) throw invalid(problem);
-      meta = true;
-      const { base_instructions: _base, ...kept } = payload;
-      return [JSON.stringify({ ...record, payload: { ...kept, cwd } })];
-    }
-    const mode = isObject(payload) ? payload.collaboration_mode : undefined;
-    if (
-      isObject(payload) &&
-      isObject(mode) &&
-      isObject(mode.settings) &&
-      "developer_instructions" in mode.settings
-    ) {
-      const { developer_instructions: _instructions, ...settings } = mode.settings;
-      return [
-        JSON.stringify({
-          ...record,
-          payload: { ...payload, collaboration_mode: { ...mode, settings } },
-        }),
-      ];
-    }
-    return [line];
   });
   if (!meta) throw invalid("The rollout has no session record.");
   return lines.join("\n");
@@ -306,10 +372,14 @@ const make = Effect.gen(function* () {
     return { transcripts, folders };
   });
 
-  /** The Codex rollouts for this id under `sessions`, at any depth Codex uses, in any case. */
+  /**
+   * The Codex rollouts for this id under the home's `folders`, at any depth Codex uses, in any
+   * letter case.
+   */
   const codexRollouts = Effect.fn("NativeSessionTransfer.codexRollouts")(function* (
     home: string,
     nativeId: string,
+    folders: ReadonlyArray<string>,
   ) {
     const found: Array<string> = [];
     const suffixes = [`-${nativeId}.jsonl`, `-${nativeId}.jsonl.zst`].map((suffix) =>
@@ -329,7 +399,7 @@ const make = Effect.gen(function* () {
         }
       },
     );
-    yield* walk(path.join(home, "sessions"), 0);
+    for (const folder of folders) yield* walk(path.join(home, folder), 0);
     return found;
   });
 
@@ -363,7 +433,7 @@ const make = Effect.gen(function* () {
         }
       }
     } else {
-      const rollouts = yield* codexRollouts(input.home, input.nativeId);
+      const rollouts = yield* codexRollouts(input.home, input.nativeId, ["sessions"]);
       const [rollout] = rollouts;
       if (rollouts.length !== 1 || rollout === undefined) {
         return {
@@ -463,7 +533,12 @@ const make = Effect.gen(function* () {
       if (!isPastDay(year, month, day, yield* DateTime.now)) {
         return yield* invalid("The rollout's name has a date that is not a real past day.");
       }
-      if ((yield* codexRollouts(input.home, input.nativeId)).length > 0) {
+      // An archived session is still this machine's; unarchiving it must not find a stranger's.
+      const existing = yield* codexRollouts(input.home, input.nativeId, [
+        "sessions",
+        "archived_sessions",
+      ]);
+      if (existing.length > 0) {
         return yield* exists("Codex here already has this session.");
       }
       const text = yield* read(transcript);
