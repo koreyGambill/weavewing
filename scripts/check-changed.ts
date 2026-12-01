@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
+// @effect-diagnostics nodeBuiltinImport:off - uses Node helpers for hashing, machine capacity and terminal output.
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
@@ -20,6 +20,7 @@
 // run's summary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
+import * as NodeUtil from "node:util";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -265,39 +266,41 @@ export const crossFileTests = (files: ReadonlyArray<string>) => [
     : []),
 ];
 
-// effect-tsgo emits an advisory brand suggestion (TS377141) per schema class, so
-// a monorepo typecheck buries its one real error under ~1000 of them. Drop the
-// suggestion blocks, keep headers, errors and the run summary, and count both so
-// the caller can flag a failure with no error. The piped gate output is uncolored.
-const diagnosticLine = /(?: - |\): )(suggestion|error|warning|message) TS\d+/;
-// Lines that end a suggestion block even without a new diagnostic: a package
-// header, the `vp run` summary, and the `---` separator between them.
-const typecheckStructuralLine = /\$ effect-tsgo|^vp run:|^---/;
+const diagnosticLine =
+  /^\s*(?:.*(?::\d+:\d+ - |\(\d+,\d+\): ))?(suggestion|error|warning|message) (TS\d+):/u;
+const numberedSourceLine = /^\s*\d+[ \t]/u;
+const sourceUnderline = /^\s*~+\s*$/u;
+
 export const summarizeTypecheck = (output: string) => {
   const kept: Array<string> = [];
   let suggestions = 0;
   let errors = 0;
-  // Snippet and blank lines after a suggestion header belong to it; drop them too.
-  let droppingSuggestion = false;
-  for (const line of output.split("\n")) {
-    const diagnostic = diagnosticLine.exec(line);
-    if (diagnostic) {
-      if (diagnostic[1] === "suggestion") {
-        suggestions++;
-        droppingSuggestion = true;
+  let afterBrandSuggestion = false;
+  const lines = output.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const plainLine = NodeUtil.stripVTControlCharacters(line);
+    const diagnostic = diagnosticLine.exec(plainLine);
+    if (diagnostic?.[1] === "suggestion" && diagnostic[2] === "TS377141") {
+      suggestions++;
+      afterBrandSuggestion = true;
+      continue;
+    }
+    if (afterBrandSuggestion) {
+      if (plainLine.trim() === "") continue;
+      // Only skip a source line paired with the diagnostic's underline.
+      const nextLine = lines[index + 1];
+      if (
+        numberedSourceLine.test(plainLine) &&
+        nextLine !== undefined &&
+        sourceUnderline.test(NodeUtil.stripVTControlCharacters(nextLine))
+      ) {
+        index++;
         continue;
       }
-      if (diagnostic[1] === "error") errors++;
-      droppingSuggestion = false;
-      kept.push(line);
-      continue;
     }
-    if (typecheckStructuralLine.test(line)) {
-      droppingSuggestion = false;
-      kept.push(line);
-      continue;
-    }
-    if (droppingSuggestion) continue;
+    afterBrandSuggestion = false;
+    if (diagnostic?.[1] === "error") errors++;
     kept.push(line);
   }
   return { display: kept.join("\n").trimEnd(), suggestions, errors };
@@ -517,35 +520,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   });
   const runTypecheck = (args: ReadonlyArray<string>) =>
     vp(args).pipe(
-      Effect.flatMap(({ ok, output }) =>
-        Effect.gen(function* () {
-          const { display, suggestions, errors } = summarizeTypecheck(output);
-          // The raw file is a convenience, never a reason to fail the step.
-          const saved = yield* fs
-            .makeDirectory(path.dirname(typecheckRawPath), { recursive: true })
-            .pipe(
-              Effect.andThen(fs.writeFileString(typecheckRawPath, output)),
-              Effect.as(true),
-              Effect.orElseSucceed(() => false),
-            );
-          const notes: Array<string> = [];
-          if (suggestions > 0) {
-            notes.push(
-              `${suggestions} brand suggestion${suggestions === 1 ? "" : "s"} hidden` +
-                (saved ? `; full typecheck output: ${typecheckRawPath}` : ""),
-            );
-          }
-          if (!ok && errors === 0) {
-            notes.push(
-              "typecheck failed but printed no error diagnostics: a package exited nonzero " +
-                "without a TS error. Check the per-package summary above for the unsuccessful " +
-                `package${saved ? `, and read ${typecheckRawPath}` : ""}.`,
-            );
-          }
-          const trailer = notes.length > 0 ? `\n\n${notes.join("\n")}` : "";
-          return { ok, output: `${display}${trailer}` };
-        }),
-      ),
+      Effect.flatMap(({ ok, output }) => {
+        const { display, suggestions, errors } = summarizeTypecheck(output);
+        const notes: Array<string> = [];
+        if (suggestions > 0) {
+          notes.push(`${suggestions} brand suggestion${suggestions === 1 ? "" : "s"} hidden`);
+        }
+        if (!ok && errors === 0) {
+          notes.push("typecheck failed but printed no error diagnostics in TypeScript format.");
+        }
+        if (!ok || suggestions > 0)
+          notes.push(`Full typecheck output saved to ${typecheckRawPath}.`);
+        const trailer = notes.length > 0 ? `\n\n${notes.join("\n")}` : "";
+        return fs.makeDirectory(path.dirname(typecheckRawPath), { recursive: true }).pipe(
+          Effect.andThen(fs.writeFileString(typecheckRawPath, output)),
+          Effect.as({ ok, output: `${display}${trailer}` }),
+          Effect.catch((error) =>
+            Effect.succeed({
+              ok,
+              output: `Could not save full typecheck output to ${typecheckRawPath}. ${error.message}\n\n${output}`,
+            }),
+          ),
+        );
+      }),
     );
 
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.

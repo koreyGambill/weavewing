@@ -475,7 +475,8 @@ function launcherFixture() {
       console.log('                                     ~~~~~~~~~~~~');
       console.log('');
       if (process.env.TYPECHECK_EMIT === 'error') {
-        console.log("src/example.ts:5:7 - error TS2322: Type 'string' is not assignable to type 'number'.");
+        console.log('Compiler worker stopped unexpectedly.');
+        console.log('\\x1b[31merror\\x1b[0m TS5058: The specified path does not exist.');
         console.log('');
       }
       console.log('vp run: 0/1 successful');
@@ -609,6 +610,7 @@ it("hides typecheck suggestions from the gate log, saves the raw output, and fla
   expect(result.stdout).not.toContain("suggestion TS377141");
   expect(result.stdout).toContain("1 brand suggestion hidden");
   expect(result.stdout).toContain("typecheck failed but printed no error diagnostics");
+  expect(result.stdout).not.toContain("a package exited nonzero");
   expect(result.stdout).toContain("vp run: 0/1 successful");
   // The complete output, suggestions included, sits beside check-changed.log.
   const raw = NodeFS.readFileSync(
@@ -618,3 +620,29 @@ it("hides typecheck suggestions from the gate log, saves the raw output, and fla
   expect(raw).toContain("suggestion TS377141");
   expect(raw).toContain("vp run: 0/1 successful");
 });
+
+it.each([true, false])(
+  "keeps fileless and other errors with a writable sidecar: %s",
+  (writable) => {
+    using project = launcherFixture();
+    project.write(project.source, "export const value = 2;\n");
+    const swLog = NodePath.join(project.root, "check-changed.log");
+    const typecheckLog = NodePath.join(project.root, "check-changed-typecheck.log");
+    if (!writable) NodeFS.mkdirSync(typecheckLog);
+
+    const result = project.run("run", { SW_LOG: swLog, TYPECHECK_EMIT: "error" });
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    expect(result.stdout).toContain("Compiler worker stopped unexpectedly.");
+    expect(result.stdout).toContain(
+      "\x1b[31merror\x1b[0m TS5058: The specified path does not exist.",
+    );
+    expect(result.stdout).not.toContain("typecheck failed but printed no error diagnostics");
+    if (writable) {
+      expect(result.stdout).not.toContain("suggestion TS377141");
+      expect(NodeFS.readFileSync(typecheckLog, "utf8")).toContain("suggestion TS377141");
+    } else {
+      expect(result.stdout).toContain("Could not save full typecheck output");
+      expect(result.stdout).toContain("suggestion TS377141");
+    }
+  },
+);
