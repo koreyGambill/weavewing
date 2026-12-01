@@ -475,6 +475,7 @@ function EventTriggerFields(props: {
         label="Runs when"
         value={scheduledTaskEventLabel(event.saved)}
         actions={[]}
+        onSelect={() => {}}
         borderTop
       />
       {statusEvent ? (
