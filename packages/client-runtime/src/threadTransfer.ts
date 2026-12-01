@@ -40,8 +40,14 @@ export function handoffResultSummary(result: ThreadHandoffResult, label: string)
     result.evidence === undefined
       ? ""
       : ` ${result.evidence.merged} evidence ${result.evidence.merged === 1 ? "file" : "files"} copied${result.evidence.skipped.length === 0 ? "" : `, ${result.evidence.skipped.length} kept as ${label} had them`}.`;
+  const session =
+    result.nativeSession === undefined
+      ? ""
+      : result.nativeSession === null
+        ? " The provider session stayed here, so the thread continues from the conversation."
+        : " Its next turn resumes the provider session there.";
   const source = result.sourceArchived
     ? " The source thread is archived."
     : " The source thread is still open.";
-  return `${moved}${evidence}${source}${result.notice === undefined ? "" : ` ${result.notice}`}`;
+  return `${moved}${evidence}${session}${source}${result.notice === undefined ? "" : ` ${result.notice}`}`;
 }

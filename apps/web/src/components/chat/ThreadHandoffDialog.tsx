@@ -24,6 +24,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CONNECT_COMPUTER_HASH } from "../settings/environments/connectWizardStore";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
@@ -91,9 +92,12 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   } | null>(null);
   const shell = useThreadShell(thread);
   // The source server sends the files, so an older one carries only the conversation.
-  const carriesFiles =
-    useAtomValue(environmentPresentations.serverConfigsAtom).get(thread.environmentId)?.environment
-      .capabilities.threadHandoffWorkspace === true;
+  const capabilities = useAtomValue(environmentPresentations.serverConfigsAtom).get(
+    thread.environmentId,
+  )?.environment.capabilities;
+  const carriesFiles = capabilities?.threadHandoffWorkspace === true;
+  const carriesSessions = carriesFiles && capabilities?.threadHandoffNativeSessions !== undefined;
+  const [carrySession, setCarrySession] = useState(true);
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
   const stopFirst = !queued && shell?.workInFlight === true;
@@ -119,6 +123,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
         destination,
         ...(stopFirst && { stopFirst }),
         ...(withoutFiles && { workspace: "skip" as const }),
+        ...(carriesSessions && !carrySession && { nativeSession: "skip" as const }),
       },
     });
     if (outcome._tag === "Success") {
@@ -148,7 +153,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
           <DialogDescription>
             {result
               ? handoffResultSummary(result, destinationLabel ?? result.environmentLabel)
-              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments and the provider session stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -205,6 +210,25 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                 <p className="text-sm text-muted-foreground">
                   Add a reachable link with write access in Settings → Environments.
                 </p>
+              )}
+              {carriesSessions && conversationOnly === null && targets.length > 0 && (
+                <label className="flex cursor-pointer items-start gap-3 pb-1">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={carrySession}
+                    disabled={pending !== null}
+                    onCheckedChange={(checked) => setCarrySession(checked === true)}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-foreground">
+                      Carry provider session
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      A Claude or Codex session resumes there with its tool calls. Its transcript
+                      can hold secrets the agent read, and goes only to your linked machine.
+                    </span>
+                  </span>
+                </label>
               )}
               {conversationOnly === null ? (
                 targets.map((link) => {

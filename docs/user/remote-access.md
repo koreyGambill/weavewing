@@ -445,8 +445,8 @@ fails with that reason.
 Open the thread's menu and choose **Continue on another machine**. Pick a linked
 machine with write access and one registered project for the same repository.
 The destination opens the user and assistant messages in a fresh session with
-that project's default provider. Attachments, the provider session and turn
-checkpoints stay on the source machine.
+that project's default provider. Attachments and turn checkpoints stay on the
+source machine.
 
 Over a link paired with full access, the thread's work goes with it:
 
@@ -469,6 +469,24 @@ Over a link paired with full access, the thread's work goes with it:
   10,000 files stay behind, and the destination thread lists them. Symlinks
   are never followed, and a file with more than one name (a hard link) stays
   behind.
+
+- **The Claude or Codex session.** With **Carry provider session** ticked, which
+  it is by default, the thread's native session goes too, so its next turn
+  resumes with the earlier tool calls and reasoning instead of starting fresh
+  from the message text. The destination writes it into its own Claude or Codex
+  home under the new checkout, and runs it on the same provider instance when it
+  has a usable one, otherwise the project's default or the first usable
+  instance of that provider. A session over 100 MiB, or with a file over
+  64 MiB, stays behind. When the session cannot be restored, for example because
+  the destination already has a session with that id or has no usable instance
+  of that provider, the thread continues from the message text and says why.
+  Other providers always continue from the message text.
+
+A session transcript holds what the agent read, which can include secrets such
+as `.env` files or tokens in command output. It travels only over the link to
+your own linked machine and lands in that machine's provider folder. Untick
+**Carry provider session** to keep it on the source machine; an agent's
+`t3_thread_transfer` handoff does the same with `nativeSession: "skip"`.
 
 The destination thread names any other Xwing environments the thread edited;
 those stay on the source machine.

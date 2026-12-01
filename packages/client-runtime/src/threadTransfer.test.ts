@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -63,6 +63,25 @@ describe("handoffResultSummary", () => {
       ),
     ).toBe(
       "The conversation is on Box, without a checkout. The source thread is still open. Box has the conversation, but could not check out the files.",
+    );
+  });
+
+  it("says whether the provider session moved with it", () => {
+    const moved = {
+      ...result,
+      sourceArchived: true,
+      workspace: { branch: "feature", worktreePath: "/envs/1/repo" },
+    };
+    expect(
+      handoffResultSummary(
+        { ...moved, nativeSession: { driver: ProviderDriverKind.make("codex") } },
+        "Box",
+      ),
+    ).toBe(
+      "The conversation and branch feature are on Box. Its next turn resumes the provider session there. The source thread is archived.",
+    );
+    expect(handoffResultSummary({ ...moved, nativeSession: null }, "Box")).toBe(
+      "The conversation and branch feature are on Box. The provider session stayed here, so the thread continues from the conversation. The source thread is archived.",
     );
   });
 });

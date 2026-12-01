@@ -21,6 +21,7 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
@@ -82,9 +83,10 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   } | null>(null);
   const shell = useThreadShell(thread);
   // The source server sends the files, so an older one carries only the conversation.
-  const carriesFiles =
-    useEnvironmentServerConfig(thread.environmentId)?.environment.capabilities
-      .threadHandoffWorkspace === true;
+  const capabilities = useEnvironmentServerConfig(thread.environmentId)?.environment.capabilities;
+  const carriesFiles = capabilities?.threadHandoffWorkspace === true;
+  const carriesSessions = carriesFiles && capabilities?.threadHandoffNativeSessions !== undefined;
+  const [carrySession, setCarrySession] = useState(true);
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
   const stopFirst = !queued && shell?.workInFlight === true;
@@ -115,6 +117,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
         destination,
         ...(stopFirst && { stopFirst }),
         ...(withoutFiles && { workspace: "skip" as const }),
+        ...(carriesSessions && !carrySession && { nativeSession: "skip" as const }),
       },
     });
     if (outcome._tag === "Success") {
@@ -143,7 +146,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
                   result,
                   presentation?.entry.target.label ?? result.environmentLabel,
                 )
-              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments and the provider session stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </Text>
           {result ? (
             connected ? (
@@ -168,6 +171,15 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               )}
               {links.data !== null && targets.length === 0 && (
                 <Text>Add a reachable link with write access in Settings → Environments.</Text>
+              )}
+              {carriesSessions && conversationOnly === null && targets.length > 0 && (
+                <ListToggleRow
+                  label="Carry provider session"
+                  description="A Claude or Codex session resumes there with its tool calls. Its transcript can hold secrets the agent read, and goes only to your linked machine."
+                  value={carrySession}
+                  disabled={pending !== null}
+                  onValueChange={setCarrySession}
+                />
               )}
               {conversationOnly === null ? (
                 targets.map((link) => {
