@@ -16,6 +16,7 @@ import { SheetNote as Note } from "../SheetNote";
 import { useMessageTimeFormatter } from "../useMessageTimeFormatter";
 import { answerArtifactView } from "../waiting/answerArtifact.logic";
 import { ThreadContextList } from "./ThreadContextList";
+import { ThreadDefaultContextList } from "./ThreadDefaultContextList";
 import {
   answerMatchesSelection,
   effectiveRunSelection,
@@ -38,6 +39,7 @@ const SECTIONS = [
   { value: "loads", label: "Loads" },
   { value: "tokens", label: "Tokens" },
   { value: "context", label: "Context" },
+  { value: "default", label: "Default context" },
 ] as const satisfies ReadonlyArray<{ value: InspectSection; label: string }>;
 
 type InspectItem =
@@ -52,8 +54,9 @@ type InspectItem =
   | { readonly kind: "turn"; readonly key: string; readonly row: UsageRow };
 
 /**
- * What a saved thread's runs loaded, how many tokens they reported and what entered their
- * context. Read-only: every server string is shown as plain text.
+ * What a saved thread's runs loaded, how many tokens they reported, what entered their
+ * context and what its provider is expected to load by default. Read-only: every server string
+ * is shown as plain text.
  */
 export function ThreadInspectSheet(props: {
   readonly threadRef: ScopedThreadRef;
@@ -76,6 +79,8 @@ export function ThreadInspectSheet(props: {
     <Sheet title="Inspect" onClose={props.onClose}>
       {section === "context" ? (
         <ThreadContextList threadRef={props.threadRef} sections={sections} />
+      ) : section === "default" ? (
+        <ThreadDefaultContextList threadRef={props.threadRef} sections={sections} />
       ) : (
         <InspectActivity
           threadRef={props.threadRef}
@@ -93,7 +98,7 @@ export function ThreadInspectSheet(props: {
 
 function InspectActivity(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly section: Exclude<InspectSection, "context">;
+  readonly section: Exclude<InspectSection, "context" | "default">;
   readonly sections: ReactNode;
   readonly selection: InspectRunSelection;
   readonly onSelect: (selection: InspectRunSelection) => void;
@@ -251,7 +256,8 @@ function InspectSections(props: {
   readonly onSelect: (section: InspectSection) => void;
 }) {
   return (
-    <View accessibilityRole="tablist" className="flex-row rounded-full bg-subtle">
+    // Two per row so four labels stay whole on a narrow phone; a label wraps at large text sizes.
+    <View accessibilityRole="tablist" className="flex-row flex-wrap rounded-2xl bg-subtle">
       {SECTIONS.map(({ value, label }) => {
         const selected = value === props.selected;
         return (
@@ -261,15 +267,16 @@ function InspectSections(props: {
             accessibilityLabel={label}
             accessibilityState={{ selected }}
             className={cn(
-              "min-h-11 flex-1 items-center justify-center rounded-full active:opacity-70",
+              "min-h-11 w-[50%] items-center justify-center rounded-2xl px-2 py-1.5 active:opacity-70",
               selected && "bg-subtle-strong",
             )}
             onPress={() => props.onSelect(value)}
           >
             <Text
-              className={
-                selected ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted"
-              }
+              className={cn(
+                "text-center",
+                selected ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted",
+              )}
             >
               {label}
             </Text>

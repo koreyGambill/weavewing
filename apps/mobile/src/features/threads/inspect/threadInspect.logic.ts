@@ -6,7 +6,7 @@ import type {
   ThreadUsagePoint,
 } from "@t3tools/contracts";
 
-export type InspectSection = "loads" | "tokens" | "context";
+export type InspectSection = "loads" | "tokens" | "context" | "default";
 
 /** Which runs the sheet inspects. A run id stays tagged so it can never read as Latest or All. */
 export type InspectRunSelection =

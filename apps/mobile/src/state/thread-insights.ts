@@ -16,6 +16,13 @@ const readThreadInsights = createEnvironmentRpcQueryAtomFamily(connectionAtomRun
   idleTtlMs: 0,
 });
 
+const readThreadDefaultContext = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:thread-default-context",
+  tag: WS_METHODS.threadDefaultContextGet,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+});
+
 const readThreadContext = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:thread-context",
   tag: WS_METHODS.threadContextGet,
@@ -45,6 +52,16 @@ export function useThreadContext(
     readThreadContext({
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, ...page },
+    }),
+  );
+}
+
+/** What a saved thread's provider is expected to load before a message, read while mounted. */
+export function useThreadDefaultContext(ref: ScopedThreadRef) {
+  return useReadScopedQuery(ref.environmentId, () =>
+    readThreadDefaultContext({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId },
     }),
   );
 }
