@@ -1127,6 +1127,7 @@ function ThreadRouteContent(
               }
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
+              threadCwd={selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}

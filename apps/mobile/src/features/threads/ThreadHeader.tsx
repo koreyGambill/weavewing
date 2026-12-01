@@ -31,6 +31,7 @@ import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
 import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
+import { ThreadIndexSheet, type ThreadIndexView } from "./thread-index/ThreadIndexSheet";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -43,6 +44,8 @@ export function ThreadHeader(props: {
   readonly draft?: boolean;
   readonly hasSavedThread?: boolean;
   readonly hasThreadCwd: boolean;
+  /** Resolves relative file links in the thread's artifacts. */
+  readonly threadCwd?: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
   /** Opens the thread's "Waiting and history" sheet; absent where the thread has none. */
@@ -59,7 +62,7 @@ export function ThreadHeader(props: {
   );
   const recent = useRecentChats({ exclude: props.thread });
   const [openSheet, setOpenSheet] = useState<
-    MessageMarkKind | "details" | "note" | "automations" | null
+    MessageMarkKind | ThreadIndexView | "details" | "note" | "automations" | null
   >(null);
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
     .capabilities;
@@ -140,6 +143,17 @@ export function ThreadHeader(props: {
       icon: "flag",
       onPress: () => setOpenSheet("todo"),
     });
+    if (props.hasSavedThread) {
+      items.push(
+        {
+          id: "artifacts",
+          title: "Artifacts",
+          icon: "doc",
+          onPress: () => setOpenSheet("artifacts"),
+        },
+        { id: "links", title: "Links", icon: "link", onPress: () => setOpenSheet("links") },
+      );
+    }
     if (supportsThreadAutomations(capabilities?.eventTriggers, props.thread.lineage)) {
       items.push({
         id: "automations",
@@ -216,6 +230,15 @@ export function ThreadHeader(props: {
           <ThreadNoteSheet
             environmentId={props.thread.environmentId}
             threadId={props.thread.id}
+            onClose={() => setOpenSheet(null)}
+          />
+        ) : null
+      ) : openSheet === "artifacts" || openSheet === "links" ? (
+        props.hasSavedThread ? (
+          <ThreadIndexSheet
+            view={openSheet}
+            threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
+            workspaceRoot={props.threadCwd ?? null}
             onClose={() => setOpenSheet(null)}
           />
         ) : null
