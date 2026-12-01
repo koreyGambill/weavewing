@@ -678,6 +678,8 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
 // The Linked environments beta starts off, and T3 lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
+// Only a linked environment's server sees these; T3 never lists them to an agent.
+const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServers);
 // T3 lists the question tools only to sessions the Waiting-on-you cards setting grants them.
 // T3 lists context_rewind to Claude sessions and context_rewind_turn to Codex sessions whose
 // provider setting turns rewind on.
@@ -690,6 +692,7 @@ const visibleT3Tools = (options: {
 }) =>
   t3Tools.filter(
     (tool) =>
+      !onlyForLinkedServers.has(tool.name) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)) &&
       (options.questionTools === true ||
