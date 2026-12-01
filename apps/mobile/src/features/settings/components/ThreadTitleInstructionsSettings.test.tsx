@@ -39,10 +39,19 @@ let root: Root;
 let container: HTMLDivElement;
 const onChange = vi.fn();
 
-function render(value: string | null, disabled = false) {
+function render(
+  value: string | null,
+  disabled = false,
+  savedValues = value === null ? ["A.", "B."] : [value],
+) {
   act(() =>
     root.render(
-      <ThreadTitleInstructionsSettings value={value} disabled={disabled} onChange={onChange} />,
+      <ThreadTitleInstructionsSettings
+        savedValues={savedValues}
+        value={value}
+        disabled={disabled}
+        onChange={onChange}
+      />,
     ),
   );
 }
@@ -65,7 +74,7 @@ beforeEach(() => {
   container = document.createElement("div");
   root = createRoot(container);
   input.current = null;
-  onChange.mockClear();
+  onChange.mockReset().mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -77,6 +86,7 @@ describe("ThreadTitleInstructionsSettings", () => {
     render("");
     type("  Lead with the ticket ID.  ");
     expect(onChange).not.toHaveBeenCalled();
+    expect(button("Clear")).toBeUndefined();
 
     act(() => button("Save")!.click());
 
@@ -117,6 +127,26 @@ describe("ThreadTitleInstructionsSettings", () => {
     type("Shared rule.");
     act(() => button("Save")!.click());
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ threadTitleInstructions: "Shared rule." });
+  });
+
+  it("retires a draft when a target changes and the selection stays mixed", () => {
+    render(null);
+    type("Draft.");
+    render(null, false, ["A.", "Changed remotely."]);
+    expect(field().value).toBe("");
+    expect(button("Save")!.disabled).toBe(true);
+  });
+
+  it("preserves the submitted text after a partial save and retires it on an unexpected edit", async () => {
+    render("Old.", false, ["Old.", "Old."]);
+    type("New.");
+    await act(() => button("Save")!.click());
+    render(null, false, ["New.", "Old."]);
+    expect(field().value).toBe("New.");
+    expect(button("Save")!.disabled).toBe(false);
+    render(null, false, ["New.", "Changed remotely."]);
+    expect(field().value).toBe("");
+    expect(button("Save")!.disabled).toBe(true);
   });
 
   it("clears saved instructions with an empty value", () => {

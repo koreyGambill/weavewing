@@ -234,14 +234,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
-  const write = (patch: ServerSettingsPatch) => {
+  const submit = (patch: ServerSettingsPatch, queueWhenBusy = true): Promise<boolean> => {
     if (writeInFlight.current) {
+      if (!queueWhenBusy) return Promise.resolve(false);
       const queued = queuedPatch.current;
       queuedPatch.current = {
         key: targetsKey,
         patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
       };
-      return;
+      return Promise.resolve(false);
     }
     if (
       !hasConnectedSelection ||
@@ -249,13 +250,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     )
-      return;
+      return Promise.resolve(false);
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    if (writes.length === 0) return;
+    if (writes.length === 0) return Promise.resolve(false);
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
+    return writeSettings(targets, writes).finally(() => {
       writeInFlight.current = false;
       setPendingTargets(null);
       setPendingWrites((count) => count - 1);
@@ -263,8 +264,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       queuedPatch.current = null;
       // These targets may not show this write yet, so send it again with the
       // queued patch; project overrides are replaced whole.
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
+      if (queued?.key === targetsKey) void submit({ ...patch, ...queued.patch });
     });
+  };
+  const write = (patch: ServerSettingsPatch) => {
+    void submit(patch);
   };
   const clearProjectOverrides = () => {
     if (
@@ -423,6 +427,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <ThreadTitleInstructionsSettings
                   key={targetsKey}
                   value={uniform("threadTitleInstructions")}
+                  savedValues={displayTargets.map(
+                    (target) => target.settings.threadTitleInstructions,
+                  )}
                   disabled={disabledFor("threadTitleInstructions")}
                   footer={managed("threadTitleInstructions")}
                   trailing={
@@ -430,7 +437,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       <MixedValuesLabel projectSelected={projectSelected} />
                     ) : null
                   }
-                  onChange={write}
+                  onChange={(patch) => submit(patch, false)}
                 />
                 <SettingsSection title="Preview browser">
                   <SettingsSwitchRow

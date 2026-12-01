@@ -6,27 +6,62 @@ import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { SettingsSection } from "./SettingsSection";
 
+type TitleDraft = {
+  readonly text: string;
+  readonly over: readonly string[];
+  readonly submission?: { readonly value: string };
+  readonly saved?: boolean;
+};
+
 /**
  * Multiline instructions saved with an explicit Save. `value` is null when the selected targets
  * disagree. Remount with a scope key so a draft never moves to another environment or project.
  */
 export function ThreadTitleInstructionsSettings(props: {
   readonly value: string | null;
+  readonly savedValues: readonly string[];
   readonly disabled: boolean;
   readonly footer?: string;
   readonly trailing?: ReactNode;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
+  readonly onChange: (patch: ServerSettingsPatch) => Promise<boolean>;
 }) {
-  // `over` is the saved value the draft was typed against; a newer saved value drops the draft.
-  const [draft, setDraft] = useState<{ text: string; over: string | null } | null>(null);
-  const draftMatchesValue = draft !== null && draft.over === props.value;
-  if (draft !== null && !draftMatchesValue) setDraft(null);
-  const activeDraft = draftMatchesValue ? draft.text : null;
+  const [draft, setDraft] = useState<TitleDraft | null>(null);
+  let activeDraft = draft;
+  if (
+    draft !== null &&
+    (props.savedValues.length !== draft.over.length ||
+      props.savedValues.some((value, index) => value !== draft.over[index]))
+  ) {
+    const submitted = draft.submission?.value;
+    // A partial write can advance each destination separately. Any other edit invalidates the draft.
+    activeDraft =
+      submitted !== undefined &&
+      props.value !== submitted &&
+      props.savedValues.length === draft.over.length &&
+      props.savedValues.every((value, index) => value === draft.over[index] || value === submitted)
+        ? { ...draft, over: props.savedValues }
+        : null;
+    setDraft(activeDraft);
+  }
   const mixed = props.value === null;
-  const trimmed = activeDraft?.trim() ?? null;
+  const trimmed = activeDraft?.text.trim() ?? null;
   const canSave =
-    !props.disabled && trimmed !== null && (mixed ? trimmed !== "" : trimmed !== props.value);
-  const canClear = mixed || props.value !== "" || (activeDraft ?? "") !== "";
+    !props.disabled &&
+    activeDraft?.saved !== true &&
+    trimmed !== null &&
+    (mixed ? trimmed !== "" : trimmed !== props.value);
+  const canClear = mixed || props.value !== "";
+  const save = (value: string) => {
+    const submission = { value };
+    setDraft({ text: value, over: props.savedValues, submission });
+    void props.onChange({ threadTitleInstructions: value }).then((saved) => {
+      if (saved) {
+        setDraft((current) =>
+          current?.submission === submission ? { ...current, saved } : current,
+        );
+      }
+    });
+  };
   return (
     <SettingsSection title="Text generation" trailing={props.trailing} footer={props.footer}>
       <View className="gap-2 px-4 py-3">
@@ -36,8 +71,8 @@ export function ThreadTitleInstructionsSettings(props: {
         </Text>
         <AppTextInput
           accessibilityLabel="Thread title instructions"
-          value={activeDraft ?? props.value ?? ""}
-          onChangeText={(text) => setDraft({ text, over: props.value })}
+          value={activeDraft?.text ?? props.value ?? ""}
+          onChangeText={(text) => setDraft({ text, over: props.savedValues })}
           placeholder={
             mixed
               ? "Mixed. Enter instructions to apply to all selected targets."
@@ -56,10 +91,7 @@ export function ThreadTitleInstructionsSettings(props: {
               accessibilityHint="Remove thread title instructions"
               tone="text"
               disabled={props.disabled}
-              onPress={() => {
-                setDraft(null);
-                if (mixed || props.value !== "") props.onChange({ threadTitleInstructions: "" });
-              }}
+              onPress={() => save("")}
             />
           ) : null}
           <Button
@@ -68,7 +100,7 @@ export function ThreadTitleInstructionsSettings(props: {
             tone="secondary"
             disabled={!canSave}
             onPress={() => {
-              if (canSave && trimmed !== null) props.onChange({ threadTitleInstructions: trimmed });
+              if (canSave && trimmed !== null) save(trimmed);
             }}
           />
         </View>

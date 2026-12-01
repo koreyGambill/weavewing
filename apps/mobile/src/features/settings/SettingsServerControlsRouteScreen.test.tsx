@@ -11,10 +11,11 @@ const { Children, mocks } = vi.hoisted(() => ({
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
     titleInstructions: {
       value: null as string | null,
+      savedValues: [] as readonly string[],
       disabled: false,
       footer: undefined as string | undefined,
       trailing: null as ReactNode,
-      onChange: (_patch: ServerSettingsPatch) => {},
+      onChange: (_patch: ServerSettingsPatch) => Promise.resolve(false),
     },
     updateSettings: vi.fn(),
     alert: vi.fn(),
@@ -249,7 +250,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(autoSettle.disabled).toBe(true);
   });
 
-  it("saves thread title instructions into the project override and keeps its other keys", () => {
+  it("saves thread title instructions into the project override and keeps its other keys", async () => {
     mocks.projectSelected = true;
     const local = environment("local", "Local");
     local.serverConfig.settings = {
@@ -261,7 +262,11 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     expect(mocks.titleInstructions.value).toBe("Environment rule.");
-    act(() => mocks.titleInstructions.onChange({ threadTitleInstructions: "Project rule." }));
+    await act(async () => {
+      expect(
+        await mocks.titleInstructions.onChange({ threadTitleInstructions: "Project rule." }),
+      ).toBe(true);
+    });
 
     expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
       environmentId: "local",
