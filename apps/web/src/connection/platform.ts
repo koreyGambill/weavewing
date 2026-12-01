@@ -195,7 +195,7 @@ function sshPreparationError(cause: unknown) {
   }
   const unpublished = unpublishedSshServerMessage(message);
   if (unpublished !== null) {
-    return new ConnectionBlockedError({ reason: "configuration", detail: unpublished });
+    return new ConnectionTransientError({ reason: "release-unpublished", detail: unpublished });
   }
   return new ConnectionTransientError({
     reason: "remote-unavailable",

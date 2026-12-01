@@ -6,8 +6,8 @@ const RELEASE_NOT_FOUND = new RegExp(`^${SSH_RELEASE_NOT_FOUND_DIAGNOSTIC} (\\S+
 
 /**
  * Explains an SSH setup failure in which this build has no published server
- * and the host runs no Weavewing to attach to. Retrying cannot fix that, so
- * callers treat it as blocked. Returns null for any other failure.
+ * and the host runs no Weavewing to attach to. Only a release or a server
+ * started there fixes it, so callers retry it slowly. Returns null otherwise.
  */
 export function unpublishedSshServerMessage(rawMessage: string): string | null {
   const missingRelease = RELEASE_NOT_FOUND.exec(rawMessage);

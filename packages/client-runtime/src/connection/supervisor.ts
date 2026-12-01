@@ -49,6 +49,9 @@ const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 const APPROVAL_PENDING_FAST_RETRIES = 150;
 // A forgotten device has no restart to recover from quickly, so it climbs past the 5 s ceiling.
 const APPROVAL_EXPIRED_MAX_DELAY_MS = 300_000;
+// A host with no server for this build recovers only when one is published or started there, so
+// each attempt, an SSH login plus a release download, waits up to five minutes.
+const UNPUBLISHED_RELEASE_MAX_DELAY_MS = 300_000;
 // A cold server with a large database can take longer than 15 seconds to
 // answer, and that is not a reason to drop a working connection.
 const CONNECTION_ESTABLISHMENT_TIMEOUT = "15 seconds";
@@ -1271,7 +1274,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                   APPROVAL_EXPIRED_MAX_DELAY_MS,
                 ),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : error.reason === "release-unpublished"
+              ? retryDelayMs(
+                  backoffFailures - 1,
+                  yield* Random.next,
+                  UNPUBLISHED_RELEASE_MAX_DELAY_MS,
+                )
+              : retryDelayMs(backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

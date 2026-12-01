@@ -272,18 +272,21 @@ describe("desktop SSH pairing", () => {
     return provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
   };
 
-  it.effect("blocks when the launcher reports no published server and no server to use", () =>
-    Effect.gen(function* () {
-      const error = yield* failSetup(
-        "curl: (22) The requested URL returned error: 404",
-        "\nt3-ssh: release-not-found 0.1.9",
-      );
+  it.effect(
+    "retries on the long backoff, explaining the build is unpublished, when the launcher finds no release",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* failSetup(
+          "curl: (22) The requested URL returned error: 404",
+          "\nt3-ssh: release-not-found 0.1.9",
+        );
 
-      expect(error).toBeInstanceOf(ConnectionBlockedError);
-      expect(error.detail).toBe(
-        "This build of Weavewing (0.1.9) has no published server to install over SSH, and no running Weavewing was found on that computer. Open Weavewing there and retry, or connect with a link and code.",
-      );
-    }),
+        expect(error).toBeInstanceOf(ConnectionTransientError);
+        expect(error.reason).toBe("release-unpublished");
+        expect(error.detail).toBe(
+          "This build of Weavewing (0.1.9) has no published server to install over SSH, and no running Weavewing was found on that computer. Open Weavewing there and retry, or connect with a link and code.",
+        );
+      }),
   );
 
   it.effect.each([
@@ -293,13 +296,11 @@ describe("desktop SSH pairing", () => {
       "curl: (6) Could not resolve host: error: 404.example",
     ],
     ["failed with a server error", "curl: (22) The requested URL returned error: 503"],
-    [
-      "hit a 404 while its server was starting",
-      "curl: (22) The requested URL returned error: 404\nThe T3 server in /home/me/.t3 is starting or updating. Retry in a moment.",
-    ],
   ] as const)("keeps retrying a server download the host %s", ([, fetchError]) =>
     Effect.gen(function* () {
-      expect(yield* failSetup(fetchError)).toBeInstanceOf(ConnectionTransientError);
+      const error = yield* failSetup(fetchError);
+      expect(error).toBeInstanceOf(ConnectionTransientError);
+      expect(error.reason).toBe("remote-unavailable");
     }),
   );
 

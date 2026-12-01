@@ -616,32 +616,16 @@ desktop_server_answers() {
 explain_no_desktop_server() {
   printf 'No running T3 Code desktop app was found in %s to connect to instead. Open the app on this host and retry.\\n' "$DEFAULT_SERVER_HOME" >&2
 }
-# A server still starting, or an update replacing one, answers the next
-# attempt. A server an SSH launch started for another version never will.
-home_becoming_ready() {
-  [ -x "$DESKTOP_CLI" ] || return 1
-  [ -n "$("$DESKTOP_CLI" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@" 2>/dev/null)" ] && return 0
-  if DESKTOP_RUNTIME_INFO="$("$DESKTOP_CLI" __ssh-helper runtime-port "$DEFAULT_SERVER_HOME/userdata/server-runtime.json" 2>/dev/null)" &&
-    managed_server_running "\${DESKTOP_RUNTIME_INFO%% *}"; then
-    return 1
-  fi
-  "$DESKTOP_CLI" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" >/dev/null 2>&1
-}
-# The client stops retrying only on the release-not-found line.
+# The client retries this line on a long backoff instead of every few seconds.
 explain_runner_failure() {
-  if [ "$1" != @@T3_RELEASE_NOT_FOUND_STATUS@@ ]; then
-    explain_no_desktop_server
-  elif home_becoming_ready; then
-    printf 'The T3 server in %s is starting or updating. Retry in a moment.\\n' "$DEFAULT_SERVER_HOME" >&2
-  else
-    explain_no_desktop_server
+  explain_no_desktop_server
+  if [ "$1" = @@T3_RELEASE_NOT_FOUND_STATUS@@ ]; then
     printf '${SSH_RELEASE_NOT_FOUND_DIAGNOSTIC} %s\\n' @@T3_ARCHIVE_VERSION@@ >&2
   fi
 }`;
 
 const buildRemoteDesktopServerScript = (input?: RemoteT3RunnerOptions) =>
   applyScriptPlaceholders(REMOTE_DESKTOP_SERVER_SCRIPT, {
-    T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     T3_RELEASE_NOT_FOUND_STATUS: String(RELEASE_NOT_FOUND_EXIT_STATUS),
     T3_ARCHIVE_VERSION: shellSingleQuote(input?.archiveVersion?.trim() ?? ""),
   });

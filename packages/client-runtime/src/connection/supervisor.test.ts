@@ -587,6 +587,39 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("retries a host with no server for this build on a five-minute ceiling", () =>
+    Effect.gen(function* () {
+      const unpublished = new ConnectionTransientError({
+        reason: "release-unpublished",
+        detail: "This build of Weavewing (1.2.3) has no published server to install over SSH.",
+      });
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt <= 12 ? Effect.fail(unpublished) : Effect.succeed(PREPARED_CONNECTION),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      const delays: number[] = [];
+      for (let attempt = 1; attempt <= 12; attempt++) {
+        const waiting = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === attempt,
+        );
+        expect(waiting.lastFailure?.message).toBe(unpublished.detail);
+        const delay = (waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+        delays.push(delay);
+        yield* TestClock.adjust(delay);
+      }
+      expect(delays.every((delay) => delay <= 300_000)).toBe(true);
+      expect(delays.slice(-3).every((delay) => delay >= 150_000)).toBe(true);
+      // The host later runs a server, and the next attempt connects to it.
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(13);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("converts unexpected driver defects into retryable failures", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
