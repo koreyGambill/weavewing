@@ -1,10 +1,13 @@
 import {
   isOrchestrationV2WorkActive,
   type MessageId,
+  type OrchestrationV2Run,
   type ProjectId,
   type OrchestrationV2Subagent,
   type RunId,
 } from "@t3tools/contracts";
+
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 
 import { stopHoldsQueuedMessage } from "./NotificationMailbox.ts";
 
@@ -44,34 +47,24 @@ export function threadWorkInFlight(
   );
 }
 
-type StartedRuns = ReadonlyArray<{
-  readonly id: RunId;
-  readonly status: string;
-  readonly ordinal: number;
-}>;
-
-/** The latest run that started, or null; a queued run has not started. */
-function latestStartedRunId(runs: StartedRuns): RunId | null {
-  let latest: StartedRuns[number] | undefined;
-  for (const run of runs) {
-    if (run.status !== "queued" && (latest === undefined || run.ordinal > latest.ordinal)) {
-      latest = run;
-    }
-  }
-  return latest?.id ?? null;
-}
-
 /** What a handoff saw before it asked the other machine; a Stop it sends needs all of it to hold. */
 export interface ThreadStopExpectation {
   readonly projectId: ProjectId;
-  readonly latestRunId: RunId | null;
+  readonly latestExecutedRunId: RunId | null;
 }
 
+/**
+ * The run that executed last marks progress: a run that starts becomes it whatever its queue
+ * ordinal, since an unfinished run ranks above every finished one.
+ */
 export function threadStopExpectation(records: {
   readonly thread: { readonly projectId: ProjectId };
-  readonly runs: StartedRuns;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
 }): ThreadStopExpectation {
-  return { projectId: records.thread.projectId, latestRunId: latestStartedRunId(records.runs) };
+  return {
+    projectId: records.thread.projectId,
+    latestExecutedRunId: latestExecutedRun(records.runs)?.id ?? null,
+  };
 }
 
 /** Same project, and no run started since the expectation was taken. */
@@ -81,7 +74,7 @@ export function threadUnchangedSince(
 ): boolean {
   return (
     records.thread.projectId === expected.projectId &&
-    latestStartedRunId(records.runs) === expected.latestRunId
+    (latestExecutedRun(records.runs)?.id ?? null) === expected.latestExecutedRunId
   );
 }
 

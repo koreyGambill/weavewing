@@ -540,7 +540,10 @@ it.effect("stops a busy thread before handing it off only when asked", () => {
     expect(scenario.peerActions).toEqual(["check", "handoff"]);
     expect(commandTypes(scenario.commands)).toEqual(["thread.stop", "thread.archive"]);
     expect(scenario.commands[0]).toMatchObject({
-      onlyIfUnchanged: { projectId: project.id, latestRunId: run(threadId, 1, "running").id },
+      onlyIfUnchanged: {
+        projectId: project.id,
+        latestExecutedRunId: run(threadId, 1, "running").id,
+      },
     });
     expect(scenario.forceStops).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
@@ -635,7 +638,13 @@ it.effect("stops nothing when the thread changes while the destination checks it
         kind: "follow-up",
         message: "Send or remove this thread's queued message first, then try again.",
       },
-    ],
+      {
+        // A queued wake starts below a later entry that was cancelled before it ran.
+        kind: "wake-below-cancelled",
+        message:
+          "The thread changed while the other machine was checking it, so it was not stopped. Try again.",
+      },
+    ] as const,
     ({ kind, message }) => {
       const scenario = stopFirstScenario("stop-settles", {
         checkAnswer: { accepted: true },
@@ -643,18 +652,29 @@ it.effect("stops nothing when the thread changes while the destination checks it
       });
       return Effect.gen(function* () {
         const { handoff, sink, threadId, request } = yield* receiveThread("running");
+        if (kind === "wake-below-cancelled") {
+          yield* writeRun(sink, run(threadId, 2, "queued"));
+          yield* writeWake(sink, threadId, 2);
+          yield* writeRun(sink, {
+            ...run(threadId, 3, "queued"),
+            status: "cancelled",
+            completedAt: DateTime.makeUnsafe(now),
+          });
+        }
         const moving = yield* handoff.move(request).pipe(Effect.forkChild);
         yield* Deferred.await(scenario.checkStarted);
-        if (kind === "replacement") {
+        if (kind === "follow-up") {
+          yield* writeRun(sink, run(threadId, 2, "queued"));
+        } else {
           yield* writeRun(sink, run(threadId, 1, "completed"));
           yield* writeRun(sink, run(threadId, 2, "running"));
-        } else {
-          yield* writeRun(sink, run(threadId, 2, "queued"));
         }
+        const changed = yield* sink.latestSequence();
         yield* Deferred.succeed(scenario.releaseCheck, undefined);
 
         const refusal = yield* Fiber.join(moving).pipe(Effect.flip);
         expect(refusal.message).toBe(message);
+        expect(yield* sink.latestSequence()).toBe(changed);
         expect(scenario.commands).toEqual([]);
         expect(scenario.forceStops).toEqual([]);
         expect(scenario.peerActions).toEqual(["check"]);

@@ -3490,13 +3490,13 @@ export const OrchestrationV2Command = Schema.Union([
      */
     stopDelegatedTasks: Schema.optional(Schema.Boolean),
     /**
-     * Stop only if the thread is still in this project, its latest started run is
-     * `latestRunId` (null: none), and Stop would hold no queued run, such as a user's follow-up;
-     * otherwise refuse and stop nothing. A handoff sets it to what it saw before asking the
-     * other machine.
+     * Stop only if the thread is still in this project, the run that executed last is still
+     * `latestExecutedRunId` (null: none), so no run started since, and Stop would hold no queued
+     * run, such as a user's follow-up; otherwise refuse and stop nothing. A handoff sets it to
+     * what it saw before asking the other machine.
      */
     onlyIfUnchanged: Schema.optional(
-      Schema.Struct({ projectId: ProjectId, latestRunId: Schema.NullOr(RunId) }),
+      Schema.Struct({ projectId: ProjectId, latestExecutedRunId: Schema.NullOr(RunId) }),
     ),
   }),
   Schema.Struct({
