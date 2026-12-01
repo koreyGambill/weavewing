@@ -323,7 +323,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   sender.thread,
                   sender.origin,
                   interactionMode,
-                  typeof input.workspace === "object" ? input.workspace : undefined,
                 );
           }),
         "stamped",
@@ -413,6 +412,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }),
       ),
     ),
+  ),
+  t3_thread_handoff_receive: McpToolAccess.startsThreads(
+    () => ({ runtimeMode: "approval-required" }),
+    (input, { interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        const sender = yield* linkedHandoffSender(linkOrigin);
+        const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+        return Option.isNone(handoff)
+          ? yield* unavailable()
+          : yield* handoff.value.receive(
+              { projectId: input.projectId, ...input.conversation },
+              sender.thread,
+              sender.origin,
+              interactionMode,
+              input.workspace,
+            );
+      }),
+    "stamped",
   ),
   t3_thread_handoff_check: McpToolAccess.startsThreads(
     () => ({ runtimeMode: "approval-required" }),

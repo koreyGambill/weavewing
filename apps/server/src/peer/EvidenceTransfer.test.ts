@@ -4,10 +4,12 @@ import { type OrchestrationV2ProjectedTurnItem, ThreadId, TurnItemId } from "@t3
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import type * as Scope from "effect/Scope";
 
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 
@@ -34,15 +36,37 @@ const archiveOf = (entries: ReadonlyArray<readonly [string, string]>) => {
   return bytes;
 };
 
+/** The entries of an archive, as a receiver reads them. */
+const entriesOf = (bytes: Uint8Array) => {
+  const decoder = new TextDecoder();
+  const entries: Array<[string, string]> = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let position = 12;
+  while (position < bytes.byteLength) {
+    const length = view.getUint32(position);
+    const name = decoder.decode(bytes.subarray(position + 4, position + 4 + length));
+    const size = Number(view.getBigUint64(position + 4 + length));
+    const start = position + 4 + length + 8;
+    entries.push([name, decoder.decode(bytes.subarray(start, start + size))]);
+    position = start + size;
+  }
+  return entries;
+};
+
+type Fixture = {
+  readonly home: string;
+  readonly evidence: EvidenceTransfer.EvidenceTransfer["Service"];
+  readonly writeArchive: (bytes: Uint8Array) => Effect.Effect<string, PlatformError.PlatformError>;
+  readonly write: (
+    relative: string,
+    contents: string,
+  ) => Effect.Effect<void, PlatformError.PlatformError>;
+};
+
 /** A home folder of its own, with the service reading `~/evidence` there. */
 const withHome = <A, E>(
-  body: (input: {
-    readonly home: string;
-    readonly evidence: EvidenceTransfer.EvidenceTransfer["Service"];
-    readonly writeArchive: (
-      bytes: Uint8Array,
-    ) => Effect.Effect<string, PlatformError.PlatformError>;
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+  body: (fixture: Fixture) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>,
+  fileSystemFor?: (real: FileSystem.FileSystem) => FileSystem.FileSystem,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -54,15 +78,43 @@ const withHome = <A, E>(
     yield* fileSystem.makeDirectory(home);
     const evidence = yield* EvidenceTransfer.EvidenceTransfer.pipe(
       Effect.provide(
-        EvidenceTransfer.layer.pipe(Layer.provide(Layer.succeed(HostProcess.HomeDirectory, home))),
+        EvidenceTransfer.layer.pipe(
+          Layer.provide(Layer.succeed(HostProcess.HomeDirectory, home)),
+          Layer.provide(
+            Layer.succeed(
+              FileSystem.FileSystem,
+              fileSystemFor === undefined ? fileSystem : fileSystemFor(fileSystem),
+            ),
+          ),
+        ),
       ),
     );
     const writeArchive = (bytes: Uint8Array) =>
       fileSystem
         .writeFile(path.join(root, "archive.bin"), bytes)
         .pipe(Effect.as(path.join(root, "archive.bin")));
-    return yield* body({ home, evidence, writeArchive });
+    const write = (relative: string, contents: string) =>
+      fileSystem
+        .makeDirectory(path.dirname(path.join(home, relative)), { recursive: true })
+        .pipe(Effect.andThen(fileSystem.writeFileString(path.join(home, relative), contents)));
+    return yield* body({ home, evidence, writeArchive, write });
   }).pipe(Effect.scoped);
+
+const merge = (evidence: EvidenceTransfer.EvidenceTransfer["Service"], archive: string) =>
+  evidence.stage(archive).pipe(Effect.flatMap(evidence.publish));
+
+const packedEntries = (
+  evidence: EvidenceTransfer.EvidenceTransfer["Service"],
+  folders: ReadonlyArray<string>,
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const packed = yield* evidence.pack(folders);
+    return {
+      entries: packed === null ? [] : entriesOf(yield* fileSystem.readFile(packed.path)),
+      filtered: packed?.filtered ?? [],
+    };
+  });
 
 const itemsOf = (
   ...items: ReadonlyArray<
@@ -116,15 +168,121 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
     });
   });
 
-  describe("merge", () => {
-    it.effect("writes new files and keeps every file that already exists", () =>
-      withHome(({ home, evidence, writeArchive }) =>
+  describe("pack", () => {
+    it.effect("never follows a symlinked project or work folder out of the evidence folder", () =>
+      withHome(({ home, evidence, write }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const existing = path.join(home, "evidence", "weavewing", "pc", "README.md");
-          yield* fileSystem.makeDirectory(path.dirname(existing), { recursive: true });
-          yield* fileSystem.writeFileString(existing, "mine\n");
+          yield* write(".ssh/id_ed25519", "private key\n");
+          yield* write(".ssh/config", "Host box\n");
+          yield* write("projects/real/notes.md", "outside the evidence folder\n");
+          yield* fileSystem.makeDirectory(path.join(home, "evidence", "real"), { recursive: true });
+          // `~/evidence/home` leads to the whole home folder, `real/work` to a folder outside.
+          yield* fileSystem.symlink(home, path.join(home, "evidence", "home"));
+          yield* fileSystem.symlink(
+            path.join(home, "projects", "real"),
+            path.join(home, "evidence", "real", "work"),
+          );
+
+          const packed = yield* packedEntries(evidence, [
+            "home/.ssh",
+            "home/projects",
+            "real/work",
+          ]);
+
+          assert.deepStrictEqual(packed.entries, []);
+        }),
+      ),
+    );
+
+    it.effect("leaves out secret-like files and repository internals, and says which", () =>
+      withHome(({ evidence, write }) =>
+        Effect.gen(function* () {
+          yield* write("evidence/weavewing/pc/notes.md", "notes\n");
+          for (const name of [
+            ".env",
+            ".env.local",
+            "server.pem",
+            "tls.key",
+            "id_rsa.pub",
+            ".npmrc",
+          ]) {
+            yield* write(`evidence/weavewing/pc/${name}`, "secret\n");
+          }
+          yield* write("evidence/weavewing/pc/.git/config", "[core]\n");
+          yield* write("evidence/weavewing/pc/.T3/state.json", "{}\n");
+
+          const packed = yield* packedEntries(evidence, ["weavewing/pc"]);
+
+          assert.deepStrictEqual(packed.entries, [["weavewing/pc/notes.md", "notes\n"]]);
+          assert.deepStrictEqual(
+            packed.filtered.filter((entry) => entry.endsWith("(secret-like file)")).length,
+            6,
+          );
+        }),
+      ),
+    );
+
+    it.effect("leaves out a file that changes while it is packed instead of padding it", () =>
+      withHome(
+        ({ evidence, write }) =>
+          Effect.gen(function* () {
+            yield* write("evidence/weavewing/pc/stable.log", "stable\n");
+            yield* write("evidence/weavewing/pc/shrinks.log", "a log that is being rotated\n");
+
+            const packed = yield* packedEntries(evidence, ["weavewing/pc"]);
+
+            assert.deepStrictEqual(packed.entries, [["weavewing/pc/stable.log", "stable\n"]]);
+            assert.include(
+              packed.filtered,
+              "weavewing/pc/shrinks.log (changed while it was packed)",
+            );
+          }),
+        // A log rotation between the listing and the read.
+        (real) => ({
+          ...real,
+          open: (file, options) =>
+            (file.endsWith("shrinks.log") && options?.flag === "r"
+              ? real.truncate(file, 1)
+              : Effect.void
+            ).pipe(Effect.andThen(real.open(file, options))),
+        }),
+      ),
+    );
+
+    it.effect("carries at most the file limit and lists the rest", () =>
+      withHome(({ home, evidence }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const folder = path.join(home, "evidence", "weavewing", "many");
+          yield* fileSystem.makeDirectory(folder, { recursive: true });
+          for (let index = 0; index <= EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES; index++) {
+            yield* fileSystem.writeFileString(
+              path.join(folder, `${String(index).padStart(5, "0")}.log`),
+              "",
+            );
+          }
+
+          const packed = yield* evidence.pack(["weavewing/many"]);
+
+          assert.strictEqual(packed?.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
+          assert.deepStrictEqual(packed?.filtered, [
+            "weavewing/many/10000.log (over the 10000-file limit)",
+          ]);
+        }),
+      ),
+    );
+  });
+
+  describe("stage and publish", () => {
+    it.effect("writes new files and keeps every file that already exists", () =>
+      withHome(({ home, evidence, writeArchive, write }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* write("evidence/weavewing/pc/README.md", "mine\n");
           const archive = yield* writeArchive(
             archiveOf([
               ["weavewing/pc/README.md", "theirs\n"],
@@ -132,16 +290,21 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             ]),
           );
 
-          const merged = yield* evidence.merge(archive);
+          const merged = yield* merge(evidence, archive);
 
           assert.deepStrictEqual(merged, { merged: 1, skipped: ["weavewing/pc/README.md"] });
-          assert.strictEqual(yield* fileSystem.readFileString(existing), "mine\n");
+          const pc = path.join(home, "evidence", "weavewing", "pc");
           assert.strictEqual(
-            yield* fileSystem.readFileString(
-              path.join(home, "evidence", "weavewing", "pc", "logs", "gate.log"),
-            ),
+            yield* fileSystem.readFileString(path.join(pc, "README.md")),
+            "mine\n",
+          );
+          assert.strictEqual(
+            yield* fileSystem.readFileString(path.join(pc, "logs", "gate.log")),
             "green\n",
           );
+          assert.deepStrictEqual(yield* fileSystem.readDirectory(path.join(pc, "logs")), [
+            "gate.log",
+          ]);
         }),
       ),
     );
@@ -150,6 +313,8 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       ["a parent segment", "weavewing/../../escaped.txt"],
       ["an absolute path", "/tmp/escaped.txt"],
       ["a bare file name", "escaped.txt"],
+      ["a repository's internals", "weavewing/pc/.git/hooks/post-checkout"],
+      ["dev fixtures in any case", "weavewing/pc/.T3/secrets/key.bin"],
     ] as const)("refuses an archive naming %s before writing anything", ([, entry]) =>
       withHome(({ home, evidence, writeArchive }) =>
         Effect.gen(function* () {
@@ -162,13 +327,90 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             ]),
           );
 
-          const error = yield* evidence.merge(archive).pipe(Effect.flip);
+          const error = yield* evidence.stage(archive).pipe(Effect.flip);
 
           assert.strictEqual(error._tag, "EvidenceArchiveError");
-          assert.isFalse(
-            yield* fileSystem.exists(path.join(home, "evidence", "weavewing", "pc", "first.md")),
-          );
+          assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
           assert.isFalse(yield* fileSystem.exists(path.join(home, "escaped.txt")));
+        }),
+      ),
+    );
+
+    it.effect("refuses an archive over the file limit while reading its headers", () =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const archive = yield* writeArchive(
+            archiveOf(
+              Array.from(
+                { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES + 1 },
+                (_, index) => [`weavewing/many/${index}.log`, ""] as const,
+              ),
+            ),
+          );
+
+          const error = yield* evidence.stage(archive).pipe(Effect.flip);
+
+          assert.strictEqual(
+            error._tag === "EvidenceArchiveError" && error.reason,
+            "too-many-files",
+          );
+          assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
+        }),
+      ),
+    );
+
+    it.effect("skips secret-like files and app builds a sender included", () =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const archive = yield* writeArchive(
+            archiveOf([
+              ["weavewing/pc/.env", "TOKEN=x\n"],
+              ["weavewing/pc/Weavewing.app/Contents/Info.plist", "signed\n"],
+              ["weavewing/pc/state.sqlite", "rows\n"],
+              ["weavewing/pc/notes.md", "notes\n"],
+            ]),
+          );
+
+          const staged = yield* evidence.stage(archive);
+          const merged = yield* evidence.publish(staged);
+
+          assert.strictEqual(merged.merged, 1);
+          assert.deepStrictEqual(staged.filtered, [
+            "weavewing/pc/.env (secret-like file)",
+            "weavewing/pc/Weavewing.app/Contents/Info.plist (app build)",
+            "weavewing/pc/state.sqlite (database copy or app build)",
+          ]);
+          assert.deepStrictEqual(
+            yield* fileSystem.readDirectory(path.join(home, "evidence", "weavewing", "pc")),
+            ["notes.md"],
+          );
+        }),
+      ),
+    );
+
+    it.effect("never leaves a partly written file when publishing stops", () =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const archive = yield* writeArchive(
+            archiveOf([["weavewing/pc/recording.log", "x".repeat(4096)]]),
+          );
+          const staged = yield* evidence.stage(archive);
+          // The staged archive loses its tail, as when a disk fills or a process dies mid-copy.
+          yield* fileSystem.truncate(archive, 1024);
+
+          const exit = yield* evidence.publish(staged).pipe(Effect.exit);
+
+          assert.isTrue(Exit.isFailure(exit));
+          assert.deepStrictEqual(
+            yield* fileSystem.readDirectory(path.join(home, "evidence", "weavewing", "pc")),
+            [],
+          );
         }),
       ),
     );
@@ -186,7 +428,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           yield* fileSystem.symlink(outside, path.join(home, "evidence", "weavewing", "pc"));
           const archive = yield* writeArchive(archiveOf([["weavewing/pc/notes.md", "x\n"]]));
 
-          const error = yield* evidence.merge(archive).pipe(Effect.flip);
+          const error = yield* evidence.stage(archive).pipe(Effect.flip);
 
           assert.strictEqual(error._tag, "EvidenceArchiveError");
           assert.deepStrictEqual(yield* fileSystem.readDirectory(outside), []);

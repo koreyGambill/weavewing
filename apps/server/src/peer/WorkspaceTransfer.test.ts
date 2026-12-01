@@ -113,6 +113,7 @@ const importInto = (
       bundlePath: captured.bundlePath,
       workspace: { tip: captured.tip, branch, snapshot: captured.snapshot },
       peerLabel: "Work Laptop",
+      unnamedBranch: "t3/handoff-abc",
     });
   });
 
@@ -274,6 +275,12 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
 
           const exit = yield* Effect.exit(capture(source));
           assert.strictEqual(failureReason(exit), "lfs");
+          // The read-only preflight finds it too, before a handoff stops anything.
+          const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
+          const preflight = yield* Effect.exit(
+            transfer.preflight({ cwd: source, remote: "origin" }),
+          );
+          assert.strictEqual(failureReason(preflight), "lfs");
         }),
     );
 
@@ -506,6 +513,24 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           branch: `feature-from-work-laptop-${captured.tip.slice(0, 7)}`,
         });
         assert.strictEqual(yield* git(destination, "rev-parse", "feature"), base);
+      }),
+    );
+
+    it.effect("gives an unnamed workspace a free branch name and never reuses one", () =>
+      Effect.gen(function* () {
+        const { source, destination, base } = yield* makeMachines;
+        yield* editFeature(source);
+        const captured = yield* capture(source);
+        yield* git(destination, "branch", "t3/handoff-abc", base);
+
+        const plan = yield* importInto(destination, captured, null);
+
+        assert.deepStrictEqual(plan.checkout, {
+          kind: "new-branch",
+          branch: `t3/handoff-abc-from-work-laptop-${captured.tip.slice(0, 7)}`,
+        });
+        assert.isNull(plan.renamedFrom);
+        assert.strictEqual(yield* git(destination, "rev-parse", "t3/handoff-abc"), base);
       }),
     );
 

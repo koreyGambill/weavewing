@@ -207,7 +207,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment with its branch, uncommitted edits and evidence; pass destination, and optionally projectId there; stopFirst stops another busy thread first. When the files cannot travel it is refused with why; pass workspace: 'skip' to move only the conversation, once the user agrees. The source is archived once the receipt covers what was sent. conversation and a workspace object are for peer servers.",
+    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment with its branch, uncommitted edits and evidence; pass destination, and optionally projectId there; stopFirst stops another busy thread first. When the files cannot travel it is refused with why; pass workspace: 'skip' to move only the conversation, once the user agrees. The source is archived once the receipt covers what was sent. conversation is for peer servers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status", "handoff"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -218,7 +218,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
     destination: Schema.optional(OrchestrationV2ThreadTransferCommand.fields.destination),
     projectId: OrchestrationV2ThreadTransferCommand.fields.projectId,
     stopFirst: OrchestrationV2ThreadTransferCommand.fields.stopFirst,
-    workspace: Schema.optionalKey(Schema.Union([Schema.Literal("skip"), ThreadHandoffWorkspace])),
+    workspace: OrchestrationV2ThreadTransferCommand.fields.workspace,
     conversation: Schema.optionalKey(ThreadHandoffConversation),
     title: Schema.optional(TrimmedNonEmptyString),
   }),
@@ -348,6 +348,21 @@ const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
   success: ThreadHandoffAcceptance,
 }).annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
 
+/** A linked server's handoff with its workspace, which agents never send themselves. */
+const ThreadHandoffReceiveTool = Tool.make("t3_thread_handoff_receive", {
+  ...commandTool,
+  description:
+    "For linked servers: continue a handed-off conversation here with the workspace it staged through t3_thread_handoff_check.",
+  parameters: Schema.Struct({
+    projectId: ProjectId,
+    conversation: ThreadHandoffConversation,
+    workspace: ThreadHandoffWorkspace,
+  }),
+  success: ThreadTransferTarget,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
+
 export const ThreadToolkit = Toolkit.make(
   ContextReadTool,
   MonitoringRespondTool,
@@ -357,6 +372,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadHandoffCheckTool,
+  ThreadHandoffReceiveTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

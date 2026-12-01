@@ -21,6 +21,8 @@ import { WORKSPACE_BUNDLE_MAX_BYTES } from "./WorkspaceTransfer.ts";
 
 export const HANDOFF_BLOB_ROUTE_PREFIX = "/api/handoff-blobs";
 
+/** The most bytes one link may have issued or staged at once, so repeated checks cannot fill a disk. */
+export const HANDOFF_STAGED_BYTES_PER_LINK = 1024 * 1024 * 1024;
 const UPLOAD_URL_TTL_MS = 10 * 60_000;
 // A staged blob waits this long for the handoff that consumes it before the sweep removes it.
 const STAGED_TTL_MS = 60 * 60_000;
@@ -50,6 +52,7 @@ export class HandoffBlobError extends Schema.TaggedError<HandoffBlobError>()("Ha
     "hash-mismatch",
     "missing",
     "signing-key",
+    "quota",
   ]),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -69,6 +72,8 @@ export class HandoffBlobError extends Schema.TaggedError<HandoffBlobError>()("Ha
         return "The handoff blob was never uploaded, was already used, or has expired.";
       case "signing-key":
         return "The handoff upload signing key could not be loaded.";
+      case "quota":
+        return `This link already has ${HANDOFF_STAGED_BYTES_PER_LINK} bytes of handoff uploads waiting. Finish or let them expire, then try again.`;
     }
   }
 }
@@ -88,10 +93,14 @@ export interface HandoffBlobRef {
 export class HandoffBlobs extends Context.Service<
   HandoffBlobs,
   {
-    /** Mints an upload link for one blob; the sender POSTs the bytes to `relativeUrl`. */
+    /**
+     * Mints an upload link for one blob; the sender POSTs the bytes to `relativeUrl`. `owner`
+     * names the link asking, whose issued and staged bytes stay under a cap until taken or expired.
+     */
     readonly issueUpload: (input: {
       readonly sizeBytes: number;
       readonly sha256: string;
+      readonly owner: string;
     }) => Effect.Effect<
       { readonly blobId: string; readonly relativeUrl: string; readonly expiresAt: number },
       HandoffBlobError
@@ -125,6 +134,8 @@ const make = Effect.gen(function* () {
   const spent = new Map<string, number>();
   // Files an upload is writing or a handoff holds, which the sweep must leave alone.
   const active = new Set<string>();
+  // Bytes each link may still upload or have staged, until taken or past the staged lifetime.
+  const reserved = new Map<string, { owner: string; sizeBytes: number; until: number }>();
   let lastSweep: number | undefined;
 
   const fail = (reason: HandoffBlobError["reason"]) => new HandoffBlobError({ reason });
@@ -175,6 +186,12 @@ const make = Effect.gen(function* () {
         return yield* fail("invalid-request");
       }
       const now = yield* Clock.currentTimeMillis;
+      let owned = 0;
+      for (const [blobId, reservation] of reserved) {
+        if (reservation.until <= now) reserved.delete(blobId);
+        else if (reservation.owner === input.owner) owned += reservation.sizeBytes;
+      }
+      if (owned + input.sizeBytes > HANDOFF_STAGED_BYTES_PER_LINK) return yield* fail("quota");
       if (lastSweep === undefined || now - lastSweep >= SWEEP_INTERVAL_MS) {
         lastSweep = now;
         yield* ensureStaging.pipe(
@@ -184,6 +201,11 @@ const make = Effect.gen(function* () {
       }
       const blobId = yield* random.uuidV4().pipe(Effect.orDie);
       const expiresAt = now + UPLOAD_URL_TTL_MS;
+      reserved.set(blobId, {
+        owner: input.owner,
+        sizeBytes: input.sizeBytes,
+        until: expiresAt + STAGED_TTL_MS,
+      });
       const payload = base64UrlEncode(
         encodeClaims({
           version: 1,
@@ -275,6 +297,7 @@ const make = Effect.gen(function* () {
 
   const take: HandoffBlobs["Service"]["take"] = Effect.fn("HandoffBlobs.take")(function* (blob) {
     if (!BLOB_ID.test(blob.blobId)) return yield* fail("missing");
+    reserved.delete(blob.blobId);
     const suffix = yield* random.uuidV4().pipe(Effect.orDie);
     const held = `${stagedPath(blob.blobId)}.taken-${instance}-${suffix}`;
     const taken = yield* Effect.acquireRelease(

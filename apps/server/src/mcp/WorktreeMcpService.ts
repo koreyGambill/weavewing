@@ -378,6 +378,16 @@ const make = Effect.gen(function* () {
               xwingEnvironmentId: prepared.xwingEnvironmentId,
             })
             .pipe(asOperationFailed("Unable to resolve the Xwing environment's checkout"));
+          // Xwing may reuse a checkout or resolve the base itself; bind only the planned commit.
+          const checkedOut = yield* gitDriver
+            .resolveCommit({ cwd: workspace.workspaceStrategy.worktreePath, revision: "HEAD" })
+            .pipe(asOperationFailed("Unable to read the new checkout's commit"));
+          if (checkedOut.commitSha !== input.baseCommit) {
+            return yield* failure(
+              "operation_failed",
+              `The new checkout is at ${checkedOut.commitSha.slice(0, 12)}, not the planned commit ${input.baseCommit.slice(0, 12)}, so the thread was not bound to it.`,
+            );
+          }
           if (input.restoreSnapshot !== undefined) {
             yield* workspaceTransfer
               .restoreSnapshot({

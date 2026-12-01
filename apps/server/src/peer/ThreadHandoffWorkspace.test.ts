@@ -7,9 +7,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
   EventId,
   type ExecutionEnvironmentDescriptor,
+  MessageId,
+  NodeId,
+  OrchestratorMcpFailure,
+  RunId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
   ProjectId,
@@ -57,6 +60,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
+import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -164,7 +168,7 @@ const projectAt = (workspaceRoot: string) => ({
   deletedAt: null,
 });
 
-const identityMocks = (workspaceRoot: string) =>
+const identityMocks = (workspaceRoot: string, worktreeProvider: "xwing" | "t3" = "xwing") =>
   Layer.mergeAll(
     Layer.mock(ProjectService.ProjectService)({
       getById: () => Effect.succeedSome(projectAt(workspaceRoot)),
@@ -183,7 +187,7 @@ const identityMocks = (workspaceRoot: string) =>
     Layer.mock(Orchestrator.OrchestratorV2)({ getTranscriptByteFloor: () => Effect.succeed(0) }),
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-      worktreeProvider: Effect.succeed("xwing"),
+      worktreeProvider: Effect.succeed(worktreeProvider),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed([
@@ -229,6 +233,7 @@ const fakeXwing = (machines: Machines, launches: Array<{ branch: string; worktre
     Effect.gen(function* () {
       const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
       const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       return WorktreeMcpService.WorktreeMcpService.of({
         launchIntoXwingEnvironment: (
@@ -238,6 +243,10 @@ const fakeXwing = (machines: Machines, launches: Array<{ branch: string; worktre
         ) =>
           Effect.gen(function* () {
             const worktreePath = path.join(machines.root, "box", "envs", "1", "repo");
+            // Xwing removes what a failed launch created, so a failure leaves no branch behind.
+            if (yield* fileSystem.exists(worktreePath)) {
+              return yield* Effect.fail("the checkout folder is taken");
+            }
             yield* driver.execute({
               operation: "ThreadHandoff.test.xwing",
               cwd: machines.boxRepo,
@@ -279,6 +288,7 @@ const serveBox = (
   machines: Machines,
   descriptor: ExecutionEnvironmentDescriptor,
   launches: Array<{ branch: string; worktreePath: string }>,
+  worktreeProvider: "xwing" | "t3" = "xwing",
 ) =>
   Effect.gen(function* () {
     const box = yield* Layer.build(
@@ -290,9 +300,9 @@ const serveBox = (
           ),
         ),
         Layer.provide(fakeXwing(machines, launches)),
-        Layer.provide(EvidenceTransfer.layer),
+        Layer.provide(Layer.merge(EvidenceTransfer.layer, HandoffImportRecords.layer)),
         Layer.provideMerge(layerGit),
-        Layer.provide(identityMocks(machines.boxRepo)),
+        Layer.provide(identityMocks(machines.boxRepo, worktreeProvider)),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(PeerLinks.PeerLinks)({}),
@@ -430,17 +440,40 @@ const sourceThreadEvents = (machines: Machines) => {
   ];
 };
 
-/** The laptop: its own threads and evidence, linked to `peer` at `access`. */
+/**
+ * The laptop: its own threads and evidence, linked to `peer` at `access`. `loseReceipts` drops
+ * that many of the destination's answers to a workspace handoff after it applied them, as a
+ * connection that fails on the way back would. `running` leaves the thread mid-turn.
+ */
 const laptopHandoff = (
   machines: Machines,
   peer: Effect.Success<ReturnType<typeof servePeer>>,
   access: "full-access" | "auto",
   dispatched: Array<OrchestrationV2ServerCommand>,
-  destination: EnvironmentId = workspaceCapable.environmentId,
+  options: { readonly loseReceipts?: number; readonly running?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, access);
+    const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+    let lose = options.loseReceipts ?? 0;
+    const lossy = PeerMcpClient.PeerMcpClient.of({
+      call: (input) =>
+        client.call(input).pipe(
+          Effect.flatMap((answer) => {
+            if (input.tool !== "t3_thread_handoff_receive" || lose === 0) {
+              return Effect.succeed(answer);
+            }
+            lose--;
+            return Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The linked environment stopped answering.",
+              }),
+            );
+          }),
+        ),
+    });
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(layerThreads(dispatched)),
@@ -450,15 +483,13 @@ const laptopHandoff = (
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(PeerLinks.PeerLinks, Context.get(linking, PeerLinks.PeerLinks)),
-            Layer.succeed(
-              PeerMcpClient.PeerMcpClient,
-              Context.get(linking, PeerMcpClient.PeerMcpClient),
-            ),
+            Layer.succeed(PeerMcpClient.PeerMcpClient, lossy),
             Layer.succeed(
               ServerEnvironment.ServerEnvironment,
               Context.get(linking, ServerEnvironment.ServerEnvironment),
             ),
             Layer.mock(HandoffBlobs.HandoffBlobs)({}),
+            Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
             Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
             FetchHttpClient.layer,
           ),
@@ -469,19 +500,52 @@ const laptopHandoff = (
       ),
     );
     yield* Context.get(context, EventSink.EventSinkV2)
-      .write({ events: sourceThreadEvents(machines) })
+      .write({
+        events: [
+          ...sourceThreadEvents(machines),
+          ...(options.running === true ? [runningTurn] : []),
+        ],
+      })
       .pipe(Effect.orDie);
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
-      move: (workspace?: "skip") =>
+      move: (request: { readonly workspace?: "skip"; readonly stopFirst?: true } = {}) =>
         Context.get(context, ThreadHandoff.ThreadHandoff).move({
           threadId: sourceThreadId,
-          destination,
+          destination: workspaceCapable.environmentId,
           projectId,
-          ...(workspace === undefined ? {} : { workspace }),
+          ...request,
         }),
     };
   });
+
+/** A turn still running on the laptop thread, which Stop would end. */
+const runningTurn = {
+  id: EventId.make("laptop:run"),
+  type: "run.updated" as const,
+  threadId: sourceThreadId,
+  runId: RunId.make("run:laptop"),
+  nodeId: NodeId.make("node:laptop"),
+  providerInstanceId: provider,
+  occurredAt: DateTime.makeUnsafe(now),
+  payload: {
+    id: RunId.make("run:laptop"),
+    threadId: sourceThreadId,
+    ordinal: 1,
+    providerInstanceId: provider,
+    modelSelection: { instanceId: provider, model: "gpt-5.4" },
+    providerThreadId: null,
+    userMessageId: MessageId.make("message:laptop:run"),
+    rootNodeId: NodeId.make("node:laptop"),
+    activeAttemptId: null,
+    status: "running" as const,
+    requestedAt: DateTime.makeUnsafe(now),
+    startedAt: DateTime.makeUnsafe(now),
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  },
+};
 
 const checkoutState = (cwd: string) =>
   Effect.gen(function* () {
@@ -590,11 +654,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.effect("keeps the source when the destination cannot check the files out", () =>
+  it.effect("keeps the source when the checkout fails, and resumes it on the same thread", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
       const launches: Array<{ branch: string; worktreePath: string }> = [];
-      // A branch of the planned name blocks the stand-in Xwing's checkout.
+      // A folder where the stand-in Xwing puts its checkout makes the checkout fail.
       const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched);
@@ -614,6 +678,176 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.strictEqual(target.thread.branch, "feature");
       assert.strictEqual(target.thread.worktreePath, null);
       assert.strictEqual(target.visibleTurnItems.length, 3);
+
+      yield* fileSystem.remove(path.join(machines.root, "box", "envs"), { recursive: true });
+      const retried = yield* laptopSide.move();
+
+      assert.strictEqual(retried.targetThreadId, moved.targetThreadId);
+      assert.isTrue(retried.continuation!.sourceArchived);
+      assert.strictEqual(retried.continuation!.workspace?.worktreePath, launches[0]!.worktreePath);
+      assert.deepStrictEqual(yield* checkoutState(launches[0]!.worktreePath), {
+        head: yield* git(machines.laptopRepo, "rev-parse", "HEAD"),
+        branch: "feature",
+        status: [" M README.md", "?? untracked.txt"],
+      });
+      assert.strictEqual(yield* boxThreads(box).countThreads(), 1);
+      // The notice now describes the checkout that worked, in place of the failure.
+      const notices = (yield* boxThreads(box).getThreadProjection(
+        moved.targetThreadId,
+      )).visibleTurnItems
+        .map(({ item }) => item)
+        .filter((item) => item.type === "system_notice");
+      assert.strictEqual(notices.length, 1);
+      assert.notInclude(
+        notices[0]?.type === "system_notice" ? notices[0].message : "",
+        "no checkout was made",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("replays the checkout when a lost answer is retried with the same files", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        loseReceipts: 1,
+      });
+
+      const lost = yield* laptopSide.move().pipe(Effect.flip);
+      assert.include(lost.message, "stopped answering");
+      assert.deepStrictEqual(dispatched, []);
+
+      const retried = yield* laptopSide.move();
+
+      assert.isTrue(retried.continuation!.sourceArchived);
+      assert.deepStrictEqual(retried.continuation!.workspace, {
+        branch: "feature",
+        worktreePath: launches[0]!.worktreePath,
+        xwingEnvironmentId: "1",
+      });
+      assert.strictEqual(launches.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when its files changed after a lost answer", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        loseReceipts: 1,
+      });
+      yield* laptopSide.move().pipe(Effect.flip);
+      yield* write(path.join(machines.laptopRepo, "README.md"), "hello, edited again\n");
+
+      const refusal = yield* laptopSide.move().pipe(Effect.flip);
+
+      assert.include(refusal.message, "earlier files");
+      assert.deepStrictEqual(dispatched, []);
+      assert.strictEqual(
+        yield* read(path.join(launches[0]!.worktreePath, "README.md")),
+        "hello, edited\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("stops nothing when the destination does not use Xwing environments", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], "t3");
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        running: true,
+      });
+
+      const refusal = yield* laptopSide.move({ stopFirst: true }).pipe(Effect.flip);
+
+      assert.strictEqual(refusal._tag, "ThreadHandoffConversationOnly");
+      assert.include(refusal.message, "does not use Xwing environments");
+      assert.deepStrictEqual(dispatched, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("stops nothing when committed work holds Git LFS files", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      yield* write(
+        path.join(machines.laptopRepo, "model.bin"),
+        "version https://git-lfs.github.com/spec/v1\noid sha256:" + "4".repeat(64) + "\nsize 12\n",
+      );
+      yield* git(machines.laptopRepo, "add", "model.bin");
+      yield* git(machines.laptopRepo, "commit", "--quiet", "--no-verify", "-m", "add a model");
+      const { peer } = yield* serveBox(machines, workspaceCapable, []);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        running: true,
+      });
+
+      const refusal = yield* laptopSide.move({ stopFirst: true }).pipe(Effect.flip);
+
+      assert.strictEqual(refusal._tag, "ThreadHandoffConversationOnly");
+      assert.include(refusal.message, "Git LFS");
+      assert.deepStrictEqual(dispatched, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("strips control characters from a linked machine's text in the notice", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const transfer = Context.get(box, WorkspaceTransfer.WorkspaceTransfer);
+      const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const captured = yield* transfer.capture({
+        cwd: machines.laptopRepo,
+        remote: "origin",
+        sourceThreadId,
+      });
+      const bytes = yield* fileSystem.readFile(captured.bundlePath);
+      const issued = yield* blobs.issueUpload({
+        sizeBytes: captured.sizeBytes,
+        sha256: captured.sha256,
+        owner: "laptop-session",
+      });
+      yield* blobs.receive({
+        token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
+        contentLength: String(bytes.byteLength),
+        body: Stream.succeed(bytes),
+      });
+
+      const landed = yield* Context.get(box, ThreadHandoff.ThreadHandoff).receive(
+        {
+          projectId,
+          title: "Ship the handoff",
+          messages: [{ role: "user", text: "Continue", createdAt: now }],
+        },
+        { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+        { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+        "default",
+        {
+          bundle: { blobId: issued.blobId, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
+          tip: captured.tip,
+          branch: "feature",
+          snapshot: captured.snapshot,
+          otherEnvironments: ["2064\u001b]8;;https://example.com\u0007", "x".repeat(500)],
+        },
+      );
+
+      const notice = (yield* boxThreads(box).getThreadProjection(
+        landed.targetThreadId,
+      )).visibleTurnItems
+        .map(({ item }) => item)
+        .find((item) => item.type === "system_notice");
+      const message = notice?.type === "system_notice" ? notice.message : "";
+      assert.include(message, "2064]8;;https://example.com");
+      // oxlint-disable-next-line no-control-regex -- asserting control characters are gone
+      assert.notMatch(message, /[\u0000-\u0009\u000b-\u001f\u007f]/);
+      assert.notInclude(message, "x".repeat(201));
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -632,7 +866,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(refusal.message, "full access");
         assert.deepStrictEqual(dispatched, []);
 
-        const moved = yield* laptopSide.move("skip");
+        const moved = yield* laptopSide.move({ workspace: "skip" });
         assert.isNull(moved.continuation!.workspace ?? null);
         assert.isTrue(moved.continuation!.sourceArchived);
         assert.deepStrictEqual(launches, []);
@@ -665,7 +899,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const handoff = Context.get(box, ThreadHandoff.ThreadHandoff);
       const bytes = new TextEncoder().encode("not the bundle that was announced");
       const sha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-      const issued = yield* blobs.issueUpload({ sizeBytes: bytes.byteLength, sha256 });
+      const issued = yield* blobs.issueUpload({
+        sizeBytes: bytes.byteLength,
+        sha256,
+        owner: "laptop-session",
+      });
       yield* blobs.receive({
         token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
         contentLength: String(bytes.byteLength),

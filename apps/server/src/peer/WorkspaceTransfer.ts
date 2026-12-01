@@ -160,8 +160,8 @@ export interface IncomingWorkspace {
  * `restoreSnapshot`, when set, is restored in that new checkout as uncommitted edits.
  */
 export interface WorkspaceImportPlan {
-  /** A branch that does not exist yet; the checkout creates it at `commit`, naming it when null. */
-  readonly checkout: { readonly kind: "new-branch"; readonly branch: string | null };
+  /** A branch that does not exist yet; the checkout creates it at `commit`. */
+  readonly checkout: { readonly kind: "new-branch"; readonly branch: string };
   readonly commit: string;
   readonly restoreSnapshot: string | null;
   /** The incoming branch name when the import used a new suffixed name instead. */
@@ -192,12 +192,22 @@ export class WorkspaceTransfer extends Context.Service<
       readonly remote: string;
       readonly sourceThreadId: string;
     }) => Effect.Effect<CapturedWorkspace, CaptureFailure, Scope.Scope>;
+    /**
+     * The read-only checks `capture` makes of committed work, so a handoff can refuse before it
+     * stops anything: the checkout has a commit, and no unpushed commit holds Git LFS pointers or
+     * submodule changes. `capture` checks again, with the uncommitted edits.
+     */
+    readonly preflight: (input: {
+      readonly cwd: string;
+      readonly remote: string;
+    }) => Effect.Effect<void, CaptureFailure>;
     /** Fails unless this machine's Git checks incoming objects, which `import` needs. */
     readonly requireImportableGit: (cwd: string) => Effect.Effect<void, ImportFailure>;
     /**
      * Verifies a received bundle, fetches it with fsck into `refs/t3/handoff-in/<threadId>` only,
-     * and names a new branch for a new checkout without touching any existing branch. A name that
-     * already exists gives way to `<branch>-from-<peerLabel>-<short sha>`.
+     * and names a new branch for a new checkout without touching any existing branch: the
+     * workspace's branch, or `unnamedBranch` when it has none. A name that already exists gives
+     * way to `<branch>-from-<peerLabel>-<short sha>`.
      */
     readonly import: (input: {
       readonly repositoryPath: string;
@@ -206,6 +216,7 @@ export class WorkspaceTransfer extends Context.Service<
       readonly bundlePath: string;
       readonly workspace: IncomingWorkspace;
       readonly peerLabel: string;
+      readonly unnamedBranch: string;
     }) => Effect.Effect<WorkspaceImportPlan, ImportFailure>;
     /**
      * Applies a snapshot commit to a new, clean checkout of its parent and leaves the edits
@@ -494,6 +505,39 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const preflight: WorkspaceTransfer["Service"]["preflight"] = Effect.fn(
+    "WorkspaceTransfer.preflight",
+  )(function* (input) {
+    if (!REMOTE_NAME.test(input.remote)) {
+      return yield* new WorkspaceCaptureError({ reason: "invalid-input" });
+    }
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scratch = yield* scratchDirectory;
+        const hooksPath = path.join(scratch, "hooks");
+        yield* fileSystem.makeDirectory(hooksPath);
+        const source = makeSourceGit(input.cwd, hooksPath);
+        const resolved = yield* source.execute(
+          "preflight.head",
+          ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+          { allowNonZeroExit: true },
+        );
+        if (resolved.exitCode !== 0) {
+          return yield* new WorkspaceCaptureError({ reason: "no-commits" });
+        }
+        const head = resolved.stdout.trim();
+        const exclusions = ["--not", `--remotes=${input.remote}`];
+        const unpushed = yield* source.run("preflight.unpushed", [
+          "rev-list",
+          "--count",
+          head,
+          ...exclusions,
+        ]);
+        if (unpushed !== "0") yield* inspectRange(source, head, exclusions);
+      }),
+    );
+  });
+
   const capture: WorkspaceTransfer["Service"]["capture"] = Effect.fn("WorkspaceTransfer.capture")(
     function* (input) {
       if (!REMOTE_NAME.test(input.remote)) {
@@ -736,25 +780,20 @@ const make = Effect.gen(function* () {
       commit = parents[1]!;
     }
     const restoreSnapshot = workspace.snapshot ? workspace.tip : null;
-    if (workspace.branch === null) {
+    const wanted = workspace.branch ?? input.unnamedBranch;
+    if (workspace.branch === null && !(yield* validBranch(cwd, wanted))) {
+      return yield* new WorkspaceImportError({ reason: "invalid-branch" });
+    }
+    if (yield* branchAbsent(cwd, wanted)) {
       return {
-        checkout: { kind: "new-branch", branch: null },
+        checkout: { kind: "new-branch", branch: wanted },
         commit,
         restoreSnapshot,
         renamedFrom: null,
       } satisfies WorkspaceImportPlan;
     }
 
-    if (yield* branchAbsent(cwd, workspace.branch)) {
-      return {
-        checkout: { kind: "new-branch", branch: workspace.branch },
-        commit,
-        restoreSnapshot,
-        renamedFrom: null,
-      } satisfies WorkspaceImportPlan;
-    }
-
-    const renamed = `${workspace.branch}-from-${peerSlug(input.peerLabel)}-${workspace.tip.slice(0, 7)}`;
+    const renamed = `${wanted}-from-${peerSlug(input.peerLabel)}-${workspace.tip.slice(0, 7)}`;
     if (!(yield* validBranch(cwd, renamed))) {
       return yield* new WorkspaceImportError({ reason: "invalid-branch" });
     }
@@ -803,6 +842,7 @@ const make = Effect.gen(function* () {
 
   return WorkspaceTransfer.of({
     capture,
+    preflight,
     requireImportableGit,
     import: importWorkspace,
     restoreSnapshot,

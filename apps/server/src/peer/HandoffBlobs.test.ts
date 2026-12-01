@@ -72,7 +72,7 @@ const tokenOf = (relativeUrl: string) =>
 
 const issueWith = (blobs: HandoffBlobs.HandoffBlobs["Service"], data: Uint8Array = bytes) =>
   blobs
-    .issueUpload({ sizeBytes: data.byteLength, sha256: sha256(data) })
+    .issueUpload({ sizeBytes: data.byteLength, sha256: sha256(data), owner: "laptop-link" })
     .pipe(Effect.map((issued) => ({ ...issued, token: tokenOf(issued.relativeUrl) })));
 
 const issue = (data: Uint8Array = bytes) =>
@@ -122,6 +122,23 @@ const failureReason = (exit: Exit.Exit<unknown, unknown>) => {
   const reason = exit.cause.reasons[0];
   return reason?._tag === "Fail" ? (reason.error as { reason?: string }).reason : reason?._tag;
 };
+
+it.effect("caps the bytes one link may have waiting until a handoff takes them", () =>
+  Effect.gen(function* () {
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    const large = (owner: string) =>
+      blobs.issueUpload({ sizeBytes: 200 * 1024 * 1024, sha256: "a".repeat(64), owner });
+    const issued = [];
+    for (let index = 0; index < 5; index++) issued.push(yield* large("laptop-link"));
+    assert.strictEqual(failureReason(yield* large("laptop-link").pipe(Effect.exit)), "quota");
+    yield* large("desktop-link");
+    // Taking one releases its share, even when the take finds nothing staged.
+    yield* blobs
+      .take({ blobId: issued[0]!.blobId, sizeBytes: 200 * 1024 * 1024, sha256: "a".repeat(64) })
+      .pipe(Effect.scoped, Effect.exit);
+    yield* large("laptop-link");
+  }).pipe(Effect.provide(layer)),
+);
 
 it.effect("stages an upload that exactly one handoff can take", () =>
   Effect.gen(function* () {

@@ -1,0 +1,102 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a record's file name is a sha256 of its thread id.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  ThreadHandoffEvidenceReceipt,
+  ThreadHandoffWorkspaceReceipt,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
+
+import * as ServerConfig from "../config.ts";
+
+/** What a handed-off workspace was: a retry with the same identity replays the outcome. */
+const WorkspaceIdentity = Schema.Struct({
+  tip: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  snapshot: Schema.Boolean,
+});
+
+const HandoffImportRecord = Schema.Struct({
+  version: Schema.Literal(1),
+  workspace: WorkspaceIdentity,
+  /** Set once the checkout and evidence steps finished, with what they applied. */
+  outcome: Schema.optionalKey(
+    Schema.Struct({
+      receipt: ThreadHandoffWorkspaceReceipt,
+      evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+      notice: Schema.NullOr(
+        Schema.Struct({ message: Schema.String, level: Schema.Literals(["info", "warning"]) }),
+      ),
+    }),
+  ),
+});
+export type HandoffImportRecord = typeof HandoffImportRecord.Type;
+const RecordJson = Schema.fromJsonString(HandoffImportRecord);
+const decodeRecord = Schema.decodeUnknownOption(RecordJson);
+const encodeRecord = Schema.encodeSync(RecordJson);
+
+/**
+ * The workspace a destination imported for a handed-off thread, and what it applied. A record
+ * exists before any evidence is written, so a retry always finds who wrote it.
+ */
+export class HandoffImportRecords extends Context.Service<
+  HandoffImportRecords,
+  {
+    readonly read: (
+      threadId: ThreadId,
+    ) => Effect.Effect<HandoffImportRecord | null, PlatformError.PlatformError>;
+    /** Replaces the thread's record; a reader sees the old record or the new one, never part. */
+    readonly write: (
+      threadId: ThreadId,
+      record: HandoffImportRecord,
+    ) => Effect.Effect<void, PlatformError.PlatformError>;
+  }
+>()("t3/peer/HandoffImportRecords") {}
+
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = path.join(config.stateDir, "handoff-imports");
+  const fileOf = (threadId: ThreadId) =>
+    path.join(directory, `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`);
+
+  const read: HandoffImportRecords["Service"]["read"] = Effect.fn("HandoffImportRecords.read")(
+    function* (threadId) {
+      const text = yield* fileSystem.readFileString(fileOf(threadId)).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+      );
+      return Option.isNone(text) ? null : Option.getOrNull(decodeRecord(text.value));
+    },
+  );
+
+  const write: HandoffImportRecords["Service"]["write"] = Effect.fn("HandoffImportRecords.write")(
+    function* (threadId, record) {
+      yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
+      const file = fileOf(threadId);
+      const partial = `${file}.${NodeCrypto.randomBytes(6).toString("hex")}.part`;
+      yield* fileSystem
+        .writeFileString(partial, encodeRecord(record), { mode: 0o600 })
+        .pipe(
+          Effect.andThen(fileSystem.rename(partial, file)),
+          Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
+        );
+    },
+  );
+
+  return HandoffImportRecords.of({ read, write });
+});
+
+export const layer = Layer.effect(HandoffImportRecords, make);

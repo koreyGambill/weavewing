@@ -48,6 +48,7 @@ import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
+import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 
@@ -143,6 +144,7 @@ const layerFor = (options?: {
         Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({}),
         Layer.mock(EvidenceTransfer.EvidenceTransfer)({}),
         Layer.mock(HandoffBlobs.HandoffBlobs)({}),
+        Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
         FetchHttpClient.layer,
         NodeServices.layer,

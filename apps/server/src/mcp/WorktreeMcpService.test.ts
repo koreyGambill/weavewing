@@ -125,6 +125,8 @@ interface HarnessOptions {
   readonly existsFails?: boolean;
   readonly worktreeProvider?: "t3" | "xwing" | "off";
   readonly prepareLaunchFails?: boolean;
+  /** The commit an Xwing checkout reports at HEAD; the planned commit unless set. */
+  readonly checkoutHead?: string;
   /** A typed refusal the binding dispatch fails with, which proves nothing committed. */
   readonly dispatchRefusal?: OrchestratorWorkspaceSelectionRejectedError;
   readonly baseUnresolvable?: boolean;
@@ -295,9 +297,13 @@ const makeHarness = (options: HarnessOptions = {}) => {
   });
 
   const resolveCommit = vi.fn((input: { readonly cwd: string; readonly revision: string }) =>
-    options.baseUnresolvable
-      ? (Effect.fail("simulated unknown revision") as never)
-      : Effect.succeed({ commitSha: input.revision === "dev" ? localBaseCommit : "unexpected" }),
+    input.revision === "HEAD"
+      ? Effect.succeed({
+          commitSha: options.checkoutHead ?? prepareLaunch.mock.calls.at(-1)?.[0].baseRef ?? "",
+        })
+      : options.baseUnresolvable
+        ? (Effect.fail("simulated unknown revision") as never)
+        : Effect.succeed({ commitSha: input.revision === "dev" ? localBaseCommit : "unexpected" }),
   );
   const prepareLaunch = vi.fn(
     (
@@ -946,7 +952,9 @@ describe("t3_worktree_handoff under worktreeProvider xwing", () => {
       expect(harness.prepareLaunch).toHaveBeenCalledWith(
         expect.objectContaining({ baseRef: "abc123", startFromOrigin: false, baseIsCommit: true }),
       );
-      expect(harness.resolveCommit).not.toHaveBeenCalled();
+      expect(harness.resolveCommit).not.toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: workspaceRoot }),
+      );
       expect(result).toMatchObject({ baseRef: "dev", startedFromOrigin: true });
     });
   });
@@ -1063,6 +1071,32 @@ describe("t3_worktree_handoff under worktreeProvider xwing", () => {
       });
       expect(harness.dispatch).not.toHaveBeenCalled();
       expect(harness.discardLaunch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("removes the new environment when its checkout is not at the planned commit", () => {
+    const harness = makeHarness({ worktreeProvider: "xwing", checkoutHead: "2".repeat(40) });
+    return Effect.gen(function* () {
+      const service = yield* resolveService(harness);
+      const exit = yield* Effect.exit(
+        service.launchIntoXwingEnvironment({
+          threadId,
+          projectId,
+          title: "Handed-off thread",
+          launchKey: CommandId.make("command:handoff:head"),
+          branch: "feature/xwing",
+          baseCommit: localBaseCommit,
+          expectedXwingEnvironmentId: null,
+          binding: {},
+        }),
+      );
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message: expect.stringContaining("not the planned commit"),
+      });
+      expect(harness.steps).toEqual(["prepare", "discard"]);
+      expect(harness.dispatch).not.toHaveBeenCalled();
     });
   });
 

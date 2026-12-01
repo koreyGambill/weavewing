@@ -524,6 +524,7 @@ const handoffBlobStatus: Record<HandoffBlobs.HandoffBlobError["reason"], number>
   "hash-mismatch": 400,
   missing: 404,
   "signing-key": 500,
+  quota: 429,
 };
 
 /** A failure's kind only: the request and its errors can carry the upload token. */

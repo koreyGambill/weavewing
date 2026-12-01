@@ -185,6 +185,7 @@ describe("handoff blob uploads", () => {
       const body = new TextEncoder().encode("bundle bytes");
       const sha256 = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", body));
       const issued = yield* blobs.issueUpload({
+        owner: "test-link",
         sizeBytes: body.byteLength,
         sha256: Array.from(new Uint8Array(sha256), (byte) =>
           byte.toString(16).padStart(2, "0"),

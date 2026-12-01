@@ -95,6 +95,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import * as ThreadHandoff from "./peer/ThreadHandoff.ts";
 import * as EvidenceTransfer from "./peer/EvidenceTransfer.ts";
+import * as HandoffImportRecords from "./peer/HandoffImportRecords.ts";
 import * as WorkspaceTransfer from "./peer/WorkspaceTransfer.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerStatusSources from "./peer/PeerStatusSources.ts";
@@ -975,7 +976,9 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     ThreadHandoff.layer.pipe(
       Layer.provide(RuntimeLayer.layerEventSink),
-      Layer.provide(Layer.merge(WorkspaceTransfer.layer, EvidenceTransfer.layer)),
+      Layer.provide(
+        Layer.mergeAll(WorkspaceTransfer.layer, EvidenceTransfer.layer, HandoffImportRecords.layer),
+      ),
     ),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
