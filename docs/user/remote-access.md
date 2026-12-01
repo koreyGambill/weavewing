@@ -443,10 +443,25 @@ fails with that reason.
 ### Continue a thread on another machine
 
 Open the thread's menu and choose **Continue on another machine**. Pick a linked
-machine with write access and one registered project for the same repository.
-The destination opens the user and assistant messages in a fresh session with
-that project's default provider. Attachments and turn checkpoints stay on the
-source machine.
+machine with write access. The destination opens the user and assistant
+messages in a fresh session in its project for the same repository, with that
+project's default provider. Attachments and turn checkpoints stay on the source
+machine.
+
+When the destination has no project for the repository, it adds one before the
+source stops or sends anything, as long as the link is paired with full access:
+
+- A Git checkout of the same repository at `~/code/<repository>` becomes the
+  project. **Settings → Threads → Add project starts in** on the destination
+  replaces `~/code` when it is set.
+- When that folder does not exist, the destination clones the repository's
+  origin there with its own Git credentials, then adds it. The dialog says it
+  may be preparing the project, because a first clone can take minutes.
+- A folder there that holds anything else, such as another repository or files
+  that are not a checkout, is left as it is, and the handoff is refused with
+  the folder's path.
+
+Over a link below full access, add the project on the destination first.
 
 Over a link paired with full access, the thread's work goes with it:
 

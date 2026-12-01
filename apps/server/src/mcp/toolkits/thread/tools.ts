@@ -38,6 +38,7 @@ import {
   RunId,
   NonNegativeInt,
   ProjectId,
+  RepositoryIdentity,
   clampedPositiveInt,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -340,9 +341,10 @@ const NotifyTool = Tool.make("t3_notify", {
 const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
   ...commandTool,
   description:
-    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. With workspace, whether its files would be, and upload links for them. Imports nothing.",
+    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. With workspace, whether its files would be, and upload links for them. Imports nothing. With repository in place of projectId, first finds this machine's project for it, or registers or clones its checkout, and returns its projectId.",
   parameters: Schema.Struct({
-    projectId: ProjectId,
+    projectId: Schema.optionalKey(ProjectId),
+    repository: Schema.optionalKey(RepositoryIdentity),
     conversation: ThreadHandoffConversation,
     workspace: Schema.optionalKey(ThreadHandoffWorkspaceRequest),
   }),

@@ -28,6 +28,8 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -47,6 +49,10 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerConfig from "../config.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
@@ -98,12 +104,19 @@ type ThreadManagementMocks = Partial<
 >;
 
 const layerFor = (options?: {
-  readonly threads: (
+  readonly threads?: (
     sink: EventSink.EventSinkV2["Service"],
     projections: ProjectionStore.ProjectionStoreV2["Service"],
   ) => ThreadManagementMocks;
-  readonly call: PeerMcpClient.PeerMcpClient["Service"]["call"];
+  readonly call?: PeerMcpClient.PeerMcpClient["Service"]["call"];
   readonly repository?: RepositoryIdentity;
+  /** This machine's checkouts by folder, for an incoming repository it has no project for. */
+  readonly checkouts?: Readonly<Record<string, RepositoryIdentity>>;
+  readonly projects?: Partial<
+    Pick<ProjectService.ProjectService["Service"], "listPage" | "create">
+  >;
+  readonly addProjectBaseDirectory?: string;
+  readonly repositories?: Layer.Layer<SourceControlRepositoryService.SourceControlRepositoryService>;
 }) =>
   ThreadHandoff.layer.pipe(
     Layer.provide(
@@ -115,7 +128,7 @@ const layerFor = (options?: {
             getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
             getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
             ensureLegacyTranscript: () => Effect.void,
-            ...options?.threads(sink, projections),
+            ...options?.threads?.(sink, projections),
           });
         }),
       ),
@@ -131,10 +144,18 @@ const layerFor = (options?: {
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome(project),
+          ...options?.projects,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-          resolve: () => Effect.succeed(options?.repository ?? null),
+          resolve: (cwd) =>
+            Effect.succeed(
+              options?.checkouts === undefined
+                ? (options?.repository ?? null)
+                : (options.checkouts[cwd] ?? null),
+            ),
         }),
+        options?.repositories ??
+          Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
         Layer.mock(PeerLinks.PeerLinks)({
           enabled: Effect.succeed(true),
           get: () =>
@@ -149,7 +170,7 @@ const layerFor = (options?: {
               lastError: null,
             }),
         }),
-        Layer.mock(PeerMcpClient.PeerMcpClient)(options ? { call: options.call } : {}),
+        Layer.mock(PeerMcpClient.PeerMcpClient)(options?.call ? { call: options.call } : {}),
         // Conversation-only handoffs never touch files.
         Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({}),
         Layer.mock(EvidenceTransfer.EvidenceTransfer)({}),
@@ -167,7 +188,10 @@ const layerFor = (options?: {
           getTranscriptByteFloor: () => Effect.succeed(0),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
+          }),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([
@@ -861,3 +885,202 @@ it.effect("checks an incoming conversation without importing it", () =>
     );
   }).pipe(Effect.provide(layerFor())),
 );
+
+/** The incoming repository, and what a project added for it records. */
+const incoming = {
+  canonicalKey: "github.com/me/app",
+  locator: { source: "git-remote", remoteName: "origin", remoteUrl: "git@github.com:me/app.git" },
+  name: "app",
+  displayName: "me/app",
+} as const satisfies RepositoryIdentity;
+const fullAccess = { ...origin, access: "full-access" } as const;
+const conversationFor = (repository: RepositoryIdentity) => ({
+  repository,
+  title: input.title,
+  messages: input.messages,
+});
+const recordingCreate = (
+  created: Array<{ readonly title: string; readonly workspaceRoot: string }>,
+) =>
+  ({
+    listPage: () => Effect.succeed({ projects: [], nextCursor: null }),
+    create: (request) =>
+      Effect.sync(() => {
+        created.push({ title: request.title, workspaceRoot: request.workspaceRoot });
+        return { ...project, id: request.projectId, workspaceRoot: request.workspaceRoot };
+      }),
+  }) satisfies Partial<ProjectService.ProjectService["Service"]>;
+
+it.effect("registers this machine's checkout of a repository it has no project for", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-project-" });
+    const checkout = path.join(base, "app");
+    yield* fs.makeDirectory(checkout);
+    const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+    yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const writeLink = yield* handoff
+        .check(conversationFor(incoming), source, origin)
+        .pipe(Effect.flip);
+      expect(writeLink.message).toContain("over a full-access link");
+      expect(created).toEqual([]);
+
+      const accepted = yield* handoff.check(conversationFor(incoming), source, fullAccess);
+      expect(created).toEqual([{ title: "app", workspaceRoot: checkout }]);
+      expect(accepted).toMatchObject({ accepted: true, projectId: expect.any(String) });
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          addProjectBaseDirectory: base,
+          // An older build there names the checkout by its upstream; the grouping key still matches.
+          checkouts: {
+            [checkout]: {
+              ...incoming,
+              canonicalKey: "github.com/upstream/app",
+              origin: { canonicalKey: incoming.canonicalKey },
+            },
+          },
+          projects: recordingCreate(created),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses a folder that holds something else and leaves it as it is", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-project-" });
+    const checkout = path.join(base, "app");
+    yield* fs.makeDirectory(checkout);
+    yield* fs.writeFileString(path.join(checkout, "notes.txt"), "mine");
+    const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+    const otherFork = { ...incoming, canonicalKey: "github.com/someone/app" };
+    for (const checkouts of [{}, { [checkout]: otherFork }]) {
+      const refusal = yield* Effect.gen(function* () {
+        const handoff = yield* ThreadHandoff.ThreadHandoff;
+        return yield* handoff
+          .check(conversationFor(incoming), source, fullAccess)
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            addProjectBaseDirectory: base,
+            checkouts,
+            projects: recordingCreate(created),
+          }),
+        ),
+      );
+      expect(refusal.message).toBe(
+        `${checkout} on the other machine is not a checkout of me/app, so it was left as it is. Move it, or add the project there yourself, then try again.`,
+      );
+    }
+    expect(created).toEqual([]);
+    expect(yield* fs.readDirectory(checkout)).toEqual(["notes.txt"]);
+    expect(yield* fs.readFileString(path.join(checkout, "notes.txt"))).toBe("mine");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("clones a repository this machine lacks into the folder for new projects", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-clone-" });
+    const work = path.join(base, "work");
+    const bare = path.join(base, "origin.git");
+    const run = (cwd: string, args: ReadonlyArray<string>) =>
+      git.execute({ operation: "test.git", cwd, args });
+    yield* run(base, ["init", "--initial-branch=main", work]);
+    yield* run(work, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    yield* run(base, ["clone", "--bare", work, bare]);
+    const projectsFolder = path.join(base, "code");
+    const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+    yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const accepted = yield* handoff.check(
+        conversationFor({ ...incoming, locator: { ...incoming.locator, remoteUrl: bare } }),
+        source,
+        fullAccess,
+      );
+      expect(accepted.projectId).toBeDefined();
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          addProjectBaseDirectory: projectsFolder,
+          projects: recordingCreate(created),
+          repositories: SourceControlRepositoryService.layer.pipe(
+            Layer.provide(
+              Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+                resolveLink: () => undefined,
+              }),
+            ),
+            Layer.provide(Layer.succeed(GitVcsDriver.GitVcsDriver, git)),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-clone-config-" }),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.orDie,
+          ),
+        }),
+      ),
+    );
+    const checkout = path.join(projectsFolder, "app");
+    expect(created).toEqual([{ title: "app", workspaceRoot: checkout }]);
+    const log = yield* run(checkout, ["log", "--format=%s"]);
+    expect(log.stdout.trim()).toBe("init");
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-config-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("asks the destination to add the project before handing off to it", () => {
+  const requests: Array<{ readonly tool: string; readonly arguments: unknown }> = [];
+  const layer = layerFor({
+    threads: () => ({
+      dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+    }),
+    repository: incoming,
+    call: (request) =>
+      Effect.sync(() => {
+        requests.push({ tool: request.tool, arguments: request.arguments });
+        return (
+          request.tool === "t3_project_list"
+            ? { projects: [], nextCursor: null }
+            : request.tool === "t3_thread_handoff_check"
+              ? { accepted: true, projectId: ProjectId.make("added") }
+              : { sequence: 1, targetThreadId: ThreadId.make("arrived") }
+        ) as typeof request.success.Type;
+      }),
+  });
+  return Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
+    yield* handoff.move({ threadId, destination: source.environmentId, workspace: "skip" });
+    expect(requests).toMatchObject([
+      { tool: "t3_project_list" },
+      {
+        tool: "t3_thread_handoff_check",
+        arguments: { repository: incoming, conversation: { title: source.title } },
+      },
+      { tool: "t3_thread_transfer", arguments: { action: "handoff", projectId: "added" } },
+    ]);
+  }).pipe(Effect.provide(layer));
+});

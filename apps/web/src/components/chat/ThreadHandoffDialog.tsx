@@ -153,7 +153,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
           <DialogDescription>
             {result
               ? handoffResultSummary(result, destinationLabel ?? result.environmentLabel)
-              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              : `Choose a linked machine. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link, and a machine without this project adds it first, cloning the repository if needed. Attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -245,6 +245,12 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                           : `${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}${reason === null ? "" : ", conversation only"}`}
                       </Button>
                       {reason && <p className="text-xs text-muted-foreground">{reason}</p>}
+                      {pending === link.environmentId && link.access === "full-access" && (
+                        <p role="status" className="text-xs text-muted-foreground">
+                          Preparing the project on {link.label} if it needs one. A first clone can
+                          take a few minutes.
+                        </p>
+                      )}
                     </div>
                   );
                 })

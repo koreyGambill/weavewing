@@ -146,7 +146,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
                   result,
                   presentation?.entry.target.label ?? result.environmentLabel,
                 )
-              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              : `Choose a linked machine. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link, and a machine without this project adds it first, cloning the repository if needed. Attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </Text>
           {result ? (
             connected ? (
@@ -194,6 +194,12 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
                         fullWidth
                       />
                       {reason && <Text>{reason}</Text>}
+                      {pending === link.environmentId && link.access === "full-access" && (
+                        <Text>
+                          Preparing the project on {link.label} if it needs one. A first clone can
+                          take a few minutes.
+                        </Text>
+                      )}
                     </View>
                   );
                 })

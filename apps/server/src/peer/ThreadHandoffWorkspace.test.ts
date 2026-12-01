@@ -47,6 +47,7 @@ import * as Stream from "effect/Stream";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -486,6 +487,8 @@ const serveBox = (
                 ),
             }),
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+            // Both machines already have the project, so nothing is cloned.
+            Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
             Layer.succeed(ServerEnvironment.ServerEnvironment, {
               getEnvironmentId: Effect.succeed(descriptor.environmentId),
               getDescriptor: Effect.succeed(descriptor),
@@ -805,6 +808,7 @@ const laptopHandoff = (
             Layer.mock(HandoffBlobs.HandoffBlobs)({}),
             Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
             Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
+            Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
             flakyUploads,
           ),
         ),

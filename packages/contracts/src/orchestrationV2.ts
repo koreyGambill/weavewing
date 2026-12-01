@@ -4637,9 +4637,12 @@ export const ThreadHandoffWorkspaceRequest = Schema.Struct({
  * A receiving server's answer to `t3_thread_handoff_check`: it would import the conversation
  * now. A server without the check has no such tool, so only this answer confirms. `workspace`
  * answers a workspace request: upload links in request order, or why it would not take one.
+ * `projectId` answers a check that named a repository instead of a project: the project there
+ * the conversation lands in, which the check found, registered or cloned.
  */
 export const ThreadHandoffAcceptance = Schema.Struct({
   accepted: Schema.Literal(true),
+  projectId: Schema.optionalKey(ProjectId),
   workspace: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({

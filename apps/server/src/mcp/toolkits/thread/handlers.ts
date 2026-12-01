@@ -454,11 +454,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     (input, { linkOrigin }) =>
       Effect.gen(function* () {
         const sender = yield* linkedHandoffSender(linkOrigin);
+        const project =
+          input.projectId !== undefined
+            ? { projectId: input.projectId }
+            : { repository: yield* required(input.repository, "projectId` or `repository") };
         const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
         return Option.isNone(handoff)
           ? yield* unavailable()
           : yield* handoff.value.check(
-              { projectId: input.projectId, ...input.conversation },
+              { ...project, ...input.conversation },
               sender.thread,
               sender.origin,
               input.workspace,

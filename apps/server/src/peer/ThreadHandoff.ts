@@ -10,7 +10,7 @@ import {
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadProjection,
-  type ProjectId,
+  ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   resolveProjectProviderInstanceEnabled,
@@ -24,17 +24,21 @@ import {
   type ThreadHandoffWorkspaceRequest,
   type OrchestrationV2ThreadTransferCommand,
   type PeerLink,
+  type RepositoryIdentity,
+  repositoryGroupingKeyOf,
   type ServerProvider,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -45,6 +49,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -70,6 +75,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
@@ -122,6 +128,13 @@ const driverLabel = (driver: string) =>
 const SESSION_STILL_OPEN = "the provider session is still open on the source.";
 const REPORTED_NOTICE_PATHS = 5;
 const PEER_TEXT_MAX = 200;
+/** Where a handoff puts a repository this machine has no project for, unless Settings names a folder. */
+const DEFAULT_CHECKOUT_FOLDER = "~/code";
+// The other machine names the folder, so only a plain repository name becomes one.
+const CHECKOUT_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+const ADD_PROJECT = "Add this repository as a project on the other machine, then try again.";
+const SEVERAL_PROJECTS =
+  "Several projects on the other machine match this repository. Specify a destination project with t3_thread_transfer.";
 
 /**
  * A handoff refused because the thread's files cannot travel to the destination. Sending it again
@@ -141,6 +154,10 @@ type TransferDestination = Pick<
   "threadId" | "destination" | "projectId" | "stopFirst" | "workspace" | "nativeSession"
 >;
 type IncomingConversation = ThreadHandoffConversation & { readonly projectId: ProjectId };
+/** A conversation to check, for a project here or for the repository it should land in. */
+type CheckedConversation =
+  | IncomingConversation
+  | (ThreadHandoffConversation & { readonly repository: RepositoryIdentity });
 type Selection = { readonly instanceId: ProviderInstanceId; readonly model: string };
 
 export class ThreadHandoff extends Context.Service<
@@ -172,10 +189,12 @@ export class ThreadHandoff extends Context.Service<
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     /**
      * Runs every check `receive` does, without importing anything. With `workspace`, answers
-     * whether a workspace would be taken, and issues upload links for its blobs.
+     * whether a workspace would be taken, and issues upload links for its blobs. Given a
+     * `repository` in place of a project, it first finds this machine's project for it, or
+     * registers or clones its checkout under the folder for new projects, and answers with it.
      */
     readonly check: (
-      input: IncomingConversation,
+      input: CheckedConversation,
       source: OrchestrationV2LinkedSender,
       origin: OrchestrationV2LinkOrigin,
       workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
@@ -506,21 +525,30 @@ const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<ThreadId>();
 
   /** Where an instance here keeps its native sessions, as its own provider process sees it. */
   const sessionHome = (instanceId: ProviderInstanceId) =>
     instances.getInstance(instanceId).pipe(Effect.map((instance) => instance?.nativeSessionHome));
 
+  /**
+   * The destination's project for this thread's repository. When it has none, its check adds
+   * its checkout or clones it, before anything here stops or uploads.
+   */
   const destinationProject = Effect.fn("ThreadHandoff.destinationProject")(function* (
     input: TransferDestination,
-    projectId: ProjectId,
+    thread: OrchestrationV2AppThread,
+    messages: IncomingConversation["messages"],
+    here: EnvironmentId,
   ) {
     if (input.projectId !== undefined) return input.projectId;
-    const here = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
-    const repository = Option.isNone(here)
+    const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
+    const repository = Option.isNone(project)
       ? null
-      : yield* repositoryIdentities.resolve(here.value.workspaceRoot);
+      : yield* repositoryIdentities.resolve(project.value.workspaceRoot);
     if (repository === null) {
       return yield* refused("This project has no repository to match on the other machine.");
     }
@@ -536,11 +564,23 @@ const make = Effect.gen(function* () {
     );
     const [match] = matches;
     if (matches.length === 1 && match) return match.id;
-    return yield* refused(
-      matches.length === 0
-        ? "Add this repository as a project on the other machine, then try again."
-        : "Several projects on the other machine match this repository. Specify a destination project with t3_thread_transfer.",
-    );
+    if (matches.length > 1) {
+      return yield* refused(SEVERAL_PROJECTS);
+    }
+    const { conversation, ...receiver } = receiverCall({
+      destination: input.destination,
+      here,
+      projectId: thread.projectId,
+      thread,
+      messages,
+    });
+    const prepared = yield* peer.call({
+      ...receiver,
+      tool: "t3_thread_handoff_check",
+      arguments: { repository, conversation: conversation.conversation },
+      success: ThreadHandoffAcceptance,
+    });
+    return prepared.projectId ?? (yield* refused(ADD_PROJECT));
   });
 
   const snapshotOf = (threadId: ThreadId) =>
@@ -927,7 +967,7 @@ const make = Effect.gen(function* () {
           }
           if ((stoppable || workspacePlan !== null) && historyFits(stoppingMessages)) {
             // Confirm the destination would take it first, so a refused handoff stops nothing.
-            projectId = yield* destinationProject(input, projection.thread.projectId);
+            projectId = yield* destinationProject(input, projection.thread, stoppingMessages, here);
             const { conversation, ...receiver } = receiverCall({
               destination: input.destination,
               here,
@@ -1010,7 +1050,7 @@ const make = Effect.gen(function* () {
           const messages = historyMessages(projection);
           if (!historyFits(messages))
             return yield* refused("This conversation is too large to hand off.");
-          projectId ??= yield* destinationProject(input, thread.projectId);
+          projectId ??= yield* destinationProject(input, thread, messages, here);
           const { conversation, ...receiver } = receiverCall({
             destination: input.destination,
             here,
@@ -1241,18 +1281,96 @@ const make = Effect.gen(function* () {
     return { repositoryPath, remote: identity.locator.remoteName };
   });
 
+  /**
+   * This machine's project for `repository`: the one it has, else its checkout in the folder for
+   * new projects, registered, else a clone of the repository's origin there. A folder there that
+   * holds anything else is refused and left as it is.
+   */
+  const localProject = Effect.fn("ThreadHandoff.localProject")(function* (
+    repository: RepositoryIdentity,
+    origin: OrchestrationV2LinkOrigin,
+  ) {
+    const matches = yield* listMatchingLinkedProjects(repository, (cursor) =>
+      projects.listPage({ cursor, limit: 100 }).pipe(Effect.mapError(unavailable)),
+    );
+    const [match] = matches;
+    if (matches.length === 1 && match) return match.id;
+    if (matches.length > 1) {
+      return yield* refused(SEVERAL_PROJECTS);
+    }
+    // Adding a project lets the link write a folder and run Git with this machine's credentials.
+    if (origin.access !== "full-access") {
+      return yield* refused(`${ADD_PROJECT} It adds one itself only over a full-access link.`);
+    }
+    const name = repository.name;
+    if (name === undefined || !CHECKOUT_NAME.test(name)) return yield* refused(ADD_PROJECT);
+    const label = peerText(repository.displayName ?? repository.canonicalKey);
+    const { addProjectBaseDirectory } = yield* settings.getSettings.pipe(
+      Effect.mapError(unavailable),
+    );
+    const checkout = path.join(
+      expandHomePath(addProjectBaseDirectory || DEFAULT_CHECKOUT_FOLDER, home),
+      name,
+    );
+    if (yield* fileSystem.exists(checkout).pipe(Effect.mapError(unavailable))) {
+      const found = yield* repositoryIdentities.resolve(checkout);
+      if (
+        found === null ||
+        repositoryGroupingKeyOf(found) !== repositoryGroupingKeyOf(repository)
+      ) {
+        return yield* refused(
+          `${checkout} on the other machine is not a checkout of ${label}, so it was left as it is. Move it, or add the project there yourself, then try again.`,
+        );
+      }
+    } else {
+      yield* repositories
+        .cloneRepository(
+          {
+            remoteUrl: repository.origin?.remoteUrl ?? repository.locator.remoteUrl,
+            destinationPath: checkout,
+          },
+          // Cloning takes as long as it takes; the source waits on this check before it stops.
+          { timeoutMs: null },
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            refused(`The other machine could not clone ${label} into ${checkout}: ${error.detail}`),
+          ),
+        );
+    }
+    const id = yield* random.uuidV4();
+    const project = yield* projects
+      .create({
+        commandId: CommandId.make(`thread-handoff-project:${id}`),
+        projectId: ProjectId.make(id),
+        title: name,
+        workspaceRoot: checkout,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          refused(`The other machine could not add ${checkout} as a project: ${error.message}`),
+        ),
+      );
+    return project.id;
+  });
+
   const check = Effect.fn("ThreadHandoff.check")(function* (
-    input: IncomingConversation,
+    checked: CheckedConversation,
     source: OrchestrationV2LinkedSender,
     origin: OrchestrationV2LinkOrigin,
     workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
   ) {
+    const projectId =
+      "repository" in checked ? yield* localProject(checked.repository, origin) : checked.projectId;
+    const input = { title: checked.title, messages: checked.messages, projectId };
+    // The source learns which project it found or added, and names it from then on.
+    const named = "repository" in checked ? { projectId } : {};
     const threadId = yield* incomingThreadId(input, source);
     const admitted = yield* admit(input, threadId, origin);
-    if (workspace === undefined) return { accepted: true } as const;
+    if (workspace === undefined) return { accepted: true, ...named } as const;
     const target = yield* workspaceTarget(input.projectId, origin);
     if ("refused" in target) {
-      return { accepted: true, workspace: { refused: target.refused } } as const;
+      return { accepted: true, ...named, workspace: { refused: target.refused } } as const;
     }
     // Refused here, before the source stops anything or uploads its files.
     if (
@@ -1268,7 +1386,7 @@ const make = Effect.gen(function* () {
       );
     const uploads = yield* Effect.forEach(workspace.blobs, issue);
     if (workspace.nativeSession === undefined) {
-      return { accepted: true, workspace: { uploads } } as const;
+      return { accepted: true, ...named, workspace: { uploads } } as const;
     }
     const nativeRefusal = nativeSessionRefusal(workspace.nativeSession);
     // The session is optional, so links it cannot have, such as over the link's quota, refuse
@@ -1280,7 +1398,7 @@ const make = Effect.gen(function* () {
             Effect.map((nativeUploads) => ({ uploads: nativeUploads })),
             Effect.catch((error) => Effect.succeed({ refused: error.message })),
           );
-    return { accepted: true, workspace: { uploads, nativeSession } } as const;
+    return { accepted: true, ...named, workspace: { uploads, nativeSession } } as const;
   });
 
   const takeBlob = (blob: ThreadHandoffWorkspace["bundle"], what: string) =>
