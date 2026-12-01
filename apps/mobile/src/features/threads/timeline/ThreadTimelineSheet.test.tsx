@@ -32,6 +32,7 @@ vi.mock("@react-navigation/native", () => {
   return { useNavigation: () => navigation };
 });
 vi.mock("react-native", () => ({
+  StyleSheet: { hairlineWidth: 1 / 3 },
   View: (props: { children?: ReactNode; accessibilityLabel?: string }) => (
     <div aria-label={props.accessibilityLabel}>{props.children}</div>
   ),

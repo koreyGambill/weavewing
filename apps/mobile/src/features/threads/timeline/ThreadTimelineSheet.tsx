@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -363,8 +363,9 @@ function BarMark(props: { readonly bar: TimelineBar; readonly relation: ThreadTi
       )}
       style={{
         left: `${bar.left}%`,
-        width: bar.width === 0 ? 1 : `${bar.width}%`,
-        transform: bar.width === 0 ? [{ translateX: -0.5 }] : undefined,
+        width: `${bar.width}%`,
+        minWidth: StyleSheet.hairlineWidth,
+        transform: bar.width === 0 ? [{ translateX: -StyleSheet.hairlineWidth / 2 }] : undefined,
       }}
     />
   );
