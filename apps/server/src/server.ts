@@ -791,6 +791,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
+  // Reads projects and Git from the layers below; Sparkwing through its own process runner.
+  Throughput.layer.pipe(Layer.provide(ProcessRunner.layer)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
@@ -886,13 +888,6 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerResourceDiagnostics),
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
-  Layer.provideMerge(
-    Throughput.layer.pipe(
-      Layer.provide(ProcessRunner.layer),
-      Layer.provide(GitVcsDriver.layer),
-      Layer.provide(RuntimeLayer.layerProjectService),
-    ),
-  ),
   Layer.provideMerge(
     EvidenceService.layer.pipe(
       Layer.provide(ProjectionStoreV2.layer),
