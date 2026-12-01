@@ -262,6 +262,35 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  const failSetup = (curlError: string) => {
+    const bridge = makeBridge([]);
+    vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+      new Error(
+        `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: ${curlError}\nCould not download t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases/download/weavewing-v0.1.9/SHA256SUMS. If this host cannot reach it, install t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases.\nNo running T3 Code desktop app was found in /home/me/.t3 to connect to instead. Open the app on this host and retry.`,
+      ),
+    );
+    return provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+  };
+
+  it.effect("blocks when this build has no published server and the host runs none", () =>
+    Effect.gen(function* () {
+      const error = yield* failSetup("curl: (56) The requested URL returned error: 404");
+
+      expect(error).toBeInstanceOf(ConnectionBlockedError);
+      expect(error.detail).toBe(
+        "This build of Weavewing (0.1.9) has no published server to install over SSH, and no running Weavewing was found on that computer. Open Weavewing there and retry, or connect with a link and code.",
+      );
+    }),
+  );
+
+  it.effect("keeps retrying a server download the host could not reach", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* failSetup("curl: (6) Could not resolve host: github.com"),
+      ).toBeInstanceOf(ConnectionTransientError);
+    }),
+  );
+
   it.effect("reconnects with the saved token while it holds every standard scope", () =>
     Effect.gen(function* () {
       const calls: string[] = [];
