@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   enabled: true as boolean | null,
   workspace: null as { questions: ReadonlyArray<Question> } | null,
   error: null as string | null,
+  readDenied: false,
   refresh: vi.fn(),
 }));
 
@@ -39,6 +40,9 @@ vi.mock("../../../state/thread-questions", () => ({
     error: harness.error,
     refresh: harness.refresh,
   }),
+}));
+vi.mock("../../../state/session", () => ({
+  useEnvironmentScopeDenied: () => harness.readDenied,
 }));
 vi.mock("./ThreadQuestionCard", () => ({
   ThreadQuestionCard: (props: { questionId: string; onAddedToComposer: () => void }) => (
@@ -146,6 +150,21 @@ it("offers a retry when the questions cannot be read", async () => {
     await act(async () => retry?.click());
     expect(harness.refresh).toHaveBeenCalledOnce();
   } finally {
+    await unmount();
+  }
+});
+
+it("shows the read restriction when the connection loses access", async () => {
+  harness.enabled = true;
+  harness.workspace = null;
+  harness.error = null;
+  harness.readDenied = true;
+  const { container, unmount } = await renderSheet();
+  try {
+    expect(container.textContent).toContain("This connection cannot read questions.");
+    expect(container.textContent).not.toContain("Loading");
+  } finally {
+    harness.readDenied = false;
     await unmount();
   }
 });
