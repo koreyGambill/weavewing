@@ -151,6 +151,9 @@ agent in a task with limits can't create tasks, change limits or run tasks now. 
 limited task's runs use its model in threads it started; a thread you started
 keeps the model you picked. Over the hourly limit, scheduled runs and webhook
 requests are skipped and listed as over the cap; **Run now** is never limited.
+On mobile, set these when creating or editing a task in **Settings → Scheduled
+tasks**. A save that changes no limit leaves the task's limits as they are, and
+a review automation's limits are edited on web or desktop.
 
 Deleting a thread also deletes tasks that post into that thread. Tasks that start
 a new thread on each run survive deletion of their previous threads.

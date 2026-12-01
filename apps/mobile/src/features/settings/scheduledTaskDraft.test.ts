@@ -10,10 +10,14 @@ import {
   MAX_EVENT_FILTER_THREADS,
   type ScheduledTask,
   type ScheduledTaskEventSchedule,
+  type ScheduledTaskGrant,
 } from "@t3tools/contracts";
 import {
+  createDraft,
   draftWorkspace,
   editDraft,
+  grantUpdateFromDraft,
+  limitsDraftErrors,
   eventTriggerNeedsMultipleProjects,
   hasScheduledTaskDraftChanges,
   scheduledTaskDefaultModel,
@@ -25,6 +29,7 @@ import {
   updateEventTrigger,
   type EventTriggerDraft,
   type ScheduleDraft,
+  type ScheduledTaskDraft,
 } from "./scheduledTaskDraft";
 
 describe("draftWorkspace", () => {
@@ -387,5 +392,120 @@ describe("event trigger drafts", () => {
     expect(edit((event) => ({ ...event, coalesceSeconds: "5" }))).toBe(true);
     expect(edit((event) => ({ ...event, statusSource: "source-a" }))).toBe(true);
     expect(edit((event) => ({ ...event, toState: "ok" }))).toBe(true);
+  });
+});
+
+describe("automation limits", () => {
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "helper" };
+  const stored: ScheduledTaskGrant = {
+    notify: false,
+    subagents: { max: 2, models: [model] },
+    budget: { maxCostUsd: 1.5, maxTokens: 50_000 },
+    maxRunsPerHour: 6,
+  };
+  const taskWith = (grant: ScheduledTaskGrant | undefined, agent?: ScheduledTask["agent"]) =>
+    ({
+      id: ScheduledTaskId.make("task"),
+      title: "Task",
+      prompt: "Prompt",
+      enabled: true,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+      projectId: ProjectId.make("project"),
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      ...(grant === undefined ? {} : { grant }),
+      ...(agent === undefined ? {} : { agent }),
+    }) as unknown as ScheduledTask;
+  const edited = (task: ScheduledTask, limits: Partial<ScheduledTaskDraft["limits"]>) => {
+    const draft = editDraft(task);
+    return { ...draft, limits: { ...draft.limits, ...limits } };
+  };
+
+  it("opens stored limits as text and counts limit edits as unsaved changes", () => {
+    const initial = editDraft(taskWith(stored));
+    expect(initial.limits).toEqual({
+      maxCostUsd: "1.5",
+      maxTokens: "50000",
+      maxSubagents: "2",
+      maxRunsPerHour: "6",
+    });
+    expect(hasScheduledTaskDraftChanges(initial, edited(taskWith(stored), {}))).toBe(false);
+    expect(
+      hasScheduledTaskDraftChanges(initial, edited(taskWith(stored), { maxSubagents: "0" })),
+    ).toBe(true);
+  });
+
+  it("omits the grant when no limit changed, even if the live grant moved on", () => {
+    const draft = editDraft(taskWith(stored));
+    expect(grantUpdateFromDraft(draft, { maxRunsPerHour: 30 })).toBeUndefined();
+    expect(grantUpdateFromDraft(createDraft(null, null), undefined)).toBeUndefined();
+  });
+
+  it("applies an edited limit over the live grant and keeps every other field", () => {
+    const live: ScheduledTaskGrant = { ...stored, maxRunsPerHour: 30 };
+    expect(grantUpdateFromDraft(edited(taskWith(stored), { maxCostUsd: "$2" }), live)).toEqual({
+      notify: false,
+      subagents: { max: 2, models: [model] },
+      budget: { maxCostUsd: 2, maxTokens: 50_000 },
+      maxRunsPerHour: 30,
+    });
+  });
+
+  it("allows zero subagents and keeps the saved subagent models", () => {
+    expect(
+      grantUpdateFromDraft(edited(taskWith(stored), { maxSubagents: "0" }), stored)?.subagents,
+    ).toEqual({ max: 0, models: [model] });
+    expect(
+      grantUpdateFromDraft(edited(taskWith(undefined), { maxSubagents: "0" }), undefined),
+    ).toEqual({ subagents: { max: 0, models: [] } });
+  });
+
+  it("clears one limit and removes a grant left empty", () => {
+    expect(
+      grantUpdateFromDraft(edited(taskWith(stored), { maxTokens: "" }), stored)?.budget,
+    ).toEqual({ maxCostUsd: 1.5 });
+    const onlyRuns = taskWith({ maxRunsPerHour: 6 });
+    expect(grantUpdateFromDraft(edited(onlyRuns, { maxRunsPerHour: " " }), onlyRuns.grant)).toBe(
+      null,
+    );
+    const notifyOnly = taskWith({ notify: false, maxRunsPerHour: 6 });
+    expect(
+      grantUpdateFromDraft(edited(notifyOnly, { maxRunsPerHour: "" }), notifyOnly.grant),
+    ).toEqual({ notify: false });
+  });
+
+  it("sets limits on a new task", () => {
+    const draft = createDraft(null, null);
+    expect(
+      grantUpdateFromDraft({ ...draft, limits: { ...draft.limits, maxRunsPerHour: "12" } }, null),
+    ).toEqual({ maxRunsPerHour: 12 });
+  });
+
+  it("never writes the grant of a review automation", () => {
+    const review = taskWith(stored, { type: "review" } as unknown as ScheduledTask["agent"]);
+    expect(grantUpdateFromDraft(edited(review, { maxCostUsd: "3" }), stored)).toBeUndefined();
+  });
+
+  it("matches the contract bounds for each limit", () => {
+    const errors = (limits: Partial<ScheduledTaskDraft["limits"]>) =>
+      limitsDraftErrors({ ...createDraft(null, null).limits, ...limits }).map(
+        (error) => error.field,
+      );
+    expect(errors({})).toEqual([]);
+    expect(
+      errors({ maxCostUsd: "0.01", maxTokens: "1", maxSubagents: "0", maxRunsPerHour: "1" }),
+    ).toEqual([]);
+    expect(
+      errors({ maxCostUsd: "50", maxTokens: "9", maxSubagents: "10", maxRunsPerHour: "120" }),
+    ).toEqual([]);
+    expect(
+      errors({ maxCostUsd: "0", maxTokens: "0", maxSubagents: "11", maxRunsPerHour: "121" }),
+    ).toEqual(["maxCostUsd", "maxTokens", "maxSubagents", "maxRunsPerHour"]);
+    expect(
+      errors({ maxCostUsd: "50.01", maxTokens: "1.5", maxSubagents: "-1", maxRunsPerHour: "0" }),
+    ).toEqual(["maxCostUsd", "maxTokens", "maxSubagents", "maxRunsPerHour"]);
   });
 });

@@ -1,6 +1,7 @@
 import {
   isWebhookDedupeTemplate,
   MAX_EVENT_FILTER_THREADS,
+  MAX_GRANT_SUBAGENTS,
   scheduledTaskEventProjectIds,
   scheduledTaskThreadMode,
 } from "@t3tools/contracts";
@@ -11,6 +12,7 @@ import type {
   RuntimeMode,
   ScheduledTask,
   ScheduledTaskEventSchedule,
+  ScheduledTaskGrant,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookSignature,
@@ -116,13 +118,15 @@ function sameIds(left: ReadonlyArray<string> | null, right: ReadonlyArray<string
   return set.size === new Set(right).size && right.every((id) => set.has(id));
 }
 
-/** Blank is `undefined`; anything but whole seconds within bounds is `null`. */
-function parseWholeSeconds(value: string, maximum: number): number | null | undefined {
+/** Blank is `undefined`; anything but a whole number within bounds is `null`. */
+function parseWhole(value: string, minimum: number, maximum: number): number | null | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
   const parsed = Number(trimmed);
-  return Number.isInteger(parsed) && parsed >= 0 && parsed <= maximum ? parsed : null;
+  return Number.isInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
 }
+
+const parseWholeSeconds = (value: string, maximum: number) => parseWhole(value, 0, maximum);
 
 export function eventTriggerErrors(event: EventTriggerDraft): ReadonlyArray<string> {
   const errors: string[] = [];
@@ -373,6 +377,112 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
   };
 }
 
+export type LimitField = "maxCostUsd" | "maxTokens" | "maxSubagents" | "maxRunsPerHour";
+export type LimitsDraft = Readonly<Record<LimitField, string>>;
+const LIMIT_FIELDS: ReadonlyArray<LimitField> = [
+  "maxCostUsd",
+  "maxTokens",
+  "maxSubagents",
+  "maxRunsPerHour",
+];
+
+const limitText = (value: number | undefined) => (value === undefined ? "" : String(value));
+
+export function limitsDraft(grant: ScheduledTaskGrant | null | undefined): LimitsDraft {
+  return {
+    maxCostUsd: limitText(grant?.budget?.maxCostUsd),
+    maxTokens: limitText(grant?.budget?.maxTokens),
+    maxSubagents: limitText(grant?.subagents?.max),
+    maxRunsPerHour: limitText(grant?.maxRunsPerHour),
+  };
+}
+
+function parseCost(value: string): number | null | undefined {
+  const trimmed = value.trim().replace(/^\$/, "").replace(",", ".");
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) && parsed >= 0.01 && parsed <= 50 ? parsed : null;
+}
+
+function parseLimit(limits: LimitsDraft, field: LimitField): number | null | undefined {
+  switch (field) {
+    case "maxCostUsd":
+      return parseCost(limits.maxCostUsd);
+    case "maxTokens":
+      return parseWhole(limits.maxTokens, 1, Number.MAX_SAFE_INTEGER);
+    case "maxSubagents":
+      return parseWhole(limits.maxSubagents, 0, MAX_GRANT_SUBAGENTS);
+    case "maxRunsPerHour":
+      return parseWhole(limits.maxRunsPerHour, 1, 120);
+  }
+}
+
+const LIMIT_ERRORS: Readonly<Record<LimitField, string>> = {
+  maxCostUsd: "Cost must be dollars from 0.01 to 50, or blank.",
+  maxTokens: "Tokens must be a whole number of at least 1, or blank.",
+  maxSubagents: `Subagents must be a whole number from 0 to ${MAX_GRANT_SUBAGENTS}, or blank.`,
+  maxRunsPerHour: "Runs per hour must be a whole number from 1 to 120, or blank.",
+};
+
+export function limitsDraftErrors(
+  limits: LimitsDraft,
+): ReadonlyArray<{ readonly field: LimitField; readonly message: string }> {
+  return LIMIT_FIELDS.filter((field) => parseLimit(limits, field) === null).map((field) => ({
+    field,
+    message: LIMIT_ERRORS[field],
+  }));
+}
+
+/** Review automations keep their grant until the form can edit review settings. */
+export function draftOffersLimits(draft: Pick<ScheduledTaskDraft, "task">): boolean {
+  return draft.task?.agent?.type !== "review";
+}
+
+/** Limits that differ from the ones the form opened with; a new task opens with none. */
+export function editedLimitFields(
+  draft: Pick<ScheduledTaskDraft, "task" | "limits">,
+): ReadonlyArray<LimitField> {
+  const opened = limitsDraft(draft.task?.grant);
+  return LIMIT_FIELDS.filter((field) => draft.limits[field].trim() !== opened[field].trim());
+}
+
+/**
+ * The grant to send for a valid draft. `undefined` leaves the stored grant alone, so a save
+ * that touched no limit keeps limits changed elsewhere since the form opened. Edited limits
+ * apply over `current`, which keeps `notify`, subagent models and unedited limits. `null`
+ * removes a grant left empty.
+ */
+export function grantUpdateFromDraft(
+  draft: Pick<ScheduledTaskDraft, "task" | "limits">,
+  current: ScheduledTaskGrant | null | undefined,
+): ScheduledTaskGrant | null | undefined {
+  const edited = new Set(editedLimitFields(draft));
+  if (!draftOffersLimits(draft) || edited.size === 0) return undefined;
+  const value = (field: LimitField, stored: number | undefined) =>
+    edited.has(field) ? (parseLimit(draft.limits, field) ?? undefined) : stored;
+  const { subagents, budget, maxRunsPerHour, ...rest } = current ?? {};
+  const maxSubagents = value("maxSubagents", subagents?.max);
+  const maxCostUsd = value("maxCostUsd", budget?.maxCostUsd);
+  const maxTokens = value("maxTokens", budget?.maxTokens);
+  const runsPerHour = value("maxRunsPerHour", maxRunsPerHour);
+  const grant: ScheduledTaskGrant = {
+    ...rest,
+    ...(maxSubagents === undefined
+      ? {}
+      : { subagents: { max: maxSubagents, models: subagents?.models ?? [] } }),
+    ...(maxCostUsd === undefined && maxTokens === undefined
+      ? {}
+      : {
+          budget: {
+            ...(maxCostUsd === undefined ? {} : { maxCostUsd }),
+            ...(maxTokens === undefined ? {} : { maxTokens }),
+          },
+        }),
+    ...(runsPerHour === undefined ? {} : { maxRunsPerHour: runsPerHour }),
+  };
+  return Object.keys(grant).length === 0 ? null : grant;
+}
+
 type Workspace = "worktree" | "root" | "existing_worktree";
 
 /** Default new tasks to the project checkout when T3 worktrees are unavailable. */
@@ -406,6 +516,7 @@ export type ScheduledTaskDraft = {
   readonly enabled: boolean;
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
+  readonly limits: LimitsDraft;
 };
 
 function draftSignature(draft: ScheduledTaskDraft): string {
@@ -449,6 +560,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.enabled,
     draft.startFromOrigin,
     draft.runtimeMode,
+    LIMIT_FIELDS.map((field) => draft.limits[field]),
   ]);
 }
 
@@ -513,6 +625,7 @@ export function createDraft(
     enabled: true,
     startFromOrigin: true,
     runtimeMode: "full-access",
+    limits: limitsDraft(null),
   };
 }
 
@@ -539,5 +652,6 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
         ? (task.workspaceStrategy.startFromOrigin ?? false)
         : true,
     runtimeMode: task.runtimeMode,
+    limits: limitsDraft(task.grant),
   };
 }

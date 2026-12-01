@@ -1,6 +1,8 @@
 import {
+  DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
   DEFAULT_RUN_ENDED_COOLDOWN_SECONDS,
   MAX_EVENT_FILTER_THREADS,
+  MAX_GRANT_SUBAGENTS,
   scheduledTaskEventLabel,
   type StatusState,
 } from "@t3tools/contracts";
@@ -20,6 +22,7 @@ import type {
   EnvironmentId,
   ProjectId,
   ScheduledTask,
+  ScheduledTaskModelRef,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
@@ -30,6 +33,8 @@ import {
   scheduledTaskThreadMode,
 } from "@t3tools/contracts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import type { MenuAction } from "@react-native-menu/menu";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import {
@@ -85,11 +90,15 @@ import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
   changeDraftProject,
+  draftOffersLimits,
   draftWorkspace,
   editDraft,
+  editedLimitFields,
   eventTriggerErrors,
   eventTriggerNeedsMultipleProjects,
   eventTriggerThreadScopeChanged,
+  grantUpdateFromDraft,
+  limitsDraftErrors,
   parseIntervalMinutes,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
@@ -98,6 +107,8 @@ import {
   unbindDraftFromThread,
   updateEventTrigger,
   type EventTriggerDraft,
+  type LimitField,
+  type LimitsDraft,
   type ScheduledTaskDraft as Draft,
 } from "./scheduledTaskDraft";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
@@ -674,6 +685,72 @@ function EventTriggerFields(props: {
   );
 }
 
+function LimitFields(props: {
+  readonly limits: LimitsDraft;
+  readonly eventTrigger: boolean;
+  readonly subagentModels: ReadonlyArray<ScheduledTaskModelRef>;
+  readonly disabled: boolean;
+  readonly onChange: (field: LimitField, value: string) => void;
+}) {
+  const { limits, disabled, onChange } = props;
+  const errors = limitsDraftErrors(limits);
+  const field = (
+    key: LimitField,
+    label: string,
+    placeholder: string,
+    keyboardType: "decimal-pad" | "number-pad",
+  ) => (
+    <FormField
+      label={label}
+      value={limits[key]}
+      placeholder={placeholder}
+      keyboardType={keyboardType}
+      disabled={disabled}
+      borderTop={key !== "maxCostUsd"}
+      onChange={(value) => onChange(key, value)}
+    />
+  );
+  return (
+    <SettingsSection title="Limits">
+      {field("maxCostUsd", "Cost (USD per run, 0.01–50)", "No limit", "decimal-pad")}
+      {field("maxTokens", "Tokens per run", "No limit", "number-pad")}
+      {field(
+        "maxSubagents",
+        `Subagents per run (0–${MAX_GRANT_SUBAGENTS}, Claude and Codex)`,
+        "No limit",
+        "number-pad",
+      )}
+      {field(
+        "maxRunsPerHour",
+        "Runs per hour (1–120)",
+        props.eventTrigger ? String(DEFAULT_EVENT_MAX_RUNS_PER_HOUR) : "No limit",
+        "number-pad",
+      )}
+      <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        Per run. In threads this automation starts, your own turns count as runs too. A run over
+        budget stops mid-turn. Blank means no limit
+        {props.eventTrigger
+          ? `, except runs per hour, which stays at ${DEFAULT_EVENT_MAX_RUNS_PER_HOUR} for event triggers.`
+          : "."}
+      </Text>
+      {limits.maxSubagents.trim() ? (
+        <Text className="px-4 pb-3 text-sm text-foreground-muted">
+          Subagents may use{" "}
+          {props.subagentModels.length === 0
+            ? "this automation's model only"
+            : props.subagentModels.map((model) => `${model.instanceId}/${model.model}`).join(", ")}
+          . The agent's own subagent tools are off.
+        </Text>
+      ) : null}
+      {errors.map((error) => (
+        <Text key={error.field} className="px-4 pb-3 text-sm text-danger-foreground">
+          {error.message}
+        </Text>
+      ))}
+    </SettingsSection>
+  );
+}
+
 function PickerRow(props: {
   readonly label: string;
   readonly value: string;
@@ -952,6 +1029,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                         prompt: current.draft.prompt,
                         schedule: current.draft.schedule,
                         enabled: current.draft.enabled,
+                        limits: current.draft.limits,
                       },
                     },
               );
@@ -1064,6 +1142,9 @@ function TaskForm({
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const supportsMultipleTriggerProjects =
     config?.environment.capabilities.automationTriggerProjects === true;
+  const offersLimits = config?.environment.capabilities.automations === true;
+  const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
+  const subagentModels = grantTask?.grant?.subagents?.models ?? [];
   const worktreeProvider = config?.settings?.worktreeProvider ?? "t3";
   const workspace = draftWorkspace(draft, worktreeProvider);
   const allowsNewWorktree = worktreeProvider === "t3";
@@ -1147,6 +1228,27 @@ function TaskForm({
       );
       return;
     }
+    const limitsEdited = draftOffersLimits(draft) && editedLimitFields(draft).length > 0;
+    if (limitsEdited) {
+      const livePresentation = appAtomRegistry.get(
+        environmentPresentations.presentationAtom(environmentId),
+      );
+      if (
+        livePresentation?.connection.phase !== "connected" ||
+        livePresentation.serverConfig?.environment.capabilities.automations !== true
+      ) {
+        Dialog.alert(
+          "Limits are not available here",
+          `Reconnect this environment, or update it if it runs an older version of ${APP_BASE_NAME}. You can also undo your limit changes.`,
+        );
+        return;
+      }
+      const limitErrors = limitsDraftErrors(draft.limits);
+      if (limitErrors.length > 0) {
+        Dialog.alert("Invalid limits", limitErrors.map((error) => error.message).join("\n"));
+        return;
+      }
+    }
     if (draft.schedule.mode === "webhook" && schedule === null) {
       Dialog.alert(
         "Invalid webhook settings",
@@ -1173,6 +1275,8 @@ function TaskForm({
       Dialog.alert("Project unavailable", "Choose a project in this environment.");
       return;
     }
+    // Edited limits apply over the live grant, so fields changed elsewhere since opening stay.
+    const grant = grantUpdateFromDraft(draft, (liveTask ?? draft.task)?.grant);
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -1200,6 +1304,7 @@ function TaskForm({
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
+      ...(grant === undefined ? {} : { grant }),
       creationSource: draft.task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1768,6 +1873,20 @@ function TaskForm({
           <Text className="px-2 text-sm text-foreground-muted">
             Time uses the environment's time zone, which may differ from your phone's.
           </Text>
+        ) : null}
+        {draftOffersLimits(draft) && (offersLimits || editedLimitFields(draft).length > 0) ? (
+          <LimitFields
+            limits={draft.limits}
+            eventTrigger={draft.schedule.mode === "event"}
+            subagentModels={subagentModels}
+            disabled={!canOperate || saving || environmentUnavailable}
+            onChange={(field, value) =>
+              setDraft((current) => ({
+                ...current,
+                limits: { ...current.limits, [field]: value },
+              }))
+            }
+          />
         ) : null}
       </View>
       <Button

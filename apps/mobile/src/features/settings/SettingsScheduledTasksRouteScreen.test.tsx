@@ -7,6 +7,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type ScheduledTask,
+  type ScheduledTaskGrant,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
@@ -25,6 +26,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     canOperate: true,
     tasks: [] as ScheduledTask[],
     capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
+    config: null as { environment: { capabilities: object; platform: object } } | null,
     thread: null as {
       id: ThreadId;
       title: string;
@@ -173,7 +175,7 @@ vi.mock("../../state/entities", () => ({
     { environmentId: "target", id: "target-project", title: "Target project" },
   ],
   useServerConfigs: () => new Map(),
-  useEnvironmentServerConfig: () => null,
+  useEnvironmentServerConfig: () => mocks.config,
   useThreadShell: () => mocks.thread,
   useVisibleThreadShells: () =>
     mocks.thread
@@ -220,7 +222,7 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/presentation", () => {
   const presentation = () => ({
     connection: { phase: mocks.connected ? "connected" : "disconnected" },
-    serverConfig: {},
+    serverConfig: { environment: { capabilities: mocks.capabilities } },
   });
   return {
     environmentPresentations: { presentationAtom: () => Atom.make(presentation()) },
@@ -256,6 +258,7 @@ import { editDraft } from "./scheduledTaskDraft";
 import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
+  updateScheduledTaskEditor,
 } from "./scheduled-task-editor-state";
 import {
   SettingsScheduledTaskEditRouteScreen,
@@ -276,6 +279,7 @@ beforeEach(() => {
   mocks.search.mockReset();
   mocks.selection.mockReset();
   mocks.capabilities = {};
+  mocks.config = null;
   mocks.upsert.mockReset();
   mocks.upsert.mockResolvedValue({ _tag: "Success" });
   const task: ScheduledTask = {
@@ -580,4 +584,82 @@ describe("event trigger editing", () => {
       else expect(mocks.search.mock.lastCall?.[0]).toEqual([]);
     },
   );
+});
+
+describe("automation limits", () => {
+  const stored: ScheduledTaskGrant = {
+    notify: false,
+    subagents: { max: 2, models: [{ instanceId: ProviderInstanceId.make("codex"), model: "m" }] },
+    budget: { maxCostUsd: 1.5 },
+    maxRunsPerHour: 6,
+  };
+  function editWithLimits(grant: ScheduledTaskGrant) {
+    mocks.capabilities = { automations: true };
+    mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor?.draft.task) throw new Error("Missing task editor");
+    const task = { ...editor.draft.task, grant };
+    mocks.tasks = [task];
+    startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
+  }
+  function setLimit(field: "maxCostUsd" | "maxRunsPerHour", value: string) {
+    updateScheduledTaskEditor(
+      (current) =>
+        current && {
+          ...current,
+          draft: { ...current.draft, limits: { ...current.draft.limits, [field]: value } },
+        },
+      null,
+    );
+  }
+
+  it("shows limits only where the environment offers them", () => {
+    expect(container.textContent).not.toContain("Runs per hour");
+    act(() => editWithLimits(stored));
+    expect(container.textContent).toContain("Runs per hour (1–120)");
+    expect(container.textContent).toContain("Subagents may use codex/m");
+  });
+
+  it("leaves limits changed elsewhere alone when saving an unrelated edit", async () => {
+    act(() => editWithLimits(stored));
+    mocks.tasks = [{ ...mocks.tasks[0]!, grant: { ...stored, maxRunsPerHour: 30 } }];
+    act(() => button("Toggle enabled").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+    expect(mocks.upsert.mock.lastCall?.[0].input).not.toHaveProperty("grant");
+  });
+
+  it("applies an edited limit over the task's current grant", async () => {
+    act(() => editWithLimits(stored));
+    mocks.tasks = [{ ...mocks.tasks[0]!, grant: { ...stored, maxRunsPerHour: 30 } }];
+    act(() => setLimit("maxCostUsd", "2"));
+    await act(async () => button("Save changes").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert.mock.lastCall?.[0].input.grant).toEqual({
+      ...stored,
+      budget: { maxCostUsd: 2 },
+      maxRunsPerHour: 30,
+    });
+  });
+
+  it("refuses invalid limits before sending", async () => {
+    act(() => editWithLimits(stored));
+    act(() => setLimit("maxRunsPerHour", "0"));
+    expect(container.textContent).toContain("Runs per hour must be a whole number from 1 to 120");
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Invalid limits",
+      "Runs per hour must be a whole number from 1 to 120, or blank.",
+    );
+  });
+
+  it("refuses edited limits once the environment no longer offers them", async () => {
+    act(() => editWithLimits(stored));
+    act(() => setLimit("maxCostUsd", "2"));
+    mocks.capabilities = {};
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith("Limits are not available here", expect.any(String));
+  });
 });
