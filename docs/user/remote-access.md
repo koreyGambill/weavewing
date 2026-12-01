@@ -462,7 +462,11 @@ Over a link paired with full access, the thread's work goes with it:
   commands or edits named is copied to the same place on the destination.
   Files the destination already has are kept as they are. Database copies
   (`*.sqlite*`, `*.db`, `*-wal`, `*-shm`), app builds (`*.ipa`, `*.dmg`,
-  `*.app`, `*.apk`, `*.aab`) and files over 25 MiB stay behind.
+  `*.app`, `*.apk`, `*.aab`), files that usually hold credentials (`.env`,
+  `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*.p12`, `.npmrc`,
+  `.netrc`), `.git` and `.t3` folders, files over 25 MiB and anything past
+  10,000 files stay behind, and the destination thread lists them. Symlinks
+  are never followed.
 
 The destination thread names any other Xwing environments the thread edited;
 those stay on the source machine.
@@ -493,7 +497,10 @@ them with the rest of the work.
 The source moves to Archived after the destination saves the conversation and
 confirms it checked out the files that were sent. When the checkout fails, the
 destination keeps the conversation and says what went wrong, and the source
-stays open with its files.
+stays open with its files; continuing again resumes the checkout on the same
+destination thread. Once the destination has checked out the files, it refuses
+a later handoff of the same conversation with changed files, so newer edits are
+never left behind on an archived thread.
 Open the archived thread to see where it went, or restore it to continue the
 original thread. To bring newer messages back, use **Continue on another
 machine** on the destination thread and pick the original machine. That needs a
