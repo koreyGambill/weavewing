@@ -63,6 +63,7 @@ import {
 } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
 import { clientPresentationMetadata } from "./clientMetadata";
+import { unpublishedSshServerMessage } from "./sshErrors";
 import { APP_BASE_NAME } from "~/branding";
 
 let nextObservedRpcRequestId = 0;
@@ -191,6 +192,10 @@ function sshPreparationError(cause: unknown) {
       reason: "authentication",
       detail: message,
     });
+  }
+  const unpublished = unpublishedSshServerMessage(message);
+  if (unpublished !== null) {
+    return new ConnectionTransientError({ reason: "release-unpublished", detail: unpublished });
   }
   return new ConnectionTransientError({
     reason: "remote-unavailable",

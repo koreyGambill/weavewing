@@ -432,6 +432,7 @@ else {
         return $result
       }
       if ($label -eq 'capture-links') { throw 'No links in fixture' }
+      if ($label -eq 'verify-command') { return @{ matches = $true; retried = $false } }
       return @{ installed = $true; backedUp = $true; stopped = $true; path = 'fixture-wsl-backup' }
     }
     if ($case -eq 'recovering-save-fails') {
@@ -481,6 +482,7 @@ else {
     if ($case -eq 'no-db-rollback') {
       Assert ($null -ne $receipt.timeToCloseDesktopMilliseconds -and $null -ne $receipt.desktopDowntimeMilliseconds -and $null -ne $receipt.desktopCloseMilliseconds) 'Receipt lost separate desktop closure and downtime measurements'
       Assert ($receipt.installed -eq 'previous' -and $receipt.rollbackHealthy -and $calls.starts -eq 2) 'No-DB rollback did not restart the old build'
+      Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'restore-command') -and [Array]::IndexOf($calls.operations, 'snapshot-command') -ge 0) 'Rollback to the previous app did not restore the WSL command it saved'
       Assert ($receipt.wslBackup.databaseBackup.ran -eq $false -and $receipt.wslBackup.databaseBackup.reason -eq 'migration-set-unchanged') 'No-DB rollback receipt lost backup decision'
       Assert (-not (Test-Path (Join-Path $receipt.wslBackup.path 'statev2.sqlite'))) 'No-DB rollback had a database copy'
       Assert ((Get-FileHash (Join-Path $fixtureHome 'userdata/statev2.sqlite') -Algorithm SHA256).Hash -eq $databaseHash) 'No-DB rollback changed the database'
@@ -539,6 +541,7 @@ else {
       Assert ($receipt.status -eq 'verified') 'One transient health probe rolled back a healthy update'
     } elseif ($case -eq 'runtime-no-desktop') {
       Assert ($calls.operations -notcontains 'stop-runtime') 'Runtime stopped without a desktop supervisor'
+      Assert ($calls.operations -contains 'install-runtime' -and $calls.operations -notcontains 'restore-command') 'An update aborted before stopping touched the WSL command'
     } else {
       Assert ($calls.operations -contains 'backup') 'Runtime update skipped the WSL backup'
       Assert ([Array]::IndexOf($calls.operations, 'backup') -lt [Array]::IndexOf($calls.operations, 'stop-runtime')) 'Runtime backup ran after stop'
@@ -546,10 +549,13 @@ else {
       if ($case -in @('runtime-recovery', 'runtime-recovery-late-exit')) {
         if ($case -eq 'runtime-recovery-late-exit') { Assert ($receipt.closeError -and $calls.sleeps -ge 3) 'Late desktop exit was not awaited during runtime recovery' }
         Assert ($calls.closed -eq 1 -and $calls.starts -eq 1 -and $receipt.rollbackHealthy) 'Unhealthy runtime recovery did not restart desktop'
+        Assert ([Array]::IndexOf($calls.operations, 'restore-command') -gt [Array]::IndexOf($calls.operations, 'stop-runtime')) 'Runtime recovery did not restore the WSL command'
         Assert ((Get-Content (Join-Path $client 'index.html')) -eq 'old-client') 'Runtime recovery kept the failed client'
         Assert (-not (Test-Path (Join-Path $client '.shell-version')) -and @(Get-ChildItem $resources -Filter 'client-*').Count -eq 0) 'Runtime recovery left failed or scratch client files'
       } else {
         Assert ($receipt.status -eq 'verified' -and $receipt.reloadPending -and $receipt.reloadHint -match 'Ctrl\+Shift\+R') 'Healthy runtime update did not record the pending reload'
+        Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -ge 0 -and [Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'stop-runtime') -and $calls.operations -notcontains 'restore-command') 'Healthy runtime update moved the WSL command itself'
+        Assert ([Array]::IndexOf($calls.operations, 'verify-command') -gt [Array]::IndexOf($calls.operations, 'stop-runtime')) 'Runtime update did not verify the WSL command'
         Assert ((Get-Content (Join-Path $client 'index.html')) -eq 'new-client') 'Runtime update kept the old client'
         Assert ((Get-Content (Join-Path $client '.shell-version')) -eq '1.2.3') 'Runtime update dropped the shell marker'
         Assert ((Get-Content (Join-Path $client 'old-chunk.js')) -eq 'old-chunk') 'Runtime update deleted a chunk the open page still needs'

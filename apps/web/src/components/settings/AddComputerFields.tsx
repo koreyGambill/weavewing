@@ -50,8 +50,8 @@ import {
   parseManualDesktopSshTarget,
   parsePairingUrlFields,
   parseRemotePairingFields,
-  formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
+import { formatDesktopSshConnectionError } from "../../connection/sshErrors";
 
 export type AddComputerMode = "remote" | "ssh";
 

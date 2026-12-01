@@ -44,6 +44,10 @@ const harness = vi.hoisted(() => ({
   onBlur: null as (() => void) | null,
 }));
 
+vi.mock("../../../lib/appState", () => ({
+  isAppActive: () => true,
+  subscribeAppState: () => () => {},
+}));
 vi.mock("@react-navigation/native", () => {
   const navigation = {
     isFocused: () => harness.focused,
@@ -188,7 +192,7 @@ async function render(
         <ThreadHostRouteFocus value={hostFocus}>
           <ThreadIndexSheet
             view={view}
-            threadRef={threadRef}
+            threadRef={{ ...threadRef }}
             workspaceRoot={null}
             onClose={onClose}
           />

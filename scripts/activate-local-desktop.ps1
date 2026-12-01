@@ -294,6 +294,20 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       } $responsiveSeconds
     }
 
+    # A healthy desktop points the WSL weavewing command at its runtime; one older than that cannot
+    # point it back after a rollback, so the update restores the copy it saved before stopping.
+    # SSH launches into the WSL home run its weavewing command, so an activation is complete only
+    # once that command runs the new runtime; the worker publishes it once more before giving up.
+    function Confirm-UpdateCommand {
+      try { $details.command = Probe-Update 'verify-command' } catch { $details.command = @{ matches = $false; error = $_.Exception.Message } }
+      if (-not $details.command.matches) { $details.warning = "$($details.warning) Activation incomplete: the WSL weavewing command does not run the new runtime, so SSH connections to this computer may download their own server. See command in the receipt.".Trim() }
+      return [bool]$details.command.matches
+    }
+
+    function Restore-UpdateCommand {
+      try { $details.commandRestore = Probe-Update 'restore-command' } catch { $details.commandRestoreError = $_.Exception.Message }
+    }
+
     function Windows-UpdateWorker($operation, [string[]]$extra = @(), [double]$seconds = 30) {
       $previous = $env:ELECTRON_RUN_AS_NODE
       $env:ELECTRON_RUN_AS_NODE = '1'
@@ -504,6 +518,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         $old = Probe-Update 'health' @($oldDigest)
         if (-not $old.healthy) { throw 'Installed runtime is unhealthy; refusing restart.' }
         $details.runtimeInstall = Probe-Update 'install-runtime'
+        $details.commandSnapshot = Probe-Update 'snapshot-command'
         Save-UpdateStatus 'backing-up'
         $details.wslBackup = Probe-Update 'backup' @() 300
         if (@(Get-UpdateProcesses | Where-Object { $_.MainWindowHandle -ne 0 }).Count -ne 1) { throw 'Runtime-only updates require a running desktop supervisor; start the desktop first.' }
@@ -516,6 +531,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           Save-UpdateRecovering
           # The supervisor may already have restarted either selection.
           try { Probe-Update 'stop-runtime' @($config.digest) | Out-Null } catch { Add-Content -LiteralPath $log -Value $_ }
+          Restore-UpdateCommand
           $details.rollbackHealthy = Wait-UpdateHealthy $oldDigest
           if (-not $details.rollbackHealthy) {
             try { Close-UpdateDesktop } catch {
@@ -530,7 +546,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         } $config.clientSource
         if ($config.clientSource) { $details.reloadPending = $true; $details.reloadHint = 'UI updated - press Ctrl+Shift+R in Weavewing to load it.' }
         @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
-        Save-UpdateStatus 'verified'
+        Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
         return
       }
       Assert-UpdateRollback
@@ -550,6 +566,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $old = Probe-Update 'health' @($oldDigest)
       if (-not $old.healthy) { throw 'Installed runtime became unhealthy before activation.' }
       $details.runtimeInstall = Probe-Update 'install-runtime'
+      $details.commandSnapshot = Probe-Update 'snapshot-command'
       Save-UpdateStatus 'backing-up'
       $details.wslBackup = Probe-Update 'backup' @() 300
       $env:ELECTRON_RUN_AS_NODE = '1'
@@ -597,7 +614,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       }
       if ($details.links.status -ne 'passed') { $details.warning = 'Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.' }
       @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
-      Save-UpdateStatus 'verified'
+      Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
     } catch {
       $details.error = $_.Exception.Message
       if ($closed) {
@@ -627,6 +644,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           if ($details.installed -eq 'none') { throw "Nothing is installed at $install; the previous app is in $(Join-Path $rollback 'app') and the candidate in $payload." }
           # A close that timed out may still finish; deciding on the first look would leave no desktop.
           if ($details.closeRequested) { Wait-UpdateDesktopExit 90 | Out-Null }
+          if ($details.installed -eq 'previous') { Restore-UpdateCommand }
           if (@(Get-UpdateProcesses).Count -eq 0) { Start-UpdateDesktop }
           $details.rollbackHealthy = Wait-UpdateHealthy $(if ($details.installed -eq 'candidate') { $config.digest } else { $oldDigest })
         } catch { $details.recoveryError = $_.Exception.Message }
@@ -659,7 +677,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         if ($null -ne $details.rollbackHealthy) { $reason += " Relaunched app healthy: $($details.rollbackHealthy)." }
         if ($details.recoveryError) { $reason += ' Recovery error: ' + (Format-UpdateNotice $details.recoveryError) }
         try {
-          Probe-Update 'notify' @($(if ($details.status -eq 'verified' -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
+          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
           $details.notification = @{ sent = $true }
         } catch {
           $details.notification = @{ sent = $false; error = $_.Exception.Message }

@@ -22,6 +22,8 @@ import {
   DesktopWslEnvironment,
   layer as layerDesktopWslEnvironment,
   buildWslRuntimeInstallScript,
+  buildWslCommandShimScript,
+  renderWslCommandShim,
   makeIsAvailable,
   buildWslRuntimeInvalidateScript,
   buildWslRuntimePruneScript,
@@ -99,6 +101,7 @@ describe("WSL runtime cache", () => {
       (id: string) => buildWslRuntimeInstallScript("/runtime.tar.gz", id, "b".repeat(64)),
     ],
     ["prune", buildWslRuntimePruneScript],
+    ["command", buildWslCommandShimScript],
     ["invalidate", buildWslRuntimeInvalidateScript],
   ] as const)("sanitizes cache ids in the %s script", (_, buildScript) => {
     const runtimeId = "1.2.3/x64; touch /tmp/nope";
@@ -153,6 +156,11 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       runtimeParent: `${work}/home/.t3/wsl-runtime`,
       runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
       serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
+      commandShim: `${work}/home/.t3/command/weavewing`,
+      publish: (id = runtimeId) =>
+        runShell(
+          [`HOME=${sh(`${work}/home`)}`, "export HOME", buildWslCommandShimScript(id)].join("\n"),
+        ),
       installScript,
       install: (archive?: string, sha?: string) => runShell(installScript(archive, sha)),
     };
@@ -174,6 +182,86 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(prod.status, prod.stderr).toBe(0);
     expect(readField(prod.stdout, "environmentId")).toBe("production-id");
   });
+
+  it("moves the weavewing command only when a runtime is published, not when one is staged", () => {
+    const fixture = createFixture('#!/bin/sh\necho "first $T3CODE_HOME $*"\n');
+    const second = runShell(
+      [
+        "set -eu",
+        `cd ${sh(fixture.work)}`,
+        "mkdir -p second/t3-1.1.1-linux-x64",
+        `printf '%s' ${sh('#!/bin/sh\necho "second $T3CODE_HOME $*"\n')} > second/t3-1.1.1-linux-x64/t3`,
+        "chmod +x second/t3-1.1.1-linux-x64/t3",
+        "tar -czf second.tar.gz -C second t3-1.1.1-linux-x64",
+        `printf 'archiveSha:%s\\n' "$(sha256sum second.tar.gz | cut -d ' ' -f 1)"`,
+      ].join("\n"),
+    );
+    expect(second.status, second.stderr).toBe(0);
+    const secondSha = readField(second.stdout, "archiveSha");
+    const secondId = `sha256-${secondSha}`;
+    const runCommand = () =>
+      runShell(
+        `env -u T3CODE_HOME ${sh(fixture.commandShim)} __ssh-helper; stat -c %a ${sh(fixture.commandShim)}`,
+      ).stdout;
+    const home = `${fixture.work}/home/.t3`;
+
+    expect(fixture.install().status).toBe(0);
+    expect(runShell(`test -e ${sh(fixture.commandShim)}`).status).not.toBe(0);
+    expect(fixture.publish().status).toBe(0);
+    expect(runCommand()).toBe(`first ${home} __ssh-helper\n755\n`);
+    // An updater hashes this rendering to recognize the command an activation published.
+    expect(runShell(`cat ${sh(fixture.commandShim)}`).stdout).toBe(
+      renderWslCommandShim(`${fixture.work}/home`, fixture.runtimeId),
+    );
+    // An updater stages the next runtime while the current one still serves SSH launches.
+    expect(
+      runShell(
+        [
+          `HOME=${sh(`${fixture.work}/home`)}`,
+          "export HOME",
+          buildWslRuntimeInstallScript(`${fixture.work}/second.tar.gz`, secondId, secondSha),
+        ].join("\n"),
+      ).status,
+    ).toBe(0);
+    expect(runCommand()).toBe(`first ${home} __ssh-helper\n755\n`);
+    expect(fixture.publish(secondId).status).toBe(0);
+    expect(runCommand()).toBe(`second ${home} __ssh-helper\n755\n`);
+    expect(fixture.publish().status).toBe(0);
+    expect(runCommand()).toBe(`first ${home} __ssh-helper\n755\n`);
+  });
+
+  it("rewrites a weavewing command that lost its executable mode", () => {
+    const fixture = createFixture();
+    expect(fixture.install().status).toBe(0);
+    expect(fixture.publish().status).toBe(0);
+    expect(runShell(`chmod 644 ${sh(fixture.commandShim)}`).status).toBe(0);
+
+    expect(fixture.publish().status).toBe(0);
+
+    expect(runShell(`stat -c %a ${sh(fixture.commandShim)}`).stdout).toBe("755\n");
+  });
+
+  it.each(["a file it did not write", "a runtime that is not installed"])(
+    "leaves the weavewing command alone for %s",
+    (reason) => {
+      const fixture = createFixture();
+      const existing = '#!/bin/sh\nexec /opt/elsewhere/t3 "$@"\n';
+      expect(fixture.install().status).toBe(0);
+      expect(
+        runShell(
+          `mkdir -p ${sh(`${fixture.work}/home/.t3/command`)} && printf '%s' ${sh(existing)} > ${sh(fixture.commandShim)}`,
+        ).status,
+      ).toBe(0);
+
+      const result =
+        reason === "a file it did not write"
+          ? fixture.publish()
+          : fixture.publish("sha256-missing");
+
+      expect(result.status).toBe(reason === "a file it did not write" ? 0 : 1);
+      expect(runShell(`cat ${sh(fixture.commandShim)}`).stdout).toBe(existing);
+    },
+  );
 
   it("upgrades a digest-only receipt without touching the archive", () => {
     const fixture = createFixture();

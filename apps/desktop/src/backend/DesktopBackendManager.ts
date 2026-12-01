@@ -1016,6 +1016,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               config.value.runningDistro !== undefined &&
               config.value.wslRuntimeId !== undefined
             ) {
+              yield* wslEnvironment.publishCommandShim(
+                config.value.runningDistro,
+                config.value.wslRuntimeId,
+              );
               yield* wslEnvironment.pruneRuntimes(
                 config.value.runningDistro,
                 config.value.wslRuntimeId,

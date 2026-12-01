@@ -405,6 +405,12 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
+/**
+ * Starts the line an SSH launch prints, followed by the version, when the release it needs is
+ * not published and the host runs no server it could use instead. Retrying cannot succeed.
+ */
+export const SSH_RELEASE_NOT_FOUND_DIAGNOSTIC = "t3-ssh: release-not-found";
+
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 

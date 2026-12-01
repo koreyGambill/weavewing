@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - Fixtures exercise the standalone worker without Effect dependencies.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -28,9 +29,15 @@ import {
   installedReceiptPath,
   selectUpdatePath,
   publishUpdateMarker,
+  restoreCommandShim,
+  snapshotCommandShim,
+  verifyCommandShim,
   runtimeHealth,
   stopLocalRuntime,
 } from "./update-local-desktop.ts";
+
+// Runtime identity and output ownership read /proc, which only Linux (and so WSL) has.
+const hasProcfs = NodeFS.existsSync("/proc/self/stat");
 
 function linkFixture(source = "wsl", target = "windows") {
   const userdata = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-links-"));
@@ -215,55 +222,58 @@ it.each([
   expect(selectUpdatePath(commit, force, changed)).toBe(expected);
 });
 
-it("requires the expected runtime executable and original environment identity", async () => {
-  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-runtime-"));
-  const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/t3");
-  NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(home, "userdata"));
-  NodeFS.copyFileSync(process.execPath, runtime);
-  const child = NodeChildProcess.spawn(
-    runtime,
-    ["-e", 'process.stdin.resume(); process.stdout.write("ready")'],
-    { stdio: "pipe" },
-  );
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  try {
-    await new Promise<void>((resolve, reject) => {
-      child.stdout!.once("data", () => resolve());
-      child.once("error", reject);
-    });
-    NodeFS.writeFileSync(
-      NodePath.join(home, "userdata/server-runtime.json"),
-      JSON.stringify({ pid: child.pid, port: 3774 }),
+it.skipIf(!hasProcfs)(
+  "requires the expected runtime executable and original environment identity",
+  async () => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-runtime-"));
+    const runtime = NodePath.join(home, "wsl-runtime/sha256-fixture/t3");
+    NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(home, "userdata"));
+    NodeFS.copyFileSync(process.execPath, runtime);
+    const child = NodeChildProcess.spawn(
+      runtime,
+      ["-e", 'process.stdin.resume(); process.stdout.write("ready")'],
+      { stdio: "pipe" },
     );
-    NodeFS.writeFileSync(NodePath.join(home, "userdata/environment-id"), "original");
-    using fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ environmentId: "original" }));
-    expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
-      healthy: true,
-      pid: child.pid,
-      environmentId: "original",
-    });
-    fetch.mockResolvedValue(Response.json({ environmentId: "replacement" }));
-    expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
-      healthy: false,
-      pid: child.pid,
-    });
-    fetch.mockResolvedValue(new Response("not JSON"));
-    expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
-      healthy: false,
-      pid: child.pid,
-    });
-    expect(await runtimeHealth(home, "other", "original")).toEqual({ healthy: false });
-  } finally {
-    child.stdin!.end();
-    await exited;
-    NodeFS.rmSync(home, { recursive: true, force: true });
-  }
-});
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout!.once("data", () => resolve());
+        child.once("error", reject);
+      });
+      NodeFS.writeFileSync(
+        NodePath.join(home, "userdata/server-runtime.json"),
+        JSON.stringify({ pid: child.pid, port: 3774 }),
+      );
+      NodeFS.writeFileSync(NodePath.join(home, "userdata/environment-id"), "original");
+      using fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(Response.json({ environmentId: "original" }));
+      expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
+        healthy: true,
+        pid: child.pid,
+        environmentId: "original",
+      });
+      fetch.mockResolvedValue(Response.json({ environmentId: "replacement" }));
+      expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
+        healthy: false,
+        pid: child.pid,
+      });
+      fetch.mockResolvedValue(new Response("not JSON"));
+      expect(await runtimeHealth(home, "fixture", "original")).toMatchObject({
+        healthy: false,
+        pid: child.pid,
+      });
+      expect(await runtimeHealth(home, "other", "original")).toEqual({ healthy: false });
+    } finally {
+      child.stdin!.end();
+      await exited;
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
 
-it.each([false, true])(
+it.skipIf(!hasProcfs).each([false, true])(
   "stops the captured runtime with bounded grace (force=%s)",
   async (force) => {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-stop-"));
@@ -453,7 +463,7 @@ it("excludes ambient build settings and origins from local builds", () => {
   expect(contaminated).not.toHaveProperty("VITE_WS_URL");
 });
 
-it.each([".activation-claimed", ".preparation-active"])(
+it.skipIf(!hasProcfs).each([".activation-claimed", ".preparation-active"])(
   "reclaims %s only when its PID and start time no longer identify an owner",
   async (name) => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prepared-owner-"));
@@ -514,45 +524,48 @@ it("retries preparation interop stalls, bounds attempts, and preserves determini
   expect(invalid).toHaveBeenCalledTimes(1);
 });
 
-it("prunes crashed preparations and activations while retaining a live owner", async () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prune-prepared-"));
-  try {
-    for (let index = 0; index < 6; index++) {
-      const output = NodePath.join(root, String(index));
-      NodeFS.mkdirSync(output);
-      NodeFS.writeFileSync(
-        NodePath.join(output, "config.json"),
-        JSON.stringify({ output, updatePath: "wsl-only" }),
-      );
-      if (index >= 2)
+it.skipIf(!hasProcfs)(
+  "prunes crashed preparations and activations while retaining a live owner",
+  async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prune-prepared-"));
+    try {
+      for (let index = 0; index < 6; index++) {
+        const output = NodePath.join(root, String(index));
+        NodeFS.mkdirSync(output);
         NodeFS.writeFileSync(
-          NodePath.join(output, "build-cache.json"),
-          JSON.stringify({ schema: 1 }),
+          NodePath.join(output, "config.json"),
+          JSON.stringify({ output, updatePath: "wsl-only" }),
         );
-      if (index < 3) {
-        const marker = NodePath.join(
-          output,
-          index === 1 ? ".activation-claimed" : ".preparation-active",
-        );
-        await claimPreparedOutput(marker);
-        if (index < 2)
+        if (index >= 2)
           NodeFS.writeFileSync(
-            NodePath.join(marker, "owner.json"),
-            JSON.stringify({ platform: "linux", pid: 2147483647, startTime: "dead" }),
+            NodePath.join(output, "build-cache.json"),
+            JSON.stringify({ schema: 1 }),
           );
+        if (index < 3) {
+          const marker = NodePath.join(
+            output,
+            index === 1 ? ".activation-claimed" : ".preparation-active",
+          );
+          await claimPreparedOutput(marker);
+          if (index < 2)
+            NodeFS.writeFileSync(
+              NodePath.join(marker, "owner.json"),
+              JSON.stringify({ platform: "linux", pid: 2147483647, startTime: "dead" }),
+            );
+        }
+        NodeFS.utimesSync(output, index + 1, index + 1);
       }
-      NodeFS.utimesSync(output, index + 1, index + 1);
+      await prunePreparedOutputs(root, NodePath.join(root, "5"), NodePath.join(root, "evidence"));
+      expect(NodeFS.existsSync(NodePath.join(root, "0"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(root, "1"))).toBe(false);
+      for (const index of [2, 3, 4, 5])
+        expect(NodeFS.existsSync(NodePath.join(root, String(index)))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(root, "evidence/0/config.json"))).toBe(true);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
     }
-    await prunePreparedOutputs(root, NodePath.join(root, "5"), NodePath.join(root, "evidence"));
-    expect(NodeFS.existsSync(NodePath.join(root, "0"))).toBe(false);
-    expect(NodeFS.existsSync(NodePath.join(root, "1"))).toBe(false);
-    for (const index of [2, 3, 4, 5])
-      expect(NodeFS.existsSync(NodePath.join(root, String(index)))).toBe(true);
-    expect(NodeFS.existsSync(NodePath.join(root, "evidence/0/config.json"))).toBe(true);
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 it("backs up the database unless installed and candidate migrations are provably identical", async () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "migration-backup-"));
@@ -818,5 +831,142 @@ it("publishes the update marker SSH launches wait on", () => {
     ]);
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const sha256 = (content: string) => NodeCrypto.createHash("sha256").update(content).digest("hex");
+
+const commandFor = (home: string, digest: string) =>
+  `#!/bin/sh\napp='${home}/wsl-runtime/sha256-${digest}/t3'\nexec "$app" "$@"\n`;
+
+function commandFixture(previous: string | null) {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
+  const home = NodePath.join(root, ".t3");
+  const shim = NodePath.join(home, "command/weavewing");
+  const saved = NodePath.join(root, "output/command-rollback");
+  const write = (content: string) => {
+    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+    NodeFS.writeFileSync(shim, content, { mode: 0o755 });
+  };
+  if (previous !== null) write(previous);
+  return {
+    home,
+    shim,
+    saved,
+    write,
+    [Symbol.dispose]: () => NodeFS.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+it.each([
+  ["a desktop that wrote none", null],
+  ["the command it had", '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n'],
+] as const)("rolls the WSL command back to %s", async (_name, previous) => {
+  using fixture = commandFixture(previous);
+  const published = commandFor(fixture.home, "new");
+  expect(snapshotCommandShim(fixture.home, fixture.saved, sha256(published))).toEqual({
+    existed: previous !== null,
+  });
+  // The candidate desktop pointed the command at its runtime once that was healthy.
+  fixture.write(published);
+  expect(await verifyCommandShim(fixture.home, "new", () => Promise.resolve())).toMatchObject({
+    matches: true,
+    retried: false,
+  });
+
+  expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: true });
+
+  if (previous === null) expect(NodeFS.existsSync(fixture.shim)).toBe(false);
+  else {
+    expect(NodeFS.readFileSync(fixture.shim, "utf8")).toBe(previous);
+    expect(NodeFS.statSync(fixture.shim).mode & 0o777).toBe(0o755);
+  }
+  expect(NodeFS.readdirSync(NodePath.dirname(fixture.shim))).toEqual(
+    previous === null ? [] : ["weavewing"],
+  );
+});
+
+it("rolls back a command published before any probe read it back", async () => {
+  const { renderWslCommandShim } = await import(
+    new URL("../apps/desktop/src/wsl/DesktopWslEnvironment.ts", import.meta.url).href
+  );
+  using fixture = commandFixture('#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n');
+  const published = renderWslCommandShim(NodePath.dirname(fixture.home), "sha256-new");
+  const expectedSha256 = NodeCrypto.createHash("sha256").update(published).digest("hex");
+  snapshotCommandShim(fixture.home, fixture.saved, expectedSha256);
+  // The candidate desktop published its command, and the rollback began before a health probe ran.
+  fixture.write(published);
+
+  expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: true });
+
+  expect(NodeFS.readFileSync(fixture.shim, "utf8")).toContain("sha256-old");
+});
+
+it.each([
+  [
+    "a custom command written after the activation published its own",
+    '#!/bin/sh\nexec /opt/custom/t3 "$@"\n',
+  ],
+  // It names the candidate runtime, so a check of the `app=` line alone would take it for ours.
+  [
+    "a wrapper around the candidate runtime that the activation never wrote",
+    (home: string) => `#!/bin/sh\nset -e\n${commandFor(home, "new")}`,
+  ],
+] as const)("leaves %s when rolling back", async (_name, content) => {
+  using fixture = commandFixture(null);
+  snapshotCommandShim(fixture.home, fixture.saved, sha256(commandFor(fixture.home, "new")));
+  fixture.write(commandFor(fixture.home, "new"));
+  const custom = typeof content === "string" ? content : content(fixture.home);
+  fixture.write(custom);
+
+  expect(restoreCommandShim(fixture.home, fixture.saved)).toMatchObject({ restored: false });
+
+  expect(NodeFS.readFileSync(fixture.shim, "utf8")).toBe(custom);
+});
+
+it.each([
+  ["publishes the command once more", true],
+  ["reports a command still on the previous runtime", false],
+] as const)("when the WSL command misses the activated runtime, %s", async (_name, publishes) => {
+  using fixture = commandFixture(null);
+  snapshotCommandShim(fixture.home, fixture.saved);
+  fixture.write(commandFor(fixture.home, "old"));
+  let publishCount = 0;
+
+  const result = await verifyCommandShim(fixture.home, "new", async () => {
+    publishCount += 1;
+    if (publishes) fixture.write(commandFor(fixture.home, "new"));
+  });
+
+  expect(publishCount).toBe(1);
+  expect(result).toMatchObject({
+    matches: publishes,
+    retried: true,
+    target: NodePath.join(fixture.home, "wsl-runtime", `sha256-${publishes ? "new" : "old"}`, "t3"),
+  });
+});
+
+it("does not count a command SSH would skip for lacking the execute bit", async () => {
+  using fixture = commandFixture(null);
+  fixture.write(commandFor(fixture.home, "new"));
+  NodeFS.chmodSync(fixture.shim, 0o644);
+
+  const result = await verifyCommandShim(fixture.home, "new", () => Promise.resolve());
+
+  expect(result).toMatchObject({ matches: false, retried: true, target: null });
+});
+
+it("leaves the WSL command alone when no snapshot was taken", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
+  try {
+    const shim = NodePath.join(root, ".t3/command/weavewing");
+    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+    NodeFS.writeFileSync(shim, "current");
+    expect(restoreCommandShim(NodePath.join(root, ".t3"), NodePath.join(root, "none"))).toEqual({
+      restored: false,
+    });
+    expect(NodeFS.readFileSync(shim, "utf8")).toBe("current");
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });

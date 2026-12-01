@@ -103,6 +103,30 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
+// GNU tar runs gzip to unpack; bsdtar (macOS) decompresses itself, so it never lacks gzip.
+const hostTarNeedsGzip = (() => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tar-probe-"));
+  try {
+    const bin = NodePath.join(root, "bin");
+    NodeFS.mkdirSync(bin);
+    NodeFS.writeFileSync(NodePath.join(root, "file"), "probe");
+    NodeChildProcess.execFileSync("tar", ["-czf", "probe.tar.gz", "file"], { cwd: root });
+    NodeFS.symlinkSync(
+      NodeChildProcess.execFileSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).trim(),
+      NodePath.join(bin, "tar"),
+    );
+    NodeFS.mkdirSync(NodePath.join(root, "out"));
+    const result = NodeChildProcess.spawnSync(
+      NodePath.join(bin, "tar"),
+      ["-xzf", "probe.tar.gz", "-C", "out"],
+      { cwd: root, env: { PATH: bin } },
+    );
+    return result.status !== 0;
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+})();
+
 // Emulates `t3 serve`: it takes the home owner lock at startup, then binds
 // once a second server has tried the same home (or after 2s), so a concurrent
 // launch always sees the home still unclaimed. Like the real server, it
@@ -379,64 +403,136 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
-  it("names gzip when a host with tar but no gzip cannot unpack the release archive", () => {
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
-    try {
-      const bin = NodePath.join(root, "bin");
-      const release = NodePath.join(root, "release");
-      const archive = `t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
-      NodeFS.mkdirSync(bin);
-      NodeFS.mkdirSync(NodePath.join(root, "home"));
-      NodeFS.mkdirSync(NodePath.join(release, "t3"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(release, "t3", "t3"), "#!/bin/sh\necho ok\n", {
-        mode: 0o755,
-      });
-      NodeChildProcess.execFileSync("tar", ["-czf", archive, "t3"], { cwd: release });
-      NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
-        cwd: release,
-      });
-      for (const tool of [
-        "sh",
-        "mkdir",
-        "mktemp",
-        "cat",
-        "rm",
-        "grep",
-        "cut",
-        "sha256sum",
-        "tar",
-        "mv",
-      ]) {
-        NodeFS.symlinkSync(
-          NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
-            encoding: "utf8",
-          }).trim(),
-          NodePath.join(bin, tool),
+  it.each([
+    {
+      failure: "curl gets 404",
+      fetcher: "curl",
+      body: "printf 404\necho 'curl: (22) The requested URL returned error: 404' >&2\nexit 22",
+      releaseNotFound: true,
+    },
+    {
+      failure: "wget gets 404",
+      fetcher: "wget",
+      body: "printf '  HTTP/1.1 302 Found\\n  HTTP/1.1 404 Not Found\\nERROR 404: Not Found.\\n' >&2\nexit 8",
+      releaseNotFound: true,
+    },
+    {
+      failure: "curl cannot resolve a host named like a 404",
+      fetcher: "curl",
+      body: "printf 000\necho 'curl: (6) Could not resolve host: error-404.example (error: 404)' >&2\nexit 6",
+      releaseNotFound: false,
+    },
+    {
+      failure: "curl gets 503",
+      fetcher: "curl",
+      body: "printf 503\necho 'curl: (22) The requested URL returned error: 503' >&2\nexit 22",
+      releaseNotFound: false,
+    },
+    {
+      failure: "wget gets 503 after a 404 redirect hop",
+      fetcher: "wget",
+      body: "printf '  HTTP/1.1 404 Not Found\\n  HTTP/1.1 503 Service Unavailable\\n' >&2\nexit 8",
+      releaseNotFound: false,
+    },
+  ])(
+    "exits as a missing release only on a 404 status: $failure",
+    ({ fetcher, body, releaseNotFound }) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      try {
+        const bin = NodePath.join(root, "bin");
+        NodeFS.mkdirSync(bin);
+        NodeFS.mkdirSync(NodePath.join(root, "home"));
+        for (const tool of ["sh", "mkdir", "mktemp", "cat", "rm", "sed", "tail"]) {
+          NodeFS.symlinkSync(
+            NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
+              encoding: "utf8",
+            }).trim(),
+            NodePath.join(bin, tool),
+          );
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "uname"),
+          '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
+          { mode: 0o755 },
         );
+        NodeFS.writeFileSync(NodePath.join(bin, fetcher), `#!/bin/sh\n${body}\n`, {
+          mode: 0o755,
+        });
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
+          encoding: "utf8",
+          env: { HOME: NodePath.join(root, "home"), PATH: bin },
+        });
+        assert.include(result.stderr, `Could not download t3 ${ARCHIVE.archiveVersion}`);
+        assert.equal(result.status, releaseNotFound ? 44 : 1);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
       }
-      NodeFS.writeFileSync(
-        NodePath.join(bin, "uname"),
-        '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
-        { mode: 0o755 },
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(bin, "curl"),
-        `#!/bin/sh\nfor last; do :; done\nfor a; do case "$a" in http*) src="${release}/\${a##*/}" ;; esac; done\nexec cat "$src" > "$last"\n`,
-        { mode: 0o755 },
-      );
-      const runner = NodePath.join(root, "run-t3.sh");
-      NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
-      const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
-        encoding: "utf8",
-        env: { HOME: NodePath.join(root, "home"), PATH: bin },
-      });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /(missing|needs) gzip/);
-      assert.notInclude(result.stderr, "Cannot exec");
-    } finally {
-      NodeFS.rmSync(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
+
+  it.skipIf(!hostTarNeedsGzip)(
+    "names gzip when a host with tar but no gzip cannot unpack the release archive",
+    () => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      try {
+        const bin = NodePath.join(root, "bin");
+        const release = NodePath.join(root, "release");
+        const archive = `t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
+        NodeFS.mkdirSync(bin);
+        NodeFS.mkdirSync(NodePath.join(root, "home"));
+        NodeFS.mkdirSync(NodePath.join(release, "t3"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(release, "t3", "t3"), "#!/bin/sh\necho ok\n", {
+          mode: 0o755,
+        });
+        NodeChildProcess.execFileSync("tar", ["-czf", archive, "t3"], { cwd: release });
+        NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
+          cwd: release,
+        });
+        for (const tool of [
+          "sh",
+          "mkdir",
+          "mktemp",
+          "cat",
+          "rm",
+          "grep",
+          "cut",
+          "sha256sum",
+          "tar",
+          "mv",
+        ]) {
+          NodeFS.symlinkSync(
+            NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
+              encoding: "utf8",
+            }).trim(),
+            NodePath.join(bin, tool),
+          );
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "uname"),
+          '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "curl"),
+          `#!/bin/sh\nfor last; do :; done\nfor a; do case "$a" in http*) src="${release}/\${a##*/}" ;; esac; done\nexec cat "$src" > "$last"\n`,
+          { mode: 0o755 },
+        );
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
+          encoding: "utf8",
+          env: { HOME: NodePath.join(root, "home"), PATH: bin },
+        });
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /(missing|needs) gzip/);
+        assert.notInclude(result.stderr, "Cannot exec");
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
@@ -1641,7 +1737,30 @@ describe("SSH launch on a host running the desktop app", () => {
       assert.include(result.events, "download");
       assert.include(result.stderr, "Could not download t3 1.2.3");
       assert.include(result.stderr, "No running T3 Code desktop app was found");
+      assert.include(result.stderr, "\nt3-ssh: release-not-found 1.2.3\n");
     }),
+  );
+
+  it.effect.each([
+    ["is still starting", { serviceServing: true }],
+    ["is being updated", { marker: { startedAt: 0, expiresAt: 60_000 } }],
+  ] as const)(
+    "reports a missing release while the app's server %s, then attaches once it is ready",
+    ([, busy]) =>
+      Effect.gen(function* () {
+        const host = { archive: true, archiveMissing: true, desktopApp: "running" } as const;
+        const first = runLauncher(yield* captureLauncherFor(unpublished), {
+          ...host,
+          ...busy,
+          readyAt: 5_000,
+          allowFailure: true,
+        });
+        assert.equal(first.status, 1);
+        assert.include(first.stderr, "t3-ssh: release-not-found");
+
+        const retry = runLauncher(yield* captureLauncherFor(unpublished), { ...host, readyAt: 0 });
+        assert.deepEqual(retry.output, { remotePort: 4888, serverKind: "external" });
+      }),
   );
 
   it.effect(
@@ -1658,6 +1777,7 @@ describe("SSH launch on a host running the desktop app", () => {
         assert.include(result.events, "download");
         assert.include(result.stderr, "Could not download t3 1.2.3");
         assert.include(result.stderr, "No running T3 Code desktop app was found");
+        assert.include(result.stderr, "\nt3-ssh: release-not-found 1.2.3\n");
       }),
   );
 });

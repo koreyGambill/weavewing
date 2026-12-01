@@ -65,6 +65,8 @@ export const ConnectionTransientReason = Schema.Literals([
   "remote-unavailable",
   "session-pending",
   "approval-pending",
+  // The host has no server for this build and none is published to install.
+  "release-unpublished",
 ]);
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 
