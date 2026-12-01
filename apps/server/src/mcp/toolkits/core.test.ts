@@ -845,7 +845,9 @@ it.effect("a linked machine pulls a thread only to the machine its link was appr
     const unrecorded = linked("full-access");
     const { peerEnvironmentId: _, ...withoutRecord } = unrecorded.client!;
     expect(
-      declaredFailure(yield* call({ ...unrecorded, client: withoutRecord }, { destination: laptop })),
+      declaredFailure(
+        yield* call({ ...unrecorded, client: withoutRecord }, { destination: laptop }),
+      ),
     ).toMatchObject({
       code: "capability_denied",
       message: "A linked caller cannot send conversations to other environments.",
