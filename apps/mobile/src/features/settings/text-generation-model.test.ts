@@ -80,9 +80,7 @@ const standardProviders = [
 ];
 
 function keys(environments: readonly SettingsTarget[], projectId: ProjectId | null = null) {
-  return choicesFor(targetsFor(environments, projectId)).map(
-    (option) => option.key,
-  );
+  return choicesFor(targetsFor(environments, projectId)).map((option) => option.key);
 }
 
 function targetsFor(environments: readonly SettingsTarget[], projectId: ProjectId | null = null) {
@@ -250,11 +248,7 @@ describe("text generation model state", () => {
       environment(firstId, standardProviders, explicit({ instanceId: claude, model: "haiku" })),
       environment(secondId, standardProviders, explicit({ instanceId: claude, model: "haiku" })),
     ]);
-    expect(
-      textGenerationModelValue(
-        stateFor(targets),
-      ),
-    ).toBe("haiku · Claude");
+    expect(textGenerationModelValue(stateFor(targets))).toBe("haiku · Claude");
   });
 
   it("keeps an unknown saved model or text generator displayable and marks it unavailable", () => {
@@ -265,11 +259,7 @@ describe("text generation model state", () => {
         explicit({ instanceId: codex, model: "gpt-retired" }),
       ),
     ]);
-    expect(
-      textGenerationModelValue(
-        stateFor(unknown),
-      ),
-    ).toBe("gpt-retired · Codex");
+    expect(textGenerationModelValue(stateFor(unknown))).toBe("gpt-retired · Codex (unavailable)");
 
     const generatorId = ProviderInstanceId.make("openrouter");
     const generator = targetsFor([
@@ -317,9 +307,7 @@ describe("text generation model save", () => {
     });
   };
   const modelPick = (environments: readonly SettingsTarget[], key: string) => {
-    const option = choicesFor(targetsFor(environments)).find(
-      (choice) => choice.key === key,
-    );
+    const option = choicesFor(targetsFor(environments)).find((choice) => choice.key === key);
     if (!option) throw new Error(`missing choice ${key}`);
     return { kind: "model" as const, option };
   };
@@ -446,6 +434,14 @@ describe("text generation model save", () => {
         provider("claudeAgent", "claudeAgent", ["haiku"], { auth: { status: "unauthenticated" } }),
       ]),
     ];
+    expect(plan(now, pick)).toEqual({
+      error: "haiku is no longer available on every selected target.",
+    });
+  });
+
+  it("refuses a pick when the same instance and model now have a different driver", () => {
+    const pick = modelPick([environment(firstId, standardProviders)], "claudeAgent:haiku");
+    const now = [environment(firstId, [provider("claudeAgent", "codex", ["haiku"])])];
     expect(plan(now, pick)).toEqual({
       error: "haiku is no longer available on every selected target.",
     });

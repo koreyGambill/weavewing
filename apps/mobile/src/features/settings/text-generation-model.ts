@@ -99,9 +99,9 @@ function savedSelectionLabel(
   catalog: ProviderCatalog,
 ) {
   const generator = textGeneratorForSelection(target.settings, selection.instanceId);
-  const provider = catalog.get(target.environment.environmentId)?.providers.find(
-    (candidate) => candidate.instanceId === selection.instanceId,
-  );
+  const provider = catalog
+    .get(target.environment.environmentId)
+    ?.providers.find((candidate) => candidate.instanceId === selection.instanceId);
   const model =
     provider?.models.find((candidate) => candidate.slug === selection.model)?.name ??
     selection.model;
@@ -179,7 +179,10 @@ export function planTextGenerationModelSave(input: {
   let patch: ServerSettingsPatch = SAME_AS_THREAD_PATCH;
   if (pick.kind === "model") {
     const choices = textGenerationModelChoices(targets, input.catalog);
-    const choice = choices.find((option) => option.key === pick.option.key);
+    const choice = choices.find(
+      (option) =>
+        option.key === pick.option.key && option.providerDriver === pick.option.providerDriver,
+    );
     if (!choice) {
       return { error: `${pick.option.label} is no longer available on every selected target.` };
     }

@@ -1,9 +1,10 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { useState } from "react";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { useRef, useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -12,6 +13,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
 import { groupByProvider } from "../../lib/modelOptions";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { SettingsRow } from "./components/SettingsRow";
@@ -46,6 +49,8 @@ type Item =
 /** The Threads page row that shows the text generation model and opens its picker. */
 export function TextGenerationModelRow(props: {
   readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly targetsKey: string;
+  readonly disabled: boolean;
 }) {
   const navigation = useNavigation();
   const catalog = useAtomValue(environmentServerConfigsAtom);
@@ -59,18 +64,23 @@ export function TextGenerationModelRow(props: {
       icon="text.alignleft"
       label="Model"
       value={textGenerationModelValue(state)}
-      onPress={() => navigation.navigate("SettingsTextGenerationModel")}
+      disabled={props.disabled}
+      onPress={() =>
+        navigation.navigate("SettingsTextGenerationModel", { targetsKey: props.targetsKey })
+      }
     />
   );
 }
 
 /** Picks the model that writes thread titles and other text for the Settings filter's targets. */
-export function SettingsTextGenerationModelRouteScreen() {
+export function SettingsTextGenerationModelRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly targetsKey: string }>) {
   const navigation = useNavigation();
   const { targets, targetsKey, projectSelected, canWriteSettings } = useScopedSettingsTargets();
-  const [openedTargetsKey] = useState(targetsKey);
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
+  const writeInFlight = useRef(false);
   const writeSettings = useSettingsWriter();
   const catalog = useAtomValue(environmentServerConfigsAtom);
   const choices = textGenerationModelChoices(targets, catalog);
@@ -81,11 +91,32 @@ export function SettingsTextGenerationModelRouteScreen() {
   const matches = (text: string) => text.toLowerCase().includes(needle);
 
   const save = (pick: TextGenerationModelPick) => {
-    if (disabled) return;
+    if (disabled || writeInFlight.current || !navigation.isFocused()) return;
+    const liveCatalog = appAtomRegistry.get(environmentServerConfigsAtom);
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    const currentTargets = targets.flatMap((target) => {
+      const id = target.environment.environmentId;
+      const presentation = presentations.get(id);
+      if (presentation?.connection.phase !== "connected" || presentation.serverConfig === null) {
+        return [];
+      }
+      const serverConfig = liveCatalog.get(id) ?? presentation.serverConfig;
+      return [
+        {
+          environment: { ...target.environment, serverConfig },
+          projectId: target.projectId,
+          ...resolveProjectSettings(serverConfig.settings, target.projectId),
+        },
+      ];
+    });
+    if (currentTargets.length !== targets.length) {
+      Dialog.alert("Text generation model not saved", "A selected environment disconnected.");
+      return;
+    }
     const plan = planTextGenerationModelSave({
-      targets,
-      catalog,
-      openedTargetsKey,
+      targets: currentTargets,
+      catalog: liveCatalog,
+      openedTargetsKey: route.params.targetsKey,
       targetsKey,
       projectSelected,
       pick,
@@ -95,10 +126,12 @@ export function SettingsTextGenerationModelRouteScreen() {
       Dialog.alert("Text generation model not saved", plan.error);
       return;
     }
+    writeInFlight.current = true;
     setSaving(true);
-    void writeSettings(targets, plan.writes).then((saved) => {
+    void writeSettings(currentTargets, plan.writes).then((saved) => {
+      writeInFlight.current = false;
       setSaving(false);
-      if (saved) navigation.goBack();
+      if (saved && navigation.isFocused()) navigation.goBack();
     });
   };
 
@@ -160,9 +193,7 @@ export function SettingsTextGenerationModelRouteScreen() {
     managed,
     canWriteSettings ? null : "This connection can’t change settings on every selected target.",
     state.kind === "mixed" ? "The selected targets use different models." : null,
-    choices.length === 0
-      ? "No installed provider can write text on every selected target."
-      : null,
+    choices.length === 0 ? "No installed provider can write text on every selected target." : null,
     targets.length > 1 ? "Only models every selected target can run are listed." : null,
     "Text generators from Providers can be chosen on web or desktop.",
   ].filter((note): note is string => Boolean(note));

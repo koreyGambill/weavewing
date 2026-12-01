@@ -437,7 +437,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   }
                   onChange={(patch) => submit(patch, false)}
                 >
-                  <TextGenerationModelRow targets={displayTargets} />
+                  <TextGenerationModelRow
+                    targets={displayTargets}
+                    targetsKey={targetsKey}
+                    disabled={pendingWrites > 0}
+                  />
                 </ThreadTitleInstructionsSettings>
                 <SettingsSection title="Preview browser">
                   <SettingsSwitchRow
