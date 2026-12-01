@@ -104,8 +104,8 @@ export function ThreadDefaultContextList(props: {
       ListFooterComponent={
         shown ? (
           <View className="gap-1 px-1 pt-3">
-            {[...shown.coverage, shown.estimateMethod].map((line, index) => (
-              <Text key={index} className="font-sans text-xs text-foreground-muted">
+            {[...new Set([...shown.coverage, shown.estimateMethod])].map((line) => (
+              <Text key={line} className="font-sans text-xs text-foreground-muted">
                 {line}
               </Text>
             ))}
