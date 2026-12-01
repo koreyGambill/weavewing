@@ -230,8 +230,7 @@ export function statusSourceEditInput(
   const startingConfig = initial.config;
   if (startingConfig.kind !== config.kind)
     return { kind: "invalid", message: "This source changed type. Reopen it to edit." };
-  const editedName = draft.name.trim();
-  const name = editedName === startingConfig.name ? config.name : editedName;
+  const name = draft.name === startingConfig.name ? config.name : draft.name.trim();
   if (!isName(name)) return { kind: "invalid", message: "Enter a name of up to 200 characters." };
   let timing: Pick<StatusSourceUpsertInput, "intervalSeconds" | "timeoutSeconds"> = {};
   if (statusSourcePolls(config.kind)) {

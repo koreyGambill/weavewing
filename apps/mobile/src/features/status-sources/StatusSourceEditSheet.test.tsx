@@ -199,11 +199,29 @@ it("keeps the draft open with the reason when the server rejects the save", asyn
 });
 
 it("closes an untouched form without overwriting a live source update", async () => {
-  await using sheet = await openSheet(source());
+  await using sheet = await openSheet(source({ name: " CI " }));
   await sheet.render(source({ name: "Updated elsewhere", timeoutSeconds: 20 }));
   await sheet.press("Save");
   expect(harness.save).not.toHaveBeenCalled();
   expect(sheet.container.textContent).toBe("closed");
+});
+
+it("keeps a live rename when editing only the timing of a source with a padded name", async () => {
+  await using sheet = await openSheet(source({ name: " CI " }));
+  harness.save.mockResolvedValue(source({ name: "Updated elsewhere", intervalSeconds: 300 }));
+  await sheet.type("Interval (seconds)", "300");
+  await sheet.render(source({ name: "Updated elsewhere", timeoutSeconds: 20 }));
+  await sheet.press("Save");
+  expect(harness.save).toHaveBeenCalledExactlyOnceWith({
+    environmentId: laptop,
+    input: {
+      id: "ci",
+      name: "Updated elsewhere",
+      kind: "http-health",
+      icon: "activity",
+      intervalSeconds: 300,
+    },
+  });
 });
 
 it("offers no timing fields for a webhook source", async () => {
