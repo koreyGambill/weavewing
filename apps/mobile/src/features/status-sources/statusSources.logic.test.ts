@@ -370,7 +370,7 @@ describe("removableStatusSource", () => {
 
 describe("statusSourceAddInput", () => {
   const draft = {
-    ...statusSourceAddDraft(laptop),
+    ...statusSourceAddDraft(),
     name: " Fixture status ",
     target: " http://127.0.0.1:4791/api/status ",
   };

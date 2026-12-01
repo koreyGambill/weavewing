@@ -25,7 +25,7 @@ export function useStatusSourceRemoval(
     reportDefect: false,
   });
   const [removing, setRemoving] = useState(false);
-  // Set from the tap until the request settles, so a double tap opens one dialog and sends once.
+  // A confirmed removal stays locked until the subscription unmounts the row.
   const busy = useRef(false);
   const { id, name } = source.config;
 
@@ -40,8 +40,8 @@ export function useStatusSourceRemoval(
     }
     setRemoving(true);
     const result = await remove({ environmentId, input: { id } });
-    busy.current = false;
     if (result._tag === "Success") return;
+    busy.current = false;
     setRemoving(false);
     if (!isAtomCommandInterrupted(result))
       Dialog.alert(
@@ -56,15 +56,22 @@ export function useStatusSourceRemoval(
   const confirmRemove = () => {
     if (busy.current) return;
     busy.current = true;
+    let settled = false;
     Dialog.confirm({
       title: `Remove ${name}?`,
       message: `${name} stops being checked on ${environmentLabel}, and its notifications stop.`,
       confirmText: "Remove",
       destructive: true,
       onCancel: () => {
+        if (settled) return;
+        settled = true;
         busy.current = false;
       },
-      onConfirm: () => void run(),
+      onConfirm: () => {
+        if (settled) return;
+        settled = true;
+        void run();
+      },
     });
   };
 

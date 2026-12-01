@@ -296,7 +296,6 @@ export function statusSourceSaveErrorMessage(error: unknown): string {
 export type StatusSourceAddKind = Extract<StatusSourceKind, "wing-status" | "http-health">;
 
 export interface StatusSourceAddDraft {
-  readonly environmentId: EnvironmentId | null;
   readonly kind: StatusSourceAddKind;
   readonly name: string;
   readonly target: string;
@@ -306,9 +305,8 @@ export interface StatusSourceAddDraft {
 }
 
 /** The web app's defaults for a new source. */
-export function statusSourceAddDraft(environmentId: EnvironmentId | null): StatusSourceAddDraft {
+export function statusSourceAddDraft(): StatusSourceAddDraft {
   return {
-    environmentId,
     kind: "wing-status",
     name: "",
     target: "",

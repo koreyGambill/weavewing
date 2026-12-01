@@ -40,7 +40,7 @@ vi.mock("../../components/ui/FitSheet", () => ({
   FitSheet: ({ children, footer }: { children: ReactNode; footer?: ReactNode }) => (
     <>
       {children}
-      {footer}
+      <footer>{footer}</footer>
     </>
   ),
 }));
@@ -221,6 +221,9 @@ it("refuses with the inputs kept when the destination drops out of the live list
   await fill(sheet);
   await sheet.render([desktop]);
   expect(sheet.container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
+  expect(sheet.container.querySelector('[aria-label="Runs on"]')?.textContent).toContain(
+    "Laptop is unavailable",
+  );
   expect(sheet.button("Add check").disabled).toBe(true);
   await sheet.press("Add check");
   expect(harness.save).not.toHaveBeenCalled();
@@ -246,7 +249,9 @@ it("rejects a non-http URL and out-of-range timing without a request", async () 
   await sheet.type("URL", "http://127.0.0.1:4791/api/status");
   await sheet.type("Interval (seconds)", "29");
   await sheet.press("Add check");
-  expect(sheet.container.textContent).toContain("Use an interval of 30 to 86400 seconds.");
+  expect(sheet.container.querySelector("footer [role=alert]")?.textContent).toContain(
+    "Use an interval of 30 to 86400 seconds.",
+  );
   expect(harness.save).not.toHaveBeenCalled();
 });
 

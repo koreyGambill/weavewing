@@ -57,15 +57,14 @@ export function StatusSourceAddSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const [draft, setDraft] = useState(() =>
-    statusSourceAddDraft(props.destinations[0]?.environmentId ?? null),
-  );
+  const [selected, setSelected] = useState(() => props.destinations[0] ?? null);
+  const [draft, setDraft] = useState(statusSourceAddDraft);
   const [open, setOpen] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
   const destination =
-    props.destinations.find((entry) => entry.environmentId === draft.environmentId) ?? null;
+    props.destinations.find((entry) => entry.environmentId === selected?.environmentId) ?? null;
   const edit = (patch: Partial<StatusSourceAddDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
     setError(null);
@@ -104,25 +103,39 @@ export function StatusSourceAddSheet(props: {
         keyboardDismissMode="on-drag"
         contentContainerClassName="gap-4 px-5 pt-2"
         footer={
-          <View className="flex-row gap-3">
-            <View className="flex-1">
-              <Button label="Cancel" fullWidth disabled={pending} onPress={() => setOpen(false)} />
-            </View>
-            <View className="flex-1">
-              <Button
-                label="Add check"
-                tone="primary"
-                fullWidth
-                loading={pending}
-                disabled={pending || destination === null}
-                onPress={() => void submit()}
-              />
+          <View className="gap-3">
+            {error ? (
+              <Notice tone="danger" icon="exclamationmark.triangle" message={error} />
+            ) : null}
+            <View className="flex-row gap-3">
+              <View className="flex-1">
+                <Button
+                  label="Cancel"
+                  fullWidth
+                  disabled={pending}
+                  onPress={() => setOpen(false)}
+                />
+              </View>
+              <View className="flex-1">
+                <Button
+                  label="Add check"
+                  tone="primary"
+                  fullWidth
+                  loading={pending}
+                  disabled={pending || destination === null}
+                  onPress={() => void submit()}
+                />
+              </View>
             </View>
           </View>
         }
       >
-        {error ? <Notice tone="danger" icon="exclamationmark.triangle" message={error} /> : null}
         <SettingsSection title="Runs on">
+          {destination === null && selected ? (
+            <Text accessibilityRole="alert" className="px-4 py-3 text-sm text-foreground-muted">
+              {selected.label} is unavailable.
+            </Text>
+          ) : null}
           {props.destinations.length > 1 ||
           (destination === null && props.destinations.length > 0) ? (
             props.destinations.map((entry, index) => (
@@ -136,10 +149,13 @@ export function StatusSourceAddSheet(props: {
                     tintColorClassName="accent-foreground-muted"
                   />
                 }
-                selected={entry.environmentId === draft.environmentId}
+                selected={entry.environmentId === destination?.environmentId}
                 separated={index > 0}
                 disabled={pending}
-                onPress={() => edit({ environmentId: entry.environmentId })}
+                onPress={() => {
+                  setSelected(entry);
+                  setError(null);
+                }}
               />
             ))
           ) : (

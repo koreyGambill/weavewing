@@ -95,13 +95,16 @@ it("names the check and environment and sends nothing when cancelled", async () 
   expect(harness.confirms).toHaveLength(2);
 });
 
-it("opens one dialog for a double tap and keeps the row until the live list drops it", async () => {
+it("opens one dialog, consumes its confirmation once and waits for the live list", async () => {
   await using row = await mountRow();
   harness.remove.mockResolvedValue(undefined);
   await row.tap();
   await row.tap();
   expect(harness.confirms).toHaveLength(1);
-  await act(async () => harness.confirms[0]!.onConfirm());
+  await act(async () => {
+    harness.confirms[0]!.onConfirm();
+    harness.confirms[0]!.onConfirm();
+  });
   expect(harness.remove).toHaveBeenCalledExactlyOnceWith({
     environmentId: laptop,
     input: { id: "fixture" },
