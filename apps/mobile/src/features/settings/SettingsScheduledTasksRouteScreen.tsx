@@ -86,9 +86,7 @@ import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentat
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { ScheduledTaskHistorySheet } from "./components/ScheduledTaskHistorySheet";
 import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField";
-import {
-  ScheduledTaskWebhookDeliveriesSheet,
-} from "./components/ScheduledTaskWebhookDeliveriesSheet";
+import { ScheduledTaskWebhookDeliveriesSheet } from "./components/ScheduledTaskWebhookDeliveriesSheet";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -2393,6 +2391,9 @@ function EnvironmentTasks({
   const deliveriesTask = tasks.data?.tasks.find(
     (task) => task.id === deliveriesTaskId && task.schedule.type === "webhook",
   );
+  if (deliveriesTaskId !== null && tasks.isSuccess && deliveriesTask === undefined) {
+    setDeliveriesTaskId(null);
+  }
   const visibleTasks = tasks.data?.tasks.filter(
     (task) => projectIds === null || projectIds.includes(task.projectId),
   );

@@ -478,9 +478,12 @@ describe("webhook deliveries", () => {
   it("closes when the task stops being a webhook task", () => {
     renderWebhookTaskList();
     act(() => button("Select Deliveries").click());
+    const webhook = deliveredTask();
     act(() =>
       deliverTask({ ...deliveredTask(), schedule: { type: "fixed_time", timeOfDay: "05:00" } }),
     );
+    expect(container.textContent).not.toContain("No requests yet.");
+    act(() => deliverTask(webhook));
     expect(container.textContent).not.toContain("No requests yet.");
   });
 

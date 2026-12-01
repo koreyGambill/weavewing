@@ -51,7 +51,11 @@ export function ScheduledTaskWebhookDeliveriesSheet({
       onClose={onClose}
       {...(canOperate && selectedId !== null ? { onBack: () => setSelectedId(null) } : {})}
     >
-      <FitSheet header={null} contentContainerClassName="gap-3 px-5 pt-4">
+      <FitSheet
+        key={canOperate ? (selectedId ?? "deliveries") : "unavailable"}
+        header={null}
+        contentContainerClassName="gap-3 px-5 pt-4"
+      >
         <Text className="font-t3-medium text-base">{task.title}</Text>
         {!canOperate ? (
           <Text className="text-sm text-foreground-muted">
@@ -95,7 +99,7 @@ function DeliveryList({
         <Text className="text-sm text-danger-foreground">
           Could not load deliveries: {query.error}
         </Text>
-        <Button label="Try again" onPress={query.refresh} />
+        <Button label="Try again" loading={query.isPending} onPress={query.refresh} />
       </View>
     );
   }
@@ -190,7 +194,7 @@ function DeliveryDetail({
           <Text className="text-sm text-danger-foreground">
             Could not load this delivery: {query.error}
           </Text>
-          <Button label="Try again" onPress={query.refresh} />
+          <Button label="Try again" loading={query.isPending} onPress={query.refresh} />
         </View>
       ) : delivery !== null ? (
         <DeliveryFields delivery={delivery} />
