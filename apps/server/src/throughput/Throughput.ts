@@ -525,7 +525,9 @@ const make = Effect.gen(function* () {
   });
 
   return Throughput.of({
-    summary: (input) => Cache.get(summaryCache, input.projectId ?? ""),
+    summary: Effect.fn("Throughput.summary")(function* (input) {
+      return yield* Cache.get(summaryCache, input.projectId ?? "");
+    }),
   });
 });
 

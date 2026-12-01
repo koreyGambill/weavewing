@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { GitCommandError, ProjectId, type ThroughputSummary } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -32,15 +33,15 @@ interface Fixture {
   readonly log?: string;
 }
 
-const RUNNING = { stdout: JSON.stringify({ state: "running", pid: process.pid }) };
-const QUEUE = {
+const RUNNING: Reply = { stdout: JSON.stringify({ state: "running", pid: process.pid }) };
+const QUEUE: Reply = {
   stdout: JSON.stringify({
     resources: [{ key: "cores", capacity: 16, held: 4, external: 6 }],
     holders: [{ usage: { cpu_measured: true, current_cpu_cores: 2 } }],
     waiters: [{}],
   }),
 };
-const EVENTS = {
+const EVENTS: Reply = {
   stdout: [
     {
       ts: new Date(NOW - 600_000).toISOString(),
@@ -179,7 +180,7 @@ function withThroughput<A, E>(
 const summarize = (
   service: Throughput.Throughput["Service"],
   input: { readonly projectId?: ProjectId } = { projectId: PROJECT_ID },
-  advance = "1 second",
+  advance: Duration.Input = "1 second",
 ) =>
   Effect.gen(function* () {
     const pending = yield* service.summary(input).pipe(Effect.forkChild);

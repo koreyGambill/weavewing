@@ -1,5 +1,5 @@
 // @effect-diagnostics globalDate:off -- Fixtures write journal and log timestamps the way Sparkwing does.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   bucketLandings,
