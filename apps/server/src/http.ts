@@ -570,6 +570,42 @@ export const layerHandoffBlobUploadRoute = HttpRouter.add(
   }).pipe(HttpMiddleware.withLoggerDisabled),
 );
 
+// A pull's download link is its credential too, and its path is never logged.
+export const layerHandoffBlobDownloadRoute = HttpRouter.add(
+  "GET",
+  `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    return yield* blobs
+      .serve(url.value.pathname.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length))
+      .pipe(
+        Effect.map(({ sizeBytes, stream }) =>
+          HttpServerResponse.stream(stream, {
+            contentType: "application/octet-stream",
+            contentLength: sizeBytes,
+            headers: { "cache-control": "no-store" },
+          }),
+        ),
+        Effect.catchTags({
+          HandoffBlobError: (error) =>
+            Effect.succeed(
+              HttpServerResponse.text(error.message, { status: handoffBlobStatus[error.reason] }),
+            ),
+        }),
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to send a handoff blob.", { failure: failureKind(cause) }).pipe(
+            Effect.as(HttpServerResponse.text("Failed to send the download.", { status: 500 })),
+          ),
+        ),
+      );
+  }).pipe(HttpMiddleware.withLoggerDisabled),
+);
+
 const decodeBuildManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Record(

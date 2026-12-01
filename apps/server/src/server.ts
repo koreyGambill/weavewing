@@ -942,6 +942,7 @@ const layerMakeRoutes = Layer.mergeAll(
     StatusSourcesHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     ServerHttp.layerHandoffBlobUploadRoute,
+    ServerHttp.layerHandoffBlobDownloadRoute,
     GuestHttp.layer,
     TailnetHttp.layer.pipe(
       Layer.provide(TailnetConnect.layer.pipe(Layer.provide(TailscaleClient.layerCli))),

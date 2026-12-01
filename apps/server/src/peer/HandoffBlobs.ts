@@ -32,7 +32,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 const Claims = Schema.Struct({
   version: Schema.Literal(1),
-  kind: Schema.Literal("handoff-blob-upload"),
+  kind: Schema.Literals(["handoff-blob-upload", "handoff-blob-download"]),
   instance: Schema.String,
   blobId: Schema.String,
   sizeBytes: Schema.Number,
@@ -61,9 +61,9 @@ export class HandoffBlobError extends Schema.TaggedError<HandoffBlobError>()("Ha
       case "invalid-request":
         return `A handoff blob needs a sha256 and a size from 1 to ${WORKSPACE_BUNDLE_MAX_BYTES} bytes.`;
       case "invalid-token":
-        return "The handoff upload link is invalid or has expired.";
+        return "The handoff link is invalid or has expired.";
       case "spent":
-        return "The handoff upload link was already used.";
+        return "The handoff link was already used.";
       case "size-mismatch":
         return "The handoff upload is not the size its link was issued for.";
       case "hash-mismatch":
@@ -86,9 +86,10 @@ export interface HandoffBlobRef {
 }
 
 /**
- * Receives files a linked machine pushes for a handoff. Each upload link is signed, expires, is
- * bound to one size and sha256, and works once. Staged blobs live in a private directory under
- * server state until a handoff takes them or a sweep removes them.
+ * Moves files between linked machines: those a linked machine pushes for a handoff, and those it
+ * downloads from here for a pull. Each link is signed, expires, is bound to one blob, and works
+ * once. Staged blobs live in a private directory under server state until a handoff takes them, a
+ * download sends them, or a sweep removes them.
  */
 export class HandoffBlobs extends Context.Service<
   HandoffBlobs,
@@ -118,6 +119,30 @@ export class HandoffBlobs extends Context.Service<
     readonly take: (
       blob: HandoffBlobRef,
     ) => Effect.Effect<string, HandoffBlobError | PlatformError.PlatformError, Scope.Scope>;
+    /**
+     * Stages a copy of `file` for `owner` to download once with a GET of `relativeUrl`. The copy
+     * counts toward the owner's cap until it is downloaded or its staged lifetime ends.
+     */
+    readonly offer: (input: {
+      readonly file: string;
+      readonly sizeBytes: number;
+      readonly sha256: string;
+      readonly owner: string;
+    }) => Effect.Effect<
+      { readonly relativeUrl: string; readonly expiresAt: number },
+      HandoffBlobError | PlatformError.PlatformError
+    >;
+    /**
+     * An offered blob's bytes, for the route; the link is spent as this succeeds, and the staged
+     * copy is removed once the stream ends, completed or not.
+     */
+    readonly serve: (token: string) => Effect.Effect<
+      {
+        readonly sizeBytes: number;
+        readonly stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>;
+      },
+      HandoffBlobError | PlatformError.PlatformError
+    >;
   }
 >()("t3/peer/HandoffBlobs") {}
 
@@ -140,6 +165,8 @@ const make = Effect.gen(function* () {
 
   const fail = (reason: HandoffBlobError["reason"]) => new HandoffBlobError({ reason });
   const stagedPath = (blobId: string) => path.join(staging, blobId);
+  // Offered blobs carry a prefix, so `take` can never hand one to a handoff.
+  const offeredPath = (blobId: string) => path.join(staging, `out-${blobId}`);
 
   const ensureStaging = fileSystem
     .makeDirectory(staging, { recursive: true, mode: 0o700 })
@@ -175,60 +202,72 @@ const make = Effect.gen(function* () {
     if (removed > 0) yield* Effect.logInfo("Removed expired handoff blobs.", { removed });
   });
 
+  /** Holds `sizeBytes` of `owner`'s cap for a new blob, and names the blob. */
+  const reserve = Effect.fn("HandoffBlobs.reserve")(function* (input: {
+    readonly sizeBytes: number;
+    readonly sha256: string;
+    readonly owner: string;
+  }) {
+    if (
+      !Number.isInteger(input.sizeBytes) ||
+      input.sizeBytes < 1 ||
+      input.sizeBytes > WORKSPACE_BUNDLE_MAX_BYTES ||
+      !SHA256.test(input.sha256)
+    ) {
+      return yield* fail("invalid-request");
+    }
+    const now = yield* Clock.currentTimeMillis;
+    let owned = 0;
+    for (const [blobId, reservation] of reserved) {
+      if (reservation.until <= now) reserved.delete(blobId);
+      else if (reservation.owner === input.owner) owned += reservation.sizeBytes;
+    }
+    if (owned + input.sizeBytes > HANDOFF_STAGED_BYTES_PER_LINK) return yield* fail("quota");
+    if (lastSweep === undefined || now - lastSweep >= SWEEP_INTERVAL_MS) {
+      lastSweep = now;
+      yield* ensureStaging.pipe(
+        Effect.andThen(sweep(now)),
+        Effect.catch((cause) => Effect.logWarning("Could not sweep handoff blobs.", { cause })),
+      );
+    }
+    const blobId = yield* random.uuidV4().pipe(Effect.orDie);
+    const expiresAt = now + UPLOAD_URL_TTL_MS;
+    reserved.set(blobId, {
+      owner: input.owner,
+      sizeBytes: input.sizeBytes,
+      until: expiresAt + STAGED_TTL_MS,
+    });
+    return { blobId, expiresAt };
+  });
+
+  const signLink = Effect.fn("HandoffBlobs.signLink")(function* (claims: typeof Claims.Type) {
+    const payload = base64UrlEncode(encodeClaims(claims));
+    const signature = yield* signer
+      .sign(payload)
+      .pipe(Effect.mapError((cause) => new HandoffBlobError({ reason: "signing-key", cause })));
+    return `${HANDOFF_BLOB_ROUTE_PREFIX}/${payload}.${signature}`;
+  });
+
   const issueUpload: HandoffBlobs["Service"]["issueUpload"] = Effect.fn("HandoffBlobs.issueUpload")(
     function* (input) {
-      if (
-        !Number.isInteger(input.sizeBytes) ||
-        input.sizeBytes < 1 ||
-        input.sizeBytes > WORKSPACE_BUNDLE_MAX_BYTES ||
-        !SHA256.test(input.sha256)
-      ) {
-        return yield* fail("invalid-request");
-      }
-      const now = yield* Clock.currentTimeMillis;
-      let owned = 0;
-      for (const [blobId, reservation] of reserved) {
-        if (reservation.until <= now) reserved.delete(blobId);
-        else if (reservation.owner === input.owner) owned += reservation.sizeBytes;
-      }
-      if (owned + input.sizeBytes > HANDOFF_STAGED_BYTES_PER_LINK) return yield* fail("quota");
-      if (lastSweep === undefined || now - lastSweep >= SWEEP_INTERVAL_MS) {
-        lastSweep = now;
-        yield* ensureStaging.pipe(
-          Effect.andThen(sweep(now)),
-          Effect.catch((cause) => Effect.logWarning("Could not sweep handoff blobs.", { cause })),
-        );
-      }
-      const blobId = yield* random.uuidV4().pipe(Effect.orDie);
-      const expiresAt = now + UPLOAD_URL_TTL_MS;
-      reserved.set(blobId, {
-        owner: input.owner,
-        sizeBytes: input.sizeBytes,
-        until: expiresAt + STAGED_TTL_MS,
-      });
-      const payload = base64UrlEncode(
-        encodeClaims({
-          version: 1,
-          kind: "handoff-blob-upload",
-          instance,
-          blobId,
-          sizeBytes: input.sizeBytes,
-          sha256: input.sha256,
-          expiresAt,
-        }),
-      );
-      const signature = yield* signer
-        .sign(payload)
-        .pipe(Effect.mapError((cause) => new HandoffBlobError({ reason: "signing-key", cause })));
-      return {
+      const { blobId, expiresAt } = yield* reserve(input);
+      const relativeUrl = yield* signLink({
+        version: 1,
+        kind: "handoff-blob-upload",
+        instance,
         blobId,
-        relativeUrl: `${HANDOFF_BLOB_ROUTE_PREFIX}/${payload}.${signature}`,
+        sizeBytes: input.sizeBytes,
+        sha256: input.sha256,
         expiresAt,
-      };
+      });
+      return { blobId, relativeUrl, expiresAt };
     },
   );
 
-  const validate = Effect.fn("HandoffBlobs.validate")(function* (token: string) {
+  const validate = Effect.fn("HandoffBlobs.validate")(function* (
+    token: string,
+    kind: (typeof Claims.Type)["kind"],
+  ) {
     const [payload, signature, extra] = token.split(".");
     if (!payload || !signature || extra !== undefined) return yield* fail("invalid-token");
     const verified = yield* signer
@@ -242,6 +281,7 @@ const make = Effect.gen(function* () {
     if (
       claims === undefined ||
       claims.instance !== instance ||
+      claims.kind !== kind ||
       !BLOB_ID.test(claims.blobId) ||
       claims.expiresAt <= (yield* Clock.currentTimeMillis)
     ) {
@@ -257,7 +297,7 @@ const make = Effect.gen(function* () {
       readonly body: Stream.Stream<Uint8Array, E>;
     },
   ) {
-    const claims = yield* validate(input.token);
+    const claims = yield* validate(input.token, "handoff-blob-upload");
     if (
       input.contentLength !== undefined &&
       (!/^\d+$/.test(input.contentLength) || Number(input.contentLength) !== claims.sizeBytes)
@@ -329,7 +369,63 @@ const make = Effect.gen(function* () {
     return taken;
   });
 
-  return HandoffBlobs.of({ issueUpload, receive, take });
+  const offer: HandoffBlobs["Service"]["offer"] = Effect.fn("HandoffBlobs.offer")(
+    function* (input) {
+      const { blobId, expiresAt } = yield* reserve(input);
+      const target = offeredPath(blobId);
+      const partPath = `${target}.part-${instance}`;
+      active.add(partPath);
+      yield* ensureStaging.pipe(
+        Effect.andThen(fileSystem.copyFile(input.file, partPath)),
+        Effect.andThen(fileSystem.chmod(partPath, 0o600)),
+        Effect.andThen(fileSystem.rename(partPath, target)),
+        Effect.tapError(() => Effect.sync(() => reserved.delete(blobId))),
+        Effect.ensuring(
+          fileSystem
+            .remove(partPath, { force: true })
+            .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(partPath)))),
+        ),
+      );
+      const relativeUrl = yield* signLink({
+        version: 1,
+        kind: "handoff-blob-download",
+        instance,
+        blobId,
+        sizeBytes: input.sizeBytes,
+        sha256: input.sha256,
+        expiresAt,
+      });
+      return { relativeUrl, expiresAt };
+    },
+  );
+
+  const serve: HandoffBlobs["Service"]["serve"] = Effect.fn("HandoffBlobs.serve")(
+    function* (token) {
+      const claims = yield* validate(token, "handoff-blob-download");
+      if (spent.has(claims.blobId)) return yield* fail("spent");
+      spent.set(claims.blobId, claims.expiresAt);
+      reserved.delete(claims.blobId);
+      const suffix = yield* random.uuidV4().pipe(Effect.orDie);
+      const held = `${offeredPath(claims.blobId)}.taken-${instance}-${suffix}`;
+      const release = fileSystem
+        .remove(held, { force: true })
+        .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(held))));
+      active.add(held);
+      yield* fileSystem.rename(offeredPath(claims.blobId), held).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.fail(fail("missing")),
+        ),
+        Effect.tapError(() => Effect.sync(() => active.delete(held))),
+      );
+      return {
+        sizeBytes: claims.sizeBytes,
+        stream: fileSystem.stream(held).pipe(Stream.ensuring(release)),
+      };
+    },
+  );
+
+  return HandoffBlobs.of({ issueUpload, receive, take, offer, serve });
 });
 
 export const layer = Layer.effect(HandoffBlobs, make);
