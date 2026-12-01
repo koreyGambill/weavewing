@@ -31,6 +31,7 @@ import { threadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadFollowUpsSheet, type MessageMarkKind } from "./ThreadFollowUps";
 import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
+import { ThreadChecklistSheet } from "./checklist/ThreadChecklistSheet";
 import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
 import { ThreadIndexSheet, type ThreadIndexView } from "./thread-index/ThreadIndexSheet";
 
@@ -65,7 +66,7 @@ export function ThreadHeader(props: {
   );
   const recent = useRecentChats({ exclude: props.thread });
   const [openSheet, setOpenSheet] = useState<
-    MessageMarkKind | ThreadIndexView | "details" | "note" | "automations" | null
+    MessageMarkKind | ThreadIndexView | "details" | "note" | "checklist" | "automations" | null
   >(null);
   const capabilities = useEnvironmentServerConfig(props.thread.environmentId)?.environment
     .capabilities;
@@ -142,6 +143,12 @@ export function ThreadHeader(props: {
       });
     }
     if (props.hasSavedThread) {
+      items.push({
+        id: "checklist",
+        title: "Checklist",
+        icon: "checkmark.circle",
+        onPress: () => setOpenSheet("checklist"),
+      });
       items.push({
         id: "note",
         title: "Personal note",
@@ -242,6 +249,13 @@ export function ThreadHeader(props: {
           <ThreadNoteSheet
             environmentId={props.thread.environmentId}
             threadId={props.thread.id}
+            onClose={() => setOpenSheet(null)}
+          />
+        ) : null
+      ) : openSheet === "checklist" ? (
+        props.hasSavedThread ? (
+          <ThreadChecklistSheet
+            threadRef={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
             onClose={() => setOpenSheet(null)}
           />
         ) : null

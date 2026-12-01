@@ -222,6 +222,13 @@ and dropped items when you need them. These choices stay on this device. Your ow
 open items count in the thread's **Waiting on you** strip (see
 [Thread workspace](reviews.md#waiting-on-you)).
 
+On mobile, open **Checklist** from a saved thread's actions menu. It shows the same
+items in their hierarchy, filters them by who is responsible, and shows closed items on
+request. Tap an item's circle to mark it done or reopen it, or use its menu to edit its
+text, details and owner or add a sub-item. Reordering and indenting stay on web and
+desktop. If an item changes on another device while you edit it, your draft stays so you
+can copy it before discarding.
+
 QA is paused: agents are not offered the evidence tools and are not asked to record landings, and clients hide Evidence and QA cards. QA changes still pending are kept as they were, but nothing shows or counts them as waiting on you, holds a thread from settling over them, or mentions them to an agent until QA returns.
 
 **Evidence** is the proof behind each land: what you asked for, the commits,

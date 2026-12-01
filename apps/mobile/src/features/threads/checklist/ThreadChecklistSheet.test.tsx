@@ -1,0 +1,222 @@
+import {
+  EnvironmentId,
+  ThreadId,
+  ThreadWorkspaceError,
+  type ListItem,
+  type ThreadListUpdateInput,
+} from "@t3tools/contracts";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { scopedThreadKey } from "../../../lib/scopedEntities";
+import { discardChecklistDraft, editChecklistDraft } from "./checklistDraft";
+
+type Read = {
+  data: ReadonlyArray<unknown> | null;
+  failure: unknown;
+  error: string | null;
+  denied: boolean;
+  isPending: boolean;
+  refresh: () => void;
+};
+
+const harness = vi.hoisted(() => ({
+  canWrite: true,
+  read: null as Read | null,
+  checklist: null as { revision: number; items: ReadonlyArray<ListItem> } | null,
+  write: vi.fn(),
+}));
+
+vi.mock("react-native", () => ({
+  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Pressable: ({
+    children,
+    onPress,
+    disabled,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress: () => void;
+    disabled?: boolean;
+    accessibilityLabel?: string;
+  }) => (
+    <button type="button" aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.canWrite }));
+vi.mock("../../../components/ui/AppText", () => ({
+  AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  AppTextInput: ({ value, accessibilityLabel }: { value: string; accessibilityLabel: string }) => (
+    <textarea aria-label={accessibilityLabel} value={value} readOnly />
+  ),
+}));
+vi.mock("../../../components/ui/Button", () => ({
+  Button: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+  }) => (
+    <button type="button" disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../../components/ui/FitSheet", () => ({
+  FitSheet: ({ children, footer }: { children: ReactNode; footer?: ReactNode }) => (
+    <>
+      {children}
+      {footer}
+    </>
+  ),
+}));
+vi.mock("../../../components/ui/Sheet", () => ({
+  Sheet: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../../../components/ui/Notice", () => ({
+  Notice: ({ message }: { message: string }) => <p>{message}</p>,
+}));
+vi.mock("../../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
+vi.mock("../../../components/ui/Menu", () => ({
+  Menu: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
+vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../../components/ui/Dialog", () => ({ confirm: vi.fn() }));
+vi.mock("../../../components/RelativeTime", () => ({ RelativeTime: () => null }));
+vi.mock("../../../lib/copyTextWithHaptic", () => ({
+  copyTextWithHaptic: vi.fn(),
+  tryCopyTextWithHaptic: vi.fn(),
+}));
+vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../../state/thread-checklist", () => ({
+  updateThreadChecklist: { permissionAtom: () => ({}) },
+  useThreadChecklist: () => ({ read: harness.read, checklist: harness.checklist }),
+  writeThreadChecklist: (_ref: unknown, input: Omit<ThreadListUpdateInput, "threadId">) =>
+    harness.write(input),
+}));
+
+import { ThreadChecklistSheet } from "./ThreadChecklistSheet";
+
+const environmentId = EnvironmentId.make("sample-environment");
+const threadId = ThreadId.make("sample-thread");
+const draftKey = scopedThreadKey(environmentId, threadId);
+
+const item = (id: string, overrides: Partial<ListItem> = {}): ListItem => ({
+  id,
+  text: `Item ${id}`,
+  state: "open",
+  owner: "agent",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  doneAt: null,
+  details: "",
+  parentId: null,
+  links: [],
+  ...overrides,
+});
+
+function ready(items: ReadonlyArray<ListItem>, revision = 4) {
+  harness.checklist = { revision, items };
+  harness.read = {
+    data: [
+      { threadId, threadTitle: "Sample", revision, items, summaryNotes: "", childPreamble: "" },
+    ],
+    failure: null,
+    error: null,
+    denied: false,
+    isPending: false,
+    refresh: vi.fn(),
+  };
+}
+
+async function openSheet() {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <ThreadChecklistSheet threadRef={{ environmentId, threadId }} onClose={() => {}} />,
+    ),
+  );
+  const button = (label: string) =>
+    Array.from(container.querySelectorAll("button")).find(
+      (node) => node.textContent === label || node.getAttribute("aria-label") === label,
+    );
+  return {
+    container,
+    button,
+    press: (label: string) => act(async () => button(label)!.click()),
+    [Symbol.asyncDispose]: async () => {
+      await act(async () => root.unmount());
+    },
+  };
+}
+
+afterEach(() => {
+  discardChecklistDraft(draftKey);
+  harness.canWrite = true;
+  harness.write.mockReset();
+});
+
+it("shows a read-only checklist without its write controls", async () => {
+  ready([item("root"), item("child", { parentId: "root", owner: "you" })]);
+  harness.canWrite = false;
+  await using sheet = await openSheet();
+
+  expect(sheet.container.textContent).toContain("Item child");
+  expect(sheet.container.textContent).toContain("read-only");
+  expect(sheet.button("Add item")).toBeUndefined();
+  expect(sheet.button("Mark done: Item root")?.disabled).toBe(true);
+});
+
+it("marks an item done against the checklist's revision", async () => {
+  ready([item("root")], 9);
+  harness.write.mockResolvedValue({ revision: 10, items: [] });
+  await using sheet = await openSheet();
+
+  await sheet.press("Mark done: Item root");
+
+  expect(harness.write).toHaveBeenCalledWith({
+    expectedRevision: 9,
+    changes: [{ id: "root", state: "done" }],
+  });
+});
+
+it("keeps a new item's text when the save is refused", async () => {
+  ready([]);
+  harness.write.mockRejectedValue(
+    new ThreadWorkspaceError({ code: "conflict", message: "Stale." }),
+  );
+  await using sheet = await openSheet();
+
+  await sheet.press("Add item");
+  await act(async () => editChecklistDraft(draftKey, { text: "Call the vendor" }));
+  await sheet.press("Save");
+
+  expect(harness.write).toHaveBeenCalledWith({
+    expectedRevision: 4,
+    changes: [{ text: "Call the vendor", owner: "you", parentId: null }],
+  });
+  expect(sheet.container.querySelector("textarea")?.value).toBe("Call the vendor");
+  expect(sheet.container.textContent).toContain("The checklist changed while saving.");
+});
+
+it("explains when the server is too old to read checklists", async () => {
+  harness.checklist = null;
+  harness.read = {
+    data: null,
+    failure: new Error("Unknown request tag: threadWorkspace.listRead"),
+    error: "Unknown request tag: threadWorkspace.listRead",
+    denied: false,
+    isPending: false,
+    refresh: vi.fn(),
+  };
+  await using sheet = await openSheet();
+
+  expect(sheet.container.textContent).toContain("server is too old");
+});
