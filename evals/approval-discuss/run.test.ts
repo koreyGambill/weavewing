@@ -1,5 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { claudeAnswer, followUp, loginWriteBack } from "./agents.ts";
+import { claudeAnswer, codexHome, followUp } from "./agents.ts";
 import { cases, type Case } from "./cases.ts";
 import { casePasses, grade, type Step } from "./grade.ts";
 
@@ -185,23 +189,35 @@ describe("grade a discussion queued for the next turn", () => {
   });
 });
 
-describe("write back a refreshed Codex login", () => {
-  it.each([
-    ["the run did not refresh it", { copied: "a", scratch: "a", live: "a" }, "unchanged"],
-    [
-      "the run refreshed it and the live file is as copied",
-      { copied: "a", scratch: "b", live: "a" },
-      "write-back",
-    ],
-    ["the live file changed during the run", { copied: "a", scratch: "b", live: "c" }, "conflict"],
-    [
-      "the live file was removed during the run",
-      { copied: "a", scratch: "b", live: undefined },
-      "conflict",
-    ],
-    ["only the live file changed", { copied: "a", scratch: "a", live: "c" }, "unchanged"],
-  ] as const)("%s", (_name, hashes, decision) => {
-    expect(loginWriteBack(hashes)).toBe(decision);
+describe("the eval's Codex home", () => {
+  const scratch = () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "approval-discuss-home-"));
+    return { dir, [Symbol.dispose]: () => NodeFS.rmSync(dir, { recursive: true, force: true }) };
+  };
+
+  it("uses a signed-in eval home and leaves both logins as they are", () => {
+    using evalHome = scratch();
+    using live = scratch();
+    NodeFS.writeFileSync(NodePath.join(evalHome.dir, "auth.json"), "eval");
+    NodeFS.writeFileSync(NodePath.join(live.dir, "auth.json"), "live");
+    expect(codexHome(evalHome.dir, live.dir)).toBe(evalHome.dir);
+    expect(NodeFS.readFileSync(NodePath.join(evalHome.dir, "auth.json"), "utf8")).toBe("eval");
+    expect(NodeFS.readFileSync(NodePath.join(live.dir, "auth.json"), "utf8")).toBe("live");
+    expect(NodeFS.readdirSync(live.dir)).toEqual(["auth.json"]);
+  });
+
+  it("asks for a one-time login when the eval home has none", () => {
+    using evalHome = scratch();
+    using live = scratch();
+    expect(() => codexHome(evalHome.dir, live.dir)).toThrow(
+      `CODEX_HOME=${evalHome.dir} codex login`,
+    );
+  });
+
+  it("refuses the live Codex home", () => {
+    using live = scratch();
+    NodeFS.writeFileSync(NodePath.join(live.dir, "auth.json"), "live");
+    expect(() => codexHome(live.dir, live.dir)).toThrow(/is your live one/);
   });
 });
 

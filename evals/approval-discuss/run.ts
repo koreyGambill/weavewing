@@ -92,35 +92,31 @@ const providerOf = (model: string) =>
 async function sample(model: string, variant: TextVariant): Promise<ReadonlyArray<Row>> {
   const provider = providerOf(model);
   const home = provider === "codex" ? codexHome() : undefined;
-  try {
-    const jobs = selected.flatMap((entry) =>
-      Array.from({ length: Number(values.samples) }, (_, sample) => async (): Promise<Row> => {
-        const base = { case: entry.id, sample, model, text: variant };
-        let result: Sample;
-        try {
-          result = home
-            ? await codexSample(entry, model, variant, home.dir)
-            : provider === "antigravity"
-              ? await antigravitySample(entry, model, variant)
-              : await claudeSample(entry, model, variant);
-        } catch (error) {
-          result = { error: String(error) };
-        }
-        const row: Row = {
-          ...base,
-          ...result,
-          ...(result.transcript ? grade(entry, result.transcript) : {}),
-        };
-        process.stdout.write(
-          `${entry.id} #${sample}: ${row.error ? `error: ${row.error}` : `${row.pass ? "pass" : "fail"}, ${row.reason}`}\n`,
-        );
-        return row;
-      }),
-    );
-    return await pool(jobs, Number(values.concurrency));
-  } finally {
-    home?.[Symbol.dispose]();
-  }
+  const jobs = selected.flatMap((entry) =>
+    Array.from({ length: Number(values.samples) }, (_, sample) => async (): Promise<Row> => {
+      const base = { case: entry.id, sample, model, text: variant };
+      let result: Sample;
+      try {
+        result = home
+          ? await codexSample(entry, model, variant, home)
+          : provider === "antigravity"
+            ? await antigravitySample(entry, model, variant)
+            : await claudeSample(entry, model, variant);
+      } catch (error) {
+        result = { error: String(error) };
+      }
+      const row: Row = {
+        ...base,
+        ...result,
+        ...(result.transcript ? grade(entry, result.transcript) : {}),
+      };
+      process.stdout.write(
+        `${entry.id} #${sample}: ${row.error ? `error: ${row.error}` : `${row.pass ? "pass" : "fail"}, ${row.reason}`}\n`,
+      );
+      return row;
+    }),
+  );
+  return await pool(jobs, Number(values.concurrency));
 }
 
 const rows = values.from

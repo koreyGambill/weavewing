@@ -1,7 +1,6 @@
 // Drives a real Claude or Codex turn in a scratch project and answers its approval requests. Eval-only Node plumbing.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -265,72 +264,36 @@ export async function claudeSample(
   }
 }
 
-/**
- * Whether a run's refreshed Codex login goes back to the live file: only when the run refreshed it
- * and nothing else changed the live file since the copy, such as a live client or a new login.
- */
-export const loginWriteBack = (hashes: {
-  readonly copied: string;
-  readonly scratch: string;
-  readonly live: string | undefined;
-}) =>
-  hashes.scratch === hashes.copied
-    ? "unchanged"
-    : hashes.live === hashes.copied
-      ? "write-back"
-      : "conflict";
-
-const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
-const readIfPresent = (file: string) => {
+/** Where a Codex home lives: `$CODEX_HOME` for Codex itself, or `~/.codex`. */
+const liveCodexHome = () => process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex");
+const realPath = (path: string) => {
   try {
-    return NodeFS.readFileSync(file, "utf8");
+    return NodeFS.realpathSync(path);
   } catch {
-    return undefined;
+    return NodePath.resolve(path);
   }
 };
 
-/** A Codex home for one run: a copy of the local login and nothing else, so local instructions, hooks and MCP servers stay out. */
-export const codexHome = () => {
-  const real = NodePath.join(
-    process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex"),
-    "auth.json",
-  );
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "approval-discuss-codex-"));
-  const copy = NodePath.join(dir, "auth.json");
-  const login = NodeFS.readFileSync(real, "utf8");
-  const copied = sha256(login);
-  NodeFS.writeFileSync(copy, login, { mode: 0o600 });
-  NodeFS.writeFileSync(NodePath.join(dir, "config.toml"), "");
-  return {
-    dir,
-    [Symbol.dispose]: () => {
-      // A refresh rotates the refresh token, so the live login needs the new one unless it moved on.
-      const latest = NodeFS.readFileSync(copy, "utf8");
-      const live = readIfPresent(real);
-      const decision = loginWriteBack({
-        copied,
-        scratch: sha256(latest),
-        live: live === undefined ? undefined : sha256(live),
-      });
-      if (decision === "write-back") {
-        const temp = NodePath.join(
-          NodePath.dirname(real),
-          `.auth.json.${process.pid}.${NodeCrypto.randomUUID()}.tmp`,
-        );
-        try {
-          NodeFS.writeFileSync(temp, latest, { mode: 0o600, flag: "wx" });
-          NodeFS.renameSync(temp, real);
-        } finally {
-          NodeFS.rmSync(temp, { force: true });
-        }
-      }
-      if (decision === "conflict")
-        process.stderr.write(
-          `The Codex login changed during the run, so ${real} was left as it is. If Codex asks you to log in again, run \`codex login\`.\n`,
-        );
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    },
-  };
+/**
+ * The eval's own Codex home: `$APPROVAL_DISCUSS_CODEX_HOME`, or `~/.codex-evals`. It holds a login
+ * made for the eval and nothing of yours, so your AGENTS.md, hooks, skills and plugins stay out,
+ * which `-c` overrides cannot promise for the global AGENTS.md. Codex refreshes that login in place;
+ * the eval never reads or writes any `auth.json`, so it cannot overwrite your live login.
+ */
+export const codexHome = (
+  dir = process.env.APPROVAL_DISCUSS_CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex-evals"),
+  live = liveCodexHome(),
+) => {
+  const setup = `CODEX_HOME=${dir} codex login`;
+  if (realPath(dir) === realPath(live))
+    throw new Error(
+      `The eval's Codex home is your live one (${dir}). Point APPROVAL_DISCUSS_CODEX_HOME elsewhere, then run \`${setup}\`.`,
+    );
+  if (!NodeFS.existsSync(NodePath.join(dir, "auth.json")))
+    throw new Error(
+      `The eval's Codex home ${dir} has no login. Sign it in once with \`${setup}\`; it stays separate from your own Codex login.`,
+    );
+  return dir;
 };
 
 type RpcMessage = {
