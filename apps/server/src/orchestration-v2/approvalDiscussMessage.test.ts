@@ -7,12 +7,23 @@ it("names the discussed action so two discussions without notes stay distinct", 
   const second = approvalDiscussMessage({ action: "git push --force", feedback: " " });
   assert.notEqual(first, second);
   assert.include(first, "`rm -rf build`");
-  assert.match(first, /request it again\.$/);
+  assert.include(approvalDiscussMessage({ action: " ", feedback: undefined }), "that tool call");
+});
+
+it("asks for an explanation and the same call again, and ends with the user's note", () => {
+  const plain = approvalDiscussMessage({ action: "rm -rf build", feedback: undefined });
+  assert.match(plain, /explain|say what it does/i);
+  assert.match(plain, /same call again/);
   const noted = approvalDiscussMessage({ action: "rm -rf build", feedback: " Is it tracked? " });
-  assert.match(noted, /answer what I ask below.*\n\nIs it tracked\?$/s);
+  assert.match(noted, /answer my note/);
+  assert.isTrue(noted.endsWith("\n\nIs it tracked?"));
+});
+
+it("quotes a long action only in part", () => {
   const long = approvalDiscussMessage({
     action: `printf '${"x".repeat(500)}'`,
     feedback: undefined,
   });
-  assert.isBelow(long.length, 400);
+  assert.isBelow(long.length, 600);
+  assert.include(long, "…`");
 });

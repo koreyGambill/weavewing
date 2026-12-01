@@ -1550,6 +1550,7 @@ describe("ClaudeAdapterV2 session permissions", () => {
       "The user declined this tool call and said:\nUse the dry-run flag first.",
     );
 
+    // The discussion follows as the user's next message, so the denial only ends the turn.
     const discussed = ClaudeAdapterV2.permissionResultFromDecision({
       toolName: "Bash",
       decision: "discuss",
@@ -1561,10 +1562,9 @@ describe("ClaudeAdapterV2 session permissions", () => {
     if (discussed.behavior !== "deny") return;
     assert.equal(discussed.interrupt, undefined);
     assert.equal(discussed.decisionClassification, "user_reject");
-    assert.match(discussed.message, /not refused/);
-    assert.match(discussed.message, /explain/i);
-    assert.match(discussed.message, /request it again/);
-    assert.isTrue(discussed.message.endsWith("\nWhich targets does it build?"));
+    assert.match(discussed.message, /discuss/);
+    assert.match(discussed.message, /end your turn/i);
+    assert.notInclude(discussed.message, "Which targets");
   });
 
   it("forces suggested permission updates to session scope", () => {

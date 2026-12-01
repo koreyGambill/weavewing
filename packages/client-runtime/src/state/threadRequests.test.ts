@@ -4,6 +4,9 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  ProviderInstanceId,
+  RunId,
+  approvalDiscussionMessageId,
   ThreadId,
   type ScopedThreadRef,
   NodeId,
@@ -403,6 +406,7 @@ describe("approval cards", () => {
     runtimeRequests: OrchestrationV2ThreadProjection["runtimeRequests"],
   ) => ({
     runtimeRequests,
+    runs: [] as OrchestrationV2ThreadProjection["runs"],
     providerTurns: [
       {
         id: turnId,
@@ -455,7 +459,7 @@ describe("approval cards", () => {
     });
   });
 
-  it("reports each resolution, and a discussion only until the agent asks again or the turn ends", () => {
+  it("reports each resolution, and a discussion recorded without a message only while its turn runs", () => {
     const resolved = { status: "resolved" as const, resolvedAt: v2Now };
     const requests = [
       approvalRequest("waiting"),
@@ -504,7 +508,7 @@ describe("approval cards", () => {
     expect(labels(offered.menu)).toEqual(["This session"]);
   });
 
-  it("ends a discussion only when the agent asks for another approval after it, in its turn", () => {
+  it("ends a discussion recorded without a message when the agent asks again in its turn", () => {
     const at = (seconds: number) => DateTime.add(v2Now, { seconds });
     const discussedA = approvalRequest("a", {
       status: "resolved",
@@ -536,6 +540,65 @@ describe("approval cards", () => {
     });
     expect(statusOfA("running", [otherTurn])).toBe("discussing");
     expect(statusOfA("completed", [])).toBe("discussed");
+  });
+
+  it("keeps a discussion open until its run ends or the agent asks again in that run", () => {
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    const discussed = approvalRequest("discussed", {
+      status: "resolved",
+      resolvedAt: at(1),
+      decision: "decline",
+      discussed: true,
+    });
+    const discussion = {
+      id: RunId.make("discussion-run"),
+      threadId: v2Projection.thread.id,
+      ordinal: 2,
+      providerInstanceId: ProviderInstanceId.make("claude"),
+      modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" },
+      providerThreadId: null,
+      userMessageId: approvalDiscussionMessageId(discussed.id),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      requestedAt: at(1),
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    } satisfies OrchestrationV2ThreadProjection["runs"][number];
+    const statusOf = (
+      runs: OrchestrationV2ThreadProjection["runs"],
+      others: OrchestrationV2ThreadProjection["runtimeRequests"] = [],
+    ) =>
+      createApprovalCardsProjector()({
+        ...withTurn("completed", [discussed, ...others]),
+        runs,
+        turnItems: [],
+      }).statuses.get(discussed.id);
+    // The discussed turn has ended and the discussion waits its turn.
+    expect(statusOf([discussion])).toBe("discussing");
+    const running = { ...discussion, status: "running" as const, startedAt: at(3) };
+    // A parallel call in the discussed turn asked before the discussion started.
+    expect(statusOf([running], [approvalRequest("parallel", { createdAt: at(2) })])).toBe(
+      "discussing",
+    );
+    expect(statusOf([running], [approvalRequest("again", { createdAt: at(4) })])).toBe("discussed");
+    expect(statusOf([{ ...running, status: "completed", completedAt: at(5) }])).toBe("discussed");
+    expect(statusOf([{ ...discussion, status: "cancelled" }])).toBe("discussed");
+    const merged = {
+      ...discussion,
+      id: RunId.make("merged"),
+      status: "cancelled" as const,
+      mergedIntoRunId: RunId.make("host"),
+    };
+    const host = {
+      ...running,
+      id: RunId.make("host"),
+      userMessageId: MessageId.make("other"),
+      inputMessageIds: [MessageId.make("other"), approvalDiscussionMessageId(discussed.id)],
+    };
+    expect(statusOf([merged, host])).toBe("discussing");
   });
 
   it("keeps the discussed card and its statuses while nothing they show changes", () => {

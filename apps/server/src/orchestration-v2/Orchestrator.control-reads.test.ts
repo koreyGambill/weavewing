@@ -20,6 +20,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  approvalDiscussionMessageId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -405,7 +406,7 @@ it.effect(
 );
 
 it.effect(
-  "discusses an approval as a discussed decline that a native provider carries itself",
+  "discusses an approval as a decline followed by the discussion as the user's next turn",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -492,17 +493,16 @@ it.effect(
         decision: "discuss",
         feedback: question,
       });
+      // Even a provider that takes feedback gets no note: the note travels in the message.
+      const effects = (yield* outbox.listByCommandId(nativeId)).map((effect) => effect.request);
       assert.deepEqual(
-        (yield* outbox.listByCommandId(nativeId)).map((effect) => effect.request),
-        [
-          {
-            type: "runtime-request.respond",
-            providerSessionId: sessionId,
-            requestId: RuntimeRequestId.make("native"),
-            decision: "discuss",
-            feedback: question,
-          },
-        ],
+        effects.find((request) => request.type === "runtime-request.respond"),
+        {
+          type: "runtime-request.respond",
+          providerSessionId: sessionId,
+          requestId: RuntimeRequestId.make("native"),
+          decision: "discuss",
+        },
       );
 
       const projection = yield* projections.getThreadProjection(threadId);
@@ -510,6 +510,12 @@ it.effect(
         projection.runtimeRequests.find((request) => request.id === "native"),
         { status: "resolved", decision: "decline", discussed: true },
       );
+      const discussionId = approvalDiscussionMessageId(RuntimeRequestId.make("native"));
+      assert.include(
+        projection.messages.find((message) => message.id === discussionId)?.text,
+        question,
+      );
+      assert.isDefined(projection.runs.find((run) => run.userMessageId === discussionId));
     }).pipe(Effect.provide(layerTest)),
 );
 

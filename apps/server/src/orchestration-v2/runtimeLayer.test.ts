@@ -24,6 +24,7 @@ import {
   MessageId,
   NodeId,
   RuntimeRequestId,
+  approvalDiscussionMessageId,
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2Run,
@@ -2178,7 +2179,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
   );
 
   it.effect.each(["runs on", "ends at the decline"] as const)(
-    "steers a discussion only after its decline, and follows up when the turn %s",
+    "queues a discussion behind its decline, never steering it, when the turn %s",
     (outcome) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2376,19 +2377,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 
         const text = approvalDiscussMessage({ action: "rm -rf build", feedback: undefined });
         assert.include(text, "`rm -rf build`");
-        if (!ends) {
-          assert.deepEqual(calls, ["respond: decline", `steer: ${text}`]);
-          return;
-        }
-        // The turn ended at the decline, so the discussion starts the next run instead.
-        assert.deepEqual(calls, ["respond: decline"]);
+        // Mid-turn, an agent may answer only in its thinking, so the discussion waits for the turn to end.
+        assert.deepEqual(calls, ["respond: discuss"]);
         const after = yield* orchestrator.getThreadProjection(threadId);
         const followUp = after.runs.find(
-          (candidate) =>
-            candidate.userMessageId === MessageId.make(`approval-discuss:${requestId}`),
+          (candidate) => candidate.userMessageId === approvalDiscussionMessageId(requestId),
         );
         assert.isDefined(followUp);
         assert.notEqual(followUp?.id, run.id);
+        if (!ends) assert.equal(followUp?.status, "queued");
         assert.equal(
           after.messages.find((message) => message.id === followUp?.userMessageId)?.text,
           text,

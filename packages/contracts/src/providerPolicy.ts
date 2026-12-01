@@ -66,9 +66,9 @@ export const ProviderApprovalOptionDecision = Schema.Literals([
 export type ProviderApprovalOptionDecision = typeof ProviderApprovalOptionDecision.Type;
 
 /**
- * An answer to an approval. `discuss` is not a refusal: the tool does not run, and the agent is
- * asked to explain it and request it again. The request records it as a `decline` that was
- * `discussed`, which clients that predate it already understand.
+ * An answer to an approval. `discuss` is not a refusal: the tool does not run, and the user's next
+ * message asks the agent to explain it and ask for it again. The request records it as a
+ * `decline` that was `discussed`, which clients that predate it already understand.
  */
 export const ProviderApprovalDecision = Schema.Literals([
   ...ProviderApprovalOptionDecision.literals,

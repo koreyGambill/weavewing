@@ -1634,6 +1634,13 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
+/**
+ * The user's message that carries the discussion of a `discussed` approval. It starts the run in
+ * which the agent explains the request, so clients follow that run to know the discussion is open.
+ */
+export const approvalDiscussionMessageId = (requestId: RuntimeRequestId) =>
+  MessageId.make(`approval-discuss:${requestId}`);
+
 const SubagentNotificationSource = Schema.Struct({
   kind: Schema.Literal("subagent"),
   childThreadId: Schema.optional(ThreadId),

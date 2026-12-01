@@ -2,8 +2,8 @@
 const ACTION_QUOTE_LIMIT = 200;
 
 /**
- * The user's message that follows a declined approval the user wants to discuss, for providers
- * told only that the call was declined. It names the action, so two discussions stay distinct.
+ * The user's next message after they discuss an approval, which the provider only declined; it
+ * names the action, so two discussions stay distinct.
  *
  * @example
  * approvalDiscussMessage({ action: "rm -rf build", feedback: "Is it tracked?" });
@@ -17,9 +17,10 @@ export function approvalDiscussMessage(input: {
   const quoted = !action
     ? "that tool call"
     : `\`${action.length > ACTION_QUOTE_LIMIT ? `${action.slice(0, ACTION_QUOTE_LIMIT - 1)}…` : action}\``;
-  const ask = `I declined ${quoted} only to discuss it, not to refuse it. Explain what it does and why you need it`;
-  const text = input.feedback?.trim();
-  return text
-    ? `${ask}, answer what I ask below, then request it again.\n\n${text}`
-    : `${ask}, then request it again.`;
+  const note = input.feedback?.trim();
+  const explain = note
+    ? "say what it does and why you need it, and answer my note below"
+    : "say what it does and why you need it";
+  const ask = `I declined ${quoted} only to discuss it, not to refuse it, so you may call it again. In your reply, ${explain}. Then make the same call again in that reply, so the approval prompt comes back to me. Don't ask me in text whether to go ahead.`;
+  return note ? `${ask}\n\n${note}` : ask;
 }

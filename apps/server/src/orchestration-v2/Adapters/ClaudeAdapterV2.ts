@@ -4827,13 +4827,11 @@ export function permissionResultFromDecision(input: {
 
   const feedback = input.feedback?.trim();
   if (input.decision === "discuss") {
-    const ask =
-      "The user has not refused this tool call; they want to discuss it before approving. Explain what it does and why you need it";
+    // The discussion follows as the user's next message, which Claude answers in visible text.
     return {
       behavior: "deny",
-      message: feedback
-        ? `${ask}, answer what they asked, then request it again. The user said:\n${feedback}`
-        : `${ask}, then request it again.`,
+      message:
+        "The user paused this tool call to discuss it, so it did not run. End your turn now without retrying it or working around it; their message follows.",
       toolUseID: input.toolUseID,
       decisionClassification: "user_reject",
     };

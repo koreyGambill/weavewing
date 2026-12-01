@@ -11,6 +11,7 @@ import type {
   ProviderRequestKind,
   RuntimeRequestId,
 } from "@t3tools/contracts";
+import { approvalDiscussionMessageId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
@@ -85,7 +86,7 @@ export interface ThreadPendingApproval {
   readonly supportsDiscuss?: boolean;
 }
 
-/** Where an approval stands; `discussing` lasts until the agent asks again or its turn ends. */
+/** Where an approval stands; `discussing` lasts until the agent asks again or its discussion ends. */
 export type ThreadApprovalStatus =
   | "waiting"
   | "approved"
@@ -129,26 +130,24 @@ function threadApproval(
 }
 
 /**
- * The status of every approval request in a thread. A discussed request is `discussing` while its
- * provider turn runs and the agent has not asked for another approval in that turn since the
- * discussion; then it is `discussed`. Questions and other request kinds do not end a discussion.
+ * The status of every approval request in a thread. A discussed request is `discussing` until its
+ * discussion run ends or the agent asks for another approval in it; then it is `discussed`.
+ * Questions and other request kinds do not end a discussion.
  */
 function deriveApprovalStatuses(
-  projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns">,
+  projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "runs">,
 ): Map<RuntimeRequestId, ThreadApprovalStatus> {
   const approvals = projection.runtimeRequests.filter(isApprovalRequest);
-  const askedAgain = (discussed: ApprovalRequest) => {
-    const discussedAt = discussed.resolvedAt ?? discussed.createdAt;
-    return approvals.some(
+  const askedSince = (discussed: ApprovalRequest, since: DateTime.Utc, sameTurn: boolean) =>
+    approvals.some(
       (other) =>
         other !== discussed &&
-        other.providerTurnId === discussed.providerTurnId &&
-        DateTime.isGreaterThan(other.createdAt, discussedAt),
+        (!sameTurn || other.providerTurnId === discussed.providerTurnId) &&
+        DateTime.isGreaterThan(other.createdAt, since),
     );
-  };
   const statuses = new Map<RuntimeRequestId, ThreadApprovalStatus>();
   for (const request of approvals) {
-    statuses.set(request.id, approvalStatus(request, askedAgain, projection.providerTurns));
+    statuses.set(request.id, approvalStatus(request, askedSince, projection));
   }
   return statuses;
 }
@@ -169,7 +168,7 @@ export function createApprovalCardsProjector() {
   let previous: ThreadApprovalCards = { statuses: new Map(), discussing: null };
   let previousItem: ThreadStructure["turnItems"][number] | undefined;
   return (
-    projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "turnItems">,
+    projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "runs" | "turnItems">,
   ): ThreadApprovalCards => {
     const statuses = deriveApprovalStatuses(projection);
     // Of several open discussions, the latest one keeps its card open.
@@ -213,10 +212,30 @@ export function createApprovalCardsProjector() {
   };
 }
 
+const OPEN_RUN_STATUSES: ReadonlySet<ThreadStructure["runs"][number]["status"]> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/** The run that answers a discussion: the one its message started, or the run it merged into. */
+function discussionRun(request: ApprovalRequest, runs: ThreadStructure["runs"]) {
+  const messageId = approvalDiscussionMessageId(request.id);
+  const run = runs.find(
+    (candidate) =>
+      candidate.userMessageId === messageId || candidate.inputMessageIds?.includes(messageId),
+  );
+  return run?.mergedIntoRunId === undefined
+    ? run
+    : (runs.find((candidate) => candidate.id === run.mergedIntoRunId) ?? run);
+}
+
 function approvalStatus(
   request: ApprovalRequest,
-  askedAgain: (discussed: ApprovalRequest) => boolean,
-  providerTurns: ThreadStructure["providerTurns"],
+  askedSince: (discussed: ApprovalRequest, since: DateTime.Utc, sameTurn: boolean) => boolean,
+  projection: Pick<ThreadStructure, "providerTurns" | "runs">,
 ): ThreadApprovalStatus {
   switch (request.status) {
     case "pending":
@@ -228,8 +247,19 @@ function approvalStatus(
       break;
   }
   if (request.discussed) {
-    const turn = providerTurns.find((candidate) => candidate.id === request.providerTurnId);
-    return (turn?.status === "running" || turn?.status === "pending") && !askedAgain(request)
+    const run = discussionRun(request, projection.runs);
+    if (run !== undefined)
+      return OPEN_RUN_STATUSES.has(run.status) &&
+        (run.startedAt === null || !askedSince(request, run.startedAt, false))
+        ? "discussing"
+        : "discussed";
+    // A discussion recorded before discussions became messages stays open while its turn runs.
+    const turn = projection.providerTurns.find(
+      (candidate) => candidate.id === request.providerTurnId,
+    );
+    const discussedAt = request.resolvedAt ?? request.createdAt;
+    return (turn?.status === "running" || turn?.status === "pending") &&
+      !askedSince(request, discussedAt, true)
       ? "discussing"
       : "discussed";
   }

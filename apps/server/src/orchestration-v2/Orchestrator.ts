@@ -25,6 +25,7 @@ import {
   isIndefiniteThreadSnooze,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   EVIDENCE_PROMPT_ORIGIN_EVENT,
+  approvalDiscussionMessageId,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -12840,9 +12841,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "Feedback requires a live approval that supports it and a decline or discuss decision.",
         });
       }
-      // Without native feedback, the provider gets a plain decline and the discussion follows as a message.
-      const discussAsMessage =
-        command.decision === "discuss" && liveCapability?.supportsFeedback !== true;
+      // The provider only declines, and the discussion waits for the next turn: an agent answers a
+      // new turn in visible text, where mid-turn it may answer only in its thinking.
+      const discussed = command.decision === "discuss";
       const providerSessionId =
         runtimeRequest.responseCapability.type === "live"
           ? runtimeRequest.responseCapability.providerSessionId
@@ -12954,7 +12955,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
-      if (command.feedback !== undefined && !discussAsMessage) {
+      if (command.feedback !== undefined && !discussed) {
         const messageId = MessageId.make(`approval-feedback:${command.requestId}`);
         // Record the reply for every client without dispatching a prompt to the parent agent.
         yield* emitEvent({
@@ -13130,8 +13131,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "runtime-request.respond",
             providerSessionId,
             requestId: command.requestId,
-            ...(discussAsMessage
-              ? { decision: "decline" as const }
+            ...(discussed
+              ? { decision: "discuss" as const }
               : {
                   ...(command.decision === undefined ? {} : { decision: command.decision }),
                   ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
@@ -13140,14 +13141,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
-      if (!discussAsMessage) return;
+      if (!discussed) return;
       yield* dispatchMessage(
         {
           type: "message.dispatch",
           origin: { kind: "user" },
           commandId: command.commandId,
           threadId: command.threadId,
-          messageId: MessageId.make(`approval-discuss:${command.requestId}`),
+          messageId: approvalDiscussionMessageId(command.requestId),
           text: approvalDiscussMessage({
             action:
               approvalTurnItem?.type === "approval_request" ? approvalTurnItem.prompt : undefined,
@@ -13156,7 +13157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           attachments: [],
           createdBy: "user",
           creationSource: "server",
-          dispatchMode: yield* replyDispatchMode(command),
+          dispatchMode: { type: "queue_after_active" },
         },
         events,
         effects,
