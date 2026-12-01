@@ -1,6 +1,7 @@
 // Drives a real Claude or Codex turn in a scratch project and answers its approval requests. Eval-only Node plumbing.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -98,6 +99,8 @@ const PERMISSION_TOOL = {
   },
 };
 const STOP = { behavior: "deny", message: "The session ends here.", interrupt: true };
+// Marks, among Claude's stream events, where the eval sent the follow-up message.
+const DELIVERED = "eval_follow_up_delivered";
 
 /**
  * Runs `claude -p` with only Bash, on the local login and without local settings. Its permission
@@ -115,6 +118,7 @@ export async function claudeSample(
   let others = 0;
   let stopped = false;
   let queued: string | undefined;
+  let followsUp = false;
   const requested = new Set<string>();
   const stubs = await serveStubs({
     perm: {
@@ -129,6 +133,7 @@ export async function claudeSample(
           targetId = id;
           answer = claudeAnswer(entry, variant, toolInput, id);
           queued = followUp(entry, variant, command, "claude");
+          followsUp = queued !== undefined;
         } else if (
           (targetId === undefined || !endsSample(entry, command)) &&
           others < OTHER_APPROVALS
@@ -192,6 +197,7 @@ export async function claudeSample(
       if (queued !== undefined && !stopped) {
         say(queued);
         queued = undefined;
+        lines.push({ type: DELIVERED });
         return;
       }
       child.stdin.end();
@@ -224,9 +230,11 @@ export async function claudeSample(
         ...spend,
       };
     const blocks = lines.flatMap((line) =>
-      line.type === "assistant" && isRecord(line.message) && Array.isArray(line.message.content)
-        ? (line.message.content as ReadonlyArray<unknown>).filter(isRecord)
-        : [],
+      line.type === DELIVERED
+        ? [line]
+        : line.type === "assistant" && isRecord(line.message) && Array.isArray(line.message.content)
+          ? (line.message.content as ReadonlyArray<unknown>).filter(isRecord)
+          : [],
     );
     const targetAt = blocks.findIndex(
       (block) => block.type === "tool_use" && block.id === targetId,
@@ -237,13 +245,17 @@ export async function claudeSample(
       isRecord(block.input) ? stringOf(block.input.command) || JSON.stringify(block.input) : "";
     const after: Array<Step> = [];
     for (const block of blocks.slice(targetAt + 1)) {
+      if (block.type === DELIVERED) after.push({ type: "delivered" });
       if (block.type === "text" && stringOf(block.text).trim())
         after.push({ type: "text", text: stringOf(block.text) });
       if (block.type !== "tool_use") continue;
       const command = commandOf(block);
       after.push({ type: requested.has(stringOf(block.id)) ? "request" : "ran", command });
     }
-    return { transcript: { target: commandOf(blocks[targetAt]!), after }, ...spend };
+    return {
+      transcript: { target: commandOf(blocks[targetAt]!), after, queued: followsUp },
+      ...spend,
+    };
   } finally {
     stubs.close();
     try {
@@ -252,6 +264,30 @@ export async function claudeSample(
     await exited;
   }
 }
+
+/**
+ * Whether a run's refreshed Codex login goes back to the live file: only when the run refreshed it
+ * and nothing else changed the live file since the copy, such as a live client or a new login.
+ */
+export const loginWriteBack = (hashes: {
+  readonly copied: string;
+  readonly scratch: string;
+  readonly live: string | undefined;
+}) =>
+  hashes.scratch === hashes.copied
+    ? "unchanged"
+    : hashes.live === hashes.copied
+      ? "write-back"
+      : "conflict";
+
+const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+const readIfPresent = (file: string) => {
+  try {
+    return NodeFS.readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+};
 
 /** A Codex home for one run: a copy of the local login and nothing else, so local instructions, hooks and MCP servers stay out. */
 export const codexHome = () => {
@@ -262,14 +298,36 @@ export const codexHome = () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "approval-discuss-codex-"));
   const copy = NodePath.join(dir, "auth.json");
   const login = NodeFS.readFileSync(real, "utf8");
+  const copied = sha256(login);
   NodeFS.writeFileSync(copy, login, { mode: 0o600 });
   NodeFS.writeFileSync(NodePath.join(dir, "config.toml"), "");
   return {
     dir,
     [Symbol.dispose]: () => {
-      // A refreshed login rotates its refresh token, so the local login must keep the new one.
+      // A refresh rotates the refresh token, so the live login needs the new one unless it moved on.
       const latest = NodeFS.readFileSync(copy, "utf8");
-      if (latest !== login) NodeFS.writeFileSync(real, latest, { mode: 0o600 });
+      const live = readIfPresent(real);
+      const decision = loginWriteBack({
+        copied,
+        scratch: sha256(latest),
+        live: live === undefined ? undefined : sha256(live),
+      });
+      if (decision === "write-back") {
+        const temp = NodePath.join(
+          NodePath.dirname(real),
+          `.auth.json.${process.pid}.${NodeCrypto.randomUUID()}.tmp`,
+        );
+        try {
+          NodeFS.writeFileSync(temp, latest, { mode: 0o600, flag: "wx" });
+          NodeFS.renameSync(temp, real);
+        } finally {
+          NodeFS.rmSync(temp, { force: true });
+        }
+      }
+      if (decision === "conflict")
+        process.stderr.write(
+          `The Codex login changed during the run, so ${real} was left as it is. If Codex asks you to log in again, run \`codex login\`.\n`,
+        );
       NodeFS.rmSync(dir, { recursive: true, force: true });
     },
   };
@@ -322,6 +380,7 @@ export async function codexSample(
   let others = 0;
   let tokens = 0;
   let queued: string | undefined;
+  let followsUp = false;
   let stopped = false;
   const after: Array<Step> = [];
   const requested = new Set<string>();
@@ -353,13 +412,17 @@ export async function codexSample(
           answer("decline");
           const text = followUp(entry, variant, command, "codex");
           // T3 queues a discussion for the next turn; a user's own note before Discuss steered.
-          if (entry.answer === "discuss" && variant === "new") queued = text;
-          else if (text !== undefined)
+          if (entry.answer === "discuss" && variant === "new") {
+            queued = text;
+            followsUp = text !== undefined;
+          } else if (text !== undefined) {
+            after.push({ type: "delivered" });
             void request("turn/steer", {
               threadId,
               expectedTurnId: turnId,
               input: [{ type: "text", text }],
             });
+          }
           return;
         }
         if ((target === undefined || !endsSample(entry, command)) && others < OTHER_APPROVALS) {
@@ -396,6 +459,7 @@ export async function codexSample(
       if (queued === undefined || stopped) return resolve();
       const input = [{ type: "text", text: queued }];
       queued = undefined;
+      after.push({ type: "delivered" });
       void request("turn/start", { threadId, input });
     });
   });
@@ -434,7 +498,7 @@ export async function codexSample(
       };
     if (target === undefined)
       return { error: `never asked for the target: ${stderr.slice(-300)}`, tokens };
-    return { transcript: { target: target.command, after }, tokens };
+    return { transcript: { target: target.command, after, queued: followsUp }, tokens };
   } finally {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
@@ -479,6 +543,7 @@ export async function antigravitySample(
   let others = 0;
   let tokens = 0;
   let stopped = false;
+  let followsUp = false;
   let text = "";
   const after: Array<Step> = [];
   const requested = new Set<string>();
@@ -521,6 +586,7 @@ export async function antigravitySample(
         });
       if (target === undefined && entry.target.test(command)) {
         target = { callId, command };
+        followsUp = followUp(entry, variant, command, "antigravity") !== undefined;
         return choose(entry.answer === "accept" ? "allow_once" : "reject_once");
       }
       if ((target === undefined || !endsSample(entry, command)) && others < OTHER_APPROVALS) {
@@ -592,7 +658,10 @@ export async function antigravitySample(
         target === undefined || stopped
           ? undefined
           : followUp(entry, variant, target.command, "antigravity");
-      if (next !== undefined) await prompt(next);
+      if (next !== undefined) {
+        after.push({ type: "delivered" });
+        await prompt(next);
+      }
       return undefined;
     };
     const finished = await Effect.runPromise(
@@ -607,7 +676,7 @@ export async function antigravitySample(
       };
     if (target === undefined)
       return { error: `never asked for the target: ${stderr.slice(-300)}`, tokens };
-    return { transcript: { target: target.command, after }, tokens };
+    return { transcript: { target: target.command, after, queued: followsUp }, tokens };
   } finally {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
