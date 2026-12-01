@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -23,6 +24,43 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 const layer = HandoffBlobs.layer.pipe(
   Layer.provideMerge(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-blobs-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
+);
+
+// Lists `vanished-*` entries first and reports each as gone when stat reaches it, as when a
+// concurrent take renames a blob between the sweep's listing and its stat.
+const layerVanishingEntries = HandoffBlobs.layer.pipe(
+  Layer.provideMerge(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-blobs-" })),
+  Layer.provideMerge(
+    Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+        ...fileSystem,
+        readDirectory: (directory: string) =>
+          fileSystem
+            .readDirectory(directory)
+            .pipe(
+              Effect.map((entries) =>
+                [...entries].sort(
+                  (a, b) => Number(!a.startsWith("vanished-")) - Number(!b.startsWith("vanished-")),
+                ),
+              ),
+            ),
+        stat: (file: string) =>
+          file.includes("vanished-")
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "FileSystem",
+                  method: "stat",
+                  pathOrDescriptor: file,
+                }),
+              )
+            : fileSystem.stat(file),
+      })),
+    ),
+  ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
@@ -207,11 +245,26 @@ it.effect("sweeps files an earlier server process left behind", () =>
       "00000000-0000-4000-8000-000000000001.part-0123abcd",
     ].map((name) => path.join(staging, name));
     for (const file of abandoned) yield* fileSystem.writeFileString(file, "left behind");
-
     // Past the sweep interval, but well inside the hour a staged blob is kept.
     yield* TestClock.adjust("16 minutes");
     yield* issue();
     for (const file of abandoned) assert.isFalse(yield* fileSystem.exists(file));
     assert.deepStrictEqual(yield* take(refOf(kept)), bytes);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps sweeping past an entry that vanishes mid-sweep", () =>
+  Effect.gen(function* () {
+    yield* issue();
+    const staging = yield* stagingDirectory;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fileSystem.writeFileString(path.join(staging, "vanished-blob"), "taken meanwhile");
+    const abandoned = path.join(staging, "00000000-0000-4000-8000-000000000001.part-0123abcd");
+    yield* fileSystem.writeFileString(abandoned, "left behind");
+
+    yield* TestClock.adjust("16 minutes");
+    yield* issue();
+    assert.isFalse(yield* fileSystem.exists(abandoned));
+  }).pipe(Effect.provide(layerVanishingEntries)),
 );

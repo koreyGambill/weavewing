@@ -143,7 +143,16 @@ const make = Effect.gen(function* () {
       if (active.has(file)) continue;
       // An earlier process's partial upload or held blob was abandoned when it stopped.
       const owner = /\.(?:part|taken)-([0-9a-f]+)/.exec(entry)?.[1];
-      const modified = Option.getOrUndefined((yield* fileSystem.stat(file)).mtime);
+      // A take or an upload can move the entry away mid-sweep; that entry needs no sweeping.
+      const info = yield* fileSystem.stat(file).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+      );
+      if (Option.isNone(info)) continue;
+      const modified = Option.getOrUndefined(info.value.mtime);
       if (
         (owner !== undefined && owner !== instance) ||
         (modified !== undefined && modified.getTime() + STAGED_TTL_MS <= now)
