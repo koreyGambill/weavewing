@@ -1,5 +1,9 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  PendingBackgroundWorkPresentation,
+  PendingDelegatedTaskGroup,
+} from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
 
 export interface FloatingStatusAction {
   readonly label: string;
@@ -23,7 +27,7 @@ export type FloatingWorkingStatus =
       readonly accessibilityLabel: string;
       readonly waiting: boolean;
       readonly onPress: () => void;
-      readonly action: FloatingStatusAction;
+      readonly action: FloatingStatusAction | null;
     }
   | {
       readonly kind: "lifecycle";
@@ -46,6 +50,54 @@ export type FloatingWorkingStatus =
       readonly label: string;
       readonly onPress: () => void;
     };
+
+export function backgroundWorkStopTargets(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  groups: ReadonlyArray<PendingDelegatedTaskGroup>,
+  supportsThreadStop: boolean,
+): ReadonlyArray<{ readonly taskId: string }> {
+  const groupedItems = groups.flatMap((group) => group.items);
+  const groupedIds = new Set(groupedItems.map((item) => item.taskId));
+  // Remote delegated rows keep their generated turn-item ID and have no local child thread.
+  const providerTasks = tasks.filter(
+    (task) =>
+      !groupedIds.has(task.taskId) &&
+      !(
+        task.kind === "subagent" &&
+        task.childThreadId === undefined &&
+        task.taskId.startsWith("turn-item:delegated-task:")
+      ),
+  );
+  // Only thread.stop reaches local children after the parent turn ends.
+  return supportsThreadStop
+    ? [
+        ...providerTasks,
+        ...groupedItems.filter(
+          (item) => item.childThreadId !== undefined && item.environmentId === undefined,
+        ),
+      ]
+    : providerTasks;
+}
+
+export function backgroundWorkFloatingStatus(input: {
+  readonly presentation: PendingBackgroundWorkPresentation | null;
+  readonly onPress: () => void;
+  readonly stop: FloatingStatusAction | null;
+}): FloatingWorkingStatus | null {
+  const { presentation } = input;
+  if (presentation === null) return null;
+  return {
+    kind: "background",
+    label: presentation.title,
+    accessibilityLabel:
+      presentation.groups.length > 0
+        ? presentation.title
+        : `${presentation.title}: ${presentation.items.map((item) => item.label).join(", ")}`,
+    waiting: presentation.waiting,
+    onPress: input.onPress,
+    action: input.stop,
+  };
+}
 
 export function connectionFloatingStatus(input: {
   readonly connectionError: string | null;

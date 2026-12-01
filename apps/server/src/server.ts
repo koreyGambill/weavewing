@@ -92,6 +92,7 @@ import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as ThreadReplies from "./orchestration-v2/ThreadReplies.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import * as ThreadHandoff from "./peer/ThreadHandoff.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerStatusSources from "./peer/PeerStatusSources.ts";
@@ -859,6 +860,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
+  // One instance serves the upload route and the handoff, and remembers used upload links.
+  Layer.provideMerge(HandoffBlobs.layer),
   Layer.provideMerge(Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer)),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(
@@ -935,6 +938,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     StatusSourcesHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
+    ServerHttp.layerHandoffBlobUploadRoute,
     GuestHttp.layer,
     TailnetHttp.layer.pipe(
       Layer.provide(TailnetConnect.layer.pipe(Layer.provide(TailscaleClient.layerCli))),

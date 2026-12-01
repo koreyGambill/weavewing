@@ -27,6 +27,7 @@ import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 import {
   OrchestratorDispatchError,
@@ -405,6 +406,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
           bindLaunch,
         }),
         Layer.mock(GitVcsDriver.GitVcsDriver)({ resolveCommit }),
+        Layer.mock(VcsProcess.VcsProcess)({}),
         NodeServices.layer,
         NodeCrypto.layer,
         options.existsFails
@@ -1048,6 +1050,33 @@ describe("t3_worktree_handoff under worktreeProvider xwing", () => {
       });
       expect(harness.dispatch).not.toHaveBeenCalled();
       expect(harness.discardLaunch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("removes the new environment when the handed-off edits cannot be restored", () => {
+    const harness = makeHarness({ worktreeProvider: "xwing" });
+    return Effect.gen(function* () {
+      const service = yield* resolveService(harness);
+      const exit = yield* Effect.exit(
+        service.launchIntoXwingEnvironment({
+          threadId,
+          projectId,
+          title: "Handed-off thread",
+          launchKey: CommandId.make("command:handoff:restore"),
+          branch: "feature/xwing",
+          baseCommit: localBaseCommit,
+          expectedXwingEnvironmentId: null,
+          restoreSnapshot: "not-a-commit",
+          binding: {},
+        }),
+      );
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message: expect.stringContaining("Unable to restore the handed-off edits"),
+      });
+      expect(harness.steps).toEqual(["prepare", "discard"]);
+      expect(harness.dispatch).not.toHaveBeenCalled();
     });
   });
 });

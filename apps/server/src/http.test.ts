@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -10,14 +11,24 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import {
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServerResponse,
+} from "effect/http";
 import { OFFLINE_HTML_CSP } from "@t3tools/shared/weavewingOutbound";
 import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
+import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
+import * as AssetSigner from "./assets/AssetSigner.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
 import {
@@ -143,6 +154,60 @@ describe("browser API CORS", () => {
   });
 });
 
+describe("handoff blob uploads", () => {
+  it.effect("never logs an upload link's token, even with request logging on", () =>
+    Effect.gen(function* () {
+      const lines: Array<string> = [];
+      const logger = Logger.map(Logger.formatJson, (line) => {
+        lines.push(line);
+      });
+      const layerRoutes = Layer.mergeAll(
+        ServerHttp.layerHandoffBlobUploadRoute,
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const router = yield* HttpRouter.HttpRouter;
+            yield* router.add("GET", "/logged", HttpServerResponse.empty());
+          }),
+        ),
+      );
+      const services = yield* Layer.build(
+        HttpRouter.serve(layerRoutes, { disableListenLog: true }).pipe(
+          Layer.provideMerge(NodeHttpServer.layerTest),
+          Layer.provideMerge(HandoffBlobs.layer),
+          Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-route-" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        ),
+      );
+      const client = Context.get(services, HttpClient.HttpClient);
+      const blobs = Context.get(services, HandoffBlobs.HandoffBlobs);
+      const body = new TextEncoder().encode("bundle bytes");
+      const sha256 = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", body));
+      const issued = yield* blobs.issueUpload({
+        sizeBytes: body.byteLength,
+        sha256: Array.from(new Uint8Array(sha256), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join(""),
+      });
+      const token = issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length);
+      const [payload, signature] = token.split(".");
+      const post = (url: string, data: Uint8Array) =>
+        client.execute(HttpClientRequest.post(url, { body: HttpBody.uint8Array(data) }));
+
+      expect((yield* post(issued.relativeUrl, body)).status).toBe(204);
+      expect((yield* post(issued.relativeUrl, body)).status).toBe(409);
+      expect((yield* post(`${issued.relativeUrl}x`, body)).status).toBe(404);
+      expect((yield* client.execute(HttpClientRequest.get("/logged"))).status).toBe(204);
+
+      expect(lines.some((line) => line.includes("/logged"))).toBe(true);
+      for (const secret of [payload!, signature!]) {
+        expect(lines.filter((line) => line.includes(secret))).toEqual([]);
+      }
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("untraced requests", () => {
   it.effect("keeps signed asset and upload URLs out of HTTP server spans", () =>
     Effect.gen(function* () {
@@ -165,6 +230,11 @@ describe("untraced requests", () => {
             `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
             HttpServerResponse.empty(),
           );
+          yield* router.add(
+            "POST",
+            `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/*`,
+            HttpServerResponse.empty(),
+          );
           yield* router.add("GET", "/api/environment", HttpServerResponse.empty());
         }),
       );
@@ -183,6 +253,7 @@ describe("untraced requests", () => {
         HttpClientRequest.get(`${ASSET_ROUTE_PREFIX}/payload.signature/image.png?v=1`),
         HttpClientRequest.post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/payload.signature`),
         HttpClientRequest.post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/payload.signature?v=1`),
+        HttpClientRequest.post(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/payload.signature`),
         HttpClientRequest.head(`${ASSET_ROUTE_PREFIX}/payload.signature/image.png`),
       ]) {
         expect((yield* client.execute(request)).status).toBe(204);
