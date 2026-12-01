@@ -1634,12 +1634,15 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
+/** Every approval discussion message id starts with this, so a store can find one by prefix. */
+export const APPROVAL_DISCUSSION_MESSAGE_PREFIX = "approval-discuss:";
+
 /**
  * The user's message that carries the discussion of a `discussed` approval. It starts the run in
  * which the agent explains the request, so clients follow that run to know the discussion is open.
  */
 export const approvalDiscussionMessageId = (requestId: RuntimeRequestId) =>
-  MessageId.make(`approval-discuss:${requestId}`);
+  MessageId.make(`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}${requestId}`);
 
 const SubagentNotificationSource = Schema.Struct({
   kind: Schema.Literal("subagent"),
@@ -2617,6 +2620,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
+  /**
+   * A run the user started by discussing an approval is still queued or open, so the discussed
+   * approval's card is still showing. Absent from older servers.
+   */
+  discussingApproval: Schema.optional(Schema.Boolean),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   /** Items still waiting on someone, capped; absent until the thread's first one. */

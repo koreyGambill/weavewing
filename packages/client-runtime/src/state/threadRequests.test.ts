@@ -13,6 +13,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -407,6 +408,7 @@ describe("approval cards", () => {
   ) => ({
     runtimeRequests,
     runs: [] as OrchestrationV2ThreadProjection["runs"],
+    attempts: [] as OrchestrationV2ThreadProjection["attempts"],
     providerTurns: [
       {
         id: turnId,
@@ -567,23 +569,54 @@ describe("approval cards", () => {
       checkpointId: null,
       contextHandoffId: null,
     } satisfies OrchestrationV2ThreadProjection["runs"][number];
+    const discussionTurn = {
+      id: ProviderTurnId.make("discussion-turn"),
+      providerThreadId: ProviderThreadId.make("provider-thread"),
+      nodeId: NodeId.make("discussion-node"),
+      runAttemptId: RunAttemptId.make("discussion-attempt"),
+      nativeTurnRef: null,
+      ordinal: 2,
+      status: "running",
+      startedAt: at(3),
+      completedAt: null,
+    } satisfies OrchestrationV2ThreadProjection["providerTurns"][number];
+    const discussionAttempt = {
+      id: RunAttemptId.make("discussion-attempt"),
+      runId: discussion.id,
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make("discussion-node"),
+      providerInstanceId: ProviderInstanceId.make("claude"),
+      providerThreadId: ProviderThreadId.make("provider-thread"),
+      providerTurnId: discussionTurn.id,
+      reason: "initial",
+      status: "running",
+      startedAt: at(3),
+      completedAt: null,
+    } satisfies OrchestrationV2ThreadProjection["attempts"][number];
     const statusOf = (
       runs: OrchestrationV2ThreadProjection["runs"],
       others: OrchestrationV2ThreadProjection["runtimeRequests"] = [],
-    ) =>
-      createApprovalCardsProjector()({
-        ...withTurn("completed", [discussed, ...others]),
+    ) => {
+      const projection = withTurn("completed", [discussed, ...others]);
+      return createApprovalCardsProjector()({
+        ...projection,
         runs,
+        attempts: [discussionAttempt],
+        providerTurns: [...projection.providerTurns, discussionTurn],
         turnItems: [],
       }).statuses.get(discussed.id);
-    // The discussed turn has ended and the discussion waits its turn.
-    expect(statusOf([discussion])).toBe("discussing");
+    };
+    // The discussed turn has ended and the discussion waits behind another run.
+    expect(statusOf([discussion])).toBe("discussion-queued");
     const running = { ...discussion, status: "running" as const, startedAt: at(3) };
-    // A parallel call in the discussed turn asked before the discussion started.
-    expect(statusOf([running], [approvalRequest("parallel", { createdAt: at(2) })])).toBe(
+    expect(statusOf([running])).toBe("discussing");
+    // A parallel call from the discussed turn is not the discussion asking again, whenever it lands.
+    expect(statusOf([running], [approvalRequest("parallel", { createdAt: at(4) })])).toBe(
       "discussing",
     );
-    expect(statusOf([running], [approvalRequest("again", { createdAt: at(4) })])).toBe("discussed");
+    // An approval in the discussion run ends it, even in the clock tick the run started.
+    const again = approvalRequest("again", { createdAt: at(3), providerTurnId: discussionTurn.id });
+    expect(statusOf([running], [again])).toBe("discussed");
     expect(statusOf([{ ...running, status: "completed", completedAt: at(5) }])).toBe("discussed");
     expect(statusOf([{ ...discussion, status: "cancelled" }])).toBe("discussed");
     const merged = {
@@ -867,11 +900,12 @@ it("keeps a discussed child approval in the parent while the child's agent expla
     responseCapability: "live",
     supportsDiscuss: true,
   };
-  const shell = (hasPendingApprovals: boolean) => ({
+  const shell = (hasPendingApprovals: boolean, discussingApproval = false) => ({
     ...presentThreadShell(environmentId, v2ThreadShell),
     id: ThreadId.make("child"),
     title: "Cleanup",
     hasPendingApprovals,
+    discussingApproval,
   });
   const children = Atom.make([shell(true)]);
   const pending = Atom.make<PendingThreadRequests | null>({
@@ -895,12 +929,24 @@ it("keeps a discussed child approval in the parent while the child's agent expla
     statuses: new Map([[approval.requestId, "discussing" as const]]),
     discussing: approval,
   });
-  registry.set(children, [shell(false)]);
+  registry.set(children, [shell(false, true)]);
   expect(shown()).toEqual([[approval.requestId, "discussing"]]);
+  // A parent opened only now still finds the discussion through the child's shell.
+  const freshAtom = createChildThreadApprovalsAtom({
+    childThreadInputsAtom: () => children,
+    pendingRequestsAtom: () => pending,
+    approvalCardsAtom: () => cards,
+  });
+  const freshUnmount = registry.mount(freshAtom(parent));
+  expect(
+    registry.get(freshAtom(parent)).map((entry) => [entry.approval.requestId, entry.status]),
+  ).toEqual([[approval.requestId, "discussing"]]);
+  freshUnmount();
   registry.set(cards, {
     statuses: new Map([[approval.requestId, "discussed" as const]]),
     discussing: null,
   });
+  registry.set(children, [shell(false)]);
   expect(shown()).toEqual([]);
   expect(registry.get(approvalsAtom(parent))).toEqual([]);
   unmount();

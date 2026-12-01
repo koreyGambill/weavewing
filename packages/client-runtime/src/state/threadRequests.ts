@@ -1,4 +1,5 @@
 import type {
+  RunId,
   EnvironmentId,
   ScopedThreadRef,
   ThreadId,
@@ -90,6 +91,7 @@ export interface ThreadPendingApproval {
 export type ThreadApprovalStatus =
   | "waiting"
   | "approved"
+  | "discussion-queued"
   | "discussing"
   | "discussed"
   | "declined"
@@ -130,24 +132,39 @@ function threadApproval(
 }
 
 /**
- * The status of every approval request in a thread. A discussed request is `discussing` until its
- * discussion run ends or the agent asks for another approval in it; then it is `discussed`.
- * Questions and other request kinds do not end a discussion.
+ * The status of every approval request in a thread. A discussed request is `discussion-queued`
+ * while its discussion run waits behind another, `discussing` while that run is open, and
+ * `discussed` once it ends or the agent asks for another approval in it. Questions and other
+ * request kinds do not end a discussion.
  */
 function deriveApprovalStatuses(
-  projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "runs">,
+  projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "attempts" | "runs">,
 ): Map<RuntimeRequestId, ThreadApprovalStatus> {
   const approvals = projection.runtimeRequests.filter(isApprovalRequest);
-  const askedSince = (discussed: ApprovalRequest, since: DateTime.Utc, sameTurn: boolean) =>
-    approvals.some(
-      (other) =>
-        other !== discussed &&
-        (!sameTurn || other.providerTurnId === discussed.providerTurnId) &&
-        DateTime.isGreaterThan(other.createdAt, since),
-    );
+  const runIdByAttempt = new Map(projection.attempts.map((attempt) => [attempt.id, attempt.runId]));
+  const runIdByTurn = new Map(
+    projection.providerTurns.flatMap((turn) =>
+      turn.runAttemptId === null ? [] : [[turn.id, runIdByAttempt.get(turn.runAttemptId)] as const],
+    ),
+  );
+  const runOf = (request: ApprovalRequest) =>
+    request.providerTurnId === null ? undefined : runIdByTurn.get(request.providerTurnId);
   const statuses = new Map<RuntimeRequestId, ThreadApprovalStatus>();
   for (const request of approvals) {
-    statuses.set(request.id, approvalStatus(request, askedSince, projection));
+    statuses.set(
+      request.id,
+      approvalStatus(request, projection, {
+        askedInRun: (runId) =>
+          approvals.some((other) => other !== request && runOf(other) === runId),
+        askedInTurnSince: () =>
+          approvals.some(
+            (other) =>
+              other !== request &&
+              other.providerTurnId === request.providerTurnId &&
+              DateTime.isGreaterThan(other.createdAt, request.resolvedAt ?? request.createdAt),
+          ),
+      }),
+    );
   }
   return statuses;
 }
@@ -168,12 +185,15 @@ export function createApprovalCardsProjector() {
   let previous: ThreadApprovalCards = { statuses: new Map(), discussing: null };
   let previousItem: ThreadStructure["turnItems"][number] | undefined;
   return (
-    projection: Pick<ThreadStructure, "runtimeRequests" | "providerTurns" | "runs" | "turnItems">,
+    projection: Pick<
+      ThreadStructure,
+      "runtimeRequests" | "providerTurns" | "attempts" | "runs" | "turnItems"
+    >,
   ): ThreadApprovalCards => {
     const statuses = deriveApprovalStatuses(projection);
     // Of several open discussions, the latest one keeps its card open.
     const request = projection.runtimeRequests
-      .filter((candidate) => statuses.get(candidate.id) === "discussing")
+      .filter((candidate) => isOpenDiscussion(statuses.get(candidate.id)))
       .reduce<OrchestrationV2RuntimeRequest | undefined>(
         (latest, candidate) =>
           latest === undefined ||
@@ -232,10 +252,19 @@ function discussionRun(request: ApprovalRequest, runs: ThreadStructure["runs"]) 
     : (runs.find((candidate) => candidate.id === run.mergedIntoRunId) ?? run);
 }
 
+/** A discussion whose card stays open: queued behind another run, or being answered. */
+export const isOpenDiscussion = (status: ThreadApprovalStatus | undefined) =>
+  status === "discussion-queued" || status === "discussing";
+
 function approvalStatus(
   request: ApprovalRequest,
-  askedSince: (discussed: ApprovalRequest, since: DateTime.Utc, sameTurn: boolean) => boolean,
   projection: Pick<ThreadStructure, "providerTurns" | "runs">,
+  asked: {
+    /** Whether the agent asked for another approval in this run. */
+    readonly askedInRun: (runId: RunId) => boolean;
+    /** For a discussion recorded before discussions became messages. */
+    readonly askedInTurnSince: () => boolean;
+  },
 ): ThreadApprovalStatus {
   switch (request.status) {
     case "pending":
@@ -248,18 +277,15 @@ function approvalStatus(
   }
   if (request.discussed) {
     const run = discussionRun(request, projection.runs);
-    if (run !== undefined)
-      return OPEN_RUN_STATUSES.has(run.status) &&
-        (run.startedAt === null || !askedSince(request, run.startedAt, false))
-        ? "discussing"
-        : "discussed";
+    if (run !== undefined) {
+      if (!OPEN_RUN_STATUSES.has(run.status) || asked.askedInRun(run.id)) return "discussed";
+      return run.status === "queued" ? "discussion-queued" : "discussing";
+    }
     // A discussion recorded before discussions became messages stays open while its turn runs.
     const turn = projection.providerTurns.find(
       (candidate) => candidate.id === request.providerTurnId,
     );
-    const discussedAt = request.resolvedAt ?? request.createdAt;
-    return (turn?.status === "running" || turn?.status === "pending") &&
-      !askedSince(request, discussedAt, true)
+    return (turn?.status === "running" || turn?.status === "pending") && !asked.askedInTurnSince()
       ? "discussing"
       : "discussed";
   }
@@ -280,6 +306,10 @@ function approvalStatus(
 export const APPROVAL_STATUS_COPY = {
   waiting: { label: "Waiting", help: "The agent is paused until you answer." },
   approved: { label: "Approved", help: "You approved this." },
+  "discussion-queued": {
+    label: "Discussion queued",
+    help: "It did not run. Your question goes to the agent as your next message once its current turn ends.",
+  },
   discussing: {
     label: "Discussing",
     help: "It did not run. The agent was asked to explain it and to ask again if it still needs it.",
@@ -631,7 +661,7 @@ export interface ChildThreadApproval {
   readonly thread: ScopedThreadRef;
   readonly title: string;
   readonly approval: ThreadPendingApproval;
-  /** `waiting`, or `discussing` while the child's agent explains an approval the user discussed. */
+  /** `waiting`, or the open discussion's status while the child's agent explains it. */
   readonly status: ThreadApprovalStatus;
 }
 
@@ -645,38 +675,26 @@ export function createChildThreadApprovalsAtom(input: {
 }) {
   const family = Atom.family((key: string) => {
     let previous: ReadonlyArray<ChildThreadApproval> = [];
-    // Children whose discussable approval the parent showed last time stay subscribed, so a
-    // discussion that resolves the request keeps its card.
-    let shown = new Set<string>();
     return Atom.make((get) => {
       const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap(
         (child): ReadonlyArray<ChildThreadApproval> => {
           const thread = { environmentId: child.environmentId, threadId: child.id };
-          // Only children asking for approval, or still discussing one, need a detail subscription.
-          if (!child.hasPendingApprovals && !shown.has(threadKey(thread))) return [];
+          // Only children asking for approval, or discussing one, need a detail subscription.
+          const discussingApproval =
+            input.approvalCardsAtom !== undefined && child.discussingApproval === true;
+          if (!child.hasPendingApprovals && !discussingApproval) return [];
           const waiting = (get(input.pendingRequestsAtom(thread))?.approvals ?? []).map(
             (approval) => ({ thread, title: child.title, approval, status: "waiting" as const }),
           );
-          const discussing = input.approvalCardsAtom
-            ? get(input.approvalCardsAtom(thread)).discussing
-            : null;
+          const cards = input.approvalCardsAtom ? get(input.approvalCardsAtom(thread)) : null;
+          const discussing = cards?.discussing ?? null;
+          const status = discussing && cards?.statuses.get(discussing.requestId);
           return discussing === null ||
+            !status ||
             waiting.some((entry) => entry.approval.requestId === discussing.requestId)
             ? waiting
-            : [
-                ...waiting,
-                { thread, title: child.title, approval: discussing, status: "discussing" as const },
-              ];
+            : [...waiting, { thread, title: child.title, approval: discussing, status }];
         },
-      );
-      shown = new Set(
-        input.approvalCardsAtom === undefined
-          ? []
-          : next.flatMap((entry) =>
-              entry.status === "discussing" || entry.approval.supportsDiscuss
-                ? [threadKey(entry.thread)]
-                : [],
-            ),
       );
       if (
         next.length === previous.length &&

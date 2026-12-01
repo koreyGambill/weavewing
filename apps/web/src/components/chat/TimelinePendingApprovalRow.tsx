@@ -1,3 +1,4 @@
+import type { ThreadApprovalStatus } from "@t3tools/client-runtime/state/thread-requests";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { ApprovalCard } from "./ApprovalCard";
@@ -9,7 +10,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   status,
 }: {
   approval: PendingApproval;
-  status: "waiting" | "discussing";
+  status: ThreadApprovalStatus;
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
   return (

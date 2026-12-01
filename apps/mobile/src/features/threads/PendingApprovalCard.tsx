@@ -53,6 +53,7 @@ const KIND_ICONS = {
 const STATUS_TONES = {
   waiting: { pill: "bg-adaptive-amber-500-a12-a16", text: "text-adaptive-amber-700-300" },
   approved: { pill: "bg-adaptive-emerald-500-a12-a16", text: "text-adaptive-emerald-700-300" },
+  "discussion-queued": { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
   discussing: { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
   discussed: { pill: "bg-subtle", text: "text-foreground-secondary" },
   declined: { pill: "bg-subtle", text: "text-foreground-muted" },

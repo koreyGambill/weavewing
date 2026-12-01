@@ -279,7 +279,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     failureItem?.type === "approval_request" &&
     ctx.discussingApproval?.requestId === failureItem.requestId
   )
-    return <TimelinePendingApprovalRow approval={ctx.discussingApproval} status="discussing" />;
+    return (
+      <TimelinePendingApprovalRow
+        approval={ctx.discussingApproval}
+        status={ctx.approvalStatuses.get(ctx.discussingApproval.requestId) ?? "discussing"}
+      />
+    );
   const approvalStatus =
     failureItem?.type === "approval_request"
       ? ctx.approvalStatuses.get(failureItem.requestId)

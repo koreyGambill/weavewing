@@ -2,6 +2,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { isReactionOnlyAssistantText } from "@t3tools/shared/messageReactions";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  APPROVAL_DISCUSSION_MESSAGE_PREFIX,
   applyOrchestrationV2ThreadVisit,
   mergeProviderTurnTokenUsage,
   pendingGuestMessageCount,
@@ -1274,6 +1275,7 @@ type ShellThreadRow = {
   readonly unfinished_run_status: string | null;
   readonly has_held_queued_run: number;
   readonly active_subagent_status: OrchestrationV2Subagent["status"] | null;
+  readonly discussing_approval: number;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -1873,6 +1875,10 @@ const linkCardStillAsks = (
   latestUserAuthoredMessageAt === null ||
   !DateTime.isGreaterThan(latestUserAuthoredMessageAt, item.startedAt ?? item.updatedAt);
 
+const SHELL_OPEN_RUN_STATUSES: ReadonlySet<
+  OrchestrationV2ThreadProjection["runs"][number]["status"]
+> = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2049,6 +2055,13 @@ export function threadShellFromProjection(
       providerSession?.lastError ?? null,
     ),
     pendingRuntimeRequest,
+    ...(projection.runs.some(
+      (run) =>
+        SHELL_OPEN_RUN_STATUSES.has(run.status) &&
+        run.userMessageId.startsWith(APPROVAL_DISCUSSION_MESSAGE_PREFIX),
+    )
+      ? { discussingApproval: true }
+      : {}),
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     ...waitingShellFields(projection.thread),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
@@ -2196,6 +2209,7 @@ type ShellThreadState = {
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
+  readonly discussingApproval: boolean;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly automationTaskId: ScheduledTaskId | null;
@@ -2399,6 +2413,7 @@ function shellFromState(input: {
     lastErrorCode: input.state.lastErrorCode,
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
+    ...(input.state.discussingApproval ? { discussingApproval: true } : {}),
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     ...waitingShellFields(input.state.thread),
     latestVisibleMessage: null,
@@ -8878,6 +8893,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND subagent.status IN ('pending', 'running', 'waiting')
                 LIMIT 1
               ) AS active_subagent_status,
+              EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_runs discussion
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE discussion.thread_id = t.thread_id
+                  AND discussion.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+                  AND json_extract(discussion.payload_json, '$.userMessageId')
+                    LIKE ${`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}%`}
+              ) AS discussing_approval,
               (
                 SELECT secret.payload_json
                 -- Keep runs outermost so completed history is never scanned for a pending secret.
@@ -9605,6 +9629,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.last_error,
           ),
           pendingRuntimeRequest,
+          discussingApproval: row.discussing_approval === 1,
           latestUserMessageAt:
             row.latest_user_message_at === null
               ? null

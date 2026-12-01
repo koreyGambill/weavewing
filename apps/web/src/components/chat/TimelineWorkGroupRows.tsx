@@ -582,7 +582,12 @@ export function LiveWorkEntryTimelineRow({
   if (pendingApproval)
     return <TimelinePendingApprovalRow approval={pendingApproval} status="waiting" />;
   if (item?.type === "approval_request" && ctx.discussingApproval?.requestId === item.requestId)
-    return <TimelinePendingApprovalRow approval={ctx.discussingApproval} status="discussing" />;
+    return (
+      <TimelinePendingApprovalRow
+        approval={ctx.discussingApproval}
+        status={ctx.approvalStatuses.get(ctx.discussingApproval.requestId) ?? "discussing"}
+      />
+    );
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =

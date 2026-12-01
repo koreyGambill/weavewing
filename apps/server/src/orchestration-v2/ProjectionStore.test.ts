@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
 import {
+  approvalDiscussionMessageId,
   EnvironmentId,
   EventId,
   CommandId,
@@ -1513,6 +1514,50 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
         id,
       );
       yield* assertShellIndexCoversShells();
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("shells flag a queued or open run that carries an approval discussion", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("approval-discussion");
+    const initial = yield* store.getThreadProjection(threadId);
+    const at = initial.updatedAt;
+    const discussion = {
+      ...initial.runs[0]!,
+      id: RunId.make("run:approval-discussion"),
+      ordinal: Math.max(...initial.runs.map((run) => run.ordinal)) + 1,
+      userMessageId: approvalDiscussionMessageId(RuntimeRequestId.make("request:discussed")),
+      completedAt: null,
+    };
+    const flags = Effect.gen(function* () {
+      const shells = [
+        yield* store.getThreadShell(threadId),
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+      ];
+      yield* assertShellIndexCoversShells();
+      return shells.map((shell) => shell?.discussingApproval);
+    });
+    assert.deepEqual(yield* flags, [undefined, undefined]);
+    for (const [status, expected] of [
+      ["queued", true],
+      ["running", true],
+      ["completed", undefined],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`event:approval-discussion:${status}`),
+        type: status === "queued" ? "run.created" : "run.updated",
+        threadId,
+        runId: discussion.id,
+        occurredAt: at,
+        payload: {
+          ...discussion,
+          status,
+          ...(status === "completed" ? { completedAt: at } : {}),
+        },
+      });
+      assert.deepEqual(yield* flags, [expected, expected], status);
     }
   }).pipe(Effect.provide(layerTest)),
 );

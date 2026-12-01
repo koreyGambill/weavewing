@@ -6,6 +6,7 @@ import {
   approvalAnswers,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  isOpenDiscussion,
   type ThreadApprovalStatus,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -42,6 +43,7 @@ const APPROVAL_ICONS = {
 const STATUS_VARIANTS = {
   waiting: "warning-outline",
   approved: "success-outline",
+  "discussion-queued": "info-outline",
   discussing: "info-outline",
   discussed: "outline",
   declined: "outline",
@@ -120,7 +122,7 @@ export function ApprovalCard({
     <ThreadCard
       id={undefined}
       label={source ? `${presentation.label} from ${source}` : presentation.label}
-      waiting={status === "waiting" || status === "discussing"}
+      waiting={status === "waiting" || isOpenDiscussion(status)}
       heading={
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
           <KindIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
