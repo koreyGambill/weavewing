@@ -59,6 +59,7 @@ import {
   type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
+  type ComposerContextRecord,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
@@ -79,6 +80,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
+import { sentContextOverview } from "../../lib/sentContextOverview";
 import {
   codexArtifactTemplatePresentationLabel,
   type CodexArtifactTemplate,
@@ -1534,6 +1536,8 @@ function OpenSenderThreadButton(props: {
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly sentMessage: SentContextMessage;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
@@ -1607,6 +1611,8 @@ function ThreadAutomationMessageRow(props: {
               <UserMessageContent
                 text={renderAssistantCitationsAsText(props.text)}
                 environmentId={props.environmentId}
+                threadId={props.threadId}
+                sentMessage={props.sentMessage}
                 context={props.context}
                 markdownStyles={props.markdownStyles}
                 reviewCommentColors={props.reviewCommentColors}
@@ -2039,6 +2045,11 @@ function renderFeedEntry(
         />
       );
     }
+    const acknowledged = !entry.pendingMessage || entry.acknowledged === true;
+    const sentMessage = {
+      threadRef: scopeThreadRef(props.environmentId, message.sourceThreadId),
+      messageId: message.id,
+    };
     const incoming = incomingMessageCard(message);
     if (incoming) {
       const rowId = `incoming:${message.id}`;
@@ -2069,8 +2080,9 @@ function renderFeedEntry(
               <UserMessageContent
                 text={renderedText}
                 environmentId={props.environmentId}
+                threadId={props.threadId}
+                sentMessage={sentMessage}
                 context={message.context}
-                messageId={message.id}
                 markdownStyles={markdownStyles.assistant}
                 reviewCommentColors={props.reviewCommentColors}
                 skills={props.skills}
@@ -2087,6 +2099,8 @@ function renderFeedEntry(
       return (
         <ThreadAutomationMessageRow
           environmentId={props.environmentId}
+          threadId={props.threadId}
+          sentMessage={sentMessage}
           text={presentation.text}
           context={message.context}
           scheduledTaskId={presentation.scheduledTaskId}
@@ -2329,8 +2343,9 @@ function renderFeedEntry(
                       <UserMessageContent
                         text={renderedText}
                         environmentId={props.environmentId}
+                        threadId={props.threadId}
+                        sentMessage={sentMessage}
                         context={message.context}
-                        messageId={message.id}
                         markdownStyles={styles}
                         reviewCommentColors={props.reviewCommentColors}
                         skills={props.skills}
@@ -2396,13 +2411,25 @@ function renderFeedEntry(
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
                 </Pressable>
               ) : null}
-              {!entry.pendingMessage || entry.acknowledged ? (
+              {acknowledged ? (
                 <MessageFollowUpButton
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   sourceThreadId={message.sourceThreadId}
                   messageId={message.id}
                   role="user"
+                />
+              ) : null}
+              {presentation.text.trim().length > 0 ? (
+                <SentContextButton
+                  text={presentation.text}
+                  context={message.context}
+                  acknowledged={acknowledged}
+                  sentMessage={sentMessage}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  linkHandlers={props.markdownLinkHandlers}
+                  tintColor={iconSubtleColor}
                 />
               ) : null}
               {presentation.text.trim().length > 0 ? (
@@ -2552,11 +2579,16 @@ function TurnDiffStat(props: {
   );
 }
 
+type SentContextMessage = {
+  readonly threadRef: ScopedThreadRef;
+  readonly messageId: string;
+};
+
 type UserMessageContentProps = {
   readonly text: string;
-  /** Lets a sent answer tell its own choice from a later one. */
-  readonly messageId?: string;
+  readonly sentMessage: SentContextMessage;
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly context?: OrchestrationMessageContext;
   readonly markdownStyles: MarkdownStyleSet;
   readonly reviewCommentColors: ReviewCommentColors;
@@ -2565,11 +2597,133 @@ type UserMessageContentProps = {
   readonly renderImage: MarkdownImageRenderer;
 };
 
-function UserMessageContent(props: UserMessageContentProps) {
-  const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
+/**
+ * Opens a sent reference the way its chip does: a mention, thread or document navigates there.
+ * Returns false for any other record, which the caller shows in the context sheet.
+ */
+function useOpenSentContextRecord(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  linkHandlers: MarkdownLinkHandlers,
+): (record: ComposerContextRecord | undefined) => boolean {
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
-  const { selectedThread, selectedThreadRef } = useThreadSelection();
+  return (record) => {
+    if (record?.kind === "mention" && "path" in record) {
+      linkHandlers.onLinkPress?.(record.path);
+      return true;
+    }
+    if (record?.kind === "thread" && "threadId" in record) {
+      openLinkedThread({
+        environmentId: String(record.environmentId),
+        threadId: String(record.threadId),
+      });
+      return true;
+    }
+    const document = composerDocumentAttachmentRecord(record);
+    if (document) {
+      navigation.navigate("ThreadAttachment", {
+        environmentId: String(environmentId),
+        threadId: String(threadId),
+        attachmentId: document.attachmentId,
+        name: document.name,
+        mimeType: document.mimeType,
+        sizeBytes: String(document.sizeBytes),
+      });
+      return true;
+    }
+    return false;
+  };
+}
+
+/** Opens an overview of what a sent message's references carried. */
+function SentContextButton(props: {
+  readonly text: string;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly acknowledged: boolean;
+  readonly sentMessage: SentContextMessage;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly linkHandlers: MarkdownLinkHandlers;
+  readonly tintColor: ColorValue;
+}) {
+  const [open, setOpen] = useState(false);
+  const overview = sentContextOverview(props, props.acknowledged);
+  if (!overview || overview.entries.length === 0) return null;
+  const count = overview.entries.length;
+  const label = `Sent context, ${count} ${count === 1 ? "item" : "items"}`;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint="Shows what this message's references sent."
+        hitSlop={8}
+        className="size-7 items-center justify-center"
+        onPress={() => setOpen(true)}
+      >
+        <SymbolView name="doc.text" size={13} tintColor={props.tintColor} />
+      </Pressable>
+      {open ? (
+        <SentContextOverviewSheet
+          overview={overview}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          sentMessage={props.sentMessage}
+          linkHandlers={props.linkHandlers}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function SentContextOverviewSheet(props: {
+  readonly overview: NonNullable<ReturnType<typeof sentContextOverview>>;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly sentMessage: SentContextMessage;
+  readonly linkHandlers: MarkdownLinkHandlers;
+  readonly onClose: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const openRecord = useOpenSentContextRecord(
+    props.environmentId,
+    props.threadId,
+    props.linkHandlers,
+  );
+  const { entries, records } = props.overview;
+  const selected = entries.find((entry) => entry.contextId === selectedId);
+  return (
+    <ComposerContextSheet
+      label={selected?.label ?? "Sent context"}
+      environmentId={props.environmentId}
+      records={records}
+      record={selected?.record}
+      sentMessage={props.sentMessage}
+      {...(selected
+        ? { onBack: () => setSelectedId(null) }
+        : {
+            overview: {
+              entries,
+              onOpen: (entry) => {
+                if (openRecord(entry.record)) props.onClose();
+                else setSelectedId(entry.contextId);
+              },
+            },
+          })}
+      onClose={props.onClose}
+    />
+  );
+}
+
+function UserMessageContent(props: UserMessageContentProps) {
+  const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
+  const openRecord = useOpenSentContextRecord(
+    props.environmentId,
+    props.threadId,
+    props.linkHandlers,
+  );
   const liveText = useLiveThreadLinkLabels(props.text, props.environmentId);
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const text = replaceComposerContextReferences(liveText, (ref) => {
@@ -2582,29 +2736,7 @@ function UserMessageContent(props: UserMessageContentProps) {
     const record = props.context?.records.find(
       (record) => record.contextId === reference.contextId,
     );
-    if (record?.kind === "mention" && "path" in record) {
-      props.linkHandlers.onLinkPress?.(record.path);
-      return;
-    }
-    if (record?.kind === "thread" && "threadId" in record) {
-      openLinkedThread({
-        environmentId: String(record.environmentId),
-        threadId: String(record.threadId),
-      });
-      return;
-    }
-    const document = composerDocumentAttachmentRecord(record);
-    if (document) {
-      navigation.navigate("ThreadAttachment", {
-        environmentId: String(props.environmentId),
-        ...(selectedThread ? { threadId: String(selectedThread.id) } : {}),
-        attachmentId: document.attachmentId,
-        name: document.name,
-        mimeType: document.mimeType,
-        sizeBytes: String(document.sizeBytes),
-      });
-      return;
-    }
+    if (openRecord(record)) return;
     setSelected({ contextId: reference.contextId, label: record?.label ?? "Context unavailable" });
   };
   return (
@@ -2668,14 +2800,7 @@ function UserMessageContent(props: UserMessageContentProps) {
           environmentId={props.environmentId}
           records={props.context?.records}
           record={props.context?.records.find((record) => record.contextId === selected.contextId)}
-          {...(selectedThreadRef
-            ? {
-                sentMessage: {
-                  threadRef: selectedThreadRef,
-                  ...(props.messageId === undefined ? {} : { messageId: props.messageId }),
-                },
-              }
-            : {})}
+          sentMessage={props.sentMessage}
           onClose={() => setSelected(null)}
         />
       ) : null}
