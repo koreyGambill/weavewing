@@ -1178,6 +1178,41 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("carries commits only a branch the remote has since deleted still named", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      // The laptop merged a topic branch, which the origin then deleted; its tracking ref stays.
+      const seed = path.join(machines.root, "seed");
+      yield* git(seed, "switch", "--quiet", "-c", "topic");
+      yield* write(path.join(seed, "topic.txt"), "only on the deleted branch\n");
+      yield* git(seed, "add", "--all");
+      yield* git(seed, "commit", "--quiet", "--no-verify", "-m", "topic work");
+      yield* git(seed, "push", "--quiet", "origin", "topic");
+      yield* git(machines.laptopRepo, "fetch", "--quiet", "origin");
+      yield* git(machines.laptopRepo, "merge", "--quiet", "--no-edit", "origin/topic");
+      yield* git(seed, "push", "--quiet", "origin", "--delete", "topic");
+      assert.notStrictEqual(
+        yield* git(machines.laptopRepo, "rev-parse", "--verify", "refs/remotes/origin/topic"),
+        "",
+      );
+
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", []);
+      const tip = yield* git(machines.laptopRepo, "rev-parse", "HEAD");
+
+      yield* laptopSide.move();
+
+      const checkout = launches[0]!.worktreePath;
+      assert.strictEqual(yield* git(checkout, "rev-parse", "HEAD"), tip);
+      assert.strictEqual(
+        yield* read(path.join(checkout, "topic.txt")),
+        "only on the deleted branch\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("keeps the source when the checkout fails, and resumes it on the same thread", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;

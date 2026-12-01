@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -34,6 +35,8 @@ const SNAPSHOT_IDENTITY = {
   GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
 };
 const LONG_GIT_TIMEOUT_MS = 5 * 60_000;
+/** How long asking the remote which heads it still has may take before the whole history goes. */
+const REMOTE_HEADS_TIMEOUT_MS = 60_000;
 const RANGE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const REPORTED_PATHS_MAX = 5;
 // The Git LFS specification caps a pointer file at 1024 bytes.
@@ -516,17 +519,66 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The `rev-list` exclusions for the commits a bundle of `tip` carries: those `remote` lacks, or
-   * the tip's own commit when the remote has it all, since Git refuses an empty bundle.
+   * The commits at `remote`'s heads now that this checkout also has, which a fresh clone of the
+   * remote has too. Tracking refs can name branches the remote deleted or rewrote, so they are not
+   * used. Empty when the remote cannot be asked, as without a network or credentials.
+   */
+  const liveRemoteHeads = Effect.fn("WorkspaceTransfer.liveRemoteHeads")(function* (
+    cwd: string,
+    remote: string,
+  ) {
+    const listed = yield* git
+      .execute({
+        operation: "WorkspaceTransfer.liveRemoteHeads",
+        cwd,
+        args: ["ls-remote", "--heads", remote],
+        maxOutputBytes: RANGE_MAX_OUTPUT_BYTES,
+        timeoutMs: REMOTE_HEADS_TIMEOUT_MS,
+        env: { LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(listed) || listed.value.exitCode !== 0 || listed.value.stdoutTruncated) {
+      return [];
+    }
+    const heads = [
+      ...new Set(
+        listed.value.stdout
+          .split("\n")
+          .flatMap((line) => /^([0-9a-f]{40,64})\trefs\/heads\//.exec(line)?.[1] ?? []),
+      ),
+    ];
+    if (heads.length === 0) return [];
+    const present = yield* git.execute({
+      operation: "WorkspaceTransfer.liveRemoteHeadsHere",
+      cwd,
+      args: ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+      stdin: `${heads.join("\n")}\n`,
+      maxOutputBytes: RANGE_MAX_OUTPUT_BYTES,
+      timeoutMs: LONG_GIT_TIMEOUT_MS,
+      env: { LC_ALL: "C" },
+    });
+    return present.stdout.split("\n").flatMap((line) => {
+      const [oid, type] = line.split(" ");
+      return type === "commit" && oid !== undefined ? [oid] : [];
+    });
+  });
+
+  /**
+   * The `rev-list` exclusions for the commits a bundle of `tip` carries: those `remote`'s current
+   * heads lack, or the tip's own commit when they have it all, since Git refuses an empty bundle.
+   * When the remote cannot be asked, the whole history goes, and the bundle cap still applies.
    */
   const committedRange = Effect.fn("WorkspaceTransfer.committedRange")(function* (
     source: ReturnType<typeof makeSourceGit>,
+    cwd: string,
     tip: string,
     remote: string,
   ) {
-    const exclude = `--remotes=${remote}`;
-    const unpushed = yield* source.run("unpushed", ["rev-list", "--count", tip, "--not", exclude]);
-    if (unpushed !== "0") return ["--not", exclude];
+    const boundary = yield* liveRemoteHeads(cwd, remote);
+    const exclude = boundary.length === 0 ? [] : ["--not", ...boundary];
+    const unpushed = yield* source.run("unpushed", ["rev-list", "--count", tip, ...exclude]);
+    if (unpushed !== "0") return exclude;
     const parent = yield* source.execute(
       "parent",
       ["rev-parse", "--verify", "--quiet", `${tip}^`],
@@ -558,7 +610,11 @@ const make = Effect.gen(function* () {
           return yield* new WorkspaceCaptureError({ reason: "no-commits" });
         }
         const head = resolved.stdout.trim();
-        yield* inspectRange(source, head, yield* committedRange(source, head, input.remote));
+        yield* inspectRange(
+          source,
+          head,
+          yield* committedRange(source, input.cwd, head, input.remote),
+        );
       }),
     );
   });
@@ -610,7 +666,7 @@ const make = Effect.gen(function* () {
         yield* source.run("storeSnapshot", ["update-ref", bundleRef, tip]);
       }
 
-      const exclusions = yield* committedRange(source, tip, input.remote);
+      const exclusions = yield* committedRange(source, input.cwd, tip, input.remote);
       yield* inspectRange(source, tip, exclusions);
 
       const bundlePath = path.join(scratch, "workspace.bundle");

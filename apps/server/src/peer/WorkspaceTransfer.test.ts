@@ -460,6 +460,26 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         }),
     );
 
+    it.effect("carries the whole history when the remote cannot say what it has", () =>
+      Effect.gen(function* () {
+        const { root, source } = yield* makeMachines;
+        yield* git(source, "switch", "--quiet", "-c", "feature");
+        yield* write(source, "local.txt", "local\n");
+        yield* commitAll(source, "local");
+        yield* git(source, "remote", "set-url", "origin", `${root}/gone.git`);
+        const captured = yield* capture(source);
+
+        const empty = `${root}/empty`;
+        yield* git(root, "init", "--quiet", empty);
+        assert.strictEqual(
+          failureReason(
+            yield* Effect.exit(git(empty, "bundle", "verify", "--quiet", captured.bundlePath)),
+          ),
+          "succeeded",
+        );
+      }),
+    );
+
     it.effect("refuses a prerequisite the remote lacks too", () =>
       Effect.gen(function* () {
         const { source } = yield* makeMachines;
@@ -482,8 +502,21 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
           "refs/remotes/origin/scratch",
         );
         yield* write(elsewhere.source, "lost.txt", "lost\n");
-        yield* commitAll(elsewhere.source, "on a base origin never had");
-        const orphaned = yield* capture(elsewhere.source);
+        const tip = yield* commitAll(elsewhere.source, "on a base origin never had");
+        // Capture never leaves out a base the remote lacks, so this bundle is built by hand, as
+        // an older source, or a remote that moved since the capture, would leave it.
+        const bundlePath = `${elsewhere.root}/orphaned.bundle`;
+        yield* git(
+          elsewhere.source,
+          "bundle",
+          "create",
+          "--quiet",
+          bundlePath,
+          "HEAD",
+          "--not",
+          "refs/remotes/origin/scratch",
+        );
+        const orphaned = { bundlePath, tip, snapshot: false };
 
         const exit = yield* Effect.exit(importInto(elsewhere.destination, orphaned, "feature"));
         assert.strictEqual(failureReason(exit), "prerequisites-missing");
