@@ -276,9 +276,9 @@ function ThroughputSections({
             <Tile
               label="Dispatch, 15 min"
               value={`${formatRate(dispatch.data.perMinute)} a minute`}
-              note={`${dispatch.data.grants} jobs admitted${
+              note={`${jobs(dispatch.data.grants)} admitted${
                 scheduler.status === "measured"
-                  ? `; ${scheduler.data.waiting} jobs waiting for admission now`
+                  ? `; ${jobs(scheduler.data.waiting)} waiting for admission now`
                   : ""
               }`}
             />
@@ -395,6 +395,8 @@ function LatencyTile({
     />
   );
 }
+
+const jobs = (count: number) => `${count} ${count === 1 ? "job" : "jobs"}`;
 
 const CHART_HEIGHT = 96;
 const AXIS_WIDTH = 28;
