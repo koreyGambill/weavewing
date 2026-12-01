@@ -72,6 +72,7 @@ const stateAtomFamily = Atom.family((key: string) => {
       messageId: reply.messageId,
       hasPendingSend:
         submission?.kind === "send" ||
+        submission?.kind === "compact" ||
         get(queuedThreadKeysAtom).has(threadKey) ||
         (detail !== undefined &&
           acknowledged.some(

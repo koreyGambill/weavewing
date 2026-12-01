@@ -7,7 +7,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -16,6 +16,7 @@ import {
   threadComposerErrorsAtom,
 } from "../../state/thread-composer-error";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
+import { runRewindWithSummary } from "./rewind-with-summary";
 
 const provider = (overrides: Partial<ServerProvider> = {}): ServerProvider => ({
   instanceId: ProviderInstanceId.make("agent-a"),
@@ -94,7 +95,7 @@ describe("compactThreadContext", () => {
     messageId: MessageId.make("message-a"),
     createdAt: "2026-11-30T00:00:00.000Z",
     canStart: () => true,
-    readAppliedSequence: () => 1,
+    appliedThreadAtom: Atom.make({ sequence: 1, status: "live" as const }),
     onFailureWithComposerError: () => {},
   } as const;
 
@@ -137,9 +138,9 @@ describe("compactThreadContext", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)).toEqual({});
   });
 
-  it("sends once until the first command is reflected in the thread", async () => {
+  it("blocks repeat compaction and summary rewind until the command is reflected", async () => {
     let calls = 0;
-    let appliedSequence = 0;
+    const appliedThreadAtom = Atom.make({ sequence: 0, status: "live" as const });
     let settle: () => void = () => {};
     const startTurn = () => {
       calls += 1;
@@ -153,11 +154,24 @@ describe("compactThreadContext", () => {
       compactThreadContext({
         ...baseRequest,
         messageId: MessageId.make(`message-${calls}`),
-        readAppliedSequence: () => appliedSequence,
+        appliedThreadAtom,
         startTurn,
       });
 
+    let rewindCalls = 0;
+    const rewind = () =>
+      runRewindWithSummary({
+        threadKey,
+        messageId: MessageId.make("reply-a"),
+        ready: () => true,
+        rewind: async () => {
+          rewindCalls += 1;
+          return AsyncResult.success(undefined);
+        },
+      });
+
     const first = send();
+    await rewind();
     await send();
     settle();
     await first;
@@ -168,8 +182,12 @@ describe("compactThreadContext", () => {
     settle();
     await beforeProjection;
     expect(callsBeforeProjection).toBe(1);
+    await rewind();
+    expect(rewindCalls).toBe(0);
 
-    appliedSequence = 2;
+    appAtomRegistry.set(appliedThreadAtom, { sequence: 2, status: "live" });
+    await rewind();
+    expect(rewindCalls).toBe(1);
     const again = send();
     settle();
     await again;

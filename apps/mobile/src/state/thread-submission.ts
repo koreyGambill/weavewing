@@ -5,6 +5,7 @@ import { appAtomRegistry } from "./atom-registry";
 
 type ThreadSubmission =
   | { readonly kind: "send" }
+  | { readonly kind: "compact" }
   | { readonly kind: "rewind"; readonly messageId: MessageId };
 
 const threadSubmissionsAtom = Atom.make<ReadonlyMap<string, ThreadSubmission>>(new Map()).pipe(

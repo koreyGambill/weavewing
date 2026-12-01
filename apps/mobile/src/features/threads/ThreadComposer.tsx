@@ -670,12 +670,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     states: uploadStates,
   });
   const contextImports = useAtomValue(composerContextImportsAtom);
-  const rewindingWithSummary =
-    useAtomValue(threadSubmissionAtom(composerOwnerKey))?.kind === "rewind";
+  const threadSubmission = useAtomValue(threadSubmissionAtom(composerOwnerKey));
   const sendBlockedReason =
     (queuedEdit?.saving === true ? "Saving…" : null) ??
     props.sendBlockedReason ??
-    (rewindingWithSummary ? "Writing the rewind summary…" : null) ??
+    (threadSubmission?.kind === "rewind"
+      ? "Writing the rewind summary…"
+      : threadSubmission?.kind === "compact"
+        ? "Starting compaction…"
+        : null) ??
     (pendingPastedTextAttachmentCount > 0 ? "Attaching pasted text" : null) ??
     attachmentBlockReason;
   const canSend =

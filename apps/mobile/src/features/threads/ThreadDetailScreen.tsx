@@ -239,6 +239,7 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
+import { threadSubmissionAtom } from "../../state/thread-submission";
 import { isModelSelectionUnavailable, serverConfigForCwd } from "../../lib/modelOptions";
 import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
 import { threadOutboxManager } from "../../state/thread-outbox";
@@ -1108,6 +1109,7 @@ function ThreadDetailBody(
       props.selectedThread.projectId,
     ),
   });
+  const threadSubmission = useAtomValue(threadSubmissionAtom(selectedThreadKey));
   const compactionEligibility = {
     connected: props.connectionStateLabel === "connected",
     threadStatus: compactionThreadStatus,
@@ -1132,7 +1134,8 @@ function ThreadDetailBody(
   const compactContext =
     compactThreadRef !== null && !props.draftMode && props.canOperateThread
       ? {
-          disabled: !canCompactThreadContext(compactionEligibility),
+          disabled:
+            threadSubmission !== undefined || !canCompactThreadContext(compactionEligibility),
           onCompact: () => {
             const { environmentId, threadId } = compactThreadRef;
             const scope = threadScope.current.signal;
@@ -1150,8 +1153,7 @@ function ThreadDetailBody(
               messageId: MessageId.make(uuidv4()),
               createdAt: new Date().toISOString(),
               startTurn: startCompaction,
-              readAppliedSequence: () =>
-                appAtomRegistry.get(environmentThreadDetails.sequenceAtom(compactThreadRef)),
+              appliedThreadAtom: environmentThreadDetails.stateAtom(compactThreadRef),
               onFailureWithComposerError: (message) => {
                 if (!scope.aborted) Dialog.alert("Could not compact context", message);
               },
