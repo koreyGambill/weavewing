@@ -79,6 +79,8 @@ const SETTINGS_SEARCH_TERMS = {
     "access",
     "response streaming",
     "text generation",
+    "text generation model",
+    "title model",
     "thread titles",
     "title instructions",
     "preview browser",

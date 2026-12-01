@@ -11,6 +11,10 @@ default thread model when there is none. Choosing a model in Settings overrides 
 project can override it for itself. A coding agent starts a session for each request. A **text
 generator** — a model API that only writes text — is usually faster and cheaper.
 
+On mobile, tap **Model** under **Settings → Threads → Text generation**. The list shows **Same as
+the thread** and the models every selected environment or project can run; select a project to
+give it its own model. Text generators are chosen on web or desktop.
+
 ## Add a text generator
 
 Go to **Settings → Providers → Text generators** and choose **Add generator**:

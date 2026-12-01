@@ -3,7 +3,7 @@ import { serverEnvironment } from "../../state/server";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { readEnvironmentScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
@@ -34,13 +34,13 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SourceControlSignInSection } from "./components/SourceControlSignInSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
+import { TextGenerationModelRow } from "./SettingsTextGenerationModelRouteScreen";
 import { useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
-  resolveMobileSettingsTargets,
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
@@ -65,6 +65,8 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
+    "textGenerationModelSelection",
+    "textGenerationFollowsThread",
     "threadTitleInstructions",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
@@ -203,28 +205,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const projectSelected = selectedProjectKey !== null;
-  const targets = resolveMobileSettingsTargets(
+  const {
     selectedTargets,
-    projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
-  );
+    selectedProject,
+    projectSelected,
+    writableEnvironments,
+    targets,
+    targetsKey,
+    canWriteSettings,
+  } = useScopedSettingsTargets();
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
   const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
-  const targetsKey = targets
-    .map((target) => `${target.environment.environmentId}:${target.projectId}`)
-    .join(",");
   const [pendingTargets, setPendingTargets] = useState<{
     readonly key: string;
     readonly targets: readonly ScopedMobileSettingsTarget[];
   } | null>(null);
-  const canWriteSettings =
-    targets.length > 0 &&
-    targets.every((target) => writableEnvironments.has(target.environment.environmentId));
   const displayTargets = pendingTargets?.key === targetsKey ? pendingTargets.targets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -439,7 +436,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ) : null
                   }
                   onChange={(patch) => submit(patch, false)}
-                />
+                >
+                  <TextGenerationModelRow targets={displayTargets} />
+                </ThreadTitleInstructionsSettings>
                 <SettingsSection title="Preview browser">
                   <SettingsSwitchRow
                     icon="globe"

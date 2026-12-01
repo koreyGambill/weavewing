@@ -127,6 +127,9 @@ vi.mock("./components/SettingsSwitchRow", () => ({
   ),
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+vi.mock("./SettingsTextGenerationModelRouteScreen", () => ({
+  TextGenerationModelRow: () => null,
+}));
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
     mocks.branchNaming.onChange = props.onChange;
@@ -287,6 +290,33 @@ describe("SettingsServerControlsRouteScreen", () => {
       ...local.serverConfig.settings,
       projectSettingsOverrides: {
         project: { defaultAutoPull: true, threadTitleInstructions: "Project rule." },
+      },
+    } as typeof local.serverConfig.settings;
+    mocks.targets = [local];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const useDefaults = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Use defaults",
+    )!;
+    act(() => useDefaults.click());
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { projectSettingsOverrides: { project: { defaultAutoPull: true } } } },
+    });
+  });
+
+  it("removes a project's text generation model with Use defaults", () => {
+    mocks.projectSelected = true;
+    const local = environment("local", "Local");
+    local.serverConfig.settings = {
+      ...local.serverConfig.settings,
+      projectSettingsOverrides: {
+        project: {
+          defaultAutoPull: true,
+          textGenerationFollowsThread: false,
+          textGenerationModelSelection: { instanceId: "claudeAgent", model: "haiku" },
+        },
       },
     } as typeof local.serverConfig.settings;
     mocks.targets = [local];

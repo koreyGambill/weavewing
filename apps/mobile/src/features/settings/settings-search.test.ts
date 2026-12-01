@@ -64,7 +64,7 @@ describe("filterSettingsSections", () => {
     expect(visible(query)).toEqual(expected);
   });
 
-  it.each(["title instructions", "thread titles", "text generation"])(
+  it.each(["title instructions", "thread titles", "text generation", "text generation model"])(
     "finds Threads for %s",
     (query) => {
       const threads = [

@@ -120,6 +120,7 @@ import { SettingsStatusSourcesRouteScreen } from "./features/status-sources/Sett
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
+import { SettingsTextGenerationModelRouteScreen } from "./features/settings/SettingsTextGenerationModelRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
@@ -288,6 +289,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsVoiceModels: createNativeStackScreen({
     screen: SettingsVoiceModelsRouteScreen,
+    options: SEARCH_SHEET_ROUTE,
+  }),
+  SettingsTextGenerationModel: createNativeStackScreen({
+    screen: SettingsTextGenerationModelRouteScreen,
     options: SEARCH_SHEET_ROUTE,
   }),
   SettingsFollowUp: createNativeStackScreen({
