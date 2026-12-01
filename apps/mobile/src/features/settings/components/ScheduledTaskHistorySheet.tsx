@@ -25,6 +25,10 @@ import { createInboxDismissal } from "../../inbox/inboxDismissal";
 const ALL = "all";
 const EMPTY_TASKS: ReadonlyArray<ScheduledTask> = [];
 
+function taskChoiceId(taskId: ScheduledTask["id"]): string {
+  return `task:${taskId}`;
+}
+
 /**
  * Runs on one environment, for all automations or one. Listing every automation's runs needs the
  * host's `automationRunHistory` capability; older hosts list one automation at a time. Opening a
@@ -62,7 +66,7 @@ export function ScheduledTaskHistorySheet({
       : inventory.data === null
         ? selection
         : tasks.find((task) => task.id === selection)?.id;
-  const scope = taskId ?? (canListAll ? ALL : null);
+  const scope = taskId !== undefined ? taskChoiceId(taskId) : canListAll ? ALL : null;
 
   const [page, setPage] = useState<{
     readonly scope: string | null;
@@ -82,18 +86,23 @@ export function ScheduledTaskHistorySheet({
   );
 
   const { refresh } = query;
-  const runMarks = tasks
-    .filter((task) => scope === ALL || task.id === taskId)
-    .map((task) => `${task.id}:${task.lastRunAt ?? ""}:${task.lastRunEndedAt ?? ""}`)
-    .join("|");
+  const runMarks = JSON.stringify(
+    tasks
+      .filter((task) => scope === ALL || task.id === taskId)
+      .map((task) => [task.id, task.lastRunAt, task.lastRunEndedAt]),
+  );
   const seenRuns = useRef({ scope, runMarks });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A run starting or ending changes the live task list and invalidates the newest history page.
   useEffect(() => {
     const seen = seenRuns.current;
+    if (seen.scope !== scope) {
+      seenRuns.current = { scope, runMarks };
+      return;
+    }
+    if (!canRead || before !== undefined || seen.runMarks === runMarks) return;
     seenRuns.current = { scope, runMarks };
-    if (seen.scope !== scope || seen.runMarks === runMarks) return;
-    if (before === undefined) refresh();
-  }, [scope, runMarks, before, refresh]);
+    refresh();
+  }, [scope, runMarks, before, canRead, refresh]);
 
   const navigation = useNavigation();
   const [open, setOpen] = useState(true);
@@ -134,7 +143,7 @@ export function ScheduledTaskHistorySheet({
   const choices = [
     ...(canListAll ? [{ id: ALL, title: "All automations" }] : []),
     ...tasks
-      .map((task) => ({ id: String(task.id), title: task.title }))
+      .map((task) => ({ id: taskChoiceId(task.id), title: task.title }))
       .sort((a, b) => a.title.localeCompare(b.title)),
   ];
   const choiceLabel =
@@ -144,10 +153,11 @@ export function ScheduledTaskHistorySheet({
         ? (titles.get(taskId) ?? "Automation")
         : "Choose automation";
   const choose = (id: string) => {
-    const next = id === ALL && canListAll ? null : tasks.find((task) => task.id === id)?.id;
+    const next =
+      id === ALL && canListAll ? null : tasks.find((task) => taskChoiceId(task.id) === id)?.id;
     if (next === undefined) return;
     setSelection(next);
-    setPage({ scope: next ?? ALL, cursors: [] });
+    setPage({ scope: next === null ? ALL : taskChoiceId(next), cursors: [] });
   };
   const runs = query.data?.runs ?? [];
   const oldest = runs.at(-1)?.id;
@@ -155,7 +165,7 @@ export function ScheduledTaskHistorySheet({
   return (
     <Sheet title="Run history" open={open} onClose={() => dismissal.complete(finish)}>
       <FitSheet
-        key={`${scope ?? ""}:${before ?? ""}`}
+        key={JSON.stringify([scope, before])}
         header={null}
         contentContainerClassName="gap-3 px-5 pt-4"
       >
@@ -238,7 +248,7 @@ export function ScheduledTaskHistorySheet({
               <Text className="text-sm text-foreground-muted">Loading runs…</Text>
             ) : runs.length === 0 ? (
               <Text className="text-sm text-foreground-muted">
-                {before === undefined ? "No runs yet." : "No older runs."}
+                {before === undefined ? "No runs yet." : "No runs on this page."}
               </Text>
             ) : (
               runs.map((run) => (
@@ -246,7 +256,10 @@ export function ScheduledTaskHistorySheet({
                   key={run.id}
                   run={run}
                   automation={
-                    scope === ALL ? (titles.get(run.taskId) ?? "Deleted automation") : null
+                    scope === ALL
+                      ? (titles.get(run.taskId) ??
+                        (inventory.isSuccess ? "Deleted automation" : "Automation"))
+                      : null
                   }
                   disabled={!open}
                   onOpenThread={openThread}

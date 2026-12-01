@@ -305,6 +305,60 @@ it("returns to all runs on the newest page when the chosen automation is deleted
   expect(lastInput()).toEqual({});
 });
 
+it("keeps the environment-wide choice separate from an automation named all", () => {
+  const allId = ScheduledTaskId.make("all");
+  deliverTasks([task(allId, "All checks"), task(betaId, "Beta")]);
+  render({ initialTaskId: allId });
+  expect(lastInput()).toEqual({ id: allId });
+  expect(button("Choose All checks").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Choose All automations").getAttribute("aria-pressed")).toBe("false");
+
+  act(() => button("Choose All automations").click());
+  expect(lastInput()).toEqual({});
+  act(() => button("Choose All checks").click());
+  expect(lastInput()).toEqual({ id: allId });
+  act(() => button("Older").click());
+  expect(lastInput()).toEqual({ id: allId, before: "all-1" });
+  act(() => deliverTasks([task(betaId, "Beta")]));
+  expect(lastInput()).toEqual({});
+});
+
+it("refreshes the newest page after a run finishes while an older page is open", () => {
+  const starting = task(alphaId, "Alpha");
+  deliverTasks([{ ...starting, lastRunAt: "2026-11-02T10:00:00.000Z" }]);
+  let status = "running";
+  mocks.runs = (input) =>
+    AsyncResult.success(
+      input.before === undefined
+        ? { runs: [{ ...run("latest", alphaId, "thread-1"), status }], hasMore: true }
+        : { runs: [run("older", betaId)], hasMore: false },
+    );
+  render();
+  expect(button("Alpha, Running")).toBeDefined();
+  act(() => button("Older").click());
+  status = "quiet";
+  act(() =>
+    deliverTasks([
+      {
+        ...starting,
+        lastRunAt: "2026-11-02T10:00:00.000Z",
+        lastRunEndedAt: "2026-11-02T10:01:00.000Z",
+      },
+    ]),
+  );
+  expect(lastInput()).toEqual({ before: "latest" });
+  expect(container.textContent).toContain("Page 2");
+  act(() => button("Newer").click());
+  expect(button("Alpha, Quiet")).toBeDefined();
+});
+
+it("does not call an automation deleted before its inventory loads", () => {
+  appAtomRegistry.set(tasksAtom, AsyncResult.initial());
+  render();
+  expect(button("Automation, Quiet")).toBeDefined();
+  expect(container.textContent).not.toContain("Deleted automation");
+});
+
 it("reads one automation at a time on hosts that cannot list all runs", () => {
   render({ canListAll: false, initialTaskId: alphaId });
   expect(new Set(mocks.runInputs.map((input) => JSON.stringify(input)))).toEqual(
