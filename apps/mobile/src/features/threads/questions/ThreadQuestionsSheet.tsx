@@ -1,15 +1,17 @@
+import { LegendList } from "@legendapp/list/react-native";
 import {
   sectionThreadQuestions,
   THREAD_QUESTION_SECTIONS,
   type ThreadQuestionSection,
 } from "@t3tools/client-runtime/state/thread-questions";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useEnvironmentScopeDenied } from "../../../state/session";
 import {
   useThreadQuestionsWorkspace,
@@ -23,6 +25,10 @@ const SECTION_LABELS: Record<ThreadQuestionSection, string> = {
   deferred: "Deferred",
   closed: "Closed",
 };
+
+type QuestionRow =
+  | { readonly kind: "heading"; readonly section: ThreadQuestionSection }
+  | { readonly kind: "question"; readonly questionId: string };
 
 /**
  * Every question of the thread, waiting, deferred and closed, each as its card, opened from the
@@ -41,7 +47,6 @@ export function ThreadQuestionsSheet(props: {
     AuthOrchestrationReadScope,
   );
   const { workspace, error, refresh } = useThreadQuestionsWorkspace(props.threadRef);
-  const sections = sectionThreadQuestions(workspace?.questions ?? []);
   const note = readDenied
     ? "This connection cannot read questions."
     : enabled === false
@@ -53,50 +58,70 @@ export function ThreadQuestionsSheet(props: {
           : workspace.questions.length === 0
             ? "No questions yet. When an agent asks one, it shows here and in the chat."
             : null;
+  const sections = sectionThreadQuestions(
+    note === null && error === null ? (workspace?.questions ?? []) : [],
+  );
+  const rows = THREAD_QUESTION_SECTIONS.flatMap<QuestionRow>((section) =>
+    sections[section].length === 0
+      ? []
+      : [
+          { kind: "heading", section },
+          ...sections[section].map((question) => ({
+            kind: "question" as const,
+            questionId: question.id,
+          })),
+        ],
+  );
   return (
     <Sheet title="Questions" onClose={props.onClose}>
-      <ScrollView
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        data={rows}
+        extraData={props}
+        keyExtractor={(row) => (row.kind === "heading" ? `heading-${row.section}` : row.questionId)}
+        getItemType={(row) => row.kind}
+        estimatedItemSize={78}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          gap: 16,
           paddingHorizontal: 16,
           paddingTop: 12,
           paddingBottom: Math.max(20, insets.bottom),
         }}
-      >
-        {note !== null ? (
-          <Text className="px-1 font-sans text-sm text-foreground-secondary">{note}</Text>
-        ) : error !== null ? (
-          <View className="items-start gap-2 px-1">
-            <Text selectable className="font-sans text-sm text-danger-foreground">
-              Could not load questions: {error}
+        ListEmptyComponent={
+          note !== null ? (
+            <Text className="px-1 font-sans text-sm text-foreground-secondary">{note}</Text>
+          ) : error !== null ? (
+            <View className="items-start gap-2 px-1">
+              <Text selectable className="font-sans text-sm text-danger-foreground">
+                Could not load questions: {error}
+              </Text>
+              <Button label="Try again" size="compact" onPress={refresh} />
+            </View>
+          ) : null
+        }
+        renderItem={({ item }) =>
+          item.kind === "heading" ? (
+            <Text
+              accessibilityRole="header"
+              className="px-1 pb-2 pt-1 font-t3-bold text-xs text-foreground-muted"
+            >
+              {SECTION_LABELS[item.section]}
             </Text>
-            <Button label="Try again" size="compact" onPress={refresh} />
-          </View>
-        ) : (
-          THREAD_QUESTION_SECTIONS.map((section) =>
-            sections[section].length === 0 ? null : (
-              <View key={section} className="gap-2">
-                <Text className="px-1 font-t3-bold text-xs text-foreground-muted">
-                  {SECTION_LABELS[section]}
-                </Text>
-                {sections[section].map((question) => (
-                  <ThreadQuestionCard
-                    key={question.id}
-                    threadRef={props.threadRef}
-                    questionId={question.id}
-                    workspaceRoot={props.workspaceRoot}
-                    composerActionsDisabled={props.composerActionsDisabled}
-                    onAddedToComposer={props.onClose}
-                  />
-                ))}
-              </View>
-            ),
+          ) : (
+            <View className="pb-2">
+              <ThreadQuestionCard
+                threadRef={props.threadRef}
+                questionId={item.questionId}
+                workspaceRoot={props.workspaceRoot}
+                composerActionsDisabled={props.composerActionsDisabled}
+                onAddedToComposer={props.onClose}
+              />
+            </View>
           )
-        )}
-      </ScrollView>
+        }
+      />
     </Sheet>
   );
 }
