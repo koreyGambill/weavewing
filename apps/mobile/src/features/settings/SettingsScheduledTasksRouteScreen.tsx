@@ -1231,10 +1231,8 @@ function TaskForm({
     }
     const limitsEdited = draftOffersLimits(draft) && editedLimitFields(draft).length > 0;
     if (limitsEdited) {
-      if (
-        draft.task !== null &&
-        (!AsyncResult.isSuccess(taskResult) || taskResult.waiting || liveTask === undefined)
-      ) {
+      // The subscription remains open after delivering a successful task list.
+      if (draft.task !== null && (!AsyncResult.isSuccess(taskResult) || liveTask === undefined)) {
         Dialog.alert(
           "Current limits unavailable",
           "Wait for this task's settings to load, then try saving again.",

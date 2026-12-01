@@ -268,7 +268,7 @@ const tasksAtom = Atom.make<AsyncResult.AsyncResult<ScheduledTaskListResult, nev
 const runsAtom = Atom.make(AsyncResult.success({ runs: [], hasMore: false }));
 
 function deliverTask(task: ScheduledTask) {
-  appAtomRegistry.set(tasksAtom, AsyncResult.success({ tasks: [task] }));
+  appAtomRegistry.set(tasksAtom, AsyncResult.success({ tasks: [task] }, { waiting: true }));
 }
 
 function deliveredTask() {
