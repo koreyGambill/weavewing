@@ -141,7 +141,7 @@ export function ArtifactAnswerEditor(props: {
       setAwaitedRevision(null);
       setNotice({
         tone: "default",
-        message: "Answers saved. Add them to the composer to send them.",
+        message: "Answers saved.",
       });
       return;
     }
