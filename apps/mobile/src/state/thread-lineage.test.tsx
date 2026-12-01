@@ -40,7 +40,7 @@ vi.mock("./threads", async () => {
   const rows = Atom.family((_environmentId: string) =>
     Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]).pipe(Atom.keepAlive),
   );
-  const hidden = Atom.make<ReadonlySet<string>>(new Set()).pipe(Atom.keepAlive);
+  const hidden = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
   return {
     environmentThreadShells: { environmentThreadsAtom: rows, hiddenThreadKeysAtom: hidden },
     threadFamilies: {
