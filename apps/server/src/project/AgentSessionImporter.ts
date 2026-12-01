@@ -101,6 +101,39 @@ export function isNativeHistoryPending(input: {
   return input.historyOrigin !== "v1_import" && !input.hasRun;
 }
 
+/**
+ * The provider thread that binds an app thread to a native session already on disk, so the
+ * thread's next turn resumes that session instead of starting a new one.
+ */
+export function importedProviderThread(input: {
+  readonly id: OrchestrationV2ProviderThread["id"];
+  readonly appThreadId: ThreadId;
+  readonly driver: ProviderDriverKind;
+  readonly providerInstanceId: OrchestrationV2ProviderThread["providerInstanceId"];
+  readonly nativeThreadId: string;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
+}): OrchestrationV2ProviderThread {
+  return {
+    id: input.id,
+    driver: input.driver,
+    providerInstanceId: input.providerInstanceId,
+    providerSessionId: null,
+    appThreadId: input.appThreadId,
+    ownerNodeId: null,
+    nativeThreadRef: { driver: input.driver, nativeId: input.nativeThreadId, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: null,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+  };
+}
+
 function dateTime(value: string): DateTime.Utc {
   return DateTime.makeUnsafe(value);
 }
@@ -308,28 +341,15 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
-          const providerThread: OrchestrationV2ProviderThread = {
+          const providerThread = importedProviderThread({
             id: providerThreadId,
+            appThreadId: threadId,
             driver,
             providerInstanceId: thread.providerInstanceId,
-            providerSessionId: null,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
-              driver,
-              nativeId: nativeThreadId,
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            pendingBackgroundTasks: [],
+            nativeThreadId,
             createdAt,
             updatedAt,
-          };
+          });
 
           const committed = yield* eventSink.write({
             unlessNativeThreadOwned: providerThread,

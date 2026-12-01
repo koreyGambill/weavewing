@@ -159,6 +159,46 @@ const CodexSessionIndexEntry = Schema.Struct({
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
+
+/**
+ * Where a Claude or Codex instance keeps its sessions: Claude's config folder, or the Codex home
+ * its sessions share. None when the instance's settings do not decode.
+ */
+export const agentSessionHome = Effect.fn("agentSessionHome")(function* (
+  driver: "claudeAgent" | "codex",
+  instance: Pick<ProviderInstanceConfig, "environment" | "config"> | undefined,
+) {
+  const path = yield* Path.Path;
+  const homeDir = yield* HostProcess.HomeDirectory;
+  const hostEnvironment = yield* HostProcess.Environment;
+  const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
+    const configured = instance?.environment?.findLast((variable) => variable.name === name)?.value;
+    return typeof configured === "string" ? configured : hostEnvironment[name];
+  };
+  if (driver === "claudeAgent") {
+    const config = decodeClaudeSettings(instance?.config ?? {});
+    if (Option.isNone(config)) return Option.none<string>();
+    const configured = config.value.homePath.trim();
+    if (configured.length > 0)
+      return Option.some(path.resolve(expandHomePath(configured, homeDir)));
+    const fromEnvironment = environmentHome("CLAUDE_CONFIG_DIR")?.trim() ?? "";
+    return Option.some(
+      fromEnvironment.length > 0
+        ? path.resolve(expandHomePath(fromEnvironment, homeDir))
+        : path.join(homeDir, ".claude"),
+    );
+  }
+  const config = decodeCodexSettings(instance?.config ?? {});
+  if (Option.isNone(config)) return Option.none<string>();
+  const codexHome = environmentHome("CODEX_HOME");
+  const codexSettings =
+    config.value.homePath.trim().length === 0 &&
+    config.value.shadowHomePath.trim().length === 0 &&
+    codexHome?.trim()
+      ? { ...config.value, homePath: codexHome }
+      : config.value;
+  return Option.some((yield* resolveCodexHomeLayout(codexSettings)).sharedHomePath);
+});
 const decodeTranscriptRecord = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptRecord));
 const decodeTranscriptValue = Schema.decodeUnknownOption(TranscriptRecord);
 const decodePiEntryLinks = Schema.decodeUnknownOption(
@@ -1381,18 +1421,6 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.orElseSucceed((): ReadonlyMap<string, string> => new Map()));
   });
 
-  const resolveClaudeConfigDir = (homePath: string, environmentHome?: string): string => {
-    const configured = homePath.trim();
-    if (configured.length > 0) {
-      return path.resolve(expandHomePath(configured, homeDir));
-    }
-    const fromEnvironment = environmentHome?.trim() ?? "";
-    if (fromEnvironment.length > 0) {
-      return path.resolve(expandHomePath(fromEnvironment, homeDir));
-    }
-    return path.join(homeDir, ".claude");
-  };
-
   const discoverClaudeTranscripts = Effect.fn("AgentSessionScanner.discoverClaudeTranscripts")(
     function* (homePath: string, providerInstanceId: ProviderInstanceId, operationBudget: number) {
       const projectsDir = path.join(homePath, "projects");
@@ -1766,13 +1794,6 @@ export const make = Effect.gen(function* () {
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
-        const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
-          const configured = instance.environment?.findLast(
-            (variable) => variable.name === name,
-          )?.value;
-          return typeof configured === "string" ? configured : hostEnvironment[name];
-        };
-
         let homePath: string;
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
@@ -1784,27 +1805,14 @@ export const make = Effect.gen(function* () {
             piHome(environment, homeDir, platform),
             path,
           );
-        } else if (source === "claudeAgent") {
-          const config = decodeClaudeSettings(instance.config ?? {});
-          if (Option.isNone(config)) continue;
-          homePath = resolveClaudeConfigDir(
-            config.value.homePath,
-            environmentHome("CLAUDE_CONFIG_DIR"),
-          );
         } else {
-          const config = decodeCodexSettings(instance.config ?? {});
-          if (Option.isNone(config)) continue;
-          const codexHome = environmentHome("CODEX_HOME");
-          const codexSettings =
-            config.value.homePath.trim().length === 0 &&
-            config.value.shadowHomePath.trim().length === 0 &&
-            codexHome?.trim()
-              ? { ...config.value, homePath: codexHome }
-              : config.value;
-          const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
+          const home = yield* agentSessionHome(source, instance).pipe(
             Effect.provideService(Path.Path, path),
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+            Effect.provideService(HostProcess.Environment, hostEnvironment),
           );
-          homePath = layout.sharedHomePath;
+          if (Option.isNone(home)) continue;
+          homePath = home.value;
         }
 
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
