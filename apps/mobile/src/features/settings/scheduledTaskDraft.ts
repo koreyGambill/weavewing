@@ -110,10 +110,7 @@ export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTr
   };
 }
 
-function sameIds(
-  left: ReadonlyArray<string> | null,
-  right: ReadonlyArray<string> | null,
-): boolean {
+function sameIds(left: ReadonlyArray<string> | null, right: ReadonlyArray<string> | null): boolean {
   if (left === null || right === null) return left === right;
   const set = new Set(left);
   return set.size === new Set(right).size && right.every((id) => set.has(id));
