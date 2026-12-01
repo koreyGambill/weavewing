@@ -3,12 +3,14 @@ import {
   THREAD_QUESTION_SECTIONS,
   type ThreadQuestionSection,
 } from "@t3tools/client-runtime/state/thread-questions";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
+import { useEnvironmentScopeDenied } from "../../../state/session";
 import {
   useThreadQuestionsWorkspace,
   useWaitingCardsEnabled,
@@ -34,10 +36,15 @@ export function ThreadQuestionsSheet(props: {
 }) {
   const insets = useSafeAreaInsets();
   const enabled = useWaitingCardsEnabled(props.threadRef.environmentId);
+  const readDenied = useEnvironmentScopeDenied(
+    props.threadRef.environmentId,
+    AuthOrchestrationReadScope,
+  );
   const { workspace, error, refresh } = useThreadQuestionsWorkspace(props.threadRef);
   const sections = sectionThreadQuestions(workspace?.questions ?? []);
-  const note =
-    enabled === false
+  const note = readDenied
+    ? "This connection cannot read questions."
+    : enabled === false
       ? "Waiting cards are off for this environment."
       : error !== null
         ? null
