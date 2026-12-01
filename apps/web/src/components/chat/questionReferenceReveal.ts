@@ -11,11 +11,20 @@ export interface QuestionReferenceTarget {
   readonly questionId?: string | undefined;
   readonly messageId: string;
 }
-type RevealListener = (target: QuestionReferenceTarget) => boolean;
+/**
+ * Reveals `target`, or starts loading earlier turns to find it. False when it can do neither;
+ * `notFound` runs once when a search it started ends without the target.
+ */
+type RevealListener = (target: QuestionReferenceTarget, notFound: () => void) => boolean;
+
+interface RevealRequest {
+  readonly target: QuestionReferenceTarget;
+  readonly notFound: () => void;
+}
 
 // Keyed by scoped thread key, like question card reveals: a caller asks, the timeline scrolls.
 const listeners = new Map<string, Set<RevealListener>>();
-const pending = new Map<string, QuestionReferenceTarget>();
+const pending = new Map<string, RevealRequest>();
 
 const MARK_DURATION_MS = 1600;
 let marked: string | null = null;
@@ -173,20 +182,25 @@ export function revealItemReference(
     ),
   );
   markTimer = setTimeout(() => mark(null), MARK_DURATION_MS);
-  const current = listeners.get(threadKey);
-  if (current === undefined || current.size === 0) {
-    pending.set(threadKey, target);
-    return;
-  }
-  pending.delete(threadKey);
-  let revealed = false;
-  for (const listener of current) revealed = listener(target) || revealed;
-  if (!revealed)
+  let reported = false;
+  const notFound = () => {
+    if (reported) return;
+    reported = true;
     toastManager.add({
       type: "info",
       title: `That message about ${label} is not in the loaded part of the chat`,
-      description: "Scroll up to load earlier messages, then try again.",
+      description: "Load earlier turns at the top of the chat, then try again.",
     });
+  };
+  const current = listeners.get(threadKey);
+  if (current === undefined || current.size === 0) {
+    pending.set(threadKey, { target, notFound });
+    return;
+  }
+  pending.delete(threadKey);
+  let handled = false;
+  for (const listener of current) handled = listener(target, notFound) || handled;
+  if (!handled) notFound();
 }
 
 /** Lets `revealQuestionReference` scroll this timeline, serving a request made before it loaded. */
@@ -199,7 +213,7 @@ export function useQuestionReferenceReveal(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the open timeline to question reference reveal requests
   useEffect(() => {
     const current = listeners.get(threadKey) ?? new Set();
-    const listener: RevealListener = (target) => onReveal(target);
+    const listener: RevealListener = (target, notFound) => onReveal(target, notFound);
     current.add(listener);
     listeners.set(threadKey, current);
     return () => {
@@ -209,7 +223,8 @@ export function useQuestionReferenceReveal(
   }, [threadKey]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
-    const target = pending.get(threadKey);
-    if (rowCount > 0 && target !== undefined && onReveal(target)) pending.delete(threadKey);
+    const request = pending.get(threadKey);
+    if (rowCount > 0 && request !== undefined && onReveal(request.target, request.notFound))
+      pending.delete(threadKey);
   }, [threadKey, rowCount]);
 }
