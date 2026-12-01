@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the test names a conversation as its sender would.
-import * as NodeHash from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -123,7 +123,7 @@ const input = {
 
 /** What a linked server sends for `messages` in place of them: their hash and count. */
 const historyOf = (messages: ReadonlyArray<unknown>) => ({
-  sha256: NodeHash.createHash("sha256").update(JSON.stringify(messages)).digest("hex"),
+  sha256: NodeCrypto.createHash("sha256").update(JSON.stringify(messages)).digest("hex"),
   messageCount: messages.length,
 });
 /** A conversation as a linked server checks it, without its messages. */
@@ -213,7 +213,7 @@ const layerFor = (options?: {
     ),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provide(Sqlite.layerMemory),
-    Layer.provide(NodeCrypto.layer),
+    Layer.provide(NodeCryptoLayer.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ServerEnvironment.ServerEnvironment)({
@@ -256,7 +256,7 @@ const layerFor = (options?: {
         HandoffBlobs.layer.pipe(
           Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
         ),
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
@@ -479,7 +479,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
           history: {
             blobId: historyLink.blobId,
             sizeBytes: upload.bytes.byteLength,
-            sha256: NodeHash.createHash("sha256").update(upload.bytes).digest("hex"),
+            sha256: NodeCrypto.createHash("sha256").update(upload.bytes).digest("hex"),
           },
         });
         expect(archives).toEqual([]);
@@ -1274,7 +1274,7 @@ const layerRealTransfer = WorkspaceTransfer.layer.pipe(
   Layer.provide(GitVcsDriver.layer),
   Layer.provide(VcsProcess.layer),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-transfer-" })),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
   Layer.orDie,
 );
 
@@ -1436,7 +1436,7 @@ const bareOrigin = Effect.fn("test.bareOrigin")(function* (
 
 const layerRealGit = GitVcsDriver.layer.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-git-config-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
 it.effect("clones a repository this machine lacks into the folder for new projects", () =>

@@ -103,14 +103,10 @@ export interface PackedBlob {
 }
 
 /**
- * Moves files between linked machines: those a linked machine pushes for a handoff, and those it
- * downloads from here for a pull. Each link is signed, expires, is bound to one blob, and works
- * once. Staged blobs live in a private directory under server state until a handoff takes them, a
- * download sends them, or a sweep removes them.
- *
- * Every blob travels zstd-compressed: `pack` compresses on the sending side, and `take` or
- * `unpack` decompresses on the receiving side. A link's size and sha256 cover the compressed bytes
- * that travel; the cap a receiver passes covers the decompressed bytes it writes.
+ * Moves zstd-compressed files between linked machines, pushed for a handoff or downloaded for a
+ * pull, through signed, expiring, single-use links. A link's size and sha256 cover the compressed
+ * bytes; `take` and `unpack` cap the decompressed bytes. Staged blobs stay in a private directory
+ * until a handoff takes them, a download sends them, or a sweep removes them.
  */
 export class HandoffBlobs extends Context.Service<
   HandoffBlobs,
