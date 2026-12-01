@@ -470,6 +470,7 @@ function ThreadRouteContent(
   const [rewindingContext, setRewindingContext] = useState(false);
   // Keyed by thread, so moving to another thread never opens its sheet.
   const [waitingSheetFor, setWaitingSheetFor] = useState<string | null>(null);
+  const [questionsSheetFor, setQuestionsSheetFor] = useState<string | null>(null);
   const rewindRun =
     selectedThread &&
     !isSideChat &&
@@ -1149,6 +1150,7 @@ function ThreadRouteContent(
                 ? {}
                 : {
                     onOpenWaiting: () => setWaitingSheetFor(waitingThreadKey),
+                    onOpenQuestions: () => setQuestionsSheetFor(waitingThreadKey),
                     onOpenAgents: () =>
                       navigation.navigate("ThreadAgents", selectedThreadDetailRef),
                   })}
@@ -1165,6 +1167,8 @@ function ThreadRouteContent(
           selectedThreadDetailRef={selectedThreadDetailRef}
           waitingSheetOpen={waitingSheetFor === waitingThreadKey}
           onWaitingSheetOpenChange={(open) => setWaitingSheetFor(open ? waitingThreadKey : null)}
+          questionsSheetOpen={questionsSheetFor === waitingThreadKey}
+          onQuestionsSheetClose={() => setQuestionsSheetFor(null)}
           contentPresentation={contentPresentation}
           screenTone={connectionTone(
             routeConnectionState,
