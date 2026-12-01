@@ -10,6 +10,7 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  type OrchestrationV2LinkOrigin,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -112,6 +113,19 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
+/** The linked server's thread a handoff comes from; only a linked server sends one. */
+const linkedHandoffSender = Effect.fn("ThreadToolkit.linkedHandoffSender")(function* (
+  linkOrigin: OrchestrationV2LinkOrigin | undefined,
+) {
+  const { client } = yield* McpInvocationContext.McpInvocationContext;
+  if (client?.linked !== true || client.senderThread === undefined || linkOrigin === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Only a linked environment can send a thread handoff.",
+    });
+  }
+  return { thread: client.senderThread, origin: linkOrigin };
+});
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
@@ -298,17 +312,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         () => ({ runtimeMode: "approval-required" }),
         (input, { interactionMode, linkOrigin }) =>
           Effect.gen(function* () {
-            const { client } = yield* McpInvocationContext.McpInvocationContext;
-            if (
-              client?.linked !== true ||
-              client.senderThread === undefined ||
-              linkOrigin === undefined
-            ) {
-              return yield* new OrchestratorMcpFailure({
-                code: "capability_denied",
-                message: "Only a linked environment can send a thread handoff.",
-              });
-            }
+            const sender = yield* linkedHandoffSender(linkOrigin);
             const projectId = yield* required(input.projectId, "projectId");
             const conversation = yield* required(input.conversation, "conversation");
             const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
@@ -316,8 +320,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? yield* unavailable()
               : yield* handoff.value.receive(
                   { projectId, ...conversation },
-                  client.senderThread,
-                  linkOrigin,
+                  sender.thread,
+                  sender.origin,
                   interactionMode,
                 );
           }),
@@ -395,6 +399,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }),
       ),
     ),
+  ),
+  t3_thread_handoff_check: McpToolAccess.startsThreads(
+    () => ({ runtimeMode: "approval-required" }),
+    (input, { linkOrigin }) =>
+      Effect.gen(function* () {
+        const sender = yield* linkedHandoffSender(linkOrigin);
+        const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+        return Option.isNone(handoff)
+          ? yield* unavailable()
+          : yield* handoff.value.check(
+              { projectId: input.projectId, ...input.conversation },
+              sender.thread,
+              sender.origin,
+            );
+      }),
+    "stamped",
   ),
   t3_thread_configure: McpToolAccess.either(
     (input) => input.modelSelection === undefined,

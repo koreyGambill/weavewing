@@ -110,6 +110,16 @@ const traceSqlStatements = () => {
 };
 
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
+/** The handoff status the stored shell and the in-memory shell publish for a thread. */
+const workInFlight = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  return [
+    (yield* store.getThreadShell(threadId))?.workInFlight,
+    ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
+      .workInFlight,
+  ];
+});
+
 const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const snapshot = yield* store.getShellSnapshot();
@@ -7170,12 +7180,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       for (const lookup of stopRequestLookups) {
         assert.include(lookup, "orchestration_v2_projection_turn_items_stop_request_idx");
       }
-      // The active, activity, and pending-secret lookups; walking the ordinal index instead
-      // reads every run of an idle thread.
+      // The active, activity, unfinished-run, and pending-secret lookups; walking the ordinal
+      // index instead reads every run of an idle thread.
       const activeRunLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH r ") && detail.includes("(thread_id=?"),
       );
-      assert.lengthOf(activeRunLookups, 4);
+      assert.lengthOf(activeRunLookups, 5);
       for (const lookup of activeRunLookups) {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");
       }
@@ -11921,6 +11931,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         },
       ]);
       assert.equal(yield* phase, "running");
+      // A watch is the thread's own wait, not work a handoff would stop.
+      assert.deepEqual(yield* workInFlight(threadId), [false, false]);
 
       yield* syncPullRequests("unwatched", [link]);
       assert.deepEqual((yield* store.getThreadShell(threadId))?.pendingBackgroundTasks, []);
@@ -12028,6 +12040,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         held && projectThreadAwarenessV2({ environmentId, project, thread: held })?.phase,
         "running",
       );
+      // The provider thread holding the monitor is not the thread's active one.
+      assert.deepEqual(yield* workInFlight(threadId), [true, true]);
 
       yield* store.apply({
         id: EventId.make("event:held-completion:monitor-ended"),
@@ -12039,6 +12053,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload: { ...providerThread, pendingBackgroundTasks: [], updatedAt: releasedAt },
       });
       yield* assertShellIndexCoversShells();
+      assert.deepEqual(yield* workInFlight(threadId), [false, false]);
       const released = yield* store.getThreadShell(threadId);
       const state =
         released && projectThreadAwarenessV2({ environmentId, project, thread: released });

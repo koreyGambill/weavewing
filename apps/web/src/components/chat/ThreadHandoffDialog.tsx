@@ -1,6 +1,5 @@
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
-import { threadHasUnfinishedWork } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -80,7 +79,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
   const shell = useThreadShell(thread);
-  const stopFirst = shell !== null && threadHasUnfinishedWork(shell);
+  const stopFirst = shell?.workInFlight === true;
   const close = () => appAtomRegistry.set(handoffThreadDialogAtom, null);
   const { presentation: destination } = useEnvironmentPresentation(result?.environmentId ?? null);
   const destinationConnected = destination?.connection.phase === "connected";

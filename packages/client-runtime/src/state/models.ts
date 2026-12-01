@@ -130,26 +130,6 @@ export function threadRuntimeCanArchive(runtime: ThreadRuntimeSummary | null | u
   );
 }
 
-/** Work the server refuses to hand off to another machine until it ends or is stopped. */
-export function threadHasUnfinishedWork(
-  thread: Pick<
-    EnvironmentThreadShell,
-    | "runtime"
-    | "hasPendingApprovals"
-    | "hasPendingUserInput"
-    | "pendingSubagentRequest"
-    | "pendingBackgroundTasks"
-  >,
-): boolean {
-  return (
-    threadRuntimeIsActive(thread.runtime) ||
-    thread.hasPendingApprovals ||
-    thread.hasPendingUserInput ||
-    thread.pendingSubagentRequest != null ||
-    thread.pendingBackgroundTasks.length > 0
-  );
-}
-
 function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolean {
   return (
     status === "preparing" ||
@@ -195,6 +175,8 @@ export interface EnvironmentThreadShell {
   readonly latestRunReactionOnly?: boolean;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
+  /** The server's handoff guard sees work it would stop first; absent from older servers. */
+  readonly workInFlight?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
@@ -369,6 +351,7 @@ export function presentThreadShell(
       : { latestRunReactionOnly: thread.latestRunReactionOnly }),
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
+    ...(thread.workInFlight === undefined ? {} : { workInFlight: thread.workInFlight }),
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}

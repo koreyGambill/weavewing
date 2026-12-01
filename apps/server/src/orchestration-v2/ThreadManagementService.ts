@@ -712,6 +712,24 @@ export function latestActiveRun(
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
+/**
+ * The run Force stop acts on: the active one, else the latest that started. Queued follow-ups
+ * never ran, so they neither count as targets nor supersede a request naming a run.
+ */
+export function forceStopTarget(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+): OrchestrationV2Run | undefined {
+  return (
+    latestActiveRun(projection) ??
+    projection.runs
+      .filter((run) => run.status !== "queued")
+      .reduce<OrchestrationV2Run | undefined>(
+        (current, run) => (current === undefined || run.ordinal > current.ordinal ? run : current),
+        undefined,
+      )
+  );
+}
+
 function latestSteerableRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
 ): OrchestrationV2Run | undefined {
@@ -1605,17 +1623,7 @@ const make = Effect.gen(function* () {
             "providerThreads",
             "providerTurns",
           ]);
-          // The run Force stop acts on: the active one, else the latest that started. Queued
-          // follow-ups never ran, so they neither count as targets nor supersede the request.
-          const target =
-            latestActiveRun(records) ??
-            records.runs
-              .filter((run) => run.status !== "queued")
-              .reduce<OrchestrationV2Run | undefined>(
-                (current, run) =>
-                  current === undefined || run.ordinal > current.ordinal ? run : current,
-                undefined,
-              );
+          const target = forceStopTarget(records);
           if (input.runId !== undefined && input.runId !== target?.id) {
             return yield* new OrchestrationV2ForceStopThreadError({
               threadId: input.threadId,

@@ -77,6 +77,7 @@ import { ThreadToolkit } from "./thread/tools.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import * as ThreadHandoff from "../../peer/ThreadHandoff.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.merge(ThreadWorkspace.layerTest, ThreadMarks.layerTest)),
@@ -685,6 +686,108 @@ it.effect("merges all context on request and defaults to additional context", ()
     ),
   );
 });
+
+it.effect(
+  "an agent cannot stop its own thread to hand off, or see the linked servers' check",
+  () => {
+    const moves: Array<unknown> = [];
+    const checks: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const call = (args: Record<string, unknown>) =>
+        server
+          .callTool({
+            name: "t3_thread_transfer",
+            arguments: { action: "handoff", destination: "laptop", stopFirst: true, ...args },
+          })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+      expect(declaredFailure(yield* call({}))).toMatchObject({
+        code: "invalid_request",
+        message: "A thread cannot stop itself to hand off. Ask from another thread.",
+      });
+      expect(moves).toEqual([]);
+
+      expect((yield* call({ threadId: "other-thread" })).isError).not.toBe(true);
+      expect(moves).toMatchObject([{ threadId: "other-thread", stopFirst: true }]);
+
+      // Only a linked server asks whether it would accept a handoff; an agent never sees it.
+      const check = yield* server
+        .callTool({
+          name: "t3_thread_handoff_check",
+          arguments: { projectId: "project", conversation: { title: "Thread", messages: [] } },
+        })
+        .pipe(
+          Effect.flip,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(check.message).toContain("Tool 't3_thread_handoff_check' not found");
+      const linked: McpInvocationContext.McpInvocationScope = {
+        ...clientScope("approval-required"),
+        client: {
+          sessionId: "link-session",
+          label: "Laptop",
+          access: "approval-required",
+          linked: true,
+          senderThread: {
+            environmentId: EnvironmentId.make("laptop"),
+            threadId: ThreadId.make("laptop-thread"),
+            title: "Thread",
+          },
+        },
+      };
+      const accepted = yield* server
+        .callTool({
+          name: "t3_thread_handoff_check",
+          arguments: { projectId: "project", conversation: { title: "Thread", messages: [] } },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, linked),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(accepted.structuredContent).toEqual({ accepted: true });
+      expect(checks).toMatchObject([
+        { input: { projectId: "project" }, origin: { sessionId: "link-session" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.mock(ThreadHandoff.ThreadHandoff)({
+              move: (input) =>
+                Effect.sync(() => {
+                  moves.push(input);
+                  return { sequence: 1, targetThreadId: ThreadId.make("arrived") };
+                }),
+              check: (input, _sender, origin) =>
+                Effect.sync(() => {
+                  checks.push({ input, origin });
+                  return { accepted: true } as const;
+                }),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+              getProjectThreadRecords: ({ threadId: id }) =>
+                Effect.succeed(
+                  McpToolAccessTestkit.idleThreadProjection(
+                    McpToolAccessTestkit.liveThreadShell(id),
+                  ),
+                ),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {

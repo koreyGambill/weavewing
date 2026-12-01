@@ -113,6 +113,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import { threadWorkInFlight } from "./threadWork.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -1263,6 +1264,8 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
+  readonly unfinished_run_status: string | null;
+  readonly active_subagent_status: OrchestrationV2Subagent["status"] | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -2026,6 +2029,7 @@ export function threadShellFromProjection(
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
+    workInFlight: threadWorkInFlight(projection),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
@@ -2173,6 +2177,7 @@ type ShellThreadState = {
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
+  readonly workInFlight: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
@@ -2373,6 +2378,7 @@ function shellFromState(input: {
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
+    workInFlight: input.state.workInFlight,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
@@ -8704,6 +8710,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
+              -- With the pending request and provider threads, the inputs of threadWorkInFlight.
+              (
+                SELECT r.status
+                FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE r.thread_id = t.thread_id
+                  -- Every non-terminal status, listed so the lookup seeks instead of scanning.
+                  AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+                LIMIT 1
+              ) AS unfinished_run_status,
+              (
+                SELECT subagent.status
+                FROM orchestration_v2_projection_subagents subagent
+                WHERE subagent.thread_id = t.thread_id
+                  AND subagent.status IN ('pending', 'running', 'waiting')
+                LIMIT 1
+              ) AS active_subagent_status,
               (
                 SELECT secret.payload_json
                 -- Keep runs outermost so completed history is never scanned for a pending secret.
@@ -9405,6 +9428,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ? null
                 : { id: RunId.make(row.active_run_id), status: "running" },
             turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
+          }),
+          workInFlight: threadWorkInFlight({
+            runs: row.unfinished_run_status === null ? [] : [{ status: row.unfinished_run_status }],
+            runtimeRequests:
+              row.pending_request_payload_json === null ? [] : [{ status: "pending" }],
+            subagents:
+              row.active_subagent_status === null ? [] : [{ status: row.active_subagent_status }],
+            providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
           activityRunStartedAt:
             row.activity_run_started_at === null

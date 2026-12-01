@@ -37,6 +37,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { threadHasUnfinishedWork } from "../orchestration-v2/threadWork.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as DevelopmentEnvironmentCheckouts from "./DevelopmentEnvironmentCheckouts.ts";
@@ -372,7 +373,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* reject("workspace-changed");
     }
-    if (Orchestrator.threadHasUnfinishedWork(records)) return yield* reject("work-in-progress");
+    if (threadHasUnfinishedWork(records)) return yield* reject("work-in-progress");
     const requested = input.target;
     const target =
       requested.type === "native"

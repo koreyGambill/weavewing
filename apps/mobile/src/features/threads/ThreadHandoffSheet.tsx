@@ -2,7 +2,6 @@ import { uuidv4 } from "../../lib/uuid";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { threadHasUnfinishedWork } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -71,7 +70,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const shell = useThreadShell(thread);
-  const stopFirst = shell !== null && threadHasUnfinishedWork(shell);
+  const stopFirst = shell?.workInFlight === true;
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);

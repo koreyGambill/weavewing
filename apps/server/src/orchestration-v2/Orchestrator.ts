@@ -231,6 +231,7 @@ import {
   canForkFromBusySource,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { threadHasUnfinishedWork } from "./threadWork.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -725,7 +726,6 @@ function wakeWorkStartedAt(
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
 
-/** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 function sameDevelopmentEnvironmentCheckout(
   left: OrchestrationV2DevelopmentEnvironmentCheckout | null,
   right: OrchestrationV2DevelopmentEnvironmentCheckout | null,
@@ -735,22 +735,6 @@ function sameDevelopmentEnvironmentCheckout(
     left.xwingEnvironmentId === right.xwingEnvironmentId &&
     left.repositorySource === right.repositorySource &&
     left.checkoutPath === right.checkoutPath
-  );
-}
-
-export function threadHasUnfinishedWork(records: {
-  readonly runs: ReadonlyArray<{ readonly status: string }>;
-  readonly runtimeRequests: ReadonlyArray<{ readonly status: string }>;
-}): boolean {
-  return (
-    records.runs.some(
-      (run) =>
-        run.status !== "completed" &&
-        run.status !== "failed" &&
-        run.status !== "cancelled" &&
-        run.status !== "interrupted" &&
-        run.status !== "rolled_back",
-    ) || records.runtimeRequests.some((request) => request.status === "pending")
   );
 }
 

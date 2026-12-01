@@ -2569,6 +2569,12 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
   ),
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
+  /**
+   * Unfinished runs or requests, active subagents or provider background tasks: the work that
+   * Continue on another machine refuses unless it stops the thread first. Absent from older
+   * servers, which cannot stop a thread for a handoff.
+   */
+  workInFlight: Schema.optional(Schema.Boolean),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
@@ -4473,6 +4479,12 @@ const ThreadHandoffResult = Schema.Struct({
   environmentLabel: Schema.String,
 });
 export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
+
+/**
+ * A receiving server's answer to `t3_thread_handoff_check`: it would import the conversation
+ * now. A server without the check has no such tool, so only this answer confirms.
+ */
+export const ThreadHandoffAcceptance = Schema.Struct({ accepted: Schema.Literal(true) });
 
 export const ThreadTransferTarget = Schema.Struct({
   sequence: NonNegativeInt,

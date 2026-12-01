@@ -8,10 +8,12 @@ import {
   NodeId,
   OrchestratorMcpFailure,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ServerCommand,
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   ThreadTransferTarget,
   type ServerProvider,
@@ -21,6 +23,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -70,11 +73,17 @@ const input = {
 } as const;
 
 type ThreadManagementMocks = Partial<
-  Pick<ThreadManagement.ThreadManagementService["Service"], "dispatch" | "forceStopThread">
+  Pick<
+    ThreadManagement.ThreadManagementService["Service"],
+    "dispatch" | "forceStopThread" | "getThreadSnapshot"
+  >
 >;
 
 const layerFor = (options?: {
-  readonly threads: (sink: EventSink.EventSinkV2["Service"]) => ThreadManagementMocks;
+  readonly threads: (
+    sink: EventSink.EventSinkV2["Service"],
+    projections: ProjectionStore.ProjectionStoreV2["Service"],
+  ) => ThreadManagementMocks;
   readonly call: PeerMcpClient.PeerMcpClient["Service"]["call"];
 }) =>
   ThreadHandoff.layer.pipe(
@@ -87,7 +96,7 @@ const layerFor = (options?: {
             getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
             getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
             ensureLegacyTranscript: () => Effect.void,
-            ...options?.threads(sink),
+            ...options?.threads(sink, projections),
           });
         }),
       ),
@@ -238,144 +247,339 @@ it.effect("archives only after the linked server accepts the conversation", () =
   }).pipe(Effect.provide(layer));
 });
 
-const runningRun = (threadId: ThreadId): OrchestrationV2Run => ({
-  id: RunId.make(`run:${threadId}`),
+const run = (
+  threadId: ThreadId,
+  ordinal: number,
+  status: OrchestrationV2Run["status"],
+): OrchestrationV2Run => ({
+  id: RunId.make(`run:${threadId}:${ordinal}`),
   threadId,
-  ordinal: 1,
+  ordinal,
   providerInstanceId: provider,
   modelSelection: { instanceId: provider, model: "gpt-5.4" },
   providerThreadId: null,
-  userMessageId: MessageId.make(`message:${threadId}`),
-  rootNodeId: NodeId.make(`node:${threadId}`),
+  userMessageId: MessageId.make(`message:${threadId}:${ordinal}`),
+  rootNodeId: NodeId.make(`node:${threadId}:${ordinal}`),
   activeAttemptId: null,
-  status: "running",
+  status,
   requestedAt: DateTime.makeUnsafe(now),
-  startedAt: DateTime.makeUnsafe(now),
-  completedAt: null,
+  startedAt: status === "queued" ? null : DateTime.makeUnsafe(now),
+  completedAt: status === "queued" || status === "running" ? null : DateTime.makeUnsafe(now),
   checkpointId: null,
   contextHandoffId: null,
 });
 
-const writeRun = (sink: EventSink.EventSinkV2["Service"], run: OrchestrationV2Run) =>
+const writeRun = (sink: EventSink.EventSinkV2["Service"], next: OrchestrationV2Run) =>
   sink
     .write({
       events: [
         {
-          id: EventId.make(`${run.id}:${run.status}`),
-          type: run.status === "running" ? "run.created" : "run.updated",
-          threadId: run.threadId,
-          runId: run.id,
-          nodeId: run.rootNodeId ?? undefined,
+          id: EventId.make(`${next.id}:${next.status}`),
+          type: "run.updated",
+          threadId: next.threadId,
+          runId: next.id,
+          nodeId: next.rootNodeId ?? undefined,
           providerInstanceId: provider,
           occurredAt: DateTime.makeUnsafe(now),
-          payload: run,
+          payload: next,
         },
       ],
     })
     .pipe(Effect.orDie);
 
-const interrupt = (sink: EventSink.EventSinkV2["Service"], threadId: ThreadId) =>
-  writeRun(sink, {
-    ...runningRun(threadId),
-    status: "interrupted",
-    completedAt: DateTime.makeUnsafe(now),
-  });
+/** A question recovery kept after its run ended; the user answers it with a message. */
+const recoveredQuestion = (
+  threadId: ThreadId,
+  status: OrchestrationV2RuntimeRequest["status"],
+): OrchestrationV2RuntimeRequest => ({
+  id: RuntimeRequestId.make(`question:${threadId}`),
+  nodeId: NodeId.make(`node:${threadId}:1`),
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind: "user_input",
+  status,
+  responseCapability: { type: "message" },
+  createdAt: DateTime.makeUnsafe(now),
+  resolvedAt: status === "pending" ? null : DateTime.makeUnsafe(now),
+});
 
-/** Hands off a received thread with a running turn; `stops` says which stop settles it. */
-const stopFirstScenario = (stops: "stop" | "force-stop" | "neither") => {
+const writeQuestion = (
+  sink: EventSink.EventSinkV2["Service"],
+  threadId: ThreadId,
+  status: OrchestrationV2RuntimeRequest["status"],
+) =>
+  sink
+    .write({
+      events: [
+        {
+          id: EventId.make(`question:${threadId}:${status}`),
+          type: "runtime-request.updated",
+          threadId,
+          nodeId: NodeId.make(`node:${threadId}:1`),
+          occurredAt: DateTime.makeUnsafe(now),
+          payload: recoveredQuestion(threadId, status),
+        },
+      ],
+    })
+    .pipe(Effect.orDie);
+
+/** What each stop does to the thread's running turn `run 1`. */
+type StopBehavior =
+  | "stop-settles"
+  | "settles-later"
+  | "force-stop-settles"
+  | "neither-settles"
+  | "new-turn-starts"
+  | "dismiss-settles";
+
+const stopFirstScenario = (
+  behavior: StopBehavior,
+  receiver: { readonly checkAnswer: unknown } = { checkAnswer: { accepted: true } },
+) => {
   const commands: OrchestrationV2ServerCommand[] = [];
-  const forceStops: ThreadId[] = [];
-  const peerCalls: string[] = [];
+  const forceStops: Array<{ readonly threadId: ThreadId; readonly runId?: RunId }> = [];
+  const peerActions: unknown[] = [];
   const remoteThread = ThreadId.make("arrived");
   const stopRequested = Deferred.makeUnsafe<void>();
+  const readAfterStop = Deferred.makeUnsafe<void>();
   const layer = layerFor({
-    threads: (sink) => ({
+    threads: (sink, projections) => ({
+      getThreadSnapshot: (id) =>
+        projections.getThreadSnapshot(id).pipe(
+          Effect.orDie,
+          Effect.tap(() =>
+            Deferred.isDoneUnsafe(stopRequested)
+              ? Deferred.succeed(readAfterStop, undefined)
+              : Effect.void,
+          ),
+        ),
       dispatch: (command) =>
         Effect.gen(function* () {
           commands.push(command);
           if (command.type === "thread.stop") {
-            if (stops === "stop") yield* interrupt(sink, command.threadId);
+            if (behavior === "stop-settles") {
+              yield* writeRun(sink, run(command.threadId, 1, "interrupted"));
+            }
+            if (behavior === "new-turn-starts") {
+              yield* writeRun(sink, run(command.threadId, 1, "interrupted"));
+              yield* writeRun(sink, run(command.threadId, 2, "running"));
+            }
             yield* Deferred.succeed(stopRequested, undefined);
+          }
+          if (command.type === "thread.user-input.dismiss") {
+            yield* writeQuestion(sink, command.threadId, "cancelled");
           }
           return { sequence: 1, storedEvents: [] };
         }),
-      forceStopThread: ({ threadId }) =>
+      forceStopThread: (input) =>
         Effect.gen(function* () {
-          forceStops.push(threadId);
-          if (stops === "force-stop") yield* interrupt(sink, threadId);
+          forceStops.push(input);
+          if (behavior === "force-stop-settles") {
+            yield* writeRun(sink, run(input.threadId, 1, "interrupted"));
+          }
           return { outcome: "killed", sharedWithThreadIds: [] } as const;
         }),
     }),
     call: (request) =>
-      Effect.sync(() => {
-        peerCalls.push(request.tool);
-        return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
+      Effect.gen(function* () {
+        const check = request.tool === "t3_thread_handoff_check";
+        peerActions.push(check ? "check" : request.arguments.action);
+        const answer = check ? receiver.checkAnswer : { sequence: 1, targetThreadId: remoteThread };
+        if (Schema.is(OrchestratorMcpFailure)(answer)) return yield* answer;
+        return yield* Schema.decodeUnknownEffect(request.success)(answer).pipe(
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The linked environment's answer did not match this version.",
+              }),
+          ),
+        );
       }),
   });
-  return { commands, forceStops, peerCalls, remoteThread, stopRequested, layer };
+  return { commands, forceStops, peerActions, remoteThread, stopRequested, readAfterStop, layer };
 };
 
-const receiveBusyThread = Effect.gen(function* () {
-  const handoff = yield* ThreadHandoff.ThreadHandoff;
-  const sink = yield* EventSink.EventSinkV2;
-  const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
-  yield* writeRun(sink, runningRun(threadId));
-  return { handoff, threadId };
-});
+const receiveThread = (...runs: ReadonlyArray<OrchestrationV2Run["status"]>) =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const sink = yield* EventSink.EventSinkV2;
+    const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
+    for (const [index, status] of runs.entries()) {
+      yield* writeRun(sink, run(threadId, index + 1, status));
+    }
+    const request = {
+      threadId,
+      destination: source.environmentId,
+      projectId: project.id,
+      stopFirst: true,
+    };
+    return { handoff, sink, threadId, request };
+  });
+
+const commandTypes = (commands: ReadonlyArray<OrchestrationV2ServerCommand>) =>
+  commands.map(({ type }) => type);
 
 it.effect("stops a busy thread before handing it off only when asked", () => {
-  const scenario = stopFirstScenario("stop");
+  const scenario = stopFirstScenario("stop-settles");
   return Effect.gen(function* () {
-    const { handoff, threadId } = yield* receiveBusyThread;
-    const request = { threadId, destination: source.environmentId, projectId: project.id };
+    const { handoff, request } = yield* receiveThread("running");
 
-    const refusal = yield* handoff.move(request).pipe(Effect.flip);
+    const { stopFirst: _, ...withoutStop } = request;
+    const refusal = yield* handoff.move(withoutStop).pipe(Effect.flip);
     expect(refusal.message).toBe(
       "Wait for the thread and its background work to finish before continuing it elsewhere.",
     );
     expect(scenario.commands).toEqual([]);
 
-    const moved = yield* handoff.move({ ...request, stopFirst: true });
+    const moved = yield* handoff.move(request);
     expect(moved.continuation).toMatchObject({
       threadId: scenario.remoteThread,
       sourceArchived: true,
     });
-    expect(scenario.commands.map(({ type }) => type)).toEqual(["thread.stop", "thread.archive"]);
+    expect(scenario.peerActions).toEqual(["check", "handoff"]);
+    expect(commandTypes(scenario.commands)).toEqual(["thread.stop", "thread.archive"]);
     expect(scenario.forceStops).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
 });
 
-it.effect("force stops a thread that Stop does not settle, then hands it off", () => {
-  const scenario = stopFirstScenario("force-stop");
+it.effect("hands off as soon as the stopped turn's end is committed", () => {
+  const scenario = stopFirstScenario("settles-later");
   return Effect.gen(function* () {
-    const { handoff, threadId } = yield* receiveBusyThread;
-    const moving = yield* handoff
-      .move({ threadId, destination: source.environmentId, stopFirst: true, projectId: project.id })
-      .pipe(Effect.forkChild);
+    const { handoff, sink, threadId, request } = yield* receiveThread("running");
+    const moving = yield* handoff.move(request).pipe(Effect.forkChild);
+    // The wait's first read saw the turn running; the clock never moves, so only the
+    // committed event can end the wait.
+    yield* Deferred.await(scenario.readAfterStop);
+    yield* writeRun(sink, run(threadId, 1, "interrupted"));
+
+    expect((yield* Fiber.join(moving)).continuation?.sourceArchived).toBe(true);
+    expect(scenario.forceStops).toEqual([]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
+it.effect("stops nothing when the destination does not confirm it would accept", () =>
+  Effect.forEach(
+    [
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Set an available default provider for the destination project.",
+      }),
+      // An older receiver: an answer without the explicit acceptance.
+      { sequence: 1, targetThreadId: "arrived" },
+    ],
+    (checkAnswer) => {
+      const scenario = stopFirstScenario("stop-settles", { checkAnswer });
+      return Effect.gen(function* () {
+        const { handoff, request } = yield* receiveThread("running");
+        const refusal = yield* handoff.move(request).pipe(Effect.flip);
+        expect(refusal.message).toMatch(
+          /^The other machine did not accept this thread, so it was not stopped\./,
+        );
+        expect(scenario.peerActions).toEqual(["check"]);
+        expect(scenario.commands).toEqual([]);
+      }).pipe(Effect.provide(scenario.layer));
+    },
+    { discard: true },
+  ),
+);
+
+it.effect("refuses a thread with a queued follow-up before stopping it", () => {
+  const scenario = stopFirstScenario("stop-settles");
+  return Effect.gen(function* () {
+    const { handoff, request } = yield* receiveThread("running", "queued");
+    const refusal = yield* handoff.move(request).pipe(Effect.flip);
+    expect(refusal.message).toBe(
+      "Wait for the thread and its background work to finish before continuing it elsewhere.",
+    );
+    expect(scenario.commands).toEqual([]);
+    expect(scenario.peerActions).toEqual([]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
+it.effect("force stops the turn Stop targeted when Stop does not settle it", () => {
+  const scenario = stopFirstScenario("force-stop-settles");
+  return Effect.gen(function* () {
+    const { handoff, threadId, request } = yield* receiveThread("running");
+    const moving = yield* handoff.move(request).pipe(Effect.forkChild);
     yield* Deferred.await(scenario.stopRequested);
     yield* TestClock.adjust("10 seconds");
 
-    const moved = yield* Fiber.join(moving);
-    expect(moved.continuation?.sourceArchived).toBe(true);
-    expect(scenario.forceStops).toEqual([threadId]);
-    expect(scenario.commands.map(({ type }) => type)).toEqual(["thread.stop", "thread.archive"]);
+    expect((yield* Fiber.join(moving)).continuation?.sourceArchived).toBe(true);
+    expect(scenario.forceStops).toEqual([{ threadId, runId: run(threadId, 1, "running").id }]);
+    expect(commandTypes(scenario.commands)).toEqual(["thread.stop", "thread.archive"]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
+it.effect("never force stops a turn that started after Stop", () => {
+  const scenario = stopFirstScenario("new-turn-starts");
+  return Effect.gen(function* () {
+    const { handoff, request } = yield* receiveThread("running");
+    const moving = yield* handoff.move(request).pipe(Effect.forkChild);
+    yield* Deferred.await(scenario.stopRequested);
+    yield* TestClock.adjust("20 seconds");
+
+    const refusal = yield* Fiber.join(moving).pipe(Effect.flip);
+    expect(refusal.message).toBe(
+      "A new turn started on this thread, so it was not force stopped. Try again.",
+    );
+    expect(scenario.forceStops).toEqual([]);
+    expect(scenario.peerActions).toEqual(["check"]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
+it.effect("dismisses a recovered question that neither stop ends", () => {
+  const scenario = stopFirstScenario("dismiss-settles");
+  return Effect.gen(function* () {
+    const { handoff, sink, threadId, request } = yield* receiveThread("completed");
+    yield* writeQuestion(sink, threadId, "pending");
+    const moving = yield* handoff.move(request).pipe(Effect.forkChild);
+    yield* Deferred.await(scenario.stopRequested);
+    yield* TestClock.adjust("20 seconds");
+
+    expect((yield* Fiber.join(moving)).continuation?.sourceArchived).toBe(true);
+    expect(commandTypes(scenario.commands)).toEqual([
+      "thread.stop",
+      "thread.user-input.dismiss",
+      "thread.archive",
+    ]);
+    expect(scenario.forceStops).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
 });
 
 it.effect("keeps a thread here when neither Stop nor Force stop settles it", () => {
-  const scenario = stopFirstScenario("neither");
+  const scenario = stopFirstScenario("neither-settles");
   return Effect.gen(function* () {
-    const { handoff, threadId } = yield* receiveBusyThread;
-    const moving = yield* handoff
-      .move({ threadId, destination: source.environmentId, stopFirst: true, projectId: project.id })
-      .pipe(Effect.forkChild);
+    const { handoff, threadId, request } = yield* receiveThread("running");
+    const moving = yield* handoff.move(request).pipe(Effect.forkChild);
     yield* Deferred.await(scenario.stopRequested);
     yield* TestClock.adjust("20 seconds");
 
     const failure = yield* Fiber.join(moving).pipe(Effect.flip);
     expect(failure.message).toBe("The thread did not stop, so it stays here. Try again.");
-    expect(scenario.forceStops).toEqual([threadId]);
-    expect(scenario.commands.map(({ type }) => type)).toEqual(["thread.stop"]);
-    expect(scenario.peerCalls).toEqual([]);
+    expect(scenario.forceStops.map((stop) => stop.threadId)).toEqual([threadId]);
+    expect(commandTypes(scenario.commands)).toEqual(["thread.stop"]);
+    expect(scenario.peerActions).toEqual(["check"]);
   }).pipe(Effect.provide(scenario.layer));
 });
+
+it.effect("checks an incoming conversation without importing it", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const sink = yield* EventSink.EventSinkV2;
+    const other = { ...input, title: "Not imported yet" };
+    const before = yield* sink.latestSequence();
+    expect(yield* handoff.check(other, source, origin)).toEqual({ accepted: true });
+    expect(yield* sink.latestSequence()).toBe(before);
+
+    yield* handoff.receive(other, source, origin, "plan");
+    expect(yield* handoff.check(other, source, origin)).toEqual({ accepted: true });
+
+    const otherLink = yield* handoff
+      .check(other, source, { ...origin, sessionId: "other" })
+      .pipe(Effect.flip);
+    expect(otherLink.message).toBe(
+      "This conversation was already imported and is unavailable to this link.",
+    );
+  }).pipe(Effect.provide(layerFor())),
+);

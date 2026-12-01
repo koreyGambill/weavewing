@@ -37,7 +37,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
-import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
+import { threadHasUnfinishedWork } from "../orchestration-v2/threadWork.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";

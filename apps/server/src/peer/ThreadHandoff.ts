@@ -1,7 +1,7 @@
 import {
   CommandId,
+  type EnvironmentId,
   EventId,
-  isOrchestrationV2WorkActive,
   isProviderAvailable,
   OrchestratorMcpFailure,
   type OrchestrationV2AppThread,
@@ -12,6 +12,7 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   resolveProjectProviderInstanceEnabled,
+  ThreadHandoffAcceptance,
   ThreadTransferTarget,
   type ThreadHandoffConversation,
   type OrchestrationV2ThreadTransferCommand,
@@ -33,6 +34,7 @@ import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { threadWorkInFlight } from "../orchestration-v2/threadWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -66,6 +68,8 @@ const stopFailed = () =>
     code: "orchestration_error",
     message: "The thread did not stop, so it stays here. Try again.",
   });
+const superseded = () =>
+  refused("A new turn started on this thread, so it was not force stopped. Try again.");
 const BUSY_MESSAGE =
   "Wait for the thread and its background work to finish before continuing it elsewhere.";
 
@@ -87,6 +91,12 @@ export class ThreadHandoff extends Context.Service<
       origin: OrchestrationV2LinkOrigin,
       interactionMode: ProviderInteractionMode,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
+    /** Runs every check `receive` does, without importing anything. */
+    readonly check: (
+      input: IncomingConversation,
+      source: OrchestrationV2LinkedSender,
+      origin: OrchestrationV2LinkOrigin,
+    ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>;
   }
 >()("t3/peer/ThreadHandoff") {}
 
@@ -120,20 +130,22 @@ function isChildThread(thread: OrchestrationV2AppThread) {
   return thread.lineage.parentThreadId !== null && thread.lineage.relationshipToParent !== "fork";
 }
 
-function hasUnfinishedWork(projection: OrchestrationV2ThreadProjection) {
-  return (
-    Orchestrator.threadHasUnfinishedWork(projection) ||
-    projection.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
-    projection.providerThreads.some(({ pendingBackgroundTasks }) => pendingBackgroundTasks?.length)
-  );
-}
-
 /** Stop holds queued follow-ups rather than ending them, so waiting cannot clear them. */
 function hasWorkStopCanEnd(projection: OrchestrationV2ThreadProjection) {
-  return hasUnfinishedWork({
+  return threadWorkInFlight({
     ...projection,
     runs: projection.runs.filter((run) => run.status !== "queued"),
   });
+}
+
+/** A recovered question outlives its run; neither Stop nor Force stop ends it. */
+function questionsStopLeaves(projection: OrchestrationV2ThreadProjection) {
+  return projection.runtimeRequests.filter(
+    (request) =>
+      request.status === "pending" &&
+      request.kind === "user_input" &&
+      request.responseCapability.type === "message",
+  );
 }
 
 function historyFits(messages: IncomingConversation["messages"]) {
@@ -212,9 +224,11 @@ const make = Effect.gen(function* () {
   });
 
   const stopForHandoff = Effect.fn("ThreadHandoff.stopForHandoff")(function* (
-    threadId: ThreadId,
+    projection: OrchestrationV2ThreadProjection,
     snapshotSequence: number,
   ) {
+    const threadId = projection.thread.id;
+    const stopped = ThreadManagement.forceStopTarget(projection);
     const stopFrom = yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
     yield* threads
       .dispatch({
@@ -224,14 +238,58 @@ const make = Effect.gen(function* () {
         reason: STOP_REASON,
       })
       .pipe(Effect.mapError(stopFailed));
-    const stopped = yield* awaitStopped(threadId, stopFrom);
-    if (Option.isSome(stopped)) return stopped.value;
+    for (const request of questionsStopLeaves(projection)) {
+      // One the user answered meanwhile is gone; the re-check below sees any that remains.
+      yield* threads
+        .dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make(`thread-handoff-dismiss:${threadId}:${request.id}`),
+          threadId,
+          requestId: request.id,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("thread-handoff.question-dismiss-failed", {
+              threadId,
+              requestId: request.id,
+              error,
+            }),
+          ),
+        );
+    }
+    const settled = yield* awaitStopped(threadId, stopFrom);
+    if (Option.isSome(settled)) return settled.value;
+    // Force stop only the turn Stop targeted, never one that started since.
+    const current = yield* snapshotOf(threadId);
+    if (ThreadManagement.forceStopTarget(current.projection)?.id !== stopped?.id)
+      return yield* superseded();
     const forceFrom = yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
-    yield* threads.forceStopThread({ threadId }).pipe(Effect.mapError(stopFailed));
+    yield* threads
+      .forceStopThread({ threadId, ...(stopped && { runId: stopped.id }) })
+      .pipe(
+        Effect.mapError((error) => (error.reason === "superseded" ? superseded() : stopFailed())),
+      );
     const forced = yield* awaitStopped(threadId, forceFrom);
     if (Option.isSome(forced)) return forced.value;
     return yield* stopFailed();
   });
+
+  const receiverCall = (input: {
+    readonly destination: EnvironmentId;
+    readonly here: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly thread: OrchestrationV2AppThread;
+    readonly messages: IncomingConversation["messages"];
+  }) =>
+    ({
+      environmentId: input.destination,
+      limits: { runtimeMode: "approval-required", interactionMode: input.thread.interactionMode },
+      sender: { environmentId: input.here, threadId: input.thread.id, title: input.thread.title },
+      conversation: {
+        projectId: input.projectId,
+        conversation: { title: input.thread.title, messages: input.messages },
+      },
+    }) as const;
 
   const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
     return yield* locks.withLock(
@@ -254,20 +312,41 @@ const make = Effect.gen(function* () {
         }
         let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
         let projectId: ProjectId | undefined;
+        const stoppingMessages = historyMessages(projection.visibleTurnItems);
         if (
           input.stopFirst === true &&
           projection.thread.deletedAt === null &&
           projection.thread.archivedAt === null &&
           !isChildThread(projection.thread) &&
-          hasUnfinishedWork(projection) &&
-          historyFits(historyMessages(projection.visibleTurnItems))
+          threadWorkInFlight(projection) &&
+          // Stop holds a queued follow-up, which the guard below then refuses.
+          !projection.runs.some((run) => run.status === "queued") &&
+          historyFits(stoppingMessages)
         ) {
-          // Resolve the destination first, so a handoff it would refuse stops nothing.
+          // Confirm the destination would take it first, so a refused handoff stops nothing.
           projectId = yield* destinationProject(input, projection.thread.projectId);
-          ({ snapshotSequence, projection } = yield* stopForHandoff(
-            input.threadId,
-            snapshotSequence,
-          ));
+          const { conversation, ...receiver } = receiverCall({
+            destination: input.destination,
+            here,
+            projectId,
+            thread: projection.thread,
+            messages: stoppingMessages,
+          });
+          yield* peer
+            .call({
+              ...receiver,
+              tool: "t3_thread_handoff_check",
+              arguments: conversation,
+              success: ThreadHandoffAcceptance,
+            })
+            .pipe(
+              Effect.mapError((failure) =>
+                refused(
+                  `The other machine did not accept this thread, so it was not stopped. ${failure.message}`,
+                ),
+              ),
+            );
+          ({ snapshotSequence, projection } = yield* stopForHandoff(projection, snapshotSequence));
         }
         const { thread } = projection;
         if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
@@ -281,28 +360,25 @@ const make = Effect.gen(function* () {
           }
           return yield* refused("Restore this thread before continuing it on another machine.");
         }
-        if (isChildThread(thread) || hasUnfinishedWork(projection)) {
-          return yield* refused(
-            projectId !== undefined && !hasWorkStopCanEnd(projection)
-              ? "The thread stopped, but it still has queued messages. Send or remove them, then try again."
-              : BUSY_MESSAGE,
-          );
+        if (isChildThread(thread) || threadWorkInFlight(projection)) {
+          return yield* refused(BUSY_MESSAGE);
         }
 
         const messages = historyMessages(projection.visibleTurnItems);
         if (!historyFits(messages))
           return yield* refused("This conversation is too large to hand off.");
         projectId ??= yield* destinationProject(input, thread.projectId);
+        const { conversation, ...receiver } = receiverCall({
+          destination: input.destination,
+          here,
+          projectId,
+          thread,
+          messages,
+        });
         const landed = yield* peer.call({
-          environmentId: input.destination,
+          ...receiver,
           tool: "t3_thread_transfer",
-          arguments: {
-            action: "handoff",
-            projectId,
-            conversation: { title: thread.title, messages },
-          },
-          limits: { runtimeMode: "approval-required", interactionMode: thread.interactionMode },
-          sender: { environmentId: here, threadId: thread.id, title: thread.title },
+          arguments: { action: "handoff", ...conversation },
           success: ThreadTransferTarget,
         });
         const target = {
@@ -335,11 +411,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const receive = Effect.fn("ThreadHandoff.receive")(function* (
+  /** The thread an incoming conversation imports as, once its shape is acceptable. */
+  const incomingThreadId = Effect.fn("ThreadHandoff.incomingThreadId")(function* (
     input: IncomingConversation,
     source: OrchestrationV2LinkedSender,
-    origin: OrchestrationV2LinkOrigin,
-    interactionMode: ProviderInteractionMode,
   ) {
     if (source.environmentId === (yield* environment.getEnvironmentId)) {
       return yield* refused("The source must be another environment.");
@@ -352,58 +427,83 @@ const make = Effect.gen(function* () {
     const hash = yield* digest
       .digest(Digest.sha256, importIdentity(input, source))
       .pipe(Effect.mapError(unavailable));
-    const threadId = ThreadId.make(`thread:handoff:${Hex.encode(hash)}`);
+    return ThreadId.make(`thread:handoff:${Hex.encode(hash)}`);
+  });
+
+  /** Whether this link already imported the conversation, or the model a new import uses. */
+  const admit = Effect.fn("ThreadHandoff.admit")(function* (
+    input: IncomingConversation,
+    threadId: ThreadId,
+    origin: OrchestrationV2LinkOrigin,
+  ) {
+    const existing = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    if (existing !== null) {
+      if (existing.deletedAt !== null || existing.linkOrigin?.sessionId !== origin.sessionId) {
+        return yield* refused(
+          "This conversation was already imported and is unavailable to this link.",
+        );
+      }
+      return { imported: true } as const;
+    }
+    const project = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
+    if (
+      Option.isNone(project) ||
+      project.value.archivedAt != null ||
+      project.value.deletedAt !== null
+    ) {
+      return yield* refused("The destination project is unavailable.");
+    }
+    const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+    const { settings: defaults } = resolveProjectSettings(
+      currentSettings,
+      input.projectId,
+      project.value,
+    );
+    const selection = defaults.defaultModelSelection;
+    const providers = yield* registry.getProviders;
+    const provider = providers.find((candidate) => candidate.instanceId === selection?.instanceId);
+    if (
+      selection === null ||
+      !provider?.enabled ||
+      !provider.installed ||
+      !isProviderAvailable(provider) ||
+      provider.auth.status === "unauthenticated" ||
+      (provider.supportedRuntimeModes?.length &&
+        !provider.supportedRuntimeModes.includes("approval-required")) ||
+      !resolveProjectProviderInstanceEnabled(currentSettings, input.projectId, selection.instanceId)
+    ) {
+      return yield* refused("Set an available default provider for the destination project.");
+    }
+    return { imported: false, selection } as const;
+  });
+
+  const check = Effect.fn("ThreadHandoff.check")(function* (
+    input: IncomingConversation,
+    source: OrchestrationV2LinkedSender,
+    origin: OrchestrationV2LinkOrigin,
+  ) {
+    yield* admit(input, yield* incomingThreadId(input, source), origin);
+    return { accepted: true } as const;
+  });
+
+  const receive = Effect.fn("ThreadHandoff.receive")(function* (
+    input: IncomingConversation,
+    source: OrchestrationV2LinkedSender,
+    origin: OrchestrationV2LinkOrigin,
+    interactionMode: ProviderInteractionMode,
+  ) {
+    const threadId = yield* incomingThreadId(input, source);
     return yield* locks.withLock(
       threadId,
       Effect.gen(function* () {
-        const existing = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
-        if (existing !== null) {
-          if (existing.deletedAt !== null || existing.linkOrigin?.sessionId !== origin.sessionId) {
-            return yield* refused(
-              "This conversation was already imported and is unavailable to this link.",
-            );
-          }
+        const admitted = yield* admit(input, threadId, origin);
+        if (admitted.imported) {
           return {
             targetThreadId: threadId,
             sequence: yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable)),
           };
         }
-        const project = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
-        if (
-          Option.isNone(project) ||
-          project.value.archivedAt != null ||
-          project.value.deletedAt !== null
-        ) {
-          return yield* refused("The destination project is unavailable.");
-        }
-        const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-        const { settings: defaults } = resolveProjectSettings(
-          currentSettings,
-          input.projectId,
-          project.value,
-        );
-        const selection = defaults.defaultModelSelection;
-        const providers = yield* registry.getProviders;
-        const provider = providers.find(
-          (candidate) => candidate.instanceId === selection?.instanceId,
-        );
-        if (
-          selection === null ||
-          !provider?.enabled ||
-          !provider.installed ||
-          !isProviderAvailable(provider) ||
-          provider.auth.status === "unauthenticated" ||
-          (provider.supportedRuntimeModes?.length &&
-            !provider.supportedRuntimeModes.includes("approval-required")) ||
-          !resolveProjectProviderInstanceEnabled(
-            currentSettings,
-            input.projectId,
-            selection.instanceId,
-          )
-        ) {
-          return yield* refused("Set an available default provider for the destination project.");
-        }
-
+        const { selection } = admitted;
         const now = yield* DateTime.now;
         const thread: OrchestrationV2AppThread = {
           id: threadId,
@@ -462,7 +562,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return ThreadHandoff.of({ move, receive });
+  return ThreadHandoff.of({ move, receive, check });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);

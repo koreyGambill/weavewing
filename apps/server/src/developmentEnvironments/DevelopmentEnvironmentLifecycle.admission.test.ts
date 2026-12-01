@@ -25,6 +25,7 @@ import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { threadHasUnfinishedWork } from "../orchestration-v2/threadWork.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -370,7 +371,7 @@ it.effect.each([
         creationSource: "web",
       });
       const active = yield* projections.getThreadProjection(threadId);
-      assert.isTrue(Orchestrator.threadHasUnfinishedWork(active));
+      assert.isTrue(threadHasUnfinishedWork(active));
       yield* Deferred.succeed(resumeDelete, undefined);
       if (leaseHolder !== undefined) {
         yield* Deferred.succeed(releaseLease, undefined);

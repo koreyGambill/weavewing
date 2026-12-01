@@ -441,10 +441,14 @@ that project's default provider. Your files, attachments, and provider session
 stay on the source machine.
 
 A thread that is still working, waiting on an approval or question, or running
-background work or subagents offers **Stop and continue** instead. It stops the
-thread first, uses Force stop when Stop does not end the work within 10
-seconds, and then hands it off. If the thread still does not stop, or it has
-queued messages, it stays where it is and the dialog says why.
+background work or subagents offers **Stop and continue** instead. The other
+machine first confirms it can take the conversation, so a handoff it would
+refuse stops nothing. Then the thread stops, dismissing any question left
+over from an earlier turn, and uses Force stop on the same turn when Stop does
+not end it within 10 seconds. The thread stays where it is, and the dialog says
+why, when it has queued messages, when a new turn starts during the stop, or
+when it still does not stop. The other machine must run a version with this
+check.
 
 The source moves to Archived after the destination saves the conversation.
 Open the archived thread to see where it went, or restore it to continue the

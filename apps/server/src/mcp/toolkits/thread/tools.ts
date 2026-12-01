@@ -4,6 +4,7 @@ import * as NotificationService from "../../../notifications/NotificationService
 import {
   OrchestratorMcpEnvironmentTarget,
   ThreadHandoffConversation,
+  ThreadHandoffAcceptance,
   ThreadTransferTarget,
   OrchestrationV2ThreadTransferCommand,
   MonitoringFindingId,
@@ -204,7 +205,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment; pass destination, and optionally projectId there; stopFirst stops a busy thread first. The source is archived after receipt. conversation is for peer servers.",
+    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment; pass destination, and optionally projectId there; stopFirst stops another busy thread first. The source is archived after receipt. conversation is for peer servers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status", "handoff"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -331,6 +332,18 @@ const NotifyTool = Tool.make("t3_notify", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+/** Asked by a linked server before it stops a thread for `t3_thread_transfer` handoff. */
+const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
+  ...commandTool,
+  description:
+    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. Imports nothing.",
+  parameters: Schema.Struct({
+    projectId: ProjectId,
+    conversation: ThreadHandoffConversation,
+  }),
+  success: ThreadHandoffAcceptance,
+}).annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
+
 export const ThreadToolkit = Toolkit.make(
   ContextReadTool,
   MonitoringRespondTool,
@@ -339,6 +352,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
+  ThreadHandoffCheckTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,
