@@ -1,5 +1,8 @@
-// The remote setup script's message when the release archive for this app's version is missing.
+import { SSH_RELEASE_NOT_FOUND_DIAGNOSTIC } from "@t3tools/contracts";
+
+// The remote setup script's message when it could not download this app's version.
 const MISSING_SERVER_RELEASE = /Could not download t3 (\S+) from \S+/u;
+const RELEASE_NOT_FOUND = new RegExp(`^${SSH_RELEASE_NOT_FOUND_DIAGNOSTIC} (\\S+)\\r?$`, "mu");
 
 /**
  * Explains an SSH setup failure in which this build has no published server
@@ -7,8 +10,8 @@ const MISSING_SERVER_RELEASE = /Could not download t3 (\S+) from \S+/u;
  * callers treat it as blocked. Returns null for any other failure.
  */
 export function unpublishedSshServerMessage(rawMessage: string): string | null {
-  const missingRelease = MISSING_SERVER_RELEASE.exec(rawMessage);
-  if (missingRelease === null || !/\berror: 404\b/u.test(rawMessage)) return null;
+  const missingRelease = RELEASE_NOT_FOUND.exec(rawMessage);
+  if (missingRelease === null) return null;
   return `This build of Weavewing (${missingRelease[1]}) has no published server to install over SSH, and no running Weavewing was found on that computer. Open Weavewing there and retry, or connect with a link and code.`;
 }
 

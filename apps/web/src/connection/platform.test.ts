@@ -262,19 +262,22 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
-  const failSetup = (curlError: string) => {
+  const failSetup = (fetchError: string, diagnostic = "") => {
     const bridge = makeBridge([]);
     vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
       new Error(
-        `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: ${curlError}\nCould not download t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases/download/weavewing-v0.1.9/SHA256SUMS. If this host cannot reach it, install t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases.\nNo running T3 Code desktop app was found in /home/me/.t3 to connect to instead. Open the app on this host and retry.`,
+        `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: ${fetchError}\nCould not download t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases/download/weavewing-v0.1.9/SHA256SUMS. If this host cannot reach it, install t3 0.1.9 from https://github.com/koreyGambill/weavewing/releases.\nNo running T3 Code desktop app was found in /home/me/.t3 to connect to instead. Open the app on this host and retry.${diagnostic}`,
       ),
     );
     return provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
   };
 
-  it.effect("blocks when this build has no published server and the host runs none", () =>
+  it.effect("blocks when the launcher reports no published server and no server to use", () =>
     Effect.gen(function* () {
-      const error = yield* failSetup("curl: (56) The requested URL returned error: 404");
+      const error = yield* failSetup(
+        "curl: (22) The requested URL returned error: 404",
+        "\nt3-ssh: release-not-found 0.1.9",
+      );
 
       expect(error).toBeInstanceOf(ConnectionBlockedError);
       expect(error.detail).toBe(
@@ -283,11 +286,20 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
-  it.effect("keeps retrying a server download the host could not reach", () =>
+  it.effect.each([
+    ["the host could not reach", "curl: (6) Could not resolve host: github.com"],
+    [
+      "failed with 404 text but no 404 status",
+      "curl: (6) Could not resolve host: error: 404.example",
+    ],
+    ["failed with a server error", "curl: (22) The requested URL returned error: 503"],
+    [
+      "hit a 404 while its server was starting",
+      "curl: (22) The requested URL returned error: 404\nThe T3 server in /home/me/.t3 is starting or updating. Retry in a moment.",
+    ],
+  ])("keeps retrying a server download the host %s", ([, fetchError]) =>
     Effect.gen(function* () {
-      expect(yield* failSetup("curl: (6) Could not resolve host: github.com")).toBeInstanceOf(
-        ConnectionTransientError,
-      );
+      expect(yield* failSetup(fetchError)).toBeInstanceOf(ConnectionTransientError);
     }),
   );
 

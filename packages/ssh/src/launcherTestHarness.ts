@@ -200,7 +200,8 @@ PATH=/usr/bin:/bin exec ps "$@"`,
       executable(
         "curl",
         `printf 'download\\n' >> "$HOME/events"
-printf 'curl: (56) The requested URL returned error: 404\\n' >&2
+printf 404
+printf 'curl: (22) The requested URL returned error: 404\\n' >&2
 exit 22`,
       );
       NodeFS.writeFileSync(

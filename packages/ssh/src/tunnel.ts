@@ -1,6 +1,7 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+  SSH_RELEASE_NOT_FOUND_DIAGNOSTIC,
 } from "@t3tools/contracts";
 import type {
   DesktopSshEnvironmentBootstrap,
@@ -73,6 +74,8 @@ const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 240;
 const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
 const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
+// The runner's exit status when the release for its version returns 404.
+const RELEASE_NOT_FOUND_EXIT_STATUS = 44;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
 // a launch for another alias finds it.
@@ -533,14 +536,20 @@ if ! t3_runtime_ready; then
   T3_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
   T3_STAGING="$(mktemp -d "$T3_VERSIONS_DIR/.staging-XXXXXX")"
   trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
+  # A missing release exits with its own status, which only the HTTP status
+  # proves; the fetcher's error text can name 404 for other reasons.
   t3_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
-    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
+    T3_HTTP_STATUS=""
+    if command -v curl >/dev/null 2>&1; then
+      T3_HTTP_STATUS="$(curl -fsSL --connect-timeout 30 --max-time "$3" -w '%{http_code}' "$1" -o "$2")" && return 0
+    elif command -v wget >/dev/null 2>&1; then
+      wget -S --timeout=30 --tries=1 "$1" -O "$2" 2>"$T3_STAGING/fetch.log" && return 0
+      T3_HTTP_STATUS="$(sed -n 's/^ *HTTP\\/[0-9.]* \\([0-9][0-9][0-9]\\).*/\\1/p' "$T3_STAGING/fetch.log" | tail -n 1)"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
-    fi || {
-      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s from https://github.com/koreyGambill/weavewing/releases.\\n' "$T3_ARCHIVE_VERSION" "$1" "$T3_ARCHIVE_VERSION" >&2
-      exit 1
-    }
+    fi
+    printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s from https://github.com/koreyGambill/weavewing/releases.\\n' "$T3_ARCHIVE_VERSION" "$1" "$T3_ARCHIVE_VERSION" >&2
+    if [ "$T3_HTTP_STATUS" = 404 ]; then exit @@T3_RELEASE_NOT_FOUND_STATUS@@; fi
+    exit 1
   }
   t3_fetch "$T3_RELEASE_BASE_URL/SHA256SUMS$T3_RELEASE_QUERY" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
   t3_fetch "$T3_RELEASE_BASE_URL/$T3_ARCHIVE$T3_RELEASE_QUERY" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
@@ -606,7 +615,36 @@ desktop_server_answers() {
 }
 explain_no_desktop_server() {
   printf 'No running T3 Code desktop app was found in %s to connect to instead. Open the app on this host and retry.\\n' "$DEFAULT_SERVER_HOME" >&2
+}
+# A server still starting, or an update replacing one, answers the next
+# attempt. A server an SSH launch started for another version never will.
+home_becoming_ready() {
+  [ -x "$DESKTOP_CLI" ] || return 1
+  [ -n "$("$DESKTOP_CLI" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@" 2>/dev/null)" ] && return 0
+  if DESKTOP_RUNTIME_INFO="$("$DESKTOP_CLI" __ssh-helper runtime-port "$DEFAULT_SERVER_HOME/userdata/server-runtime.json" 2>/dev/null)" &&
+    managed_server_running "\${DESKTOP_RUNTIME_INFO%% *}"; then
+    return 1
+  fi
+  "$DESKTOP_CLI" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" >/dev/null 2>&1
+}
+# The client stops retrying only on the release-not-found line.
+explain_runner_failure() {
+  if [ "$1" != @@T3_RELEASE_NOT_FOUND_STATUS@@ ]; then
+    explain_no_desktop_server
+  elif home_becoming_ready; then
+    printf 'The T3 server in %s is starting or updating. Retry in a moment.\\n' "$DEFAULT_SERVER_HOME" >&2
+  else
+    explain_no_desktop_server
+    printf '${SSH_RELEASE_NOT_FOUND_DIAGNOSTIC} %s\\n' @@T3_ARCHIVE_VERSION@@ >&2
+  fi
 }`;
+
+const buildRemoteDesktopServerScript = (input?: RemoteT3RunnerOptions) =>
+  applyScriptPlaceholders(REMOTE_DESKTOP_SERVER_SCRIPT, {
+    T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+    T3_RELEASE_NOT_FOUND_STATUS: String(RELEASE_NOT_FOUND_EXIT_STATUS),
+    T3_ARCHIVE_VERSION: shellSingleQuote(input?.archiveVersion?.trim() ?? ""),
+  });
 
 const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
@@ -650,9 +688,13 @@ if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   # archive before the port and readiness probes rely on it.
   if desktop_server_answers; then
     USE_DESKTOP_CLI=1
-  elif ! "$RUNNER_NEXT" --version >/dev/null; then
-    explain_no_desktop_server
-    exit 1
+  else
+    RUNNER_STATUS=0
+    "$RUNNER_NEXT" --version >/dev/null || RUNNER_STATUS=$?
+    if [ "$RUNNER_STATUS" != 0 ]; then
+      explain_runner_failure "$RUNNER_STATUS"
+      exit 1
+    fi
   fi
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
@@ -1051,9 +1093,13 @@ chmod 700 "$RUNNER_FILE"
 @@T3_DESKTOP_SERVER_SCRIPT@@
 if desktop_server_answers; then
   "$DESKTOP_CLI" auth pairing create --base-dir "$DEFAULT_SERVER_HOME" --json
-elif ! "$RUNNER_FILE" auth pairing create --base-dir "$DEFAULT_SERVER_HOME" --json; then
-  explain_no_desktop_server
-  exit 1
+else
+  RUNNER_STATUS=0
+  "$RUNNER_FILE" auth pairing create --base-dir "$DEFAULT_SERVER_HOME" --json || RUNNER_STATUS=$?
+  if [ "$RUNNER_STATUS" != 0 ]; then
+    explain_runner_failure "$RUNNER_STATUS"
+    exit 1
+  fi
 fi
 `;
 
@@ -1140,6 +1186,7 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
       T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
+      T3_RELEASE_NOT_FOUND_STATUS: String(RELEASE_NOT_FOUND_EXIT_STATUS),
       T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     }),
   );
@@ -1165,7 +1212,7 @@ function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
     T3_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
-    T3_DESKTOP_SERVER_SCRIPT: REMOTE_DESKTOP_SERVER_SCRIPT,
+    T3_DESKTOP_SERVER_SCRIPT: buildRemoteDesktopServerScript(input),
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
     T3_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
     T3_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
@@ -1183,7 +1230,7 @@ function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOption
     T3_STATE_KEY: stateKey,
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
-    T3_DESKTOP_SERVER_SCRIPT: REMOTE_DESKTOP_SERVER_SCRIPT,
+    T3_DESKTOP_SERVER_SCRIPT: buildRemoteDesktopServerScript(input),
   });
 }
 

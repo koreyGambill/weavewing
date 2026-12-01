@@ -379,6 +379,75 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it.each([
+    {
+      failure: "curl gets 404",
+      fetcher: "curl",
+      body: "printf 404\necho 'curl: (22) The requested URL returned error: 404' >&2\nexit 22",
+      releaseNotFound: true,
+    },
+    {
+      failure: "wget gets 404",
+      fetcher: "wget",
+      body: "printf '  HTTP/1.1 302 Found\\n  HTTP/1.1 404 Not Found\\nERROR 404: Not Found.\\n' >&2\nexit 8",
+      releaseNotFound: true,
+    },
+    {
+      failure: "curl cannot resolve a host named like a 404",
+      fetcher: "curl",
+      body: "printf 000\necho 'curl: (6) Could not resolve host: error-404.example (error: 404)' >&2\nexit 6",
+      releaseNotFound: false,
+    },
+    {
+      failure: "curl gets 503",
+      fetcher: "curl",
+      body: "printf 503\necho 'curl: (22) The requested URL returned error: 503' >&2\nexit 22",
+      releaseNotFound: false,
+    },
+    {
+      failure: "wget gets 503 after a 404 redirect hop",
+      fetcher: "wget",
+      body: "printf '  HTTP/1.1 404 Not Found\\n  HTTP/1.1 503 Service Unavailable\\n' >&2\nexit 8",
+      releaseNotFound: false,
+    },
+  ])(
+    "exits as a missing release only on a 404 status: $failure",
+    ({ fetcher, body, releaseNotFound }) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      try {
+        const bin = NodePath.join(root, "bin");
+        NodeFS.mkdirSync(bin);
+        NodeFS.mkdirSync(NodePath.join(root, "home"));
+        for (const tool of ["sh", "mkdir", "mktemp", "cat", "rm", "sed", "tail"]) {
+          NodeFS.symlinkSync(
+            NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
+              encoding: "utf8",
+            }).trim(),
+            NodePath.join(bin, tool),
+          );
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "uname"),
+          '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(NodePath.join(bin, fetcher), `#!/bin/sh\n${body}\n`, {
+          mode: 0o755,
+        });
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
+          encoding: "utf8",
+          env: { HOME: NodePath.join(root, "home"), PATH: bin },
+        });
+        assert.include(result.stderr, `Could not download t3 ${ARCHIVE.archiveVersion}`);
+        assert.equal(result.status, releaseNotFound ? 44 : 1);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("names gzip when a host with tar but no gzip cannot unpack the release archive", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
@@ -1641,7 +1710,31 @@ describe("SSH launch on a host running the desktop app", () => {
       assert.include(result.events, "download");
       assert.include(result.stderr, "Could not download t3 1.2.3");
       assert.include(result.stderr, "No running T3 Code desktop app was found");
+      assert.include(result.stderr, "\nt3-ssh: release-not-found 1.2.3\n");
     }),
+  );
+
+  it.effect.each([
+    ["is still starting", { serviceServing: true }],
+    ["is being updated", { marker: { startedAt: 0, expiresAt: 60_000 } }],
+  ] as const)(
+    "retries, without reporting a missing release, while the app's server %s",
+    ([, busy]) =>
+      Effect.gen(function* () {
+        const host = { archive: true, archiveMissing: true, desktopApp: "running" } as const;
+        const first = runLauncher(yield* captureLauncherFor(unpublished), {
+          ...host,
+          ...busy,
+          readyAt: 5_000,
+          allowFailure: true,
+        });
+        assert.equal(first.status, 1);
+        assert.include(first.stderr, "is starting or updating. Retry in a moment.");
+        assert.notInclude(first.stderr, "release-not-found");
+
+        const retry = runLauncher(yield* captureLauncherFor(unpublished), { ...host, readyAt: 0 });
+        assert.deepEqual(retry.output, { remotePort: 4888, serverKind: "external" });
+      }),
   );
 
   it.effect(
@@ -1658,6 +1751,7 @@ describe("SSH launch on a host running the desktop app", () => {
         assert.include(result.events, "download");
         assert.include(result.stderr, "Could not download t3 1.2.3");
         assert.include(result.stderr, "No running T3 Code desktop app was found");
+        assert.include(result.stderr, "\nt3-ssh: release-not-found 1.2.3\n");
       }),
   );
 });
