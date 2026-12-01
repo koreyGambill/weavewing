@@ -270,6 +270,7 @@ function TimelineSummaryHeader(props: {
         accessible
         accessibilityLabel={`Time scale from ${props.start} to ${props.end}`}
         className="flex-row justify-between gap-2"
+        style={{ marginHorizontal: StyleSheet.hairlineWidth }}
       >
         <Text className="font-sans text-xs text-foreground-muted" numberOfLines={1}>
           {props.start}
@@ -326,9 +327,15 @@ function LaneRow(props: {
           </Text>
         </View>
         <View className="relative h-2.5 overflow-hidden rounded-sm bg-subtle">
-          {lane.bars.map((bar) => (
-            <BarMark key={bar.run} bar={bar} relation={lane.relation} />
-          ))}
+          {/* Leave room for a minimum-width mark at either endpoint of the scale. */}
+          <View
+            className="absolute inset-y-0"
+            style={{ left: StyleSheet.hairlineWidth, right: StyleSheet.hairlineWidth }}
+          >
+            {lane.bars.map((bar) => (
+              <BarMark key={bar.run} bar={bar} relation={lane.relation} />
+            ))}
+          </View>
         </View>
         <Text className="font-sans text-xs text-foreground-muted" numberOfLines={1}>
           {detail}
@@ -359,7 +366,7 @@ function BarMark(props: { readonly bar: TimelineBar; readonly relation: ThreadTi
       className={cn(
         "absolute inset-y-0 rounded-xs",
         barFill(bar.status, props.relation),
-        bar.open && "rounded-r-none border-r-2 border-foreground",
+        bar.open && bar.width > 0 && "rounded-r-none border-r-2 border-foreground",
       )}
       style={{
         left: `${bar.left}%`,
