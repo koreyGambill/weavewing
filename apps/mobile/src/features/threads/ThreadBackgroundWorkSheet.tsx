@@ -37,10 +37,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     undefined,
     groups,
   );
-  const openThread = (threadId: ThreadId, environmentId = target.environmentId) => {
+  const openThread = (threadId: ThreadId, environmentId?: EnvironmentId) => {
     void Haptics.selectionAsync();
     // A thread replaces the leaf sheet so workspace back navigation still works.
-    navigation.dispatch(StackActions.replace("Thread", { environmentId, threadId }));
+    navigation.dispatch(
+      StackActions.replace("Thread", {
+        environmentId: environmentId ?? target.environmentId,
+        threadId,
+      }),
+    );
   };
   const content = (
     <ScrollView
