@@ -40,6 +40,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
@@ -411,7 +412,8 @@ const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((
     UNTRACED_REQUEST_PATHS.has(path) ||
     path.startsWith(`${WEBHOOK_ROUTE_PREFIX}/`) ||
     path.startsWith(`${ASSET_ROUTE_PREFIX}/`) ||
-    path.startsWith(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`)
+    path.startsWith(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`) ||
+    path.startsWith(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`)
   );
 });
 
@@ -511,6 +513,52 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
+  }),
+);
+
+const handoffBlobStatus: Record<HandoffBlobs.HandoffBlobError["reason"], number> = {
+  "invalid-request": 400,
+  "invalid-token": 404,
+  spent: 409,
+  "size-mismatch": 400,
+  "hash-mismatch": 400,
+  missing: 404,
+  "signing-key": 500,
+};
+
+// The signed link is the credential, as for attachment uploads, so no bearer token is needed.
+export const layerHandoffBlobUploadRoute = HttpRouter.add(
+  "POST",
+  `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    // Keep the request stream in the route scope until the response is sent.
+    const bodyPull = yield* Stream.toPull(request.stream);
+    return yield* blobs
+      .receive({
+        token: url.value.pathname.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
+        contentLength: request.headers["content-length"],
+        body: Stream.fromPull(Effect.succeed(bodyPull)),
+      })
+      .pipe(
+        Effect.as(HttpServerResponse.empty({ status: 204 })),
+        Effect.catchTags({
+          HandoffBlobError: (error) =>
+            Effect.succeed(
+              HttpServerResponse.text(error.message, { status: handoffBlobStatus[error.reason] }),
+            ),
+        }),
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to stage a handoff blob.", { cause }).pipe(
+            Effect.as(HttpServerResponse.text("Failed to store the upload.", { status: 500 })),
+          ),
+        ),
+      );
   }),
 );
 
