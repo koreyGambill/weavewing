@@ -56,3 +56,33 @@ export function formatNextScheduledTaskRun(nextRunAt: string, now: number): stri
   });
   return `Next run ${date} at ${time}`;
 }
+
+interface WebhookDeliveryOutcome {
+  readonly outcome: string;
+  readonly pendingWindow?: boolean | undefined;
+}
+
+const WEBHOOK_DELIVERY_LABELS: Readonly<Record<string, string>> = {
+  dispatch_failed: "Run failed",
+  duplicate: "Duplicate",
+  coalesced: "Coalesced",
+  filtered: "Filtered",
+  rejected_signature: "Bad signature",
+  disabled: "Task paused",
+  rate_limited: "Rate limited",
+  expired: "Too old",
+};
+
+export function webhookDeliveryLabel(delivery: WebhookDeliveryOutcome): string {
+  if (delivery.outcome === "accepted") return delivery.pendingWindow ? "Opened window" : "Ran";
+  return WEBHOOK_DELIVERY_LABELS[delivery.outcome] ?? delivery.outcome.replaceAll("_", " ");
+}
+
+export function webhookDeliveryLabelClassName(delivery: WebhookDeliveryOutcome): string {
+  if (delivery.outcome === "dispatch_failed" || delivery.outcome === "rejected_signature") {
+    return "text-danger-foreground";
+  }
+  return delivery.outcome === "accepted" && !delivery.pendingWindow
+    ? "text-foreground"
+    : "text-foreground-secondary";
+}

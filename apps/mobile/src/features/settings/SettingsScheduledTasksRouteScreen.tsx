@@ -86,6 +86,9 @@ import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentat
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { ScheduledTaskHistorySheet } from "./components/ScheduledTaskHistorySheet";
 import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField";
+import {
+  ScheduledTaskWebhookDeliveriesSheet,
+} from "./components/ScheduledTaskWebhookDeliveriesSheet";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -2385,6 +2388,11 @@ function EnvironmentTasks({
   const historyTask = hasPerTaskRunHistory
     ? tasks.data?.tasks.find((task) => task.id === historyTaskId)
     : undefined;
+  const [deliveriesTaskId, setDeliveriesTaskId] = useState<ScheduledTask["id"] | null>(null);
+  // Closes once the task is deleted or stops being a webhook task.
+  const deliveriesTask = tasks.data?.tasks.find(
+    (task) => task.id === deliveriesTaskId && task.schedule.type === "webhook",
+  );
   const visibleTasks = tasks.data?.tasks.filter(
     (task) => projectIds === null || projectIds.includes(task.projectId),
   );
@@ -2494,9 +2502,9 @@ function EnvironmentTasks({
                   title: task.enabled ? "Pause" : "Resume",
                   attributes: { disabled: !canOperate },
                 },
-                ...(task.schedule.type === "webhook"
-                  ? []
-                  : [{ id: "run", title: "Run now", attributes: { disabled: !canOperate } }]),
+                task.schedule.type === "webhook"
+                  ? { id: "deliveries", title: "Deliveries", attributes: { disabled: !canOperate } }
+                  : { id: "run", title: "Run now", attributes: { disabled: !canOperate } },
                 {
                   id: "delete",
                   title: "Delete",
@@ -2509,6 +2517,10 @@ function EnvironmentTasks({
                   onEdit(task);
                 } else if (action === "history" && hasPerTaskRunHistory) {
                   setHistoryTaskId(task.id);
+                } else if (action === "deliveries" && task.schedule.type === "webhook") {
+                  if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+                    setDeliveriesTaskId(task.id);
+                  }
                 } else if (action === "thread" && task.threadId !== null) {
                   selectDetail({
                     name: "Thread",
@@ -2561,6 +2573,14 @@ function EnvironmentTasks({
               });
             }
           }}
+        />
+      ) : null}
+      {deliveriesTask ? (
+        <ScheduledTaskWebhookDeliveriesSheet
+          key={`${environmentId}:${deliveriesTask.id}`}
+          environmentId={environmentId}
+          task={deliveriesTask}
+          onClose={() => setDeliveriesTaskId(null)}
         />
       ) : null}
     </SettingsSection>

@@ -274,6 +274,7 @@ vi.mock("../../state/server", () => ({
   serverEnvironment: {
     scheduledTasksLive: () => tasksAtom,
     scheduledTaskRuns: () => runsAtom,
+    scheduledTaskWebhookDeliveries: () => deliveriesAtom,
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
 }));
@@ -302,6 +303,7 @@ const tasksAtom = Atom.make<AsyncResult.AsyncResult<ScheduledTaskListResult, nev
   AsyncResult.initial(),
 ).pipe(Atom.keepAlive);
 const runsAtom = Atom.make(AsyncResult.success({ runs: [], hasMore: false }));
+const deliveriesAtom = Atom.make(AsyncResult.success({ deliveries: [] }));
 
 function deliverTask(task: ScheduledTask) {
   appAtomRegistry.set(tasksAtom, AsyncResult.success({ tasks: [task] }, { waiting: true }));
@@ -449,6 +451,45 @@ it("opens per-task history on servers that cannot list all automation runs", () 
   );
   act(() => button("Select Run history").click());
   expect(container.textContent).toContain("No runs yet.");
+});
+
+describe("webhook deliveries", () => {
+  function renderWebhookTaskList() {
+    deliverTask({ ...deliveredTask(), schedule: { type: "webhook", signature: null } });
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <SettingsScheduledTasksRouteScreen />
+        </RegistryContext.Provider>,
+      ),
+    );
+  }
+
+  it("opens from a webhook task's menu and closes when the task is deleted", () => {
+    renderWebhookTaskList();
+    expect(container.textContent).not.toContain("Select Run now");
+    act(() => button("Select Deliveries").click());
+    expect(container.textContent).toContain("No requests yet.");
+
+    act(() => appAtomRegistry.set(tasksAtom, AsyncResult.success({ tasks: [] })));
+    expect(container.textContent).not.toContain("No requests yet.");
+  });
+
+  it("closes when the task stops being a webhook task", () => {
+    renderWebhookTaskList();
+    act(() => button("Select Deliveries").click());
+    act(() =>
+      deliverTask({ ...deliveredTask(), schedule: { type: "fixed_time", timeOfDay: "05:00" } }),
+    );
+    expect(container.textContent).not.toContain("No requests yet.");
+  });
+
+  it("does not open without operate access", () => {
+    mocks.canOperate = false;
+    renderWebhookTaskList();
+    act(() => button("Select Deliveries").click());
+    expect(container.textContent).not.toContain("No requests yet.");
+  });
 });
 
 describe("scheduled task batched edits", () => {

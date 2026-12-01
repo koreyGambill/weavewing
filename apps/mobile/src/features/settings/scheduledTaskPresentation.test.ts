@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatNextScheduledTaskRun } from "./scheduledTaskPresentation";
+import {
+  formatNextScheduledTaskRun,
+  webhookDeliveryLabel,
+  webhookDeliveryLabelClassName,
+} from "./scheduledTaskPresentation";
 
 describe("formatNextScheduledTaskRun", () => {
   it("names the rounded unit for a run later today", () => {
@@ -9,5 +13,28 @@ describe("formatNextScheduledTaskRun", () => {
     expect(formatNextScheduledTaskRun(at(59), now)).toBe("Next run in 59 minutes");
     expect(formatNextScheduledTaskRun(at(59.5), now)).toBe("Next run in 1 hour");
     expect(formatNextScheduledTaskRun(at(150), now)).toBe("Next run in 3 hours");
+  });
+});
+
+describe("webhookDeliveryLabel", () => {
+  it("names a pending coalesce window apart from a delivery that ran", () => {
+    expect(webhookDeliveryLabel({ outcome: "accepted" })).toBe("Ran");
+    expect(webhookDeliveryLabel({ outcome: "accepted", pendingWindow: true })).toBe(
+      "Opened window",
+    );
+  });
+
+  it("labels known outcomes and readably spells out ones added later", () => {
+    expect(webhookDeliveryLabel({ outcome: "rejected_signature" })).toBe("Bad signature");
+    expect(webhookDeliveryLabel({ outcome: "queue_full" })).toBe("queue full");
+  });
+
+  it("marks failed runs and bad signatures as errors", () => {
+    expect(webhookDeliveryLabelClassName({ outcome: "dispatch_failed" })).toBe(
+      "text-danger-foreground",
+    );
+    expect(webhookDeliveryLabelClassName({ outcome: "filtered" })).toBe(
+      "text-foreground-secondary",
+    );
   });
 });
