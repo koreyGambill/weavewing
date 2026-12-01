@@ -7,7 +7,10 @@ import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorag
 
 const StoredClientSettings = Schema.Unknown.pipe(
   Schema.decodeTo(ClientSettingsSchema, {
-    decode: SchemaGetter.transform((input) => migrateSidebarRowItems(input)),
+    // ClientSettingsSchema validates the migrated value as it decodes.
+    decode: SchemaGetter.transform(
+      (input) => migrateSidebarRowItems(input) as typeof ClientSettingsSchema.Encoded,
+    ),
     encode: SchemaGetter.transform((settings) => settings),
   }),
 );
