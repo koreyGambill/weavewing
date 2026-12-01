@@ -326,6 +326,31 @@ it.effect("names why each provider it could use is refused", () =>
   ),
 );
 
+it.effect("skips a project default whose model is hidden here", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const failure = yield* handoff.check(input, source, origin).pipe(Effect.flip);
+    expect(failure.message).toContain(
+      "the project's default, opus, is a hidden model; this machine has no default.",
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        settings: {
+          ...noProjectDefault,
+          projectSettingsOverrides: {
+            [project.id]: { defaultModelSelection: fromClaude.modelSelection },
+          },
+          providerModelPreferences: {
+            [fromClaude.modelSelection.instanceId]: { hiddenModels: ["opus"], modelOrder: [] },
+          },
+        },
+        providers: [claudeHere({ status: "authenticated", type: "claude.ai" })],
+      }),
+    ),
+  ),
+);
+
 it.effect("archives only after the linked server accepts the conversation", () => {
   const archives: OrchestrationV2ServerCommand[] = [];
   let reachable = false;

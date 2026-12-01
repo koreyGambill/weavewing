@@ -1248,7 +1248,21 @@ const make = Effect.gen(function* () {
       return yield* refused("The destination project is unavailable.");
     }
     const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-    const { overrides } = resolveProjectSettings(currentSettings, input.projectId, project.value);
+    const resolved = resolveProjectSettings(currentSettings, input.projectId, project.value);
+    const stored = resolved.overrides.defaultModelSelection ?? null;
+    // A default the project turned off stays a candidate so the refusal can say so; a hidden
+    // model is skipped, as new threads skip it.
+    const projectDefault =
+      resolved.sources.defaultModelSelection === "project"
+        ? resolved.settings.defaultModelSelection
+        : stored !== null &&
+            !resolveProjectProviderInstanceEnabled(
+              currentSettings,
+              input.projectId,
+              stored.instanceId,
+            )
+          ? stored
+          : null;
     const providers = yield* registry.getProviders;
     // The thread keeps its own provider and model; the defaults stand in only when it cannot.
     const candidates = [
@@ -1259,8 +1273,11 @@ const make = Effect.gen(function* () {
       },
       {
         name: "the project's default",
-        selection: overrides.defaultModelSelection,
-        none: "the project has no default",
+        selection: projectDefault,
+        none:
+          stored === null
+            ? "the project has no default"
+            : `the project's default, ${stored.model}, is a hidden model`,
       },
       {
         name: "this machine's default",
