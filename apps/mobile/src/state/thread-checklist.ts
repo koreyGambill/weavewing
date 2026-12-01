@@ -15,7 +15,7 @@ import type { AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
-import { pollSettledChecklist } from "./checklist-polling";
+import { pollSettledQuery } from "./poll-settled-query";
 import { useReadScopedQuery } from "./read-scoped-query";
 import { refreshThreadQuestions } from "./thread-questions";
 
@@ -34,7 +34,7 @@ const readThreadChecklist = createEnvironmentRpcQueryAtomFamily(connectionAtomRu
 });
 
 const checklistQuery = (ref: ScopedThreadRef) =>
-  pollSettledChecklist(
+  pollSettledQuery(
     readThreadChecklist({
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, all: true },

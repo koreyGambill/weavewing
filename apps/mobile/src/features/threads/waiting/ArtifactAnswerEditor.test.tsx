@@ -33,6 +33,7 @@ const harness = vi.hoisted(() => ({
   inComposer: new Set<string>(),
   workspaceReads: [] as Array<{ threadId: string }>,
   refresh: vi.fn(),
+  refreshForStage: vi.fn(),
   save: vi.fn(),
   stage: vi.fn((_ref: unknown, _records: ReadonlyArray<unknown>) => "added"),
 }));
@@ -106,6 +107,11 @@ vi.mock("../../../state/thread-questions", () => ({
     useSyncExternalStore(harness.subscribe, () => harness.revision);
     harness.workspaceReads.push({ threadId: ref.threadId });
     return { ...harness.read, refresh: harness.refresh };
+  },
+  useArtifactAnswerWorkspace: (ref: { threadId: string }) => {
+    useSyncExternalStore(harness.subscribe, () => harness.revision);
+    harness.workspaceReads.push({ threadId: ref.threadId });
+    return { ...harness.read, refresh: harness.refresh, refreshForStage: harness.refreshForStage };
   },
 }));
 vi.mock("../../../state/use-composer-drafts", () => ({
@@ -196,6 +202,8 @@ beforeEach(() => {
   harness.inComposer = new Set();
   harness.workspaceReads = [];
   harness.refresh.mockReset();
+  harness.refreshForStage.mockReset();
+  harness.refreshForStage.mockImplementation(async () => harness.read.workspace);
   harness.save.mockReset();
   harness.stage.mockClear();
 });
@@ -302,6 +310,36 @@ it("keeps edits after a conflict and saves again only at the reported revision",
   );
 });
 
+it("keeps a concurrent choice when reviewing an edited note", async () => {
+  serve({ workspace: workspace(5, [version(2, { region: saved() })]) });
+  await using view = await render(version(2));
+  await view.type("Which region first?", "My note");
+  await view.update(() =>
+    serve({
+      workspace: workspace(6, [
+        version(2, {
+          region: saved({ chosenOptionIds: ["east"], draftRevision: 6 }),
+        }),
+      ]),
+    }),
+  );
+
+  expect(view.notes("Which region first?").value).toBe("My note");
+  expect(view.option("East").getAttribute("aria-checked")).toBe("true");
+  expect(view.button("Save answers").disabled).toBe(true);
+  await view.press(view.button("Review edits"));
+  harness.save.mockResolvedValueOnce(AsyncResult.success(workspace(7, [version(2)])));
+  await view.press(view.button("Save answers"));
+  expect(harness.save).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        expectedRevision: 6,
+        answers: { region: { chosenOptionIds: ["east"], notes: "My note", submittedAt: null } },
+      }),
+    }),
+  );
+});
+
 it("keeps edits after a refused or failed save", async () => {
   serve({ workspace: workspace(5, [version(2)]) });
   await using view = await render(version(2));
@@ -382,6 +420,15 @@ it("shows answers already in the composer and offers nothing more to add", async
   });
   expect(view.container.textContent).toContain("In composer");
   expect(view.button("Add to composer").disabled).toBe(true);
+});
+
+it("does not stage an answer when a fresh read finds a newer version", async () => {
+  serve({ workspace: workspace(5, [version(2, { region: saved() })]) });
+  harness.refreshForStage.mockResolvedValue(workspace(6, [version(2), version(3)]));
+  await using view = await render(version(2));
+  await view.press(view.button("Add to composer"));
+  expect(harness.stage).not.toHaveBeenCalled();
+  expect(view.container.textContent).toContain("Version 3 is now the latest");
 });
 
 it("is read only for a connection that cannot answer", async () => {

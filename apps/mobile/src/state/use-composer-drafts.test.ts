@@ -235,7 +235,10 @@ import {
 import { threadQuestionAnswerRecord } from "@t3tools/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import { withComposerQuestionRecords } from "../features/threads/questions/questionComposerDraft";
-import { stageArtifactAnswers } from "../features/threads/waiting/artifactAnswerComposer";
+import {
+  removeStaleArtifactAnswers,
+  stageArtifactAnswers,
+} from "../features/threads/waiting/artifactAnswerComposer";
 import { artifactAnswerRecords } from "../features/threads/waiting/artifactAnswers.logic";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
@@ -1259,6 +1262,32 @@ describe("mobile composer drafts", () => {
       JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { [draftKey]: restaged } })),
     ).drafts[draftKey];
     expect(decoded?.context?.records).toEqual(restaged.context?.records);
+
+    const cleared = version(6, "");
+    cleared.answers.region.chosenOptionIds = [];
+    removeStaleArtifactAnswers(threadRef, {
+      revision: 6,
+      artifacts: [
+        {
+          id: "plan",
+          title: "Rollout plan",
+          format: "markdown",
+          versions: [
+            {
+              ...cleared,
+              format: "markdown",
+              content: "",
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    });
+    const reconciled = getComposerDraftSnapshot(draftKey);
+    expect(reconciled.text).not.toContain(formatComposerContextReference(second[0]!));
+    expect(reconciled.text.startsWith(before.text)).toBe(true);
+    expect(reconciled.context?.records).toEqual([...before.context!.records, second[1]]);
+    expect(reconciled.attachments).toEqual([file]);
   });
 
   it("refuses to stage artifact answers into a draft with no room for them", () => {

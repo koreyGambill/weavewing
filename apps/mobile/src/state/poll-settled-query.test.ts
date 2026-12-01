@@ -1,14 +1,14 @@
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-import { pollSettledChecklist } from "./checklist-polling";
+import { pollSettledQuery } from "./poll-settled-query";
 
-it("allows slow checklist reads to settle before scheduling another poll", () => {
+it("allows slow reads to settle before scheduling another poll", () => {
   vi.useFakeTimers();
   const result = Atom.make<AsyncResult.AsyncResult<string, never>>(AsyncResult.initial(true));
   const refresh = vi.fn();
   const query = Atom.readable((get) => get(result), refresh);
-  const atom = pollSettledChecklist(query);
+  const atom = pollSettledQuery(query);
   const registry = AtomRegistry.make();
   const unmount = registry.mount(atom);
   try {

@@ -2,6 +2,7 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ArtifactAnswerContextRecord,
   type ScopedThreadRef,
+  type ThreadWorkspace,
 } from "@t3tools/contracts";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
@@ -10,7 +11,11 @@ import {
   composerArtifactAnswerRecords,
   withComposerArtifactAnswerRecords,
 } from "../questions/questionComposerDraft";
-import { withStagedArtifactAnswers } from "./artifactAnswers.logic";
+import {
+  artifactAnswerRecord,
+  sameArtifactAnswer,
+  withStagedArtifactAnswers,
+} from "./artifactAnswers.logic";
 
 const draftKeyOf = (threadRef: ScopedThreadRef) =>
   scopedThreadKey(threadRef.environmentId, threadRef.threadId);
@@ -43,4 +48,32 @@ export function stageArtifactAnswers(
     return next;
   });
   return outcome;
+}
+
+/** Drops superseded, cleared or sent answers from the draft. Fresh answers are staged explicitly. */
+export function removeStaleArtifactAnswers(
+  threadRef: ScopedThreadRef,
+  workspace: Pick<ThreadWorkspace, "artifacts" | "revision">,
+) {
+  updateComposerDraftContent(draftKeyOf(threadRef), (draft) => {
+    const staged = composerArtifactAnswerRecords(draft.context);
+    if (staged.length === 0) return null;
+    const retained = staged.filter((record) => {
+      if (record.answerRevision > workspace.revision) return true;
+      const version = workspace.artifacts
+        .find((artifact) => artifact.id === record.artifactId)
+        ?.versions.find((entry) => entry.version === record.artifactVersion);
+      const question = version?.questions.find((entry) => entry.id === record.questionId);
+      if (!version || !question) return false;
+      const saved = artifactAnswerRecord(
+        threadRef.threadId,
+        record.artifactId,
+        version,
+        question,
+        version.answers[question.id],
+      );
+      return sameArtifactAnswer(saved, record);
+    });
+    return withComposerArtifactAnswerRecords(draft, retained);
+  });
 }

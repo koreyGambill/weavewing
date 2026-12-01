@@ -84,6 +84,19 @@ export function artifactAnswerRecords(
 const answerSlot = (record: ArtifactAnswerContextRecord) =>
   JSON.stringify([record.artifactId, record.artifactVersion, record.questionId]);
 
+/** Compares the revision and fields used to match a staged answer to its saved answer. */
+export function sameArtifactAnswer(
+  saved: ArtifactAnswerContextRecord | null | undefined,
+  staged: ArtifactAnswerContextRecord,
+): boolean {
+  return (
+    saved?.answerRevision === staged.answerRevision &&
+    saved.choice === staged.choice &&
+    saved.note === staged.note &&
+    saved.question === staged.question
+  );
+}
+
 /**
  * `current` with `incoming` staged: a record for the same artifact, version and question is
  * replaced in place, so an edited answer never sits beside its older revision. Null when nothing
@@ -101,8 +114,9 @@ export function withStagedArtifactAnswers(
     const fresh = bySlot.get(slot);
     if (fresh === undefined) return record;
     placed.add(slot);
-    if (fresh.contextId !== record.contextId) changed = true;
-    return fresh.contextId === record.contextId ? record : fresh;
+    if (fresh.contextId === record.contextId && sameArtifactAnswer(fresh, record)) return record;
+    changed = true;
+    return fresh;
   });
   const added = incoming.filter((record) => !placed.has(answerSlot(record)));
   return changed || added.length > 0 ? [...next, ...added] : null;

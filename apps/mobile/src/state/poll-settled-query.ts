@@ -1,7 +1,7 @@
 import { Atom, type AsyncResult } from "effect/reactivity";
 
-/** Schedule from settlement so a slow linked-work lookup is never restarted by the timer. */
-export const pollSettledChecklist = Atom.family(
+/** Poll a mounted read after settlement so the timer never restarts a slow request. */
+export const pollSettledQuery = Atom.family(
   <A, E>(query: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
     Atom.transform(
       query,

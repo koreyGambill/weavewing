@@ -2,22 +2,29 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  executeAtomQuery,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
+  type ScopedThreadRef,
   type ThreadId,
   type ThreadQuestionSentNote,
   type ThreadWorkspace,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { removeStaleArtifactAnswers } from "../features/threads/waiting/artifactAnswerComposer";
+import { appAtomRegistry } from "./atom-registry";
+import { pollSettledQuery } from "./poll-settled-query";
 import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";
 import { useEnvironmentScope } from "./session";
+import { environmentThreadDetails } from "./threads";
 
 export interface QuestionThreadRef {
   readonly environmentId: EnvironmentId;
@@ -30,6 +37,8 @@ const threadWorkspaceGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRun
   staleTimeMs: 2_000,
   idleTtlMs: 0,
 });
+const workspaceQuery = (ref: QuestionThreadRef) =>
+  threadWorkspaceGet({ environmentId: ref.environmentId, input: { threadId: ref.threadId } });
 
 // The latest workspace a question command returned, so a choice shows before the query refetches.
 const returnedWorkspaceAtom = Atom.family((_threadKey: string) =>
@@ -43,12 +52,19 @@ const remember = (
   registry: AtomRegistry.AtomRegistry,
   workspace: ThreadWorkspace,
 ) =>
-  Effect.sync(() =>
-    registry.set(
-      returnedWorkspaceAtom(threadKey(target.environmentId, target.input.threadId)),
-      workspace,
-    ),
-  );
+  Effect.sync(() => {
+    const atom = returnedWorkspaceAtom(threadKey(target.environmentId, target.input.threadId));
+    if (workspace.revision >= (registry.get(atom)?.revision ?? -1)) registry.set(atom, workspace);
+  });
+
+const latestWorkspace = (
+  registry: AtomRegistry.AtomRegistry,
+  ref: QuestionThreadRef,
+  read: ThreadWorkspace | null,
+) => {
+  const returned = registry.get(returnedWorkspaceAtom(threadKey(ref.environmentId, ref.threadId)));
+  return returned !== null && returned.revision > (read?.revision ?? -1) ? returned : read;
+};
 
 export const threadQuestionUpdate = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:question:update",
@@ -64,7 +80,24 @@ export const threadQuestionDraft = createEnvironmentRpcCommand(connectionAtomRun
 export const threadArtifactAnswer = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:artifact:answer",
   tag: WS_METHODS.threadArtifactAnswer,
-  onSuccess: remember,
+  onSuccess: (target, registry, workspace) =>
+    remember(target, registry, workspace).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          const ref = { environmentId: target.environmentId, threadId: target.input.threadId };
+          const atom = workspaceQuery(ref);
+          const read = registry.getNodes().has(atom)
+            ? AsyncResult.getOrElse(registry.get(atom), () => workspace)
+            : workspace;
+          const latest = latestWorkspace(
+            registry,
+            ref,
+            read.revision >= workspace.revision ? read : workspace,
+          );
+          if (latest !== null) removeStaleArtifactAnswers(ref, latest);
+        }),
+      ),
+    ),
 });
 
 const NO_ENVIRONMENT_SETTINGS = Atom.make(null);
@@ -74,12 +107,7 @@ export function refreshThreadQuestions(
   registry: AtomRegistry.AtomRegistry,
   threadRef: QuestionThreadRef,
 ) {
-  registry.refresh(
-    threadWorkspaceGet({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    }),
-  );
+  registry.refresh(workspaceQuery(threadRef));
 }
 
 /** Null while the environment's settings load, so only a setting known to be off reads false. */
@@ -111,17 +139,41 @@ export function useSentQuestionsWorkspace(threadRef: QuestionThreadRef) {
   return useWorkspace(threadRef, true);
 }
 
-function useWorkspace(threadRef: QuestionThreadRef | null, enabled: boolean) {
+/** Refreshes open artifact answers even when Waiting cards are off. */
+export function useArtifactAnswerWorkspace(threadRef: ScopedThreadRef) {
+  const read = useWorkspace(threadRef, true, true);
+  const mutationId = useAtomValue(environmentThreadDetails.workspaceMutationIdAtom(threadRef));
+  const { active, error, refresh, workspace } = read;
+  const { environmentId, threadId } = threadRef;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a completed tool can publish an artifact before the next workspace poll
+  useEffect(() => {
+    if (active && mutationId !== null) refresh();
+  }, [active, mutationId, refresh]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shed draft references whose saved answers changed
+  useEffect(() => {
+    if (workspace && error === null)
+      removeStaleArtifactAnswers({ environmentId, threadId }, workspace);
+  }, [environmentId, threadId, workspace, error]);
+
+  return {
+    ...read,
+    refreshForStage: async () => {
+      const result = await executeAtomQuery(appAtomRegistry, workspaceQuery(threadRef), {
+        refresh: true,
+        reportFailure: false,
+      });
+      return AsyncResult.isSuccess(result)
+        ? latestWorkspace(appAtomRegistry, threadRef, result.value)
+        : null;
+    },
+  };
+}
+
+function useWorkspace(threadRef: QuestionThreadRef | null, enabled: boolean, poll = false) {
   const canRead = useEnvironmentScope(threadRef?.environmentId ?? null, AuthOrchestrationReadScope);
   const active = enabled && canRead && threadRef !== null;
-  const query = useEnvironmentQuery(
-    active
-      ? threadWorkspaceGet({
-          environmentId: threadRef.environmentId,
-          input: { threadId: threadRef.threadId },
-        })
-      : null,
-  );
+  const atom = active ? workspaceQuery(threadRef) : null;
+  const query = useEnvironmentQuery(atom !== null && poll ? pollSettledQuery(atom) : atom);
   const returned = useAtomValue(
     returnedWorkspaceAtom(
       threadRef === null ? "" : threadKey(threadRef.environmentId, threadRef.threadId),
@@ -130,6 +182,7 @@ function useWorkspace(threadRef: QuestionThreadRef | null, enabled: boolean) {
   const workspace =
     returned !== null && returned.revision > (query.data?.revision ?? -1) ? returned : query.data;
   return {
+    active,
     workspace: active ? workspace : null,
     // Only the fetch reads them from the thread's messages; a command's reply carries none.
     sentNotes: (active ? query.data?.sentNotes : undefined) ?? NO_SENT_NOTES,
