@@ -118,8 +118,8 @@ export function ThreadContextList(props: {
           {status}
           {!blocked && rows.length > 0 ? (
             <Text className="px-1 font-sans text-xs text-foreground-muted">
-              Repeated reads and reads of 32 KB or more are flagged. Input is billed input across
-              model calls. ? means unknown.
+              Repeated reads and groups with at least 32 KB of recorded output are flagged. Input is
+              billed input across model calls. ? means unknown.
             </Text>
           ) : null}
         </View>
@@ -141,7 +141,7 @@ export function ThreadContextList(props: {
                 />
               </View>
             ) : null}
-            {shown && rows.length > 0 ? (
+            {shown ? (
               <Text className="px-1 font-sans text-xs text-foreground-muted">{shown.coverage}</Text>
             ) : null}
           </View>
@@ -168,12 +168,12 @@ function ContextRecordView(props: {
 }) {
   const { row } = props;
   const heading = `${row.title} · ${row.model}`;
-  const started = `Started ${props.time(row.startedAt)}`;
+  const requested = `Requested ${props.time(row.requestedAt)}`;
   return (
     <View className="border-b border-border-subtle">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${heading}, ${row.summary}, ${started}`}
+        accessibilityLabel={`${heading}, ${row.summary}, ${requested}`}
         accessibilityHint={props.expanded ? "Hides its context" : "Shows its context"}
         accessibilityState={{ expanded: props.expanded }}
         onPress={props.onToggle}
@@ -189,7 +189,7 @@ function ContextRecordView(props: {
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="font-t3-medium text-sm text-foreground">{heading}</Text>
           <Text className="font-sans text-xs text-foreground-secondary">{row.summary}</Text>
-          <Text className="font-sans text-xs text-foreground-muted">{started}</Text>
+          <Text className="font-sans text-xs text-foreground-muted">{requested}</Text>
         </View>
       </Pressable>
       {props.expanded ? <ContextRecordDetails row={row} /> : null}

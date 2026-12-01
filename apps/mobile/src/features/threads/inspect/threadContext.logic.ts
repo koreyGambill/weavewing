@@ -91,7 +91,7 @@ export interface ContextRecordRow {
   readonly key: string;
   readonly title: string;
   readonly model: string;
-  readonly startedAt: string;
+  readonly requestedAt: string;
   /** State, main counts, completeness, repeats and whether the record is partial. */
   readonly summary: string;
   readonly usage: string;
@@ -133,12 +133,17 @@ function readRow(read: ThreadContextRead): ContextReadRow {
   const large = (read.outputBytes ?? 0) >= LARGE_BYTES;
   return {
     key: read.key,
-    label: read.label,
+    label:
+      read.kind === "knowledge" && read.evidence === "inferred"
+        ? "Watched shell command"
+        : read.label,
     meta: [
       LOAD_KIND_LABELS[read.kind],
       read.evidence === "reported" ? "Reported" : "Inferred",
       plural(read.count, "read", "reads"),
-      read.outputBytes === null ? "? bytes" : plural(read.outputBytes, "byte", "bytes"),
+      read.outputBytes === null
+        ? "Output size unknown"
+        : plural(read.outputBytes, "output byte", "output bytes"),
       repeated ? "Repeated" : null,
       large ? "Large" : null,
     ]
@@ -154,7 +159,8 @@ export function contextRecordRow(record: TurnContextRecord): ContextRecordRow {
     key: record.runId,
     title: `Run ${record.ordinal}`,
     model: record.model || "Model unknown",
-    startedAt: record.startedAt,
+    // Context records use the request timestamp even when a run never starts.
+    requestedAt: record.startedAt,
     summary: [
       RUN_STATUS_LABELS[record.status],
       `${known(record.inputTokens)} in · ${known(record.outputTokens)} out`,

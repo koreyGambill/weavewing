@@ -234,6 +234,14 @@ const CONTEXT: ThreadContextResult = {
           outputBytes: 900,
           evidence: "inferred",
         },
+        {
+          key: "knowledge:sample-lookup",
+          kind: "knowledge",
+          label: "Sample search: lookup 'sample private phrase'",
+          count: 1,
+          outputBytes: 80,
+          evidence: "inferred",
+        },
       ],
     }),
     record(5),
@@ -449,7 +457,10 @@ it("lists newest runs collapsed and expands one on tap with server text kept ine
   await act(async () => (row as HTMLElement).click());
   expect(row?.getAttribute("aria-expanded")).toBe("true");
   expect(sheet.text()).toContain("/work/sample/<b>notes</b>.md");
-  expect(sheet.text()).toContain("File · Inferred · 2 reads · 900 bytes · Repeated");
+  expect(sheet.text()).not.toContain("sample private phrase");
+  expect(sheet.text()).toContain("Watched shell command");
+  expect(sheet.text()).toContain("File · Inferred · 2 reads · 900 output bytes · Repeated");
+  expect(sheet.text()).toContain("Knowledge · Inferred · 1 read · 80 output bytes");
   expect(sheet.text()).toContain("Instruction capture unavailable for this run.");
   expect(sheet.container.querySelector("b")).toBeNull();
   expect(sheet.text()).toContain("Sample coverage note.");
@@ -470,13 +481,18 @@ it("pages by the server cursor without showing another page and recovers to Late
   harness.context = contextRead({ data: null, isPending: true });
   await sheet.rerender();
   expect(sheet.text()).toContain("Loading context…");
+  const olderPage = { ...CONTEXT, records: [record(4)], nextBeforeOrdinal: null };
+  harness.context = contextRead({ data: olderPage });
+  await sheet.rerender();
+  expect(sheet.text()).toContain("Run 4 · sample-model");
   harness.context = contextRead({
-    data: null,
+    data: olderPage,
     error: "Socket closed",
     failure: new Error("Socket closed"),
   });
   await sheet.rerender();
   expect(sheet.text()).toContain("Could not load context records. Socket closed");
+  expect(sheet.text()).toContain("Run 4 · sample-model");
   expect(sheet.text()).not.toContain("Run 6 ·");
   await sheet.press("Try again");
   expect(harness.refresh).toHaveBeenCalledTimes(1);
@@ -494,6 +510,7 @@ it("shows empty context, an older host and a denied read without records", async
     await using sheet = await render();
     await sheet.press("Context");
     expect(sheet.text()).toContain("No runs recorded yet.");
+    expect(sheet.text()).toContain(CONTEXT.coverage);
     expect(sheet.find("Older runs")).toBeNull();
   }
   harness.context = contextRead({

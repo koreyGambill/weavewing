@@ -113,8 +113,8 @@ describe("contextRecordRow", () => {
       }),
     );
     expect(row.reads.map(({ meta, flagged }) => [meta, flagged])).toEqual([
-      ["File · Inferred · 3 reads · 40,000 bytes · Repeated · Large", true],
-      ["Search · Reported · 1 read · ? bytes", false],
+      ["File · Inferred · 3 reads · 40,000 output bytes · Repeated · Large", true],
+      ["Search · Reported · 1 read · Output size unknown", false],
     ]);
   });
 
