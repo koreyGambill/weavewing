@@ -9,7 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
 
-/** Rows past this wait behind a "Show all" row, so a crowded server never builds one long list. */
+/** Show this many clients before offering to show the full list. */
 export const CLIENT_ROW_LIMIT = 20;
 
 const EXPIRY_SHOWN_WITHIN_DAYS = 14;
@@ -64,8 +64,8 @@ export function environmentClientsView(input: {
   if (sessions.length === 0) return { kind: "empty" };
   return {
     kind: "list",
-    rows: sessions
-      .toSorted(compareSessions)
+    rows: [...sessions]
+      .sort(compareSessions)
       .map((session) => environmentClientRow(session, input.nowMs)),
   };
 }
