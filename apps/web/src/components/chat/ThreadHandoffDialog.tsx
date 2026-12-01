@@ -2,6 +2,11 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  conversationOnlyReason,
+  handoffResultSummary,
+  linkConversationOnlyReason,
+} from "@t3tools/client-runtime/thread-transfer";
+import {
   CommandId,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -78,6 +83,12 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const [pending, setPending] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
+  // The destination refused the files; the user decides whether the conversation goes alone.
+  const [conversationOnly, setConversationOnly] = useState<{
+    readonly destination: EnvironmentId;
+    readonly label: string;
+    readonly reason: string;
+  } | null>(null);
   const shell = useThreadShell(thread);
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
@@ -91,9 +102,10 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
       (link) => link.access !== "read-only" && link.status === "reachable",
     ) ?? [];
 
-  const submit = async (destination: EnvironmentId) => {
+  const submit = async (destination: EnvironmentId, label: string, withoutFiles: boolean) => {
     setPending(destination);
     setError(null);
+    setConversationOnly(null);
     const outcome = await move({
       environmentId: thread.environmentId,
       input: {
@@ -102,6 +114,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
         threadId: thread.threadId,
         destination,
         ...(stopFirst && { stopFirst }),
+        ...(withoutFiles && { workspace: "skip" as const }),
       },
     });
     if (outcome._tag === "Success") {
@@ -109,7 +122,9 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
       else setError("The server did not return a destination thread.");
     } else {
       const cause = squashAtomCommandFailure(outcome);
-      setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
+      const reason = conversationOnlyReason(cause);
+      if (reason !== null) setConversationOnly({ destination, label, reason });
+      else setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
     }
     setPending(null);
   };
@@ -128,10 +143,8 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
           </DialogTitle>
           <DialogDescription>
             {result
-              ? result.sourceArchived
-                ? `The conversation is on ${destinationLabel}. The source thread is archived.`
-                : `The conversation is on ${destinationLabel}. The source thread is still open.`
-              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              ? handoffResultSummary(result, destinationLabel ?? result.environmentLabel)
+              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments and the provider session stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -189,18 +202,49 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                   Add a reachable link with write access in Settings → Environments.
                 </p>
               )}
-              {targets.map((link) => (
-                <Button
-                  key={link.environmentId}
-                  variant="outline"
-                  disabled={pending !== null || queued}
-                  onClick={() => void submit(link.environmentId)}
-                >
-                  {pending === link.environmentId
-                    ? `${stopFirst ? "Stopping and moving" : "Moving"} to ${link.label}…`
-                    : `${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}`}
-                </Button>
-              ))}
+              {conversationOnly === null ? (
+                targets.map((link) => {
+                  const reason = linkConversationOnlyReason(link);
+                  return (
+                    <div key={link.environmentId} className="grid gap-1">
+                      <Button
+                        variant="outline"
+                        disabled={pending !== null || queued}
+                        onClick={() => void submit(link.environmentId, link.label, reason !== null)}
+                      >
+                        {pending === link.environmentId
+                          ? `${stopFirst ? "Stopping and moving" : "Moving"} to ${link.label}…`
+                          : `${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}${reason === null ? "" : ", conversation only"}`}
+                      </Button>
+                      {reason && <p className="text-xs text-muted-foreground">{reason}</p>}
+                    </div>
+                  );
+                })
+              ) : (
+                <>
+                  <p role="alert" className="text-sm">
+                    Conversation only: {conversationOnly.reason}
+                  </p>
+                  <Button
+                    variant="outline"
+                    disabled={pending !== null}
+                    onClick={() =>
+                      void submit(conversationOnly.destination, conversationOnly.label, true)
+                    }
+                  >
+                    {pending === conversationOnly.destination
+                      ? `Moving to ${conversationOnly.label}…`
+                      : `Continue on ${conversationOnly.label} with the conversation only`}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={pending !== null}
+                    onClick={() => setConversationOnly(null)}
+                  >
+                    Back
+                  </Button>
+                </>
+              )}
               {error && (
                 <p role="alert" className="text-sm text-destructive">
                   {error}

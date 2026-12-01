@@ -4,6 +4,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  conversationOnlyReason,
+  handoffResultSummary,
+  linkConversationOnlyReason,
+} from "@t3tools/client-runtime/thread-transfer";
+import {
   CommandId,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -69,6 +74,12 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const [pending, setPending] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  // The destination refused the files; the user decides whether the conversation goes alone.
+  const [conversationOnly, setConversationOnly] = useState<{
+    readonly destination: EnvironmentId;
+    readonly label: string;
+    readonly reason: string;
+  } | null>(null);
   const shell = useThreadShell(thread);
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
@@ -87,9 +98,10 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
     if (opening && result !== null) openThread(result);
   };
 
-  const submit = async (destination: EnvironmentId) => {
+  const submit = async (destination: EnvironmentId, label: string, withoutFiles: boolean) => {
     setPending(destination);
     setError(null);
+    setConversationOnly(null);
     const outcome = await move({
       environmentId: thread.environmentId,
       input: {
@@ -98,6 +110,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
         threadId: thread.threadId,
         destination,
         ...(stopFirst && { stopFirst }),
+        ...(withoutFiles && { workspace: "skip" as const }),
       },
     });
     if (outcome._tag === "Success") {
@@ -105,7 +118,9 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
       else setError("The server did not return a destination thread.");
     } else {
       const cause = squashAtomCommandFailure(outcome);
-      setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
+      const reason = conversationOnlyReason(cause);
+      if (reason !== null) setConversationOnly({ destination, label, reason });
+      else setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
     }
     setPending(null);
   };
@@ -120,10 +135,8 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
         <View className="gap-3">
           <Text>
             {result
-              ? result.sourceArchived
-                ? "The source thread is archived."
-                : "The destination has the conversation. The source thread is still open."
-              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              ? handoffResultSummary(result, presentation?.entry.target.label ?? result.environmentLabel)
+              : `Choose a linked machine with this project. The branch, uncommitted edits and evidence folders go with the conversation over a full-access link. Attachments and the provider session stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </Text>
           {result ? (
             connected ? (
@@ -149,16 +162,43 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               {links.data !== null && targets.length === 0 && (
                 <Text>Add a reachable link with write access in Settings → Environments.</Text>
               )}
-              {targets.map((link) => (
-                <Button
-                  key={link.environmentId}
-                  label={`${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}`}
-                  disabled={pending !== null || queued}
-                  loading={pending === link.environmentId}
-                  onPress={() => void submit(link.environmentId)}
-                  fullWidth
-                />
-              ))}
+              {conversationOnly === null ? (
+                targets.map((link) => {
+                  const reason = linkConversationOnlyReason(link);
+                  return (
+                    <View key={link.environmentId} className="gap-1">
+                      <Button
+                        label={`${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}${reason === null ? "" : ", conversation only"}`}
+                        disabled={pending !== null || queued}
+                        loading={pending === link.environmentId}
+                        onPress={() => void submit(link.environmentId, link.label, reason !== null)}
+                        fullWidth
+                      />
+                      {reason && <Text>{reason}</Text>}
+                    </View>
+                  );
+                })
+              ) : (
+                <>
+                  <Text accessibilityRole="alert">Conversation only: {conversationOnly.reason}</Text>
+                  <Button
+                    label={`Continue on ${conversationOnly.label} with the conversation only`}
+                    disabled={pending !== null}
+                    loading={pending === conversationOnly.destination}
+                    onPress={() =>
+                      void submit(conversationOnly.destination, conversationOnly.label, true)
+                    }
+                    fullWidth
+                  />
+                  <Button
+                    label="Back"
+                    tone="text"
+                    disabled={pending !== null}
+                    onPress={() => setConversationOnly(null)}
+                    fullWidth
+                  />
+                </>
+              )}
               {error && <Text accessibilityRole="alert">{error}</Text>}
             </>
           )}
