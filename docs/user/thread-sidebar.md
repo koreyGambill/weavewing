@@ -213,47 +213,60 @@ under **Settings → Status sources**, also linked from the Status view.
 
 **Throughput** shows whether the machine running this server is overloaded and by
 what, using data that already exists. It reads the server of the thread it sits
-beside, or your primary server. With more than one server connected, it names
-that server by its label in the environment switcher. It loads when you open it, when you press **Refresh**, and
-once a minute while it is on screen; it stops when hidden or closed. Each section
-names its source and when it was read. A section whose source is missing,
-unreadable or too slow says **Not measured** and why, and never shows a zero in
-its place.
+beside, or your primary server. With more than one server connected, it names that
+server by its label in the environment switcher. It loads when you open it, when you
+press **Refresh** (at most every few seconds), and once a minute while it is on
+screen. A hidden tab or a closed view holds no request, and hiding one cancels a
+request in flight. Each section and each number from another source names its
+source and how old it is, and a number that was already old when the server answered
+is marked stale. A section whose source is missing, unreadable or too slow says
+**Not measured** and why, and never shows a zero in its place.
 
-- **Headline**: the one-minute load against the machine's cores, and the share of
-  busy CPU that ran outside the scheduler.
-- **Machine**: load and busy cores come from the operating system, busy cores over
-  a one-second sample. The rest comes from Sparkwing's queue (`sparkwing queue list`):
-  the cores admitted runs hold and use, the cores used outside admitted runs as
-  Sparkwing measures them, and how many runs wait. **Outside the scheduler** is the
-  busy CPU admitted runs did not use. It is not measured while Sparkwing's
-  controller is stopped, because asking its queue would start it.
+- **Headline**: the one-minute load against the machine's cores, and Sparkwing's own
+  estimate of the share of CPU outside the scheduler when it has one. A load below
+  the core count says nothing about whether jobs wait for admission.
+- **Machine**: the one-minute load and busy cores, both from the operating system;
+  busy cores are this server's own one-second sample.
+- **Scheduler**: from Sparkwing's queue (`sparkwing queue list`). **Outside the
+  scheduler** is Sparkwing's estimate: the CPU it measured outside admitted jobs,
+  divided by that plus the CPU admitted jobs used, dated when Sparkwing measured it.
+  It reads not measured until Sparkwing has sampled every admitted job. **Used by
+  admitted jobs** is their CPU when last sampled, **Reserved by leases** the cores
+  their leases hold, and **Waiting** the jobs that asked for cores and wait for
+  admission. The controller's status is checked right before the queue is read,
+  because asking a stopped controller's queue would start it.
 - **Admitted jobs**: from Sparkwing's admission journal (`sparkwing daemon events`)
-  for the last 24 hours, read at most once a minute: how many jobs it admitted,
-  their median and 90th-percentile wait, how many waited over 5 minutes, and their
-  run time from admission to release. These are jobs, not runs or changes. When the
-  journal holds more records than one read takes, the section says how many hours it
-  covers instead of claiming the day.
-- **Landings**: each update of the project's default branch that this checkout's Git
-  history recorded, per hour for 24 hours and per day for 14 days. A push from this
-  checkout is recorded when it happens; a landing pushed elsewhere is recorded only
-  when this checkout fetches, and one fetch can hold several landings, so the count
-  can be low. Weavewing does not fetch to fill it in. Days before the checkout's
-  history begins read as not measured.
+  for the last 24 hours, read at most once a minute: how many jobs it admitted, the
+  median and 90th-percentile wait of those that reported one, how many waited over 5
+  minutes and what share of admitted jobs that is (marked when over 10%), and the run
+  time from admission to the lease's release. These are jobs, not runs or changes.
+  A cut-off or malformed journal reads as not measured, and when the journal holds
+  more records than one read takes the section says how many hours it covers.
+- **Landings**: every time this checkout's Git recorded a new position for the
+  project's default branch as it stands on the remote (the remote-tracking branch,
+  such as `origin/main`), per hour for 24 hours and per day for 14 days. Git records
+  a push from this checkout when it happens and a landing pushed elsewhere only when
+  this checkout fetches; one fetch can hold several landings, so the count can be
+  low. Other records, such as a manual move, are counted as other. Weavewing does not
+  fetch to fill it in. Periods before the checkout's record begins read as not
+  measured, and the hour holding its first entry is partial.
 - **Scheduler's controller**: Sparkwing's controller process's CPU over one second
-  (Linux only), and its API latency, mean and 90th percentile, from the last 15
-  minutes of its request log, read at most every 30 seconds. The 24-hour latency
-  is not measured: the log grows by about 130 MB a day, more than one read may take. **Dispatch**
-  is how many jobs the scheduler admitted per minute over the last 15 minutes, from
-  the same journal read, beside the jobs now waiting for admission in its queue. Those
-  are jobs that asked for cores, not every step a run has yet to start. Dispatch is not
-  measured when the journal read does not reach back 15 minutes.
+  (Linux only); **Dispatch**, how many jobs it admitted per minute over the last 15
+  minutes from the same journal read, beside the jobs waiting for admission; and its
+  API latency, mean and 90th percentile, over the last 15 minutes of its request log,
+  read at most every 30 seconds and at most 8 MiB from the end of the log. When
+  those 8 MiB cover less than 15 minutes, the tile says which span it covers. The
+  24-hour latency is not measured, because a day of the log is far more than one
+  read may take. Latency reads not measured when the log holds no request records in
+  the window, when its format is not recognized, or when the local clock changed its
+  UTC offset within the window.
 
 Load history and other machines are not in this version. The view needs the
 **diagnostics:read** permission. The desktop app and browsers or phones paired with
 standard access have it; a pairing link limited to reading threads or to an agent
-access level does not, and on such a connection Throughput is left out of the strip,
-the view menu and the command palette.
+access level does not. On such a connection Throughput is left out of the strip, the
+view menu and the command palette, a restored panel opens Details instead, and a
+restored tile says the view is not available.
 
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every
