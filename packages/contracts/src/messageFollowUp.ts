@@ -52,16 +52,7 @@ export type MessageFollowUpListInput = typeof MessageFollowUpListInput.Type;
 export const MessageFollowUpUpdateInput = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
-  action: Schema.Literals([
-    "flag",
-    "unflag",
-    "done",
-    "reopen",
-    "todo",
-    "untodo",
-    "note",
-    "remind",
-  ]),
+  action: Schema.Literals(["flag", "unflag", "done", "reopen", "todo", "untodo", "note", "remind"]),
   /** With `flag`, whether the new bookmark is a to-do. Absent means a to-do, as follow-ups were. */
   todo: Schema.optional(Schema.Boolean),
   /** Targets one bookmark; absent targets the message's whole-message bookmark. */

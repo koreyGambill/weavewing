@@ -129,10 +129,7 @@ export function ThreadFollowUpsSheet(
   props: ThreadTarget & { readonly onClose: () => void; readonly kind: MessageMarkKind },
 ) {
   const { environmentId, threadId, kind } = props;
-  const { canWrite, notes, reminders, query } = useThreadMessageFollowUps(
-    environmentId,
-    threadId,
-  );
+  const { canWrite, notes, reminders, query } = useThreadMessageFollowUps(environmentId, threadId);
   const update = useAtomCommand(updateMessageFollowUp, { reportFailure: false });
   const [leavingTo, setLeavingTo] = useState<MessageId | null>(null);
   const [busy, setBusy] = useState(false);

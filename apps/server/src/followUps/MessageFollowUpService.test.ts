@@ -317,7 +317,10 @@ it.effect("sets, reschedules and cancels a reminder on one bookmark only", () =>
     );
     const listed = yield* list("t1", true);
     assert.strictEqual(listed.find((item) => item.id === first?.id)?.remindAt, later);
-    assert.notProperty(listed.find((item) => item.id === second?.id), "remindAt");
+    assert.notProperty(
+      listed.find((item) => item.id === second?.id),
+      "remindAt",
+    );
     assert.notProperty(yield* update("t1", "m2", "remind", target), "remindAt");
 
     const missing = yield* Effect.flip(
