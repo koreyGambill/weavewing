@@ -297,7 +297,7 @@ describe("desktop SSH pairing", () => {
       "hit a 404 while its server was starting",
       "curl: (22) The requested URL returned error: 404\nThe T3 server in /home/me/.t3 is starting or updating. Retry in a moment.",
     ],
-  ])("keeps retrying a server download the host %s", ([, fetchError]) =>
+  ] as const)("keeps retrying a server download the host %s", ([, fetchError]) =>
     Effect.gen(function* () {
       expect(yield* failSetup(fetchError)).toBeInstanceOf(ConnectionTransientError);
     }),
