@@ -264,7 +264,9 @@ async function render() {
   const container = document.createElement("div");
   const root = createRoot(container);
   const draw = () =>
-    act(async () => root.render(<ThreadInspectSheet threadRef={threadRef} onClose={vi.fn()} />));
+    act(async () =>
+      root.render(<ThreadInspectSheet threadRef={{ ...threadRef }} onClose={vi.fn()} />),
+    );
   await draw();
   const find = (label: string) => container.querySelector(`[aria-label="${label}"]`);
   const press = (label: string) =>
