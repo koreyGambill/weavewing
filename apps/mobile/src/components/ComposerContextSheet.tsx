@@ -230,6 +230,9 @@ export function ComposerContextSheet(props: {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={contentContainerStyle}
       >
+        {props.onBack ? (
+          <Button label="All sent context" tone="secondary" size="compact" onPress={props.onBack} />
+        ) : null}
         {terminal ? (
           <Text className="text-sm text-foreground-muted">
             Lines {terminal.lineStart}–{terminal.lineEnd}
@@ -465,9 +468,6 @@ export function ComposerContextSheet(props: {
         ) : null}
         {props.onRemove ? (
           <Button label="Remove from draft" tone="secondary" onPress={props.onRemove} fullWidth />
-        ) : null}
-        {props.onBack ? (
-          <Button label="All sent context" tone="secondary" onPress={props.onBack} fullWidth />
         ) : null}
       </ScrollView>
     </Sheet>
