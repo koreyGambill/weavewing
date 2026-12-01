@@ -9,6 +9,13 @@ const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
+    titleInstructions: {
+      value: null as string | null,
+      disabled: false,
+      footer: undefined as string | undefined,
+      trailing: null as ReactNode,
+      onChange: (_patch: ServerSettingsPatch) => {},
+    },
     updateSettings: vi.fn(),
     alert: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
@@ -125,6 +132,12 @@ vi.mock("./components/BranchNamingSettings", () => ({
     return null;
   },
 }));
+vi.mock("./components/ThreadTitleInstructionsSettings", () => ({
+  ThreadTitleInstructionsSettings: (props: typeof mocks.titleInstructions) => {
+    mocks.titleInstructions = props;
+    return null;
+  },
+}));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
@@ -234,5 +247,99 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("saves thread title instructions into the project override and keeps its other keys", () => {
+    mocks.projectSelected = true;
+    const local = environment("local", "Local");
+    local.serverConfig.settings = {
+      ...local.serverConfig.settings,
+      threadTitleInstructions: "Environment rule.",
+      projectSettingsOverrides: { project: { defaultAutoPull: true } },
+    } as typeof local.serverConfig.settings;
+    mocks.targets = [local];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    expect(mocks.titleInstructions.value).toBe("Environment rule.");
+    act(() => mocks.titleInstructions.onChange({ threadTitleInstructions: "Project rule." }));
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            project: { defaultAutoPull: true, threadTitleInstructions: "Project rule." },
+          },
+        },
+      },
+    });
+  });
+
+  it("removes a project's thread title instructions with Use defaults", () => {
+    mocks.projectSelected = true;
+    const local = environment("local", "Local");
+    local.serverConfig.settings = {
+      ...local.serverConfig.settings,
+      projectSettingsOverrides: {
+        project: { defaultAutoPull: true, threadTitleInstructions: "Project rule." },
+      },
+    } as typeof local.serverConfig.settings;
+    mocks.targets = [local];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const useDefaults = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Use defaults",
+    )!;
+    act(() => useDefaults.click());
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { projectSettingsOverrides: { project: { defaultAutoPull: true } } } },
+    });
+  });
+
+  it("passes mixed thread title instructions as null so the editor shows Mixed", () => {
+    const remote = environment("remote", "Remote");
+    remote.serverConfig.settings = {
+      ...remote.serverConfig.settings,
+      threadTitleInstructions: "Remote rule.",
+    };
+    mocks.targets = [environment("local", "Local"), remote];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    expect(mocks.titleInstructions.value).toBeNull();
+    expect(mocks.titleInstructions.trailing).not.toBeNull();
+  });
+
+  it("locks thread title instructions without write access or under a managed policy", () => {
+    mocks.readOnly = new Set(["local"]);
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(mocks.titleInstructions.disabled).toBe(true);
+
+    mocks.readOnly = new Set();
+    const managed = environment("local", "Local");
+    (managed.serverConfig as Record<string, unknown>).managedPolicy = {
+      organization: "Example Corp",
+      lockedSettings: ["threadTitleInstructions"],
+    };
+    mocks.targets = [managed];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(mocks.titleInstructions.disabled).toBe(true);
+    expect(mocks.titleInstructions.footer).toBe("Managed by Example Corp.");
+  });
+
+  it("holds a thread title save while another settings write is pending", async () => {
+    const pending = Promise.withResolvers<AsyncResult.Success<void>>();
+    mocks.updateSettings.mockReturnValueOnce(pending.promise);
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Agent browser access",
+    )!;
+    act(() => toggle.click());
+    expect(mocks.titleInstructions.disabled).toBe(true);
+
+    await act(async () => pending.resolve(AsyncResult.success(undefined)));
+    expect(mocks.titleInstructions.disabled).toBe(false);
   });
 });

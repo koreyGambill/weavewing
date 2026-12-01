@@ -27,6 +27,7 @@ import {
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
+import { ThreadTitleInstructionsSettings } from "./components/ThreadTitleInstructionsSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -64,6 +65,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
+    "threadTitleInstructions",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
@@ -416,6 +418,18 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                <ThreadTitleInstructionsSettings
+                  key={targetsKey}
+                  value={uniform("threadTitleInstructions")}
+                  disabled={disabledFor("threadTitleInstructions")}
+                  footer={managed("threadTitleInstructions")}
+                  trailing={
+                    pendingWrites === 0 && uniform("threadTitleInstructions") === null ? (
+                      <MixedValuesLabel projectSelected={projectSelected} />
+                    ) : null
+                  }
+                  onChange={write}
+                />
                 <SettingsSection title="Preview browser">
                   <SettingsSwitchRow
                     icon="globe"
