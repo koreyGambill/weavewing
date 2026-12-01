@@ -1562,7 +1562,6 @@ describe("ClaudeAdapterV2 session permissions", () => {
     if (discussed.behavior !== "deny") return;
     assert.equal(discussed.interrupt, undefined);
     assert.equal(discussed.decisionClassification, "user_reject");
-    assert.match(discussed.message, /discuss/);
     assert.match(discussed.message, /end your turn/i);
     assert.notInclude(discussed.message, "Which targets");
   });

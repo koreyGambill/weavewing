@@ -2390,6 +2390,42 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           after.messages.find((message) => message.id === followUp?.userMessageId)?.text,
           text,
         );
+
+        // Once the turn that asked has ended, the discussion is the next turn's input.
+        if (!ends) {
+          yield* eventSink.write({
+            commandId: CommandId.make(`${threadId}:later-ended`),
+            events: [
+              {
+                id: EventId.make(`${threadId}:later-run-completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+              {
+                id: EventId.make(`${threadId}:later-turn-completed`),
+                type: "provider-turn.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...providerTurn, status: "completed", completedAt: now },
+              },
+            ],
+          });
+        }
+        const resumeId = CommandId.make(`${threadId}:start-discussion`);
+        yield* orchestrator.dispatch({ type: "queue.resume", commandId: resumeId, threadId });
+        const started = yield* orchestrator.getThreadProjection(threadId);
+        const discussionRun = started.runs.find((candidate) => candidate.id === followUp!.id);
+        assert.equal(discussionRun?.status, "starting");
+        // The turn's input is the discussion, sent as the user's message.
+        assert.equal(discussionRun?.userMessageId, approvalDiscussionMessageId(requestId));
+        assert.equal(
+          started.messages.find((message) => message.id === discussionRun?.userMessageId)?.text,
+          text,
+        );
       }),
   );
 
