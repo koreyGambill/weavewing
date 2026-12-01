@@ -1,6 +1,8 @@
 import { useState } from "react";
 
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { inboxBadgeText, inboxButtonLabel, inboxSignal } from "./inbox.logic";
 import { InboxSheet } from "./InboxSheet";
 import { useInboxEnvironments } from "./useInboxEnvironments";
@@ -23,7 +25,14 @@ export function useInboxHeader() {
         environments={environments}
         onClose={(thread) => {
           setOpen(false);
-          if (thread !== null) selectDetail({ name: "Thread", params: thread });
+          if (thread === null) return;
+          const { messageId, ...params } = thread;
+          if (messageId !== undefined)
+            requestThreadMessageJump(
+              scopedThreadKey(params.environmentId, params.threadId),
+              messageId,
+            );
+          selectDetail({ name: "Thread", params });
         }}
       />
     ) : null,

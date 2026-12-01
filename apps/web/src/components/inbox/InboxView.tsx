@@ -184,6 +184,7 @@ function useSourceLabel(environmentId: EnvironmentId, notification: Notification
     source.kind === "agent" ? scopeThreadRef(environmentId, source.threadId) : null,
   );
   if (source.kind === "agent") return `Agent · ${shell?.title ?? "thread"}`;
+  if (source.kind === "bookmark") return "Saved message reminder";
   if (source.kind === "status-source") return "Status source";
   return taskTitle ?? (source.kind === "review" ? "Review" : "Automation");
 }

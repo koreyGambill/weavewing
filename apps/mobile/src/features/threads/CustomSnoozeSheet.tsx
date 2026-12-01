@@ -48,7 +48,12 @@ const units = [
 export function CustomSnoozeSheet(props: {
   readonly onClose: () => void;
   readonly onSnooze: (snoozedUntil: string) => void;
+  /** Defaults to "Custom snooze"; a reminder reuses this sheet under its own name. */
+  readonly title?: string;
+  /** Defaults to "Snooze". */
+  readonly confirmLabel?: string;
 }) {
+  const title = props.title ?? "Custom snooze";
   const { width, height } = useWindowDimensions();
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(() => new Date(Date.now() + 3_600_000));
@@ -100,6 +105,8 @@ export function CustomSnoozeSheet(props: {
           <SnoozePopoverNavigation
             width={popoverWidth}
             height={popoverHeight}
+            title={title}
+            confirmLabel={props.confirmLabel ?? "Snooze"}
             onClose={props.onClose}
             onSubmit={submit}
           >
@@ -129,7 +136,7 @@ export function CustomSnoozeSheet(props: {
                 </Picker>
                 {mode === "date" ? (
                   <DatePicker
-                    title="Snooze until"
+                    title={title}
                     selection={date}
                     displayedComponents={["date", "hourAndMinute"]}
                     onDateChange={updateDate}
@@ -214,6 +221,8 @@ export function CustomSnoozeSheet(props: {
 function SnoozePopoverNavigation(props: {
   readonly width: number;
   readonly height: number;
+  readonly title: string;
+  readonly confirmLabel: string;
   readonly onClose: () => void;
   readonly onSubmit: () => void;
   readonly children: ReactNode;
@@ -224,10 +233,10 @@ function SnoozePopoverNavigation(props: {
         <View style={{ width: props.width, height: props.height }}>
           <StandaloneStack>
             <SheetHeader
-              title="Custom snooze"
+              title={props.title}
               onCancel={props.onClose}
-              accessibilityLabel="Cancel custom snooze"
-              confirm={{ label: "Snooze", onPress: props.onSubmit }}
+              accessibilityLabel={`Cancel ${props.title.toLowerCase()}`}
+              confirm={{ label: props.confirmLabel, onPress: props.onSubmit }}
             />
             <ScrollView
               contentInsetAdjustmentBehavior="automatic"

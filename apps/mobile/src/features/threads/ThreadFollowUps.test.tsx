@@ -13,6 +13,9 @@ import { expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   data: [] as MessageFollowUp[],
   notes: true,
+  reminders: false,
+  canWrite: true,
+  pickedAt: "2026-12-01T09:00:00.000Z",
   update: vi.fn(),
   refresh: vi.fn(),
   alert: vi.fn(),
@@ -79,12 +82,29 @@ vi.mock("../../state/message-follow-ups", () => ({
   useThreadMessageFollowUps: () => ({
     modern: true,
     notes: harness.notes,
+    reminders: harness.reminders,
     supported: true,
-    canWrite: true,
+    canWrite: harness.canWrite,
     query: { data: harness.data, refresh: harness.refresh },
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.update }));
+vi.mock("./CustomSnoozeSheet", () => ({
+  CustomSnoozeSheet: (props: {
+    title?: string;
+    onSnooze: (at: string) => void;
+    onClose: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={`Pick for ${props.title}`}
+      onClick={() => {
+        props.onSnooze(harness.pickedAt);
+        props.onClose();
+      }}
+    />
+  ),
+}));
 
 import { MessageFollowUpButton, ThreadFollowUpsSheet } from "./ThreadFollowUps";
 
@@ -387,4 +407,67 @@ it("leaves the current chat quiet when a dismissed sheet's save fails", async ()
   await act(async () => finishSave(reject));
   expect(sheet.error()).toBeNull();
   expect(harness.alert).not.toHaveBeenCalled();
+});
+
+type AlertButton = { readonly text: string; readonly onPress?: () => void };
+const pressAlertButton = (text: string) =>
+  act(async () => {
+    const buttons = harness.alert.mock.lastCall?.[2] as ReadonlyArray<AlertButton> | undefined;
+    buttons?.find((button) => button.text === text)?.onPress?.();
+  });
+
+it("sets, reschedules and removes one bookmark's reminder", async () => {
+  const threadId = ThreadId.make("reminder-thread");
+  const bookmark = bookmarkIn(threadId);
+  harness.reminders = true;
+  harness.canWrite = true;
+  harness.data = [bookmark];
+  harness.update.mockReset();
+  harness.alert.mockReset();
+  harness.update.mockResolvedValue({ _tag: "Success" });
+  const target = { threadId, messageId: bookmark.messageId, bookmarkId: bookmark.id };
+  await using sheet = await renderSheet(threadId);
+
+  await sheet.press("Set reminder");
+  await sheet.press("Pick for Remind me");
+  expect(harness.update).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { ...target, action: "remind", remindAt: "2026-12-01T09:00:00.000Z" },
+  });
+
+  harness.data = [{ ...bookmark, remindAt: "2026-12-01T09:00:00.000Z" }];
+  await sheet.show(threadId);
+  expect(sheet.button("Set reminder")).toBeNull();
+  await sheet.press("Change or remove reminder");
+  harness.pickedAt = "2026-12-02T09:00:00.000Z";
+  await pressAlertButton("Change");
+  await sheet.press("Pick for Remind me");
+  expect(harness.update).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { ...target, action: "remind", remindAt: "2026-12-02T09:00:00.000Z" },
+  });
+
+  await sheet.press("Change or remove reminder");
+  await pressAlertButton("Remove reminder");
+  expect(harness.update).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { ...target, action: "remind" },
+  });
+  harness.reminders = false;
+});
+
+it("offers no reminder without server support or permission to change bookmarks", async () => {
+  const threadId = ThreadId.make("quiet-thread");
+  harness.data = [{ ...bookmarkIn(threadId), remindAt: "2026-12-01T09:00:00.000Z" }];
+  harness.reminders = false;
+  harness.canWrite = true;
+  await using sheet = await renderSheet(threadId);
+  expect(sheet.button("Change or remove reminder")).toBeNull();
+
+  harness.reminders = true;
+  harness.canWrite = false;
+  await sheet.show(threadId);
+  expect(sheet.button("Change or remove reminder")).toBeNull();
+  harness.reminders = false;
+  harness.canWrite = true;
 });

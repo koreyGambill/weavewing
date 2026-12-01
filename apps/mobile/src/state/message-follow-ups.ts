@@ -34,6 +34,7 @@ export function useThreadMessageFollowUps(
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
   const modern = capabilities?.messageBookmarks === true;
   const notes = capabilities?.messageBookmarkNotes === true;
+  const reminders = capabilities?.messageBookmarkReminders === true;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canWrite = useAtomValue(updateMessageFollowUp.permissionAtom(environmentId));
   const supported = canRead && (role !== "assistant" || modern);
@@ -45,5 +46,5 @@ export function useThreadMessageFollowUps(
         })
       : null,
   );
-  return { modern, notes, supported, canWrite, query };
+  return { modern, notes, reminders, supported, canWrite, query };
 }

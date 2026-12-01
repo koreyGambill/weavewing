@@ -44,8 +44,14 @@ const ACTION_ICON: Record<NotificationAction["type"], AppSymbolName> = {
 /** What raised the item, named from the thread or automation the environment knows. */
 function useSourceLabel(item: InboxItem): string {
   const { source } = item.notification;
+  const threadId =
+    source.kind === "agent"
+      ? source.threadId
+      : source.kind === "bookmark"
+        ? item.notification.threadId
+        : null;
   const shell = useThreadShell(
-    source.kind === "agent" ? scopeThreadRef(item.environmentId, source.threadId) : null,
+    threadId === null ? null : scopeThreadRef(item.environmentId, threadId),
   );
   const taskId =
     source.kind === "automation" || source.kind === "review" ? source.scheduledTaskId : null;

@@ -22,6 +22,8 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { updateMessageFollowUp, useThreadMessageFollowUps } from "../../state/message-follow-ups";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
+import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { formatMessageTimestamp } from "./messageTimestamp";
 import { requestThreadMessageJump } from "./threadMessageJump";
 
 type ThreadTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -127,12 +129,16 @@ export function ThreadFollowUpsSheet(
   props: ThreadTarget & { readonly onClose: () => void; readonly kind: MessageMarkKind },
 ) {
   const { environmentId, threadId, kind } = props;
-  const { canWrite, notes, query } = useThreadMessageFollowUps(environmentId, threadId);
+  const { canWrite, notes, reminders, query } = useThreadMessageFollowUps(
+    environmentId,
+    threadId,
+  );
   const update = useAtomCommand(updateMessageFollowUp, { reportFailure: false });
   const [leavingTo, setLeavingTo] = useState<MessageId | null>(null);
   const [busy, setBusy] = useState(false);
   const thread = scopedThreadKey(environmentId, threadId);
   const [noteEdit, setNoteEdit] = useState<NoteEdit | null>(null);
+  const [reminderFor, setReminderFor] = useState<MessageFollowUp | null>(null);
   const bookmarks = kind === "bookmark";
   const canEditNotes = bookmarks && notes && canWrite;
   const noun = bookmarks ? "bookmarks" : "follow-ups";
@@ -161,7 +167,7 @@ export function ThreadFollowUpsSheet(
   const change = async (
     item: MessageFollowUp,
     action: MessageFollowUpUpdateInput["action"],
-    note?: string,
+    value?: { readonly note?: string; readonly remindAt?: string },
     onFailure?: (message: string) => void,
   ) => {
     if (changeDisabled) return false;
@@ -173,7 +179,7 @@ export function ThreadFollowUpsSheet(
         messageId: item.messageId,
         action,
         ...(item.id ? { bookmarkId: item.id } : {}),
-        ...(note === undefined ? {} : { note }),
+        ...value,
       },
     });
     setBusy(false);
@@ -185,16 +191,32 @@ export function ThreadFollowUpsSheet(
       const error = squashAtomCommandFailure(result);
       const message = error instanceof Error ? error.message : "Try again.";
       if (onFailure) onFailure(message);
-      else Dialog.alert("Could not update follow-up", message);
+      else
+        Dialog.alert(
+          action === "remind" ? "Could not update reminder" : "Could not update follow-up",
+          message,
+        );
     }
     return false;
   };
   // A failed save keeps the editor and its text so the user can retry.
   const saveNote = async (item: MessageFollowUp, edit: NoteEdit, text: string) => {
-    const saved = await change(item, "note", text, (error) => {
+    const saved = await change(item, "note", { note: text }, (error) => {
       setNoteEdit((current) => (current === edit ? { ...current, error } : current));
     });
     if (saved) setNoteEdit((current) => (current === edit ? null : current));
+  };
+  const canRemind = reminders && canWrite;
+  const editReminder = (item: MessageFollowUp) => {
+    if (item.remindAt === undefined) {
+      setReminderFor(item);
+      return;
+    }
+    Dialog.alert("Reminder", `Due ${formatMessageTimestamp(item.remindAt)}.`, [
+      { text: "Change", onPress: () => setReminderFor(item) },
+      { text: "Remove reminder", style: "destructive", onPress: () => void change(item, "remind") },
+      { text: "Cancel", style: "cancel" },
+    ]);
   };
   return (
     <Sheet
@@ -233,7 +255,31 @@ export function ThreadFollowUpsSheet(
                     {item.note ? (
                       <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
                     ) : null}
+                    {reminders && item.remindAt !== undefined ? (
+                      <AppText className="text-sm text-foreground-muted">
+                        Reminder {formatMessageTimestamp(item.remindAt)}
+                      </AppText>
+                    ) : null}
                   </Pressable>
+                  {canRemind && item.id !== undefined ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        item.remindAt === undefined ? "Set reminder" : "Change or remove reminder"
+                      }
+                      disabled={changeDisabled}
+                      className="size-11 items-center justify-center active:opacity-60"
+                      onPress={() => editReminder(item)}
+                    >
+                      <SymbolView
+                        name="clock"
+                        size={19}
+                        tintColorClassName={
+                          item.remindAt === undefined ? "accent-icon" : "accent-warning-foreground"
+                        }
+                      />
+                    </Pressable>
+                  ) : null}
                   {!bookmarks ? (
                     <Pressable
                       accessibilityRole="button"
@@ -335,6 +381,14 @@ export function ThreadFollowUpsSheet(
           })
         )}
       </FitSheet>
+      {reminderFor !== null ? (
+        <CustomSnoozeSheet
+          title="Remind me"
+          confirmLabel="Remind"
+          onClose={() => setReminderFor(null)}
+          onSnooze={(remindAt) => void change(reminderFor, "remind", { remindAt })}
+        />
+      ) : null}
     </Sheet>
   );
 }

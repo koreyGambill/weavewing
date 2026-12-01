@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  MessageId,
   Notification,
   NotificationAction,
   NotificationUpdateInput,
@@ -177,6 +178,8 @@ export function markAllReadEnvironmentIds(
 export interface InboxThreadTarget {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  /** The saved message a reminder returns to. */
+  readonly messageId?: MessageId;
 }
 
 /** A settled item action: done, or failed with words for the row (none when interrupted). */
@@ -216,7 +219,15 @@ export async function openInboxThread(
     const outcome = await markRead();
     if (!outcome.ok) return { _tag: "stay", error: outcome.error };
   }
-  return { _tag: "navigate", thread: { environmentId: item.environmentId, threadId } };
+  const { source } = item.notification;
+  return {
+    _tag: "navigate",
+    thread: {
+      environmentId: item.environmentId,
+      threadId,
+      ...(source.kind === "bookmark" ? { messageId: source.messageId } : {}),
+    },
+  };
 }
 
 /** Each action's button label, in web's words. */
@@ -258,13 +269,14 @@ export function inboxActionError(action: NotificationAction["type"], message: st
   return `Could not ${inboxActionLabel(action).toLowerCase()}: ${message}`;
 }
 
-/** What raised the item: the agent's thread, the automation's title, or a status source. */
+/** What raised the item: an agent's thread, a saved message, an automation or a status source. */
 export function inboxSourceLabel(
   notification: Notification,
   names: { readonly threadTitle: string | null; readonly taskTitle: string | null },
 ): string {
   const { source } = notification;
   if (source.kind === "agent") return `Agent · ${names.threadTitle ?? "thread"}`;
+  if (source.kind === "bookmark") return `Saved message · ${names.threadTitle ?? "thread"}`;
   if (source.kind === "status-source") return "Status source";
   return names.taskTitle ?? (source.kind === "review" ? "Review" : "Automation");
 }

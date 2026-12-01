@@ -1,6 +1,7 @@
 import { EMPTY_NOTIFICATION_INBOX } from "@t3tools/client-runtime/state/notifications";
 import {
   EnvironmentId,
+  MessageId,
   MonitoringFindingId,
   NotificationError,
   NotificationId,
@@ -257,6 +258,28 @@ describe("action routing", () => {
       _tag: "navigate",
       thread: { environmentId: SERVER, threadId: "thread-1" },
     });
+  });
+
+  it("opens a due reminder's thread at its saved message", async () => {
+    const reminder = notification("r", {
+      source: {
+        kind: "bookmark",
+        bookmarkId: "bookmark-1",
+        messageId: MessageId.make("message-1"),
+      },
+    });
+    const outcome = await openInboxThread(
+      { environmentId: SERVER, notification: reminder },
+      false,
+      async () => ({ ok: true }),
+    );
+    expect(outcome).toEqual({
+      _tag: "navigate",
+      thread: { environmentId: SERVER, threadId: "thread-1", messageId: "message-1" },
+    });
+    expect(inboxSourceLabel(reminder, { threadTitle: "Fix the build", taskTitle: null })).toBe(
+      "Saved message · Fix the build",
+    );
   });
 
   it("stays on the item with the error when marking it read fails", async () => {

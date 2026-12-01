@@ -326,7 +326,11 @@ to-dos, not its plain bookmarks. Click one to jump to it, or tick it once you're
 finished. **All** at the top of Checklist lists bookmark to-dos across the
 environment. Its filter shows both open and finished to-dos under **All**, open
 ones under **To-do**, and finished ones under **Done**. Find plain bookmarks in
-**Bookmarks** in the thread menu under the composer. Bookmarks are yours only: agents never see them. This is unrelated to
+**Bookmarks** in the thread menu under the composer. Bookmarks are yours only: agents never see them.
+In the mobile app, the clock beside a bookmark in **Bookmarks** sets a reminder, and the same
+clock changes or removes it. Your server keeps the reminder, so it holds across devices and
+restarts. When it is due, the inbox on every connected app shows it without the message's text, and
+opening it in the mobile app returns to the message. Removing the bookmark removes its reminder. This is unrelated to
 **Follow-up behavior** in Settings, which decides what a message sent while an
 agent is busy does.
 

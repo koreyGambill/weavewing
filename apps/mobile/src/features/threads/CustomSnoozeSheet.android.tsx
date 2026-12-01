@@ -42,6 +42,10 @@ import {
 type Props = {
   readonly onClose: () => void;
   readonly onSnooze: (snoozedUntil: string) => void;
+  /** Defaults to "Custom snooze"; a reminder reuses this sheet under its own name. */
+  readonly title?: string;
+  /** Defaults to "Snooze". */
+  readonly confirmLabel?: string;
 };
 
 const roundedCorner = Shape.RoundedCorner;
@@ -144,7 +148,7 @@ export function CustomSnoozeSheet(props: Props) {
                 verticalArrangement={{ spacedBy: 16 }}
                 modifiers={[fillMaxWidth(), padding(24, 24, 24, 16)]}
               >
-                <Text style={titleTypography}>Custom snooze</Text>
+                <Text style={titleTypography}>{props.title ?? "Custom snooze"}</Text>
                 <RNHostView matchContents={{ vertical: true }} modifiers={[fillMaxWidth()]}>
                   <SegmentedControl
                     variant="card"
@@ -264,7 +268,7 @@ export function CustomSnoozeSheet(props: Props) {
                     onClick={submit}
                     colors={{ contentColor: colors["--color-foreground"] }}
                   >
-                    <Text style={bodyTypography}>Snooze</Text>
+                    <Text style={bodyTypography}>{props.confirmLabel ?? "Snooze"}</Text>
                   </TextButton>
                 </Row>
               </Column>
