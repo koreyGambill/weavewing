@@ -4446,6 +4446,11 @@ export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
   threadId: ThreadId,
   destination: EnvironmentId,
   projectId: Schema.optionalKey(ProjectId),
+  /**
+   * Stop the thread's unfinished work first, escalating to Force stop when Stop does not settle
+   * it. Without it, a thread with unfinished work is refused. Older servers ignore it.
+   */
+  stopFirst: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
 

@@ -2,6 +2,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { threadHasUnfinishedWork } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -18,7 +19,7 @@ import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useEnvironmentServerConfig } from "../../state/entities";
+import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
@@ -69,6 +70,8 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const [pending, setPending] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const shell = useThreadShell(thread);
+  const stopFirst = shell !== null && threadHasUnfinishedWork(shell);
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
@@ -93,6 +96,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
         commandId: CommandId.make(uuidv4()),
         threadId: thread.threadId,
         destination,
+        ...(stopFirst && { stopFirst }),
       },
     });
     if (outcome._tag === "Success") {
@@ -118,7 +122,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               ? result.sourceArchived
                 ? "The source thread is archived."
                 : "The destination has the conversation. The source thread is still open."
-              : "Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here."}
+              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </Text>
           {result ? (
             connected ? (
@@ -147,7 +151,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               {targets.map((link) => (
                 <Button
                   key={link.environmentId}
-                  label={`Continue on ${link.label}`}
+                  label={`${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}`}
                   disabled={pending !== null}
                   loading={pending === link.environmentId}
                   onPress={() => void submit(link.environmentId)}

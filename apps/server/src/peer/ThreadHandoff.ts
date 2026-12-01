@@ -8,6 +8,7 @@ import {
   type OrchestrationV2LinkedSender,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
   type ProjectId,
   type ProviderInteractionMode,
   resolveProjectProviderInstanceEnabled,
@@ -25,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -42,6 +44,15 @@ import { listMatchingLinkedProjects } from "./linkedProjects.ts";
 
 const MAX_HISTORY_BYTES = 1024 * 1024;
 const MAX_HISTORY_MESSAGES = 2000;
+const STOP_SETTLE_WAIT = "10 seconds";
+const STOP_REASON = "Stopped to continue on another machine";
+const STOP_PROGRESS_EVENTS: ReadonlySet<string> = new Set([
+  "run.updated",
+  "runtime-request.updated",
+  "subagent.updated",
+  "provider-thread.updated",
+  "thread.deleted",
+]);
 
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -50,10 +61,17 @@ const unavailable = () =>
     code: "orchestration_error",
     message: "The thread handoff could not be saved. Try again.",
   });
+const stopFailed = () =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "The thread did not stop, so it stays here. Try again.",
+  });
+const BUSY_MESSAGE =
+  "Wait for the thread and its background work to finish before continuing it elsewhere.";
 
 type TransferDestination = Pick<
   OrchestrationV2ThreadTransferCommand,
-  "threadId" | "destination" | "projectId"
+  "threadId" | "destination" | "projectId" | "stopFirst"
 >;
 type IncomingConversation = ThreadHandoffConversation & { readonly projectId: ProjectId };
 
@@ -96,6 +114,26 @@ function importIdentity(input: IncomingConversation, source: OrchestrationV2Link
       input.messages,
     ]),
   );
+}
+
+function isChildThread(thread: OrchestrationV2AppThread) {
+  return thread.lineage.parentThreadId !== null && thread.lineage.relationshipToParent !== "fork";
+}
+
+function hasUnfinishedWork(projection: OrchestrationV2ThreadProjection) {
+  return (
+    Orchestrator.threadHasUnfinishedWork(projection) ||
+    projection.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
+    projection.providerThreads.some(({ pendingBackgroundTasks }) => pendingBackgroundTasks?.length)
+  );
+}
+
+/** Stop holds queued follow-ups rather than ending them, so waiting cannot clear them. */
+function hasWorkStopCanEnd(projection: OrchestrationV2ThreadProjection) {
+  return hasUnfinishedWork({
+    ...projection,
+    runs: projection.runs.filter((run) => run.status !== "queued"),
+  });
 }
 
 function historyFits(messages: IncomingConversation["messages"]) {
@@ -150,6 +188,51 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const snapshotOf = (threadId: ThreadId) =>
+    threads.getThreadSnapshot(threadId).pipe(Effect.mapError(unavailable));
+
+  /** The first snapshot, from now or after a later event, with no work Stop can still end. */
+  const awaitStopped = Effect.fn("ThreadHandoff.awaitStopped")(function* (
+    threadId: ThreadId,
+    afterSequence: number,
+  ) {
+    const changes = sink.stream({ threadId, afterSequence }).pipe(
+      Stream.filter(({ event }) => STOP_PROGRESS_EVENTS.has(event.type)),
+      Stream.mapError(unavailable),
+    );
+    const stopped = yield* Stream.concat(Stream.succeed(undefined), changes).pipe(
+      Stream.mapEffect(() => snapshotOf(threadId)),
+      Stream.filter(
+        ({ projection }) => projection.thread.deletedAt !== null || !hasWorkStopCanEnd(projection),
+      ),
+      Stream.runHead,
+      Effect.timeoutOption(STOP_SETTLE_WAIT),
+    );
+    return Option.flatten(stopped);
+  });
+
+  const stopForHandoff = Effect.fn("ThreadHandoff.stopForHandoff")(function* (
+    threadId: ThreadId,
+    snapshotSequence: number,
+  ) {
+    const stopFrom = yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
+    yield* threads
+      .dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`thread-handoff-stop:${threadId}:${snapshotSequence}`),
+        threadId,
+        reason: STOP_REASON,
+      })
+      .pipe(Effect.mapError(stopFailed));
+    const stopped = yield* awaitStopped(threadId, stopFrom);
+    if (Option.isSome(stopped)) return stopped.value;
+    const forceFrom = yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
+    yield* threads.forceStopThread({ threadId }).pipe(Effect.mapError(stopFailed));
+    const forced = yield* awaitStopped(threadId, forceFrom);
+    if (Option.isSome(forced)) return forced.value;
+    return yield* stopFailed();
+  });
+
   const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
     return yield* locks.withLock(
       input.threadId,
@@ -169,9 +252,23 @@ const make = Effect.gen(function* () {
         if (byteFloor > MAX_HISTORY_BYTES) {
           return yield* refused("This conversation is too large to hand off.");
         }
-        const { snapshotSequence, projection } = yield* threads
-          .getThreadSnapshot(input.threadId)
-          .pipe(Effect.mapError(unavailable));
+        let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
+        let projectId: ProjectId | undefined;
+        if (
+          input.stopFirst === true &&
+          projection.thread.deletedAt === null &&
+          projection.thread.archivedAt === null &&
+          !isChildThread(projection.thread) &&
+          hasUnfinishedWork(projection) &&
+          historyFits(historyMessages(projection.visibleTurnItems))
+        ) {
+          // Resolve the destination first, so a handoff it would refuse stops nothing.
+          projectId = yield* destinationProject(input, projection.thread.projectId);
+          ({ snapshotSequence, projection } = yield* stopForHandoff(
+            input.threadId,
+            snapshotSequence,
+          ));
+        }
         const { thread } = projection;
         if (thread.deletedAt !== null) return yield* refused("The source thread was deleted.");
         if (thread.archivedAt !== null) {
@@ -184,24 +281,18 @@ const make = Effect.gen(function* () {
           }
           return yield* refused("Restore this thread before continuing it on another machine.");
         }
-        if (
-          (thread.lineage.parentThreadId !== null &&
-            thread.lineage.relationshipToParent !== "fork") ||
-          Orchestrator.threadHasUnfinishedWork(projection) ||
-          projection.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
-          projection.providerThreads.some(
-            ({ pendingBackgroundTasks }) => pendingBackgroundTasks?.length,
-          )
-        ) {
+        if (isChildThread(thread) || hasUnfinishedWork(projection)) {
           return yield* refused(
-            "Wait for the thread and its background work to finish before continuing it elsewhere.",
+            projectId !== undefined && !hasWorkStopCanEnd(projection)
+              ? "The thread stopped, but it still has queued messages. Send or remove them, then try again."
+              : BUSY_MESSAGE,
           );
         }
 
         const messages = historyMessages(projection.visibleTurnItems);
         if (!historyFits(messages))
           return yield* refused("This conversation is too large to hand off.");
-        const projectId = yield* destinationProject(input, thread.projectId);
+        projectId ??= yield* destinationProject(input, thread.projectId);
         const landed = yield* peer.call({
           environmentId: input.destination,
           tool: "t3_thread_transfer",

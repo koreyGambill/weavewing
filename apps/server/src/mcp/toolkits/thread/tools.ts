@@ -204,7 +204,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment; pass destination, and optionally projectId there. The source is archived after receipt. conversation is for peer servers.",
+    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project; scope defaults to additional context since the last bring-back, or all to include previously returned context. status: its context transfers. handoff: continue an idle thread on a linked destination environment; pass destination, and optionally projectId there; stopFirst stops a busy thread first. The source is archived after receipt. conversation is for peer servers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status", "handoff"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -214,6 +214,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
     scope: Schema.optional(OrchestrationV2MergeBackScope),
     destination: Schema.optional(OrchestrationV2ThreadTransferCommand.fields.destination),
     projectId: OrchestrationV2ThreadTransferCommand.fields.projectId,
+    stopFirst: OrchestrationV2ThreadTransferCommand.fields.stopFirst,
     conversation: Schema.optionalKey(ThreadHandoffConversation),
     title: Schema.optional(TrimmedNonEmptyString),
   }),

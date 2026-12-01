@@ -1,5 +1,6 @@
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
+import { threadHasUnfinishedWork } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -12,6 +13,7 @@ import { useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -77,6 +79,8 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const [pending, setPending] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
+  const shell = useThreadShell(thread);
+  const stopFirst = shell !== null && threadHasUnfinishedWork(shell);
   const close = () => appAtomRegistry.set(handoffThreadDialogAtom, null);
   const { presentation: destination } = useEnvironmentPresentation(result?.environmentId ?? null);
   const destinationConnected = destination?.connection.phase === "connected";
@@ -96,6 +100,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
         commandId: CommandId.make(randomUUID()),
         threadId: thread.threadId,
         destination,
+        ...(stopFirst && { stopFirst }),
       },
     });
     if (outcome._tag === "Success") {
@@ -125,7 +130,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
               ? result.sourceArchived
                 ? `The conversation is on ${destinationLabel}. The source thread is archived.`
                 : `The conversation is on ${destinationLabel}. The source thread is still open.`
-              : "Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here."}
+              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -191,8 +196,8 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                   onClick={() => void submit(link.environmentId)}
                 >
                   {pending === link.environmentId
-                    ? `Moving to ${link.label}…`
-                    : `Continue on ${link.label}`}
+                    ? `${stopFirst ? "Stopping and moving" : "Moving"} to ${link.label}…`
+                    : `${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}`}
                 </Button>
               ))}
               {error && (

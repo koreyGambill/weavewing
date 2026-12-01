@@ -341,6 +341,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               }
               const destination = yield* required(input.destination, "destination");
               const { projection } = yield* readThread(input.threadId);
+              // Stopping its own turn would end this call before the handoff completes.
+              if (input.stopFirst === true && caller.caller?.id === projection.thread.id) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "A thread cannot stop itself to hand off. Ask from another thread.",
+                });
+              }
               const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
               return Option.isNone(handoff)
                 ? yield* unavailable()
@@ -348,6 +355,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     threadId: projection.thread.id,
                     destination,
                     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                    ...(input.stopFirst === true ? { stopFirst: true } : {}),
                   });
             }
             const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };

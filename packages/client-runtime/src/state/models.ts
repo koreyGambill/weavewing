@@ -130,6 +130,26 @@ export function threadRuntimeCanArchive(runtime: ThreadRuntimeSummary | null | u
   );
 }
 
+/** Work the server refuses to hand off to another machine until it ends or is stopped. */
+export function threadHasUnfinishedWork(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "runtime"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "pendingBackgroundTasks"
+  >,
+): boolean {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null ||
+    thread.pendingBackgroundTasks.length > 0
+  );
+}
+
 function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolean {
   return (
     status === "preparing" ||
