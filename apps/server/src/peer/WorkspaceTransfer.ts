@@ -38,10 +38,12 @@ const RANGE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const REPORTED_PATHS_MAX = 5;
 // The Git LFS specification caps a pointer file at 1024 bytes.
 const LFS_POINTER_MAX_BYTES = 1024;
-const LFS_POINTER_PREFIXES = [
+// The version lines Git LFS's pointer parser accepts, after it trims surrounding whitespace.
+const LFS_VERSION_LINES = new Set([
   "version https://git-lfs.github.com/spec/v1",
   "version https://hawser.github.com/spec/v1",
-].map((prefix) => new TextEncoder().encode(prefix));
+  "version http://git-media.io/v/2",
+]);
 // Every fetch names its one destination and leaves tags, pruning, submodules and FETCH_HEAD alone.
 const ISOLATED_FETCH = [
   "fetch",
@@ -193,8 +195,8 @@ export class WorkspaceTransfer extends Context.Service<
     }) => Effect.Effect<CapturedWorkspace, CaptureFailure, Scope.Scope>;
     /**
      * Verifies a received bundle, fetches it with fsck into `refs/t3/handoff-in/<threadId>` only,
-     * and decides which branch a new checkout uses. It never moves a checked-out or diverged
-     * branch; that work arrives as `<branch>-from-<peerLabel>-<short sha>` instead.
+     * and decides which branch a new checkout uses without moving any branch. A name in use or
+     * at another commit gives way to `<branch>-from-<peerLabel>-<short sha>`.
      */
     readonly import: (input: {
       readonly repositoryPath: string;
@@ -278,9 +280,8 @@ function batchRecords(bytes: Uint8Array): ReadonlyArray<{
 }
 
 const isLfsPointer = (content: Uint8Array) =>
-  LFS_POINTER_PREFIXES.some(
-    (prefix) =>
-      content.length >= prefix.length && prefix.every((byte, index) => content[index] === byte),
+  LFS_VERSION_LINES.has(
+    (new TextDecoder().decode(content).trim().split("\n", 1)[0] ?? "").replace(/\r$/, ""),
   );
 
 const reportedPaths = (paths: ReadonlyArray<string>) => paths.slice(0, REPORTED_PATHS_MAX);
@@ -320,11 +321,6 @@ const make = Effect.gen(function* () {
   const resolveCommit = (cwd: string, revision: string) =>
     probe(cwd, "resolveCommit", ["rev-parse", "--verify", "--quiet", `${revision}^{commit}`]).pipe(
       Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
-    );
-
-  const isAncestor = (cwd: string, ancestor: string, descendant: string) =>
-    probe(cwd, "isAncestor", ["merge-base", "--is-ancestor", ancestor, descendant]).pipe(
-      Effect.map((result) => result.exitCode === 0),
     );
 
   const scratchDirectory = fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" });
@@ -408,7 +404,9 @@ const make = Effect.gen(function* () {
       "log",
       "--raw",
       "-z",
-      "-m",
+      // Explicit, so log.diffMerges and submodule ignore settings cannot hide a gitlink.
+      "--diff-merges=separate",
+      "--ignore-submodules=none",
       "--root",
       "--no-renames",
       "--no-abbrev",
@@ -601,28 +599,18 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Applies the branch rules to one name: an absent branch is created by the new checkout, and an
-   * unused branch behind `commit` is fast-forwarded. Null means other work holds the name.
+   * Plans one branch name without writing anything: an absent branch is created by the new
+   * checkout, and an unused branch already at `commit` is reused. Null means other work holds it.
    */
-  const placeBranch = Effect.fn("WorkspaceTransfer.placeBranch")(function* (input: {
-    readonly cwd: string;
-    readonly branch: string;
-    readonly commit: string;
-    readonly mayFastForward: boolean;
-  }) {
-    const { cwd, branch, commit } = input;
+  const placeBranch = Effect.fn("WorkspaceTransfer.placeBranch")(function* (
+    cwd: string,
+    branch: string,
+    commit: string,
+  ) {
     const current = yield* resolveCommit(cwd, `refs/heads/${branch}`);
     if (current === null) return { kind: "new-branch", branch } as const;
-    if (yield* isCheckedOut(cwd, branch)) return null;
-    if (current === commit) return { kind: "existing-branch", branch } as const;
-    if (!input.mayFastForward || !(yield* isAncestor(cwd, current, commit))) return null;
-    const moved = yield* probe(cwd, "fastForward", [
-      "update-ref",
-      `refs/heads/${branch}`,
-      commit,
-      current,
-    ]);
-    return moved.exitCode === 0 ? ({ kind: "existing-branch", branch } as const) : null;
+    if (current !== commit || (yield* isCheckedOut(cwd, branch))) return null;
+    return { kind: "existing-branch", branch } as const;
   });
 
   const fetchPrerequisites = Effect.fn("WorkspaceTransfer.fetchPrerequisites")(function* (
@@ -633,7 +621,14 @@ const make = Effect.gen(function* () {
     yield* git.execute({
       operation: "WorkspaceTransfer.fetchPrerequisites",
       cwd,
-      args: [...ISOLATED_FETCH, remote, `+refs/heads/*:${namespace}*`],
+      // --refmap= does not stop a fetch from creating or moving <remote>/HEAD.
+      args: [
+        "-c",
+        `remote.${remote}.followRemoteHEAD=never`,
+        ...ISOLATED_FETCH,
+        remote,
+        `+refs/heads/*:${namespace}*`,
+      ],
       timeoutMs: LONG_GIT_TIMEOUT_MS,
       allowNonZeroExit: true,
     });
@@ -752,12 +747,7 @@ const make = Effect.gen(function* () {
       } satisfies WorkspaceImportPlan;
     }
 
-    const placed = yield* placeBranch({
-      cwd,
-      branch: workspace.branch,
-      commit,
-      mayFastForward: true,
-    });
+    const placed = yield* placeBranch(cwd, workspace.branch, commit);
     if (placed !== null) {
       return {
         checkout: placed,
@@ -771,8 +761,7 @@ const make = Effect.gen(function* () {
     if (!(yield* validBranch(cwd, renamed))) {
       return yield* new WorkspaceImportError({ reason: "invalid-branch" });
     }
-    // The renamed branch belongs to this handoff, so only an unused copy at `commit` is reused.
-    const retried = yield* placeBranch({ cwd, branch: renamed, commit, mayFastForward: false });
+    const retried = yield* placeBranch(cwd, renamed, commit);
     if (retried === null) {
       return yield* new WorkspaceImportError({ reason: "branch-conflict", branch: renamed });
     }
