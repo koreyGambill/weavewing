@@ -38,6 +38,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider, worktreeProviderRefusal } from "../git/worktreeProvider.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import type * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 
@@ -819,5 +820,6 @@ export const layer: Layer.Layer<
   | DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle
   | DevelopmentEnvironments.DevelopmentEnvironments
   | GitVcsDriver.GitVcsDriver
+  | VcsProcess.VcsProcess
   | Path.Path
 > = Layer.effect(WorktreeMcpService, make).pipe(Layer.provide(WorkspaceTransfer.layer));

@@ -27,6 +27,7 @@ import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 import {
   OrchestratorDispatchError,
@@ -405,6 +406,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
           bindLaunch,
         }),
         Layer.mock(GitVcsDriver.GitVcsDriver)({ resolveCommit }),
+        Layer.mock(VcsProcess.VcsProcess)({}),
         NodeServices.layer,
         NodeCrypto.layer,
         options.existsFails

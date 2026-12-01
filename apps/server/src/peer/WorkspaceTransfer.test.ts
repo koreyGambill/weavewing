@@ -135,6 +135,37 @@ const editFeature = (cwd: string) =>
     return committed;
   });
 
+/** Writes an executable script into the repository's hooks, or anywhere for an fsmonitor hook. */
+const writeScript = (file: string, marker: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fileSystem.writeFileString(file, `#!/bin/sh\ntouch '${marker}'\n`);
+    yield* fileSystem.chmod(file, 0o755);
+  });
+
+const exists = (file: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return yield* fileSystem.exists(file);
+  });
+
+const LFS_POINTER =
+  "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+
+/** Every ref outside this thread's incoming ref, with its target, plus whether FETCH_HEAD exists. */
+const refsOutsideHandoff = (cwd: string) =>
+  Effect.gen(function* () {
+    const refs = yield* git(cwd, "for-each-ref", "--format=%(refname) %(objectname)");
+    const path = yield* Path.Path;
+    const gitDir = yield* git(cwd, "rev-parse", "--absolute-git-dir");
+    return {
+      refs: refs.split("\n").filter((line) => !line.startsWith("refs/t3/handoff-in/")),
+      fetchHead: yield* exists(path.join(gitDir, "FETCH_HEAD")),
+    };
+  });
+
 it.layer(layer)("WorkspaceTransfer", (it) => {
   describe("capture", () => {
     it.effect("snapshots edits with a stable id and leaves the checkout as it was", () =>
@@ -177,13 +208,11 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         assert.include(header, `-${base} initial`);
         assert.include(header, `${captured.tip} refs/t3/handoff/thread%3Asource`);
         assert.strictEqual(captured.baseRemoteRef, "refs/remotes/origin/main");
-        const listed = yield* git(source, "bundle", "list-heads", captured.bundlePath);
-        assert.strictEqual(listed, `${captured.tip} refs/t3/handoff/thread%3Asource`);
         assert.notStrictEqual(captured.tip, head);
       }),
     );
 
-    it.effect("sends a clean checkout's HEAD even when the remote already has it", () =>
+    it.effect("sends a clean checkout's HEAD without writing a handoff ref", () =>
       Effect.gen(function* () {
         const { source, base } = yield* makeMachines;
         const captured = yield* capture(source);
@@ -192,27 +221,87 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         assert.strictEqual(captured.tip, base);
         assert.strictEqual(
           yield* git(source, "bundle", "list-heads", captured.bundlePath),
-          `${base} refs/t3/handoff/thread%3Asource`,
+          `${base} HEAD`,
         );
+        assert.strictEqual(yield* git(source, "for-each-ref", "refs/t3/"), "");
       }),
     );
 
-    it.effect("refuses Git LFS files and submodule changes", () =>
+    it.effect("runs none of the checkout's hooks or its fsmonitor", () =>
+      Effect.gen(function* () {
+        const { source, root } = yield* makeMachines;
+        const path = yield* Path.Path;
+        const indexMarker = path.join(root, "post-index-change-ran");
+        const fsmonitorMarker = path.join(root, "fsmonitor-ran");
+        yield* writeScript(path.join(source, ".git", "hooks", "post-index-change"), indexMarker);
+        const fsmonitor = path.join(root, "fsmonitor-hook");
+        yield* writeScript(fsmonitor, fsmonitorMarker);
+        yield* git(source, "config", "core.fsmonitor", fsmonitor);
+        yield* editFeature(source);
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.remove(indexMarker, { force: true });
+        yield* fileSystem.remove(fsmonitorMarker, { force: true });
+
+        const captured = yield* capture(source);
+        assert.isTrue(captured.snapshot);
+        assert.isFalse(yield* exists(indexMarker));
+        assert.isFalse(yield* exists(fsmonitorMarker));
+      }),
+    );
+
+    it.effect("refuses an LFS pointer in earlier history after its attribute is gone", () =>
+      Effect.gen(function* () {
+        const { source } = yield* makeMachines;
+        yield* git(source, "switch", "--quiet", "-c", "feature");
+        yield* write(source, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+        yield* write(source, "model.bin", LFS_POINTER);
+        yield* commitAll(source, "add a model through LFS");
+        yield* git(source, "rm", "--quiet", ".gitattributes", "model.bin");
+        yield* commitAll(source, "drop LFS");
+
+        const exit = yield* Effect.exit(capture(source));
+        assert.strictEqual(failureReason(exit), "lfs");
+      }),
+    );
+
+    it.effect("refuses a gitlink that only a merge introduces", () =>
       Effect.gen(function* () {
         const { source, base } = yield* makeMachines;
-        yield* write(source, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
-        yield* write(source, "model.bin", "pointer\n");
-        assert.strictEqual(failureReason(yield* Effect.exit(capture(source))), "lfs");
-
-        yield* git(source, "clean", "--quiet", "-f");
+        yield* git(source, "switch", "--quiet", "-c", "side");
+        yield* write(source, "side.txt", "side\n");
+        yield* commitAll(source, "side");
+        yield* git(source, "switch", "--quiet", "-c", "feature", "main");
+        yield* write(source, "feature.txt", "feature\n");
+        yield* commitAll(source, "feature");
+        yield* git(source, "merge", "--quiet", "--no-ff", "--no-commit", "side");
         yield* git(source, "update-index", "--add", "--cacheinfo", `160000,${base},vendor/lib`);
-        yield* git(source, "commit", "--quiet", "--no-verify", "-m", "submodule");
-        assert.strictEqual(failureReason(yield* Effect.exit(capture(source))), "submodule");
+        yield* git(source, "commit", "--quiet", "--no-verify", "-m", "merge side");
+        // An unpopulated submodule directory, so the checkout itself has no change to snapshot.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fileSystem.makeDirectory(path.join(source, "vendor", "lib"), { recursive: true });
+        assert.strictEqual(yield* git(source, "status", "--porcelain"), "");
+
+        const exit = yield* Effect.exit(capture(source));
+        assert.strictEqual(failureReason(exit), "submodule");
       }),
     );
   });
 
   describe("import", () => {
+    it.effect("accepts only Git releases whose bundle fetches run fsck", () =>
+      Effect.sync(() => {
+        assert.isFalse(WorkspaceTransfer.gitVersionSupportsImport("git version 2.47.3"));
+        assert.isFalse(WorkspaceTransfer.gitVersionSupportsImport("git version 1.99.0"));
+        assert.isFalse(WorkspaceTransfer.gitVersionSupportsImport("not git"));
+        assert.isTrue(WorkspaceTransfer.gitVersionSupportsImport("git version 2.48.0"));
+        assert.isTrue(
+          WorkspaceTransfer.gitVersionSupportsImport("git version 2.50.1 (Apple Git-155)"),
+        );
+        assert.isTrue(WorkspaceTransfer.gitVersionSupportsImport("git version 3.0.0"));
+      }),
+    );
+
     it.effect("refuses a tampered bundle", () =>
       Effect.gen(function* () {
         const { source, destination } = yield* makeMachines;
@@ -229,6 +318,49 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
       }),
     );
 
+    it.effect("refuses a well-formed bundle that carries a malformed object", () =>
+      Effect.gen(function* () {
+        const { source, destination, base, root } = yield* makeMachines;
+        const path = yield* Path.Path;
+        const blob = yield* git(source, "hash-object", "-w", "README.md");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const entry = new Uint8Array([
+          ...new TextEncoder().encode("100644 README.md\0"),
+          ...Uint8Array.from(blob.match(/../g)!.map((byte) => Number.parseInt(byte, 16))),
+        ]);
+        const treeFile = path.join(root, "duplicate-tree");
+        yield* fileSystem.writeFile(treeFile, new Uint8Array([...entry, ...entry]));
+        const tree = yield* git(source, "hash-object", "-t", "tree", "--literally", "-w", treeFile);
+        const commit = yield* git(
+          source,
+          "commit-tree",
+          tree,
+          "-p",
+          base,
+          "-m",
+          "duplicate entries",
+        );
+        yield* git(source, "update-ref", "refs/t3/handoff/thread%3Asource", commit);
+        const bundlePath = path.join(root, "malformed.bundle");
+        yield* git(
+          source,
+          "bundle",
+          "create",
+          "--quiet",
+          bundlePath,
+          "refs/t3/handoff/thread%3Asource",
+          "--not",
+          base,
+        );
+
+        const exit = yield* Effect.exit(
+          importInto(destination, { bundlePath, tip: commit, snapshot: false }, "feature"),
+        );
+        assert.strictEqual(failureReason(exit), "bundle-invalid");
+        assert.strictEqual(yield* git(destination, "for-each-ref", "refs/t3/"), "");
+      }),
+    );
+
     it.effect.each(["-x", "refs/heads/main", "HEAD", "@{-1}", "a..b", "with space", "x:y"])(
       "refuses the hostile branch name %j",
       (branch) =>
@@ -240,9 +372,9 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         }),
     );
 
-    it.effect("fetches the remote once for a missing prerequisite and refuses one it lacks", () =>
+    it.effect("fetches a missing prerequisite without touching any other ref", () =>
       Effect.gen(function* () {
-        const { source, destination } = yield* makeMachines;
+        const { source, destination, base } = yield* makeMachines;
         yield* git(source, "switch", "--quiet", "-c", "feature");
         yield* write(source, "pushed.txt", "pushed\n");
         const pushed = yield* commitAll(source, "pushed");
@@ -250,11 +382,31 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         yield* write(source, "local.txt", "local\n");
         const local = yield* commitAll(source, "local");
         const captured = yield* capture(source);
+        // A configured refspec, pruning and a stale tracking ref that a plain fetch would change.
+        yield* git(
+          destination,
+          "config",
+          "--add",
+          "remote.origin.fetch",
+          "+refs/heads/*:refs/custom/*",
+        );
+        yield* git(destination, "config", "fetch.prune", "true");
+        yield* git(destination, "update-ref", "refs/remotes/origin/gone", base);
+        const before = yield* refsOutsideHandoff(destination);
 
         const plan = yield* importInto(destination, captured, "feature");
         assert.strictEqual(plan.commit, local);
         assert.strictEqual(yield* git(destination, "rev-parse", `${local}^`), pushed);
+        assert.deepStrictEqual(yield* refsOutsideHandoff(destination), before);
+      }),
+    );
 
+    it.effect("refuses a prerequisite the remote lacks too", () =>
+      Effect.gen(function* () {
+        const { source } = yield* makeMachines;
+        yield* git(source, "switch", "--quiet", "-c", "feature");
+        yield* write(source, "local.txt", "local\n");
+        yield* commitAll(source, "local");
         const elsewhere = yield* makeMachines;
         yield* git(
           elsewhere.source,
@@ -273,8 +425,13 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         yield* write(elsewhere.source, "lost.txt", "lost\n");
         yield* commitAll(elsewhere.source, "on a base origin never had");
         const orphaned = yield* capture(elsewhere.source);
+
         const exit = yield* Effect.exit(importInto(elsewhere.destination, orphaned, "feature"));
         assert.strictEqual(failureReason(exit), "prerequisites-missing");
+        assert.strictEqual(
+          yield* git(elsewhere.destination, "for-each-ref", "refs/t3/handoff-prereq/"),
+          "",
+        );
       }),
     );
 
@@ -312,14 +469,14 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
       }),
     );
 
-    it.effect("imports a diverged or busy branch under a new name and leaves it alone", () =>
+    it.effect("imports a diverged branch under a new name and reuses that name on retry", () =>
       Effect.gen(function* () {
-        const { source, destination, base } = yield* makeMachines;
+        const { source, destination } = yield* makeMachines;
         yield* git(destination, "switch", "--quiet", "-c", "feature");
         yield* write(destination, "other.txt", "other work\n");
         const diverged = yield* commitAll(destination, "other work");
         yield* git(destination, "switch", "--quiet", "main");
-        yield* editFeature(source);
+        const head = yield* editFeature(source);
         const captured = yield* capture(source);
 
         const plan = yield* importInto(destination, captured, "feature");
@@ -328,82 +485,94 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         assert.strictEqual(plan.renamedFrom, "feature");
         assert.strictEqual(yield* git(destination, "rev-parse", "feature"), diverged);
 
-        // Checked out with edits this machine never sent: same outcome, edits untouched.
-        yield* git(destination, "branch", "--force", "feature", base);
-        yield* git(destination, "switch", "--quiet", "feature");
-        yield* write(destination, "README.md", "local edit\n");
-        const busy = yield* importInto(destination, captured, "feature");
-        assert.deepStrictEqual(busy.checkout, { kind: "new-branch", branch: renamed });
-        assert.strictEqual(yield* read(destination, "README.md"), "local edit\n");
-        assert.strictEqual(yield* git(destination, "rev-parse", "feature"), base);
+        yield* git(destination, "branch", renamed, head);
+        const retried = yield* importInto(destination, captured, "feature");
+        assert.deepStrictEqual(retried.checkout, { kind: "existing-branch", branch: renamed });
       }),
     );
 
-    it.effect("moves a checkout back losslessly on a round trip and restores the new edits", () =>
+    it.effect("leaves a round trip's old checkout and its edits alone", () =>
       Effect.gen(function* () {
         const machines = yield* makeMachines;
         const a = machines.destination;
         const b = machines.source;
         const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
-        // A hands its edited feature branch to B.
-        yield* editFeature(a);
+        // A hands its edited feature branch to B and keeps its checkout as it was.
+        const headOnA = yield* editFeature(a);
+        const statusOnA = yield* git(a, "status", "--porcelain=v2", "--branch");
         const outbound = yield* capture(a, "thread:on-a");
         const arrived = yield* importInto(b, outbound, "feature");
         yield* git(b, "switch", "--quiet", "-c", "feature", arrived.commit);
         yield* transfer.restoreSnapshot({ worktreePath: b, snapshot: arrived.restoreSnapshot! });
-        // B commits that work, edits more, and hands it back while A still holds its old state.
+        // B commits that work, edits more, and hands it back.
         const committed = yield* commitAll(b, "continued on b");
         yield* write(b, "feature.txt", "two\n");
         const inbound = yield* capture(b, "thread:on-b");
 
         const plan = yield* importInto(a, inbound, "feature");
         assert.deepStrictEqual(plan.checkout, {
-          kind: "existing-checkout",
-          branch: "feature",
-          worktreePath: a,
+          kind: "new-branch",
+          branch: `feature-from-work-laptop-${inbound.tip.slice(0, 7)}`,
         });
         assert.strictEqual(plan.commit, committed);
-        assert.strictEqual(yield* git(a, "rev-parse", "HEAD"), committed);
-        assert.strictEqual(yield* git(a, "status", "--porcelain"), "");
-
-        yield* transfer.restoreSnapshot({ worktreePath: a, snapshot: plan.restoreSnapshot! });
-        assert.strictEqual(yield* git(a, "status", "--porcelain"), "M feature.txt");
-        assert.strictEqual(yield* read(a, "untracked.txt"), "untracked\n");
-
-        // A retry finds the edits already in place and restores nothing.
-        const retried = yield* importInto(a, inbound, "feature");
-        assert.strictEqual(retried.restoreSnapshot, null);
-        assert.strictEqual(retried.checkout.kind, "existing-checkout");
+        assert.strictEqual(yield* git(a, "rev-parse", "HEAD"), headOnA);
+        assert.strictEqual(yield* git(a, "status", "--porcelain=v2", "--branch"), statusOnA);
       }),
     );
   });
 
   describe("restoreSnapshot", () => {
-    it.effect("leaves the snapshot's edits uncommitted and refuses a checkout with edits", () =>
+    it.effect("leaves the edits uncommitted, the index at HEAD and ORIG_HEAD alone", () =>
       Effect.gen(function* () {
-        const { source, destination } = yield* makeMachines;
+        const { source, destination, base } = yield* makeMachines;
         const head = yield* editFeature(source);
         const captured = yield* capture(source);
         const plan = yield* importInto(destination, captured, "feature");
         yield* git(destination, "switch", "--quiet", "-c", "feature", plan.commit);
+        yield* git(destination, "update-ref", "ORIG_HEAD", base);
         const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
 
         yield* transfer.restoreSnapshot({ worktreePath: destination, snapshot: captured.tip });
         assert.strictEqual(yield* git(destination, "rev-parse", "HEAD"), head);
+        assert.strictEqual(yield* git(destination, "rev-parse", "ORIG_HEAD"), base);
         assert.strictEqual(yield* git(destination, "rev-list", "--count", "feature"), "2");
+        assert.strictEqual(yield* git(destination, "diff", "--cached", "--name-only"), "");
         assert.strictEqual(
           yield* git(destination, "status", "--porcelain"),
           "M README.md\n?? staged.txt\n?? untracked.txt",
         );
-        // Restoring again is a no-op rather than a refusal.
-        yield* transfer.restoreSnapshot({ worktreePath: destination, snapshot: captured.tip });
 
-        yield* write(destination, "README.md", "changed again\n");
+        // The checkout now has changes, so a second restore is refused and changes nothing.
+        const again = yield* Effect.exit(
+          transfer.restoreSnapshot({ worktreePath: destination, snapshot: captured.tip }),
+        );
+        assert.strictEqual(failureReason(again), "checkout-not-clean");
+        assert.strictEqual(yield* read(destination, "README.md"), "hello, edited\n");
+      }),
+    );
+
+    it.effect("refuses a checkout whose index differs even when its files match HEAD", () =>
+      Effect.gen(function* () {
+        const { source, destination } = yield* makeMachines;
+        yield* editFeature(source);
+        const captured = yield* capture(source);
+        const plan = yield* importInto(destination, captured, "feature");
+        yield* git(destination, "switch", "--quiet", "-c", "feature", plan.commit);
+        yield* write(destination, "staged-only.txt", "staged\n");
+        yield* git(destination, "add", "staged-only.txt");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fileSystem.remove(path.join(destination, "staged-only.txt"));
+        const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
+
         const exit = yield* Effect.exit(
           transfer.restoreSnapshot({ worktreePath: destination, snapshot: captured.tip }),
         );
         assert.strictEqual(failureReason(exit), "checkout-not-clean");
-        assert.strictEqual(yield* read(destination, "README.md"), "changed again\n");
+        assert.strictEqual(
+          yield* git(destination, "diff", "--cached", "--name-only"),
+          "staged-only.txt",
+        );
       }),
     );
   });
