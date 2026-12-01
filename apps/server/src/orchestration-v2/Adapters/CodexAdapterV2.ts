@@ -797,6 +797,38 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+const isResumeApprovalPolicy = Schema.is(CodexSchema.V2ThreadResumeParams__AskForApproval);
+const isTurnSandboxPolicy = Schema.is(CodexSchema.V2TurnStartParams__SandboxPolicy);
+const RESUME_SANDBOX_MODES = {
+  readOnly: "read-only",
+  workspaceWrite: "workspace-write",
+  dangerFullAccess: "danger-full-access",
+} as const;
+
+/**
+ * The runtime mode's permissions for `thread/resume`. Codex otherwise restores the ones its
+ * rollout recorded, which a session from elsewhere or an older mode could set.
+ */
+export function codexResumePermissions(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+) {
+  const defaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
+  const approvalPolicy = isResumeApprovalPolicy(runtimePolicy.approvalPolicy)
+    ? runtimePolicy.approvalPolicy
+    : defaults.approvalPolicy;
+  const sandboxPolicy = isTurnSandboxPolicy(runtimePolicy.sandboxPolicy)
+    ? runtimePolicy.sandboxPolicy
+    : defaults.sandboxPolicy;
+  // An external sandbox has no resume mode; its turn carries the policy, as every turn does.
+  const sandbox =
+    sandboxPolicy.type === "externalSandbox" ? undefined : RESUME_SANDBOX_MODES[sandboxPolicy.type];
+  return {
+    approvalPolicy,
+    approvalsReviewer: defaults.approvalsReviewer,
+    ...(sandbox === undefined ? {} : { sandbox }),
+  };
+}
+
 const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2TurnStartParams__CyberAccessProgram);
 
 function codexCyberAccess(
@@ -7813,8 +7845,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
           params: Record<string, unknown>,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
         ) {
-          const resume = client.raw.request("thread/resume", { threadId, ...params });
+          const resume = client.raw.request("thread/resume", {
+            threadId,
+            ...params,
+            ...(runtimePolicy === undefined ? {} : codexResumePermissions(runtimePolicy)),
+          });
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
@@ -7856,16 +7893,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
           // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
           if (!loaded) {
-            yield* resumeNativeThread(threadId, {
-              excludeTurns: true,
-              ...codexThreadRuntimeParams({
-                nativeSubagents: adapterOptions.settings.nativeSubagents,
-                threadId: providerThread.appThreadId,
-                mcpSession: yield* readMcpSession(providerThread.appThreadId),
-                modelSelection: input.modelSelection,
-                runtimePolicy: input.runtimePolicy,
-              }),
-            });
+            yield* resumeNativeThread(
+              threadId,
+              {
+                excludeTurns: true,
+                ...codexThreadRuntimeParams({
+                  nativeSubagents: adapterOptions.settings.nativeSubagents,
+                  threadId: providerThread.appThreadId,
+                  mcpSession: yield* readMcpSession(providerThread.appThreadId),
+                  modelSelection: input.modelSelection,
+                  runtimePolicy: input.runtimePolicy,
+                }),
+              },
+              input.runtimePolicy,
+            );
           }
           const reverted = yield* ensureInitialized.pipe(
             Effect.andThen(revertCodexThread(client, threadId, numTurns, removable)),
@@ -8208,16 +8249,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.catchIf(isCodexThreadNotFoundError, () =>
               readMcpSession(providerThread.appThreadId).pipe(
                 Effect.flatMap((mcpSession) =>
-                  resumeNativeThread(threadId, {
-                    excludeTurns: true,
-                    ...codexThreadRuntimeParams({
-                      nativeSubagents: adapterOptions.settings.nativeSubagents,
-                      threadId: providerThread.appThreadId,
-                      mcpSession,
-                      modelSelection: input.modelSelection,
-                      runtimePolicy: input.runtimePolicy,
-                    }),
-                  }),
+                  resumeNativeThread(
+                    threadId,
+                    {
+                      excludeTurns: true,
+                      ...codexThreadRuntimeParams({
+                        nativeSubagents: adapterOptions.settings.nativeSubagents,
+                        threadId: providerThread.appThreadId,
+                        mcpSession,
+                        modelSelection: input.modelSelection,
+                        runtimePolicy: input.runtimePolicy,
+                      }),
+                    },
+                    input.runtimePolicy,
+                  ),
                 ),
                 Effect.andThen(request),
               ),
@@ -8542,20 +8587,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (threadInput) {
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              const resume = resumeNativeThread(nativeThreadId, {
-                excludeTurns: true,
-                ...codexThreadRuntimeParams({
-                  nativeSubagents: adapterOptions.settings.nativeSubagents,
-                  threadId: appThreadId,
-                  mcpSession: yield* readMcpSession(appThreadId),
-                  ...(threadInput.modelSelection === undefined
-                    ? {}
-                    : { modelSelection: threadInput.modelSelection }),
-                  ...(threadInput.runtimePolicy === undefined
-                    ? {}
-                    : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
-              });
+              const resume = resumeNativeThread(
+                nativeThreadId,
+                {
+                  excludeTurns: true,
+                  ...codexThreadRuntimeParams({
+                    nativeSubagents: adapterOptions.settings.nativeSubagents,
+                    threadId: appThreadId,
+                    mcpSession: yield* readMcpSession(appThreadId),
+                    ...(threadInput.modelSelection === undefined
+                      ? {}
+                      : { modelSelection: threadInput.modelSelection }),
+                    ...(threadInput.runtimePolicy === undefined
+                      ? {}
+                      : { runtimePolicy: threadInput.runtimePolicy }),
+                  }),
+                },
+                threadInput.runtimePolicy ?? input.runtimePolicy,
+              );
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(resume),
                 Effect.flatMap(decodeCodexResumeMetadata),

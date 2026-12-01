@@ -564,6 +564,21 @@ describe("CodexAdapterV2 native protocol logging", () => {
   );
 });
 
+/** The permissions every resume in these tests carries, from their full-access runtime policy. */
+const CODEX_FULL_ACCESS_RESUME = {
+  approvalPolicy: {
+    granular: {
+      mcp_elicitations: true,
+      request_permissions: false,
+      rules: false,
+      sandbox_approval: false,
+      skill_approval: false,
+    },
+  },
+  approvalsReviewer: "user",
+  sandbox: "danger-full-access",
+} as const;
+
 describe("CodexAdapterV2 rollback mapping", () => {
   it.effect("derives native rollback count from durable provider turns", () =>
     Effect.gen(function* () {
@@ -4787,6 +4802,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               id: 3,
               method: "thread/resume",
               params: {
+                ...CODEX_FULL_ACCESS_RESUME,
                 threadId: nativeThreadId,
                 excludeTurns: true,
                 config: CodexAdapterV2.CODEX_THREAD_CONFIG,
@@ -4805,6 +4821,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               id: 4,
               method: "thread/resume",
               params: {
+                ...CODEX_FULL_ACCESS_RESUME,
                 threadId: nativeThreadId,
                 excludeTurns: true,
                 config: CodexAdapterV2.CODEX_THREAD_CONFIG,
@@ -4823,6 +4840,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               id: 5,
               method: "thread/resume",
               params: {
+                ...CODEX_FULL_ACCESS_RESUME,
                 threadId: nativeThreadId,
                 excludeTurns: true,
                 config: CodexAdapterV2.CODEX_THREAD_CONFIG,
@@ -4903,6 +4921,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "saved-thread";
       const params = {
+        ...CODEX_FULL_ACCESS_RESUME,
         threadId: nativeThreadId,
         excludeTurns: true,
         cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
@@ -5018,6 +5037,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "closing-thread";
       const params = {
+        ...CODEX_FULL_ACCESS_RESUME,
         threadId: nativeThreadId,
         excludeTurns: true,
         cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
@@ -5564,6 +5584,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 id: 3,
                 method: "thread/resume",
                 params: {
+                  ...CODEX_FULL_ACCESS_RESUME,
                   threadId: nativeThreadId,
                   excludeTurns: true,
                   cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
@@ -9202,6 +9223,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 id: 4,
                 method: "thread/resume",
                 params: {
+                  ...CODEX_FULL_ACCESS_RESUME,
                   threadId: nativeThreadId,
                   excludeTurns: true,
                   config: CodexAdapterV2.CODEX_THREAD_CONFIG,
@@ -10995,6 +11017,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "archived-rollback-thread";
       const resumeParams = {
+        ...CODEX_FULL_ACCESS_RESUME,
         threadId: nativeThreadId,
         excludeTurns: true,
         cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
