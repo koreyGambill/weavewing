@@ -1225,6 +1225,7 @@ it.effect.each([
               terminalWorkspaceChangedError: true,
               scheduledTaskEventSchedule: true,
               automations: true,
+              bookmarkReminderNotifications: true,
             },
           ).pipe(
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
@@ -1406,6 +1407,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
             terminalWorkspaceChangedError: true,
             scheduledTaskEventSchedule: true,
             automations: true,
+            bookmarkReminderNotifications: true,
           },
         ).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
@@ -1756,6 +1758,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
             terminalWorkspaceChangedError: true,
             scheduledTaskEventSchedule: true,
             automations: true,
+            bookmarkReminderNotifications: true,
           },
         ).pipe(Layer.provide(configRpcServices)),
       ),
@@ -2123,6 +2126,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
             terminalWorkspaceChangedError: true,
             scheduledTaskEventSchedule: true,
             automations: true,
+            bookmarkReminderNotifications: true,
           },
         ).pipe(Layer.provide(services)),
       ),
@@ -2208,6 +2212,7 @@ it.effect("a git action that fails partway still refreshes the repository status
             terminalWorkspaceChangedError: true,
             scheduledTaskEventSchedule: true,
             automations: true,
+            bookmarkReminderNotifications: true,
           },
         ).pipe(
           Layer.provide(services),
@@ -2294,6 +2299,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
             terminalWorkspaceChangedError: true,
             scheduledTaskEventSchedule: true,
             automations: true,
+            bookmarkReminderNotifications: true,
           },
         ).pipe(
           Layer.provide(services),
@@ -2833,6 +2839,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
             terminalWorkspaceChangedError: true,
             scheduledTaskEventSchedule: true,
             automations: true,
+            bookmarkReminderNotifications: true,
           },
         ).pipe(
           Layer.provide(services),
