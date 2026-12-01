@@ -6775,10 +6775,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             };
             const nativeSessionId = clearedNativeSessions.get(nativeThreadId);
             if (nativeSessionId !== undefined) {
+              // /clear started an empty session, which holds none of an imported history.
+              const { importedHistory: _cleared, ...nativeMetadata } =
+                event.providerThread.nativeMetadata ?? {};
               event = {
                 ...event,
                 providerThread: {
                   ...event.providerThread,
+                  nativeMetadata,
                   nativeThreadRef: {
                     driver: CLAUDE_PROVIDER,
                     nativeId: nativeSessionId,

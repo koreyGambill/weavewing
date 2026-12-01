@@ -1455,7 +1455,16 @@ export const layer: Layer.Layer<
                   "The provider returned no strong native thread reference.",
                 );
               }
-              return forked.success;
+              // A native fork copies its source's conversation, imported history included.
+              return sourceProviderThread.nativeMetadata?.importedHistory === true
+                ? {
+                    ...forked.success,
+                    nativeMetadata: {
+                      ...forked.success.nativeMetadata,
+                      importedHistory: true as const,
+                    },
+                  }
+                : forked.success;
             }
             if (input.willRetry === true && !sourceBusy) return yield* forked.failure;
             if (requireNative) return yield* failRequiredFork(forked.failure);

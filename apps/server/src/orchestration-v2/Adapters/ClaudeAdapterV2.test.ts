@@ -5564,7 +5564,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           attachments: [],
           providerTurnOrdinal: ordinal,
         });
-      yield* harness.runtime.startTurn(turn(1, harness.providerThread));
+      // A session carried from another machine stands in for imported history until /clear.
+      yield* harness.runtime.startTurn(
+        turn(1, { ...harness.providerThread, nativeMetadata: { importedHistory: true } }),
+      );
       // Claude Code reports the session /clear started in its next init frame.
       yield* harness.offerAndWait(
         claudeSdkFrame({
@@ -5585,6 +5588,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : harness.providerThread;
       };
       assert.equal(latest().nativeThreadRef?.nativeId, "cleared-native-session");
+      assert.isUndefined(latest().nativeMetadata?.importedHistory);
       yield* harness.runtime.interruptTurn({
         providerThread: latest(),
         providerTurnId: lastProviderTurn(harness.events).id,
