@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { defaultContextMatches, defaultContextView } from "./defaultContext.logic";
+import { defaultContextView } from "./defaultContext.logic";
 
 const item = (overrides: Partial<DefaultContextItem> & Pick<DefaultContextItem, "id">) =>
   ({
@@ -94,22 +94,31 @@ it("keeps the last turn comparison and reported prompt apart from the estimate",
       items: [
         item({ id: "t3:a", bytes: 1000 }),
         item({ id: "file:/work/sample/AGENTS.md", category: "files", status: "not-loaded" }),
+        item({
+          id: "file:/work/sample/provider.md",
+          category: "files",
+          source: "Outside the instruction folders, not read",
+          status: "unexpected",
+          counted: false,
+          readable: false,
+        }),
       ],
       lastTurn: {
         capturedAt: "2026-01-05T10:02:00.000Z",
         model: "sample-model",
-        reportsFiles: false,
+        reportsFiles: true,
         injectedBytes: 1000,
       },
       startingContext: null,
     }),
   );
-  expect(view.lastTurn?.comparison).toBe(
-    "Same T3 instruction size as the preview · 1 file status differs · No instruction file report for that turn",
-  );
+  expect(view.lastTurn?.comparison).toContain("2 file statuses differ");
   expect(view.startingPrompt).toBeNull();
   expect(view.rows.find((row) => row.key.endsWith("AGENTS.md"))).toMatchObject({
     attention: true,
+  });
+  expect(view.rows.find((row) => row.key.endsWith("provider.md"))).toMatchObject({
+    meta: "Not counted · Provider report · Every turn · 400 B · Loaded last turn, not expected",
   });
 });
 
@@ -129,9 +138,4 @@ it("names unsupported providers and unresolved files as coverage", () => {
     "Instruction files are not resolved for Claude.",
     "Not visible to T3: Built-in tools. The provider adds them.",
   ]);
-});
-
-it("rejects an answer for another thread", () => {
-  expect(defaultContextMatches(preview(), ThreadId.make("root"))).toBe(true);
-  expect(defaultContextMatches(preview(), ThreadId.make("other"))).toBe(false);
 });

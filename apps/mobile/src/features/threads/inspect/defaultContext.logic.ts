@@ -3,7 +3,6 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type DefaultContextItem,
   type DefaultContextPreview,
-  type ThreadId,
 } from "@t3tools/contracts";
 
 import { formatBytes } from "../../../lib/formatBytes";
@@ -44,14 +43,6 @@ const tokens = (count: number) => `~${formatCount(count)}`;
 const plural = (count: number, one: string, many: string) =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
 
-/** An answer for another thread, from a server that ignored the input, is never shown. */
-export function defaultContextMatches(
-  answer: Pick<DefaultContextPreview, "threadId">,
-  threadId: ThreadId,
-) {
-  return answer.threadId === threadId;
-}
-
 export type DefaultContextRow =
   | {
       readonly kind: "group";
@@ -84,6 +75,7 @@ export interface DefaultContextView {
   readonly lastTurn: {
     readonly capturedAt: string;
     readonly model: string;
+    readonly injectedSize: string;
     readonly comparison: string;
   } | null;
   readonly startingPrompt: string | null;
@@ -131,7 +123,7 @@ function itemRow(item: DefaultContextItem, level: number): DefaultContextRow {
     label: item.label,
     meta: [
       item.counted ? null : "Not counted",
-      item.source,
+      item.category === "files" && item.status === "unexpected" ? "Provider report" : item.source,
       DELIVERY_LABELS[item.delivery],
       formatBytes(item.bytes),
       item.status === undefined ? null : STATUS_LABELS[item.status],
@@ -196,13 +188,14 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
     (item) => item.status === "not-loaded" || item.status === "unexpected",
   ).length;
   const lastTurn = preview.lastTurn;
+  const injectedDelta = lastTurn === null ? 0 : injectedBytes - lastTurn.injectedBytes;
   const comparison =
     lastTurn === null
       ? null
       : [
-          injectedBytes === lastTurn.injectedBytes
-            ? "Same T3 instruction size as the preview"
-            : `T3 instruction size differs by ${formatBytes(Math.abs(injectedBytes - lastTurn.injectedBytes))}`,
+          injectedDelta === 0
+            ? "Preview estimates the same injected size"
+            : `Preview estimates ${formatBytes(Math.abs(injectedDelta))} ${injectedDelta > 0 ? "more" : "less"} injected context`,
           attention > 0 ? plural(attention, "file status differs", "file statuses differ") : null,
           !lastTurn.reportsFiles && preview.filesSupported
             ? "No instruction file report for that turn"
@@ -241,7 +234,12 @@ export function defaultContextView(preview: DefaultContextPreview): DefaultConte
     lastTurn:
       lastTurn === null || comparison === null
         ? null
-        : { capturedAt: lastTurn.capturedAt, model: lastTurn.model, comparison },
+        : {
+            capturedAt: lastTurn.capturedAt,
+            model: lastTurn.model,
+            injectedSize: formatBytes(lastTurn.injectedBytes),
+            comparison,
+          },
     startingPrompt:
       starting === null
         ? null

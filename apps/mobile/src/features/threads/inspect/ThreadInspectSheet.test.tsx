@@ -639,9 +639,12 @@ it("totals counted items only and lists every item as inert text by category", a
   await sheet.press("Default context");
   const text = sheet.text();
   expect(text).toContain("Claude · sample-model");
-  expect(sheet.find("Estimated total ~1,512 tokens, 5.9 KB · Estimate")).not.toBeNull();
-  expect(text).toContain("Excluded from the total · 1 item · 8.8 KB");
-  expect(text).toContain("Last captured turn 10:02 · sample-model · Same T3 instruction size");
+  expect(text).toContain("Last captured turn 10:02 · sample-model");
+  expect(text).toContain("Injected context · 2.0 KB");
+  const estimate = sheet.findStarting("Estimated total ~1,512 tokens, 5.9 KB · Estimate");
+  expect(estimate?.getAttribute("aria-label")).toContain(
+    "Excluded from the total · 1 item · 8.8 KB",
+  );
   expect(text.indexOf("T3 instructions")).toBeLessThan(text.indexOf("Instruction files"));
   expect(text).toContain("/work/sample/AGENTS.md");
   expect(text).toContain("Project · Session start · 3.9 KB · Loaded last turn");

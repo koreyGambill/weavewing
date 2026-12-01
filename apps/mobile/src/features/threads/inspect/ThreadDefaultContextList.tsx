@@ -14,7 +14,6 @@ import { SheetNote as Note } from "../SheetNote";
 import { useMessageTimeFormatter } from "../useMessageTimeFormatter";
 import { answerArtifactView } from "../waiting/answerArtifact.logic";
 import {
-  defaultContextMatches,
   defaultContextView,
   type DefaultContextRow,
   type DefaultContextView,
@@ -35,7 +34,7 @@ export function ThreadDefaultContextList(props: {
   const formatTime = useMessageTimeFormatter();
   const blocked = view.kind === "denied" || view.kind === "older-server";
   const answer = view.kind === "ready" || view.kind === "failed" ? read.data : null;
-  const mismatched = answer !== null && !defaultContextMatches(answer, props.threadRef.threadId);
+  const mismatched = answer !== null && answer.threadId !== props.threadRef.threadId;
   const shown = mismatched || answer === null ? null : defaultContextView(answer);
 
   let status: ReactNode = null;
@@ -123,36 +122,54 @@ function DefaultContextSummary(props: {
   readonly time: (iso: string) => string;
 }) {
   const { view } = props;
+  const estimateLabel = [
+    `Estimated total ${view.total}`,
+    view.totalDetail,
+    ...view.categories.map((category) => category.text),
+    view.notCounted,
+  ]
+    .filter(Boolean)
+    .join(", ");
   return (
     <View className="gap-2 px-1">
       <Text className="font-sans text-xs text-foreground-muted">
         What T3 expects to load before a message. Totals count only items that load by default.
       </Text>
-      <View accessible accessibilityLabel={`Estimated total ${view.total}, ${view.totalDetail}`}>
+      <View accessible accessibilityLabel={estimateLabel} className="gap-1">
         <Text className="font-t3-medium text-base text-foreground">{view.total}</Text>
         <Text className="font-sans text-xs text-foreground-secondary">{view.totalDetail}</Text>
+        {view.categories.length > 0 ? (
+          <View className="gap-0.5">
+            {view.categories.map((category) => (
+              <Text key={category.key} className="font-sans text-xs text-foreground-secondary">
+                {category.text}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        {view.notCounted ? (
+          <Text className="font-sans text-xs text-foreground-muted">{view.notCounted}</Text>
+        ) : null}
       </View>
-      {view.categories.length > 0 ? (
-        <View className="gap-0.5">
-          {view.categories.map((category) => (
-            <Text key={category.key} className="font-sans text-xs text-foreground-secondary">
-              {category.text}
-            </Text>
-          ))}
-        </View>
-      ) : null}
-      {view.notCounted ? (
-        <Text className="font-sans text-xs text-foreground-muted">{view.notCounted}</Text>
-      ) : null}
       <View className="gap-0.5 rounded-md border border-border-subtle px-3 py-2">
         <Text accessibilityRole="header" className="font-t3-medium text-xs text-foreground">
           Measured
         </Text>
         <Text className="font-sans text-xs text-foreground-secondary">
           {view.lastTurn
-            ? `Last captured turn ${props.time(view.lastTurn.capturedAt)} · ${view.lastTurn.model || "Model unknown"} · ${view.lastTurn.comparison}`
+            ? `Last captured turn ${props.time(view.lastTurn.capturedAt)} · ${view.lastTurn.model || "Model unknown"}`
             : "No turn captured yet."}
         </Text>
+        {view.lastTurn ? (
+          <>
+            <Text className="font-t3-medium text-xs text-foreground">
+              Injected context · {view.lastTurn.injectedSize}
+            </Text>
+            <Text className="font-sans text-xs text-foreground-secondary">
+              {view.lastTurn.comparison}
+            </Text>
+          </>
+        ) : null}
         {view.startingPrompt ? (
           <Text className="font-sans text-xs text-foreground-secondary">{view.startingPrompt}</Text>
         ) : null}
