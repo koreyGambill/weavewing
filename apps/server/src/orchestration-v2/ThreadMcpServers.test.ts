@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,6 +19,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadMcpServers from "./ThreadMcpServers.ts";
 
 const threadId = ThreadId.make("thread-mcp");
@@ -41,6 +43,17 @@ function layer(input: {
   return ThreadMcpServers.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              "managed-docs": {
+                enabled: false,
+                transport: { type: "http", url: "https://example.test/mcp", headers: [] },
+              },
+            },
+          }),
+        }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadRecords: () =>
             Effect.succeed({
@@ -101,6 +114,7 @@ it.effect("answers from the live session when it already loaded the connectors",
       layer({
         live: [
           server("t3-code", "dynamic"),
+          server("managed-docs", "dynamic"),
           server("claude.ai Fixture Board", "claudeai"),
           server("fixture-notes", "user"),
         ],
@@ -115,6 +129,7 @@ it.effect("probes for connectors a live session left out, and for a thread with 
   Effect.gen(function* () {
     const probe = Effect.succeed([
       server("fixture-notes", "user"),
+      server("managed-docs", "user"),
       server("claude.ai Fixture Board", "claudeai"),
     ]);
     const liveProbes: Array<string | null> = [];

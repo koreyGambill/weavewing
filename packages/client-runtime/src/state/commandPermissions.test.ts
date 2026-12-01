@@ -565,6 +565,38 @@ it.effect(
     }),
 );
 
+it.effect("requires both access management and thread permissions to hand off a conversation", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    const handoff = createCommandPermissions(runtime, ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
+    const command = { type: "thread.transfer" };
+    const scopes = [AuthAccessWriteScope, AuthOrchestrationReadScope];
+    registry.set(
+      sessions(env),
+      AsyncResult.success({
+        ...grant(false),
+        scopes,
+        permissions: scopes,
+      }),
+    );
+    expect(registry.get(handoff.permissionAtom(env, command))).toBe(false);
+    const denied = yield* handoff.authorize(registry, env, command).pipe(Effect.flip);
+    expect(denied.requiredPermission).toBe(AuthOrchestrationOperateScope);
+
+    const writable = [...scopes, AuthOrchestrationOperateScope];
+    registry.set(
+      sessions(env),
+      AsyncResult.success({
+        ...grant(false),
+        scopes: writable,
+        permissions: writable,
+      }),
+    );
+    expect(registry.get(handoff.permissionAtom(env, command))).toBe(true);
+    yield* handoff.authorize(registry, env, command);
+  }),
+);
+
 it.effect("requires access management to answer a link request", () =>
   Effect.gen(function* () {
     const registry = yield* setup;

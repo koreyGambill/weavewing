@@ -1,3 +1,5 @@
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -66,6 +68,8 @@ import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -894,6 +898,34 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
+  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
+    (presentation) => presentation.driverKind === instance.driver,
+  );
+  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
+    reportFailure: false,
+  });
+  const [savingUsageAccess, setSavingUsageAccess] = useState(false);
+  const updateUsageAccess = async (allowed: boolean) => {
+    if (environmentId === undefined) return;
+    setSavingUsageAccess(true);
+    const result = await mutateProviderInstance({
+      environmentId,
+      input: {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "setUsageAccess",
+          instanceId,
+          driver: instance.driver,
+          usageAccess: allowed ? "allowed" : "denied",
+        },
+      },
+    });
+    setSavingUsageAccess(false);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: "Could not save usage access" });
+    }
+  };
+
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);
     const { accentColor: _omit, ...rest } = instance;
@@ -1338,6 +1370,23 @@ export function ProviderInstanceCard({
             </div>
           }
         />
+        {readsUsage &&
+        projectOverride === undefined &&
+        environmentId !== undefined &&
+        (enabled || instance.usageAccess !== undefined) ? (
+          <SettingsRow
+            title="Usage access"
+            description={<UsageAccessReads driver={instance.driver} />}
+            control={
+              <Switch
+                checked={instance.usageAccess === "allowed"}
+                disabled={readOnly || savingUsageAccess}
+                onCheckedChange={(checked) => void updateUsageAccess(Boolean(checked))}
+                aria-label={`Usage access for ${displayName}`}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (

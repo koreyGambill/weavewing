@@ -16,6 +16,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
+  migrateSidebarRowItems,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -48,6 +49,30 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
+
+it.each(["sidebarRowItems", "threadRowItems"] as const)(
+  "migrates sidebar row visibility into %s without overwriting placements",
+  (key) => {
+    const migrated = migrateSidebarRowItems(
+      {
+        sidebarThreadRowItems: {
+          terminals: false,
+          environment: true,
+          branchName: true,
+          pullRequests: true,
+          glyph: false,
+          unknown: true,
+        },
+        [key]: { machine: "details" },
+      },
+      key,
+    );
+    expect(migrated).toEqual({
+      [key]: { terminal: "hidden", machine: "details", glyph: "hidden" },
+    });
+    expect(migrateSidebarRowItems(migrated, key)).toBe(migrated);
+  },
+);
 
 it("keeps remote media opt-in and accepts changes in both directions", () => {
   expect(decodeServerSettings({}).autoLoadRemoteMedia).toBe(false);
@@ -754,5 +779,26 @@ describe("Claude omitted built-in tools", () => {
       "SendMessage",
       "ListAgents",
     ]);
+  });
+});
+
+describe("Tools settings wire format", () => {
+  it("round-trips sparse tools settings and rejects overwriting T3's own server", () => {
+    const server = {
+      enabled: true,
+      transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+    };
+    const input = {
+      mcpServers: { docs: server },
+      disabledSkills: ["review"],
+      projectSettingsOverrides: {
+        project: { mcpServers: { docs: { enabled: false } }, disabledSkills: { review: false } },
+      },
+    };
+    expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
+    expect(decodeServerSettingsPatch(input)).toEqual(input);
+    expect(decodeServerSettings({})).toMatchObject({ mcpServers: {}, disabledSkills: [] });
+    expect(() => decodeServerSettingsPatch({ mcpServers: { "t3-code": server } })).toThrow();
+    expect(() => decodeServerSettings({ mcpServers: { "t3-code": server } })).toThrow();
   });
 });

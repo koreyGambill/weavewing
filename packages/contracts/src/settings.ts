@@ -74,6 +74,14 @@ import {
   SpeechModelUnloadTimeout,
   SpeechPostProcessingPromptSettings,
 } from "./speech.ts";
+import {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerName,
+  McpServerProjectOverrides,
+  McpServers,
+} from "./agentTools.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -508,6 +516,40 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const SidebarRowItems = Schema.Record(Schema.String, Schema.String);
+export type SidebarRowItems = typeof SidebarRowItems.Type;
+
+const isSidebarRowItemRecord = Schema.is(SidebarRowItems);
+const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+const legacyRowItemIds = {
+  glyph: "glyph",
+  project: "project",
+  provider: "provider",
+  environment: "machine",
+  branchName: "branch",
+  terminals: "terminal",
+  pullRequests: "pullRequests",
+  activityTime: "activityTime",
+} as const;
+
+/** Read placement overrides from device settings written before the shared row editor. */
+export function migrateSidebarRowItems(
+  input: unknown,
+  key: "sidebarRowItems" | "threadRowItems" = "sidebarRowItems",
+): unknown {
+  if (!isSettingsRecord(input) || !Object.hasOwn(input, "sidebarThreadRowItems")) return input;
+  const { sidebarThreadRowItems, ...settings } = input;
+  if (!isSettingsRecord(sidebarThreadRowItems)) return settings;
+  const placements = settings[key];
+  if (placements !== undefined && !isSidebarRowItemRecord(placements)) return settings;
+  const migrated: Record<string, string> = {};
+  for (const [oldId, id] of Object.entries(legacyRowItemIds)) {
+    const visible = sidebarThreadRowItems[oldId];
+    if (visible === false) migrated[id] = "hidden";
+  }
+  return { ...settings, [key]: { ...migrated, ...placements } };
+}
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -672,9 +714,7 @@ export const ClientSettingsSchema = Schema.Struct({
   // Sparse placement overrides and item order for sidebar thread rows. Values stay strings, and
   // missing or unknown ids and placements fall back to the client's defaults, so new items appear
   // for everyone and a downgrade never fails to decode.
-  sidebarRowItems: Schema.Record(Schema.String, Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
+  sidebarRowItems: SidebarRowItems.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sidebarRowItemOrder: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -1499,6 +1539,8 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "responseStreamingMode",
   "speechProjectCustomWords",
   "defaultTileLayoutId",
+  "mcpServers",
+  "disabledSkills",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1542,7 +1584,12 @@ export const ProjectSettingsOverrides = Schema.Struct({
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
+
+  // Sparse: merged per name over the environment's value, not a replacement.
+  mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
+  disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
+
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
 // Whole-entry writers must round-trip unknown keys; keep the type closed to catch misspellings.
@@ -1963,6 +2010,10 @@ export const ServerSettings = Schema.Struct({
 
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
+  /** MCP servers T3 adds to every provider session, keyed by server name. */
+  mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Skill names hidden from every agent on this environment. */
+  disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2366,6 +2417,12 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   outsideWorkspaceEditGrants: Schema.optionalKey(Schema.Array(OutsideWorkspaceEditGrant)),
   loadWatchers: Schema.optionalKey(LoadWatchers),
+  /**
+   * Each entry replaces one server; `null` removes it. A sensitive variable
+   * sent back with `valueRedacted` and no value keeps its stored secret.
+   */
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
+  disabledSkills: Schema.optionalKey(DisabledSkills),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2382,6 +2439,7 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
 
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
+  current?: Pick<ServerSettings, "projectSettingsOverrides">,
 ): ReadonlyArray<AuthEnvironmentScope> {
   let changesProviders = false;
   let changesSettings = false;
@@ -2395,7 +2453,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "providerInstances" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
-      key === "secretProviders"
+      key === "secretProviders" ||
+      key === "mcpServers"
     ) {
       changesProviders = true;
     } else {
@@ -2405,6 +2464,51 @@ export function requiredScopesForServerSettingsPatch(
   // Removing a secret provider also clears the settings fields that read from it.
   if (Object.values(patch.secretProviders ?? {}).some((entry) => entry === null)) {
     changesSettings = true;
+  }
+  // So does a project entry that carries its own server. Switching an
+  // inherited server off or on for a project is an ordinary setting.
+  if (
+    Object.entries(patch.projectSettingsOverrides ?? {}).some(([projectId, entry]) => {
+      const previous = current?.projectSettingsOverrides[projectId as ProjectId]?.mcpServers ?? {};
+      if (
+        (entry === null || entry.mcpServers !== undefined) &&
+        Object.entries(previous).some(
+          ([name, server]) =>
+            server.transport !== undefined && entry?.mcpServers?.[name]?.transport === undefined,
+        )
+      )
+        return true;
+      return Object.entries(entry?.mcpServers ?? {}).some(([name, server]) => {
+        if (server.transport === undefined) return false;
+        const stored =
+          current?.projectSettingsOverrides[projectId as ProjectId]?.mcpServers?.[name]?.transport;
+        const comparable = (transport: typeof stored, storedValue = false) =>
+          transport === undefined
+            ? undefined
+            : {
+                ...transport,
+                ...(transport.type === "stdio"
+                  ? {
+                      env: transport.env.map((variable) => ({
+                        ...variable,
+                        value: storedValue && variable.sensitive ? "" : variable.value,
+                      })),
+                    }
+                  : {
+                      headers: transport.headers.map((variable) => ({
+                        ...variable,
+                        value: storedValue && variable.sensitive ? "" : variable.value,
+                      })),
+                    }),
+              };
+        return (
+          stored === undefined ||
+          JSON.stringify(comparable(stored, true)) !== JSON.stringify(comparable(server.transport))
+        );
+      });
+    })
+  ) {
+    changesProviders = true;
   }
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
@@ -2493,7 +2597,7 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarRowDetailsLine: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
-  sidebarRowItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  sidebarRowItems: Schema.optionalKey(SidebarRowItems),
   sidebarRowItemOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),

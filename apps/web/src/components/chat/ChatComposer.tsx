@@ -1,3 +1,6 @@
+import { resolveThreadAgentTools } from "@t3tools/shared/projectSettings";
+import { useQuietThreadShell } from "../../state/entities";
+import { providerAgentTools } from "@t3tools/contracts";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -47,6 +50,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
@@ -137,8 +141,10 @@ import {
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   isPreviewableComposerVideo,
+  readComposerImageBytes,
   shouldHandleComposerAttachmentPaste,
 } from "./composerAttachmentFiles";
+import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
@@ -752,10 +758,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
-    expandImage: (imageId: string) => {
-      const preview = buildExpandedImagePreview(composerImages, imageId);
-      if (preview) onExpandImage(preview);
-    },
+    expandImage: previewDraftImage,
     openFile: setPreviewFileId,
     openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
     expandVideo: (fileId: string) => {
@@ -1005,9 +1008,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ));
   const showTrackAnswer =
     props.waitingCardsEnabled === true && (trackAnswerAvailable || answerDraft.track);
-  const selectedProviderSkills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
-    : NO_PROVIDER_SKILLS;
+  const toolOverrides = useQuietThreadShell(
+    activeThreadId ? { environmentId, threadId: activeThreadId } : null,
+  )?.toolOverrides;
+  const disabledSkills = providerAgentTools(selectedProviderStatus?.driver).skills
+    ? resolveThreadAgentTools(settings, activeProjectId, toolOverrides).disabledSkills
+    : [];
+  const disabledSkillNames = new Set(disabledSkills.map((name) => name.toLowerCase()));
+  const selectedProviderSkills = (
+    selectedProviderStatus
+      ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
+      : NO_PROVIDER_SKILLS
+  ).filter((skill) => !disabledSkillNames.has(skill.name.toLowerCase()));
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
@@ -1331,6 +1343,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addComposerDraftFiles(attachmentDraftTarget, files, {
       appendReference: questionAttachmentTarget === null,
     });
+
+  const commitImageEdit = useStableCallback(
+    (expectedTargetKey: string, image: ComposerImageAttachment, file: File | null) => {
+      if (
+        !composerMountedRef.current ||
+        attachmentTargetKey !== expectedTargetKey ||
+        (questionAttachmentTarget && activePendingIsResponding) ||
+        uncommittedSnapShotIds.includes(image.id)
+      )
+        return null;
+      const replacement = useComposerDraftStore
+        .getState()
+        .replaceImageFile(attachmentDraftTarget, image.id, image.file, file);
+      if (replacement) releaseAttachmentUpload(image.id);
+      return replacement;
+    },
+  );
+
+  function previewDraftImage(imageId: string) {
+    const preview = buildExpandedImagePreview(composerImages, imageId, (image) => {
+      if (
+        !["image/png", "image/jpeg", "image/webp"].includes(image.file.type) ||
+        uncommittedSnapShotIds.includes(image.id) ||
+        (questionAttachmentTarget && activePendingIsResponding)
+      )
+        return undefined;
+      return async (previous, file) => {
+        if (file === null) return commitImageEdit(attachmentTargetKey, previous, null);
+        const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
+        if (!prepared.ok) return null;
+        await readComposerImageBytes(prepared.file);
+        return commitImageEdit(attachmentTargetKey, previous, prepared.file);
+      };
+    });
+    if (preview) onExpandImage(preview);
+  }
 
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
@@ -2533,9 +2581,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     standaloneComposerImages.length > 0 ? (
       <ComposerRestingImagePreviews
         images={standaloneComposerImages}
-        allImages={composerImages}
         resolvedTheme={resolvedTheme}
-        onExpandImage={onExpandImage}
+        onPreviewDraftImage={previewDraftImage}
         onShowMore={expandMobileComposer}
       />
     ) : null;
@@ -3418,7 +3465,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       standaloneComposerImages.length > 0 ||
       preparingComposerImages.length > 0) ? (
       <ComposerAttachmentMediaRow
-        images={composerImages}
+        onPreviewDraftImage={previewDraftImage}
         expandedImages={standaloneComposerImages}
         preparingImages={preparingComposerImages}
         videos={composerVideos}

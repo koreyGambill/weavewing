@@ -199,6 +199,8 @@ export interface EnvironmentThreadShell {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  readonly continuedFrom?: NonNullable<OrchestrationV2ThreadShell["continuedFrom"]>;
+  readonly continuedOn?: NonNullable<OrchestrationV2ThreadShell["continuedOn"]>;
   readonly settledOverride: "settled" | "active" | null;
   readonly settledAt: string | null;
   readonly unsettledAt: string | null;
@@ -376,6 +378,8 @@ export function presentThreadShell(
     createdAt: iso(thread.createdAt),
     updatedAt,
     archivedAt: nullableIso(thread.archivedAt),
+    ...(thread.continuedFrom && { continuedFrom: thread.continuedFrom }),
+    ...(thread.continuedOn && { continuedOn: thread.continuedOn }),
     settledOverride: thread.settledOverride,
     settledAt: nullableIso(thread.settledAt),
     unsettledAt: nullableIso(thread.unsettledAt ?? null),

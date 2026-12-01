@@ -140,6 +140,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
 
   const markdownProps = {
     renderInsights: true,
+    previewCodeFences: true,
     cwd: ctx.markdownCwd,
     threadRef: ctx.threadRef ?? undefined,
     isStreaming: Boolean(row.message.streaming),
@@ -265,6 +266,7 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          previewCodeFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}

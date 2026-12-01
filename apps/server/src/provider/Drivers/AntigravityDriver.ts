@@ -120,6 +120,7 @@ export const AntigravityDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const digest = yield* Digest.Digest;
@@ -459,6 +460,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
         Effect.option,
       ),
+      usageAccess,
       authMethod: auth.authMethod,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),

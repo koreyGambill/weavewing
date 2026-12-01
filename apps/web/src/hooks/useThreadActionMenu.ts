@@ -51,6 +51,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { useThreadActions } from "./useThreadActions";
+import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -161,6 +162,8 @@ export function useThreadActionMenu(input: {
         supports,
         snoozePresets,
         canShareWithGuest,
+        canHandoffThread:
+          thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
         canChangeFolder: true,
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
@@ -332,6 +335,9 @@ export function useThreadActionMenu(input: {
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
+        case "handoff-thread":
+          openThreadHandoff(threadRef);
+          break;
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>

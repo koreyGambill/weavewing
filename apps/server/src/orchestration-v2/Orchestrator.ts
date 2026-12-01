@@ -22,6 +22,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  isIndefiniteThreadSnooze,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   EVIDENCE_PROMPT_ORIGIN_EVENT,
   type ChatAttachment,
@@ -4459,6 +4460,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { developmentEnvironment: { ...command.developmentEnvironment, selectedAt: now } }),
       activeProviderThreadId: null,
+      ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
@@ -5059,6 +5061,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
     }
+    if (command.type === "thread.archive" && command.handoff !== undefined) {
+      const sequence = yield* eventSink
+        .latestSequence({ threadId: command.threadId })
+        .pipe(mapDispatchError(command));
+      if (sequence !== command.handoff.snapshotSequence) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The source thread changed during the handoff.",
+        });
+      }
+    }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5503,13 +5517,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            ...(command.handoff !== undefined ? { continuedOn: command.handoff.target } : {}),
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
-        case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+        case "thread.unarchive": {
+          const { continuedOn: _continuedOn, ...rest } = thread;
+          return { ...rest, archivedAt: null, updatedAt: now };
+        }
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -5723,6 +5740,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
+            !isIndefiniteThreadSnooze(thread.snoozedUntil) &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
               ? {
@@ -6079,12 +6097,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
         case "provider.switch": {
-          // Tool overrides are relative to one Claude instance's defaults, so a handoff drops them.
-          const { toolOverrides: _toolOverrides, ...withoutToolOverrides } = thread;
+          const { toolOverrides, ...withoutToolOverrides } = thread;
+          const { mcpServers, skills } = toolOverrides ?? {};
+          const sharedOverrides =
+            mcpServers === undefined && skills === undefined
+              ? {}
+              : {
+                  toolOverrides: {
+                    enabledBuiltinTools: [],
+                    claudeAiConnectors: "default" as const,
+                    omittedMcpServers: [],
+                    ...(mcpServers === undefined ? {} : { mcpServers }),
+                    ...(skills === undefined ? {} : { skills }),
+                  },
+                };
           return {
             ...(thread.providerInstanceId === command.modelSelection.instanceId
               ? thread
-              : withoutToolOverrides),
+              : { ...withoutToolOverrides, ...sharedOverrides }),
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -6526,7 +6556,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const adapter = yield* providerAdapters
       .get(thread.providerInstanceId)
       .pipe(mapDispatchError(command));
-    if (adapter.driver !== "claudeAgent") return yield* reject("unsupported-provider");
+    if (
+      adapter.driver !== "claudeAgent" &&
+      (command.toolOverrides.enabledBuiltinTools.length > 0 ||
+        command.toolOverrides.claudeAiConnectors !== "default" ||
+        command.toolOverrides.omittedMcpServers.length > 0)
+    ) {
+      return yield* reject("unsupported-provider");
+    }
     const protectedRule = claudeMcpServerRule(T3_MCP_SERVER_NAME);
     for (const server of command.toolOverrides.omittedMcpServers) {
       const rule = claudeMcpServerRule(server);
@@ -8647,9 +8684,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // Background wakes and delegated completions continue work the user already snoozed, so
-    // only a message someone actually sent ends the snooze.
-    if (projection.thread.snoozedUntil != null && !automaticWake) {
+    // Notifications and completion messages can continue work while the row is snoozed.
+    if (
+      projection.thread.snoozedUntil != null &&
+      !automaticWake &&
+      (command.createdBy === "user" || !isIndefiniteThreadSnooze(projection.thread.snoozedUntil))
+    ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -12448,7 +12488,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         !unchanged &&
         command.secretStatus === "saved" &&
-        projection.thread.snoozedUntil != null
+        projection.thread.snoozedUntil != null &&
+        !isIndefiniteThreadSnooze(projection.thread.snoozedUntil)
       ) {
         yield* emit(
           events,
@@ -12588,7 +12629,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
             type: "link_request",
           };
-      if (!unchanged && command.linkStatus === "linked" && projection.thread.snoozedUntil != null) {
+      if (
+        !unchanged &&
+        command.linkStatus === "linked" &&
+        projection.thread.snoozedUntil != null &&
+        !isIndefiniteThreadSnooze(projection.thread.snoozedUntil)
+      ) {
         yield* emit(
           events,
           command,

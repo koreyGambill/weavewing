@@ -112,6 +112,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -128,7 +129,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       .current(DRIVER_KIND)
       .pipe(Effect.map(resolveClaudeModelCatalog));
     const processEnv = yield* mergeClaudeProcessEnvironment(
-      config,
+      { ...config, enabled },
       environment,
       process.env,
       "probe",
@@ -232,11 +233,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     const textGeneration = yield* makeClaudeTextGeneration(
       effectiveConfig,
-      yield* mergeClaudeProcessEnvironment(config, environment, process.env, "turn"),
+      yield* mergeClaudeProcessEnvironment(effectiveConfig, environment, process.env, "turn"),
       modelCatalog,
       modelRoutes.route,
     );
 
+    const readOrganizationId = Effect.flatMap(usageAccess, (allowed) =>
+      allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+    );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -245,7 +249,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
           Effect.flatMap((capabilities) =>
-            ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath).pipe(
+            readOrganizationId.pipe(
               Effect.map((workspaceId) => ({
                 _tag: "fresh" as const,
                 capabilities:
@@ -264,7 +268,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               Effect.flatMap((capabilities) =>
                 capabilities === undefined
                   ? Effect.fail(error)
-                  : ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath).pipe(
+                  : readOrganizationId.pipe(
                       Effect.flatMap((workspaceId) =>
                         workspaceId === capabilities.workspaceId
                           ? Effect.succeed({
@@ -302,12 +306,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           const catalog = yield* modelCatalog;
           let cachedUsageSample = false;
           const resolveCapabilities = Effect.gen(function* () {
-            const cached = yield* Cache.getSuccess(capabilitiesProbeCache, capabilitiesCacheKey);
+            const allowed = yield* usageAccess;
+            const key = `${capabilitiesCacheKey}\0${allowed}`;
+            const cached = yield* Cache.getSuccess(capabilitiesProbeCache, key);
             if (Option.isSome(cached)) {
               cachedUsageSample = cached.value.capabilities.usage !== undefined;
               return cached.value.capabilities;
             }
-            const result = yield* Cache.get(capabilitiesProbeCache, capabilitiesCacheKey);
+            const result = yield* Cache.get(capabilitiesProbeCache, key);
             return result.capabilities;
           });
           const provider = yield* checkClaudeProviderStatus(
@@ -318,7 +324,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             catalog,
             scopedLimitNames,
             (version) =>
-              ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(
+              Effect.flatMap(usageAccess, (allowed) =>
+                allowed
+                  ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                  : Effect.undefined,
+              ).pipe(
                 Effect.provideService(HttpClient.HttpClient, httpClient),
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
@@ -386,7 +396,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     )(
       function* (creditId) {
         const current = yield* snapshot.getSnapshot;
-        const credits = current.usageLimits?.resetCredits;
+        const credits = (yield* usageAccess) ? current.usageLimits?.resetCredits : undefined;
         const grantId =
           creditId === undefined
             ? credits?.nextCreditId

@@ -14,6 +14,7 @@ import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
+  FIXED_THREAD_ROW_ITEMS,
   moveThreadRowItem,
   orderedThreadRowItems,
   resolveThreadRowPlacement,
@@ -112,6 +113,26 @@ export function SidebarRowSettings() {
           )
         }
       >
+        <div className="mt-3 grid gap-2 pb-2 sm:grid-cols-3">
+          {FIXED_THREAD_ROW_ITEMS.map((item) => (
+            <label key={item.id} className="flex items-center justify-between gap-2 text-sm">
+              {item.label}
+              <Switch
+                aria-label={item.label}
+                checked={resolveThreadRowPlacement(settings.sidebarRowItems, item) !== "hidden"}
+                onCheckedChange={(checked) =>
+                  updateClientSettings({
+                    sidebarRowItems: setThreadRowPlacement(
+                      settings.sidebarRowItems,
+                      item,
+                      checked ? "title" : "hidden",
+                    ),
+                  })
+                }
+              />
+            </label>
+          ))}
+        </div>
         <div className="mt-3 pb-2">
           <DndContext
             sensors={sensors}

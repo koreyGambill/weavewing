@@ -5803,14 +5803,18 @@ describe("OrchestratorMcpService thread list", () => {
   const shell = (
     id: string,
     projectId: string,
-    snoozed: boolean,
+    snoozed: boolean | "indefinite",
     waiting = false,
     pinned = false,
   ) => ({
     ...liveThreadShell(ThreadId.make(id)),
     projectId: ProjectId.make(projectId),
     status: "completed" as const,
-    snoozedUntil: snoozed ? DateTime.makeUnsafe("2099-01-01T00:00:00Z") : null,
+    snoozedUntil: snoozed
+      ? DateTime.makeUnsafe(
+          snoozed === "indefinite" ? "9999-12-31T23:59:59.000Z" : "2099-01-01T00:00:00Z",
+        )
+      : null,
     pinnedAt: pinned ? DateTime.makeUnsafe("2026-01-01T00:00:00Z") : null,
     blockedOnThreadWait: waiting,
     pendingBackgroundTasks: waiting
@@ -5830,7 +5834,7 @@ describe("OrchestratorMcpService thread list", () => {
   const shells = [
     shell("thread:a-snoozed", "project:a", true),
     shell("thread:a-awake", "project:a", false),
-    shell("thread:b-snoozed", "project:b", true, true, true),
+    shell("thread:b-snoozed", "project:b", "indefinite", true, true),
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
       activityRunStatus: null,
@@ -5906,6 +5910,10 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => thread.pinned),
         [false, true],
+      );
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.snoozedIndefinitely),
+        [undefined, true],
       );
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.blockedOnThreadWait, thread.pendingBackgroundTasks]),

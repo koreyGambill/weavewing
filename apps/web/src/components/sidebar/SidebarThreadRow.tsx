@@ -38,6 +38,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -766,6 +767,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !props.isRouteThread;
   const rowLayout = useClientSettings(resolveSidebarRowLayout);
+  const rowVisibility = useClientSettings((settings) => settings.sidebarRowItems);
   const wrapTitle = useClientSettings((settings) => settings.sidebarThreadTitleWrap);
   const titleFit = wrapTitle
     ? cn("whitespace-normal break-words", variant !== "card" && "leading-6")
@@ -1413,9 +1415,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
   const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
   const detailsLocality = rowLayout.details.includes("machine") ? computerLocalityIcon : null;
+  const indefiniteWakeLabel =
+    variantAction === "unsnooze" && isIndefiniteThreadSnooze(thread.snoozedUntil)
+      ? props.snoozeWakeLabelText
+      : null;
   const detailsLine =
-    detailsItems.length === 0 && detailsAutomation === null && detailsWaiting === null ? null : (
+    detailsItems.length === 0 &&
+    detailsAutomation === null &&
+    detailsWaiting === null &&
+    indefiniteWakeLabel === null ? null : (
       <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+        {indefiniteWakeLabel !== null ? (
+          <span className="inline-flex min-w-0 shrink-0 items-center gap-1 text-info-foreground">
+            <AlarmClockIcon aria-hidden className="size-3 shrink-0" />
+            {indefiniteWakeLabel}
+          </span>
+        ) : null}
         <span className="-m-0.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden p-0.5">
           {detailsItems}
         </span>
@@ -1493,19 +1508,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {props.positionLabel}
                 </span>
               ) : null}
-              <ThreadGlyph
-                threadId={thread.id}
-                seed={thread.glyphSeed}
-                working={isThreadGlyphWorking(thread)}
-                attention={needsAttention}
-                className={cn("size-5 shrink-0", wrapTitle && "mt-0.5")}
-              />
-              {variant === "dense" && props.showProjectIcon && props.project ? (
+              {rowVisibility.glyph !== "hidden" ? (
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isThreadGlyphWorking(thread)}
+                  attention={needsAttention}
+                  className={cn("size-5 shrink-0", wrapTitle && "mt-0.5")}
+                />
+              ) : null}
+              {variant === "dense" &&
+              rowVisibility.project !== "hidden" &&
+              props.showProjectIcon &&
+              props.project ? (
                 <ProjectFavicon project={props.project} className="size-4 shrink-0" />
               ) : null}
               {draftIndicator}
               {title}
-              {scratchFolder !== null ? (
+              {rowVisibility.project !== "hidden" && scratchFolder !== null ? (
                 <span className="max-w-1/4 shrink truncate text-secondary-label text-xs">
                   {projectDisplayName}
                 </span>
@@ -1534,7 +1554,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
-                    {variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
+                    {indefiniteWakeLabel !== null ? null : variantAction === "unsnooze" &&
+                      props.snoozeWakeLabelText !== null ? (
                       <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                         {/* The clock tells a wake time from an age at a glance. */}
                         <AlarmClockIcon aria-hidden className="size-3" />
@@ -1568,7 +1589,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <TopStatusIcon icon={topStatus.icon} className="size-3" />
                         {topStatus.label}
                       </span>
-                    ) : (
+                    ) : rowVisibility.activityTime !== "hidden" ? (
                       <span className="text-xs">
                         <RelativeTimeLabel
                           timestamp={
@@ -1578,7 +1599,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           }
                         />
                       </span>
-                    )}
+                    ) : null}
                   </span>
                   {variantAction === "unsnooze" ? (
                     !props.snoozeSupported ? null : (
@@ -1703,13 +1724,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               ) : null}
               {draftIndicator}
-              {props.project ? (
+              {rowVisibility.project !== "hidden" && props.project ? (
                 <ProjectFavicon project={props.project} className="size-4 shrink-0" />
               ) : null}
               {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
               {pinIndicator}
-              {projectDisplayName ? (
+              {rowVisibility.project !== "hidden" && projectDisplayName ? (
                 <span
                   className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                 >
@@ -1787,9 +1808,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           ) : null}
                         </span>
                       )
-                    ) : (
+                    ) : rowVisibility.activityTime !== "hidden" ? (
                       <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                    )}
+                    ) : null}
                   </span>
                   {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
                     <span
@@ -1860,13 +1881,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 wrapTitle ? "items-start" : "items-center",
               )}
             >
-              <ThreadGlyph
-                threadId={thread.id}
-                seed={thread.glyphSeed}
-                working={isThreadGlyphWorking(thread)}
-                attention={needsAttention}
-                className="size-5 shrink-0"
-              />
+              {rowVisibility.glyph !== "hidden" ? (
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isThreadGlyphWorking(thread)}
+                  attention={needsAttention}
+                  className="size-5 shrink-0"
+                />
+              ) : null}
               {title}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">

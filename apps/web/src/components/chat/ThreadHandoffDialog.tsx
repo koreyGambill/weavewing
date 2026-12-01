@@ -1,0 +1,209 @@
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadHandoffResult,
+} from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
+import { useState } from "react";
+
+import { randomUUID } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { CONNECT_COMPUTER_HASH } from "../settings/environments/connectWizardStore";
+import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+
+export function ThreadHandoffDialogHost() {
+  const thread = useAtomValue(handoffThreadDialogAtom);
+  return thread && <ThreadHandoffDialog key={JSON.stringify(thread)} thread={thread} />;
+}
+
+export function ThreadHandoffLink({
+  thread,
+  direction,
+}: {
+  readonly thread: ScopedThreadRef & { readonly environmentLabel: string };
+  readonly direction: "from" | "on";
+}) {
+  const { presentation } = useEnvironmentPresentation(thread.environmentId);
+  const label = presentation?.entry.target.label ?? thread.environmentLabel;
+  const connected = presentation?.connection.phase === "connected";
+  const text = direction === "from" ? `Continued from ${label}` : `Continued on ${label}`;
+  return connected ? (
+    <Link
+      to="/$environmentId/$threadId"
+      params={{ environmentId: thread.environmentId, threadId: thread.threadId }}
+      className="max-w-40 shrink-0 truncate text-xs text-muted-foreground underline-offset-4 hover:underline"
+    >
+      {text}
+    </Link>
+  ) : (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span tabIndex={0} className="max-w-40 shrink-0 truncate text-xs text-muted-foreground" />
+        }
+      >
+        {text}
+      </TooltipTrigger>
+      <TooltipPopup>Pair this client with the other machine to open the thread.</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
+  const links = useEnvironmentQuery(
+    peerLinkEnvironment.list({ environmentId: thread.environmentId, input: {} }),
+  );
+  const move = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
+    reportFailure: false,
+  });
+  const [pending, setPending] = useState<EnvironmentId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ThreadHandoffResult | null>(null);
+  const close = () => appAtomRegistry.set(handoffThreadDialogAtom, null);
+  const { presentation: destination } = useEnvironmentPresentation(result?.environmentId ?? null);
+  const destinationConnected = destination?.connection.phase === "connected";
+  const destinationLabel = destination?.entry.target.label ?? result?.environmentLabel;
+  const targets =
+    links.data?.links.filter(
+      (link) => link.access !== "read-only" && link.status === "reachable",
+    ) ?? [];
+
+  const submit = async (destination: EnvironmentId) => {
+    setPending(destination);
+    setError(null);
+    const outcome = await move({
+      environmentId: thread.environmentId,
+      input: {
+        type: "thread.transfer",
+        commandId: CommandId.make(randomUUID()),
+        threadId: thread.threadId,
+        destination,
+      },
+    });
+    if (outcome._tag === "Success") {
+      if (outcome.value.continuation) setResult(outcome.value.continuation);
+      else setError("The server did not return a destination thread.");
+    } else {
+      const cause = squashAtomCommandFailure(outcome);
+      setError(cause instanceof Error ? cause.message : "The handoff failed. Try again.");
+    }
+    setPending(null);
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && pending === null) close();
+      }}
+    >
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {result ? "Conversation handed off" : "Continue on another machine"}
+          </DialogTitle>
+          <DialogDescription>
+            {result
+              ? result.sourceArchived
+                ? `The conversation is on ${destinationLabel}. The source thread is archived.`
+                : `The conversation is on ${destinationLabel}. The source thread is still open.`
+              : "Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here."}
+          </DialogDescription>
+        </DialogHeader>
+        {result ? (
+          <>
+            {destinationConnected ? null : (
+              <DialogPanel>
+                <p className="text-sm text-muted-foreground">
+                  This client isn’t connected to {destinationLabel}. Open Weavewing on that machine
+                  to find the thread, or get a pairing link from it and connect here.
+                </p>
+              </DialogPanel>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={close}>
+                Done
+              </Button>
+              {destinationConnected ? (
+                <Button
+                  render={
+                    <Link
+                      to="/$environmentId/$threadId"
+                      params={{ environmentId: result.environmentId, threadId: result.threadId }}
+                      onClick={close}
+                    />
+                  }
+                >
+                  Open destination thread
+                </Button>
+              ) : (
+                <Button
+                  render={
+                    <Link to="/settings/connections" hash={CONNECT_COMPUTER_HASH} onClick={close} />
+                  }
+                >
+                  Connect to machine
+                </Button>
+              )}
+            </DialogFooter>
+          </>
+        ) : (
+          <DialogPanel>
+            <div className="grid gap-2">
+              {links.error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {links.error}
+                </p>
+              )}
+              {links.data === null && links.error === null && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Checking linked machines…
+                </p>
+              )}
+              {links.data !== null && targets.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Add a reachable link with write access in Settings → Environments.
+                </p>
+              )}
+              {targets.map((link) => (
+                <Button
+                  key={link.environmentId}
+                  variant="outline"
+                  disabled={pending !== null}
+                  onClick={() => void submit(link.environmentId)}
+                >
+                  {pending === link.environmentId
+                    ? `Moving to ${link.label}…`
+                    : `Continue on ${link.label}`}
+                </Button>
+              ))}
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+            </div>
+          </DialogPanel>
+        )}
+      </DialogPopup>
+    </Dialog>
+  );
+}

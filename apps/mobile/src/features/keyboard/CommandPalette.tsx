@@ -1,3 +1,4 @@
+import { openThreadHandoff, useCanHandoffThread } from "../threads/ThreadHandoffSheet";
 import { rankPickerProjects } from "@t3tools/client-runtime/project-picker";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -235,6 +236,7 @@ export function CommandPalette(props: {
   const delegatedUnderParent = useDelegatedUnderParent();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
+  const canHandoffThread = useCanHandoffThread(activeThreadRef?.environmentId ?? null);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -399,6 +401,15 @@ export function CommandPalette(props: {
           }),
       });
     }
+    if (activeThreadRef && activeThread && activeThread.archivedAt === null && canHandoffThread) {
+      actions.push({
+        key: "handoff-thread",
+        kind: "action",
+        title: "Continue on another machine…",
+        searchTerms: ["handoff", "move", "machine", "transfer"],
+        run: () => openThreadHandoff(activeThreadRef),
+      });
+    }
     if (activeThreadRef) {
       const threadActions = [
         ["files", "Go to file", ["open", "files", "browse", "search"]],
@@ -487,6 +498,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    canHandoffThread,
     environments.length,
     canTriage,
     navigation,

@@ -14,15 +14,18 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { managedToolsForThread } from "@t3tools/client-runtime/providerSkills";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { WrenchIcon } from "lucide-react";
 import { type Ref, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
+import { useEnvironmentProviders } from "../../state/environments";
+import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -64,6 +67,7 @@ export interface ComposerToolsThread {
   readonly pendingBackgroundTasks: ReadonlyArray<unknown>;
 }
 
+const NO_CLAUDE_TOOLS = { omittedBuiltinTools: [], claudeAiConnectors: "off" } as const;
 const NO_INVENTORY_ATOM: Atom.Atom<
   AsyncResult.AsyncResult<OrchestrationV2ListThreadMcpServersResult, unknown>
 > = Atom.make(AsyncResult.initial<OrchestrationV2ListThreadMcpServersResult, unknown>()).pipe(
@@ -77,21 +81,38 @@ const NO_INVENTORY_ATOM: Atom.Atom<
 export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): ComposerRowItem {
   const environmentId = threadRef?.environmentId ?? null;
   const shell = useQuietThreadShell(threadRef);
+  const project = useProject(
+    environmentId !== null && shell !== null ? { environmentId, projectId: shell.projectId } : null,
+  );
   const configs = useServerConfigs();
+  const providerCatalogs = useEnvironmentProviders();
   const config = environmentId === null ? undefined : configs.get(environmentId);
   const controlRef = useRef<ComposerToolsControlHandle>(null);
   const provider = shell === null ? null : threadToolsProvider(config, shell.providerInstanceId);
+  const managed =
+    config && shell && environmentId !== null
+      ? managedToolsForThread(
+          config,
+          providerCatalogs.get(environmentId) ?? [],
+          shell.projectId,
+          shell.providerInstanceId,
+          shell.worktreePath ?? project?.workspaceRoot ?? null,
+        )
+      : [];
+  const available = provider !== null || managed.length > 0;
   return {
     id: "tools",
     priority: COMPOSER_ROW_PRIORITY.tools,
-    hidden: environmentId === null || shell === null || provider === null,
+    hidden: environmentId === null || shell === null || !available,
     renderRowItem: () =>
-      environmentId !== null && shell !== null && provider !== null ? (
+      environmentId !== null && shell !== null && available ? (
         <ComposerToolsControl
           ref={controlRef}
           environmentId={environmentId}
           thread={shell}
-          provider={provider}
+          provider={provider ?? NO_CLAUDE_TOOLS}
+          showClaudeTools={provider !== null}
+          managed={managed}
         />
       ) : null,
     renderMenuRow: ({ openPopover, setValueElement }) => (
@@ -113,10 +134,14 @@ export function ComposerToolsControl({
   environmentId,
   thread,
   provider,
+  showClaudeTools = true,
+  managed = [],
 }: {
   ref?: Ref<ComposerToolsControlHandle>;
   environmentId: EnvironmentId;
   thread: ComposerToolsThread;
+  showClaudeTools?: boolean;
+  managed?: ReturnType<typeof managedToolsForThread>;
   provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
 }) {
   const [open, setOpen] = useState(false);
@@ -129,12 +154,19 @@ export function ComposerToolsControl({
   } | null>(null);
   const saved = thread.toolOverrides ?? EMPTY_TOOL_OVERRIDES;
   const stagedValue = staged?.threadId === thread.id ? staged.value : saved;
-  const label = toolsLabel(provider, thread.toolOverrides);
+  const label = toolsLabel(showClaudeTools ? provider : null, thread.toolOverrides);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <ComposerControl size="xs" aria-label={`${label.text}. Change tools for this thread`} />
+          <ComposerControl
+            size="xs"
+            aria-label={
+              label.text
+                ? `${label.text}. Change tools for this thread`
+                : "Change tools for this thread"
+            }
+          />
         }
         data-thread-tools-trigger=""
       >
@@ -160,6 +192,8 @@ export function ComposerToolsControl({
             environmentId={environmentId}
             thread={thread}
             provider={provider}
+            showClaudeTools={showClaudeTools}
+            managed={managed}
             saved={saved}
             staged={stagedValue}
             onStage={(value) => setStaged({ threadId: thread.id, value })}
@@ -178,6 +212,8 @@ function ToolsPopoverContent({
   environmentId,
   thread,
   provider,
+  showClaudeTools,
+  managed,
   saved,
   staged,
   onStage,
@@ -185,6 +221,8 @@ function ToolsPopoverContent({
 }: {
   environmentId: EnvironmentId;
   thread: ComposerToolsThread;
+  showClaudeTools: boolean;
+  managed: ReturnType<typeof managedToolsForThread>;
   provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
@@ -203,9 +241,10 @@ function ToolsPopoverContent({
     orchestrationEnvironment.threadMcpServers.permissionAtom(environmentId),
   );
   // Mounted only while the popover is open; closing it or switching threads drops the request.
-  const inventoryAtom = canList
-    ? orchestrationEnvironment.threadMcpServers({ environmentId, input: { threadId: thread.id } })
-    : NO_INVENTORY_ATOM;
+  const inventoryAtom =
+    canList && showClaudeTools
+      ? orchestrationEnvironment.threadMcpServers({ environmentId, input: { threadId: thread.id } })
+      : NO_INVENTORY_ATOM;
   const inventory = useAtomValue(inventoryAtom);
   const retryInventory = useAtomRefresh(inventoryAtom);
   const servers = AsyncResult.isSuccess(inventory) ? inventory.value.servers : [];
@@ -220,7 +259,8 @@ function ToolsPopoverContent({
     backgroundWork: thread.pendingBackgroundTasks.length > 0,
   });
   const [sending, setSending] = useState(false);
-  const reload = async () => {
+  const [skillFilter, setSkillFilter] = useState("");
+  const restart = async () => {
     setSending(true);
     setFailure(null);
     const result = await setToolOverrides({
@@ -231,7 +271,7 @@ function ToolsPopoverContent({
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      setFailure(error instanceof Error ? error.message : "Could not reload the session.");
+      setFailure(error instanceof Error ? error.message : "Could not restart the agent session.");
       return;
     }
     toastManager.add({ type: "success", title: threadToolOverridesNotice(staged) });
@@ -239,50 +279,104 @@ function ToolsPopoverContent({
   };
   return (
     // The popup caps its height at the space beside the anchor; the lists scroll inside that
-    // cap so the footer and its Reload session button stay in view.
+    // cap so the footer and its Restart agent session button stay in view.
     <div className="flex max-h-[calc(var(--available-height)-2px)] flex-col">
       <header className="shrink-0 border-b px-3 pt-2.5 pb-2">
         <h2 className="font-semibold text-sm">Tools for this thread</h2>
         <p className="text-muted-foreground text-xs">
-          Switch a left-out tool on, or a server off, for this thread only. Token figures are
-          estimates of the context each adds.
+          Changes apply after the agent session restarts.
         </p>
       </header>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
-        {rows.length === 0 ? (
-          <p className="px-3 py-2 text-muted-foreground text-xs">
-            No built-in tools are left out for this provider.
-          </p>
-        ) : (
-          <ul className="divide-y" aria-label="Built-in tools">
-            {rows.map((row) => (
-              <ToolSwitchRow
-                key={row.key}
-                label={row.label}
-                description={row.description}
-                estimatedTokens={row.estimatedTokens}
-                on={isRowOn(row, staged)}
-                onChange={(on) => onStage(withRowSwitched(staged, row.key, on))}
-              />
-            ))}
-          </ul>
+        {showClaudeTools &&
+          (rows.length === 0 ? (
+            <p className="px-3 py-2 text-muted-foreground text-xs">
+              No built-in tools are left out for this provider.
+            </p>
+          ) : (
+            <ul className="divide-y" aria-label="Built-in tools">
+              {rows.map((row) => (
+                <ToolSwitchRow
+                  key={row.key}
+                  label={row.label}
+                  description={row.description}
+                  estimatedTokens={row.estimatedTokens}
+                  on={isRowOn(row, staged)}
+                  onChange={(on) => onStage(withRowSwitched(staged, row.key, on))}
+                />
+              ))}
+            </ul>
+          ))}
+        {showClaudeTools && (
+          <McpServersSection
+            canList={canList}
+            inventory={inventory}
+            onRetry={retryInventory}
+            provider={provider}
+            saved={saved}
+            staged={staged}
+            onStage={onStage}
+          />
         )}
-        <McpServersSection
-          canList={canList}
-          inventory={inventory}
-          onRetry={retryInventory}
-          provider={provider}
-          saved={saved}
-          staged={staged}
-          onStage={onStage}
-        />
+        {(["mcpServers", "skills"] as const).map((kind) => {
+          const entries = managed.filter((entry) => entry.kind === kind);
+          if (entries.length === 0) return null;
+          const title = kind === "skills" ? "Skills" : "MCP servers from Settings";
+          const query = kind === "skills" ? skillFilter.trim().toLowerCase() : "";
+          const visible = entries.filter(({ name }) => name.toLowerCase().includes(query));
+          return (
+            <section key={kind} aria-label={title}>
+              <h3 className="border-y px-3 py-2 text-sm font-medium">{title}</h3>
+              {kind === "skills" && entries.length > 10 && (
+                <div className="px-3 py-2">
+                  <Input
+                    size="sm"
+                    aria-label="Filter skills"
+                    placeholder="Filter skills"
+                    value={skillFilter}
+                    onChange={(event) => setSkillFilter(event.target.value)}
+                  />
+                </div>
+              )}
+              {visible.length === 0 && (
+                <p className="px-3 py-2 text-xs text-muted-foreground">No matching skills.</p>
+              )}
+              <ul className="divide-y">
+                {visible.map(({ name, enabled }) => (
+                  <li key={name}>
+                    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-accent/50">
+                      <Switch
+                        size="sm"
+                        checked={
+                          typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled
+                        }
+                        onCheckedChange={(on) => {
+                          const switches: Record<string, boolean> = { ...staged[kind] };
+                          if (on === enabled) delete switches[name];
+                          else switches[name] = on;
+                          onStage({ ...staged, [kind]: switches });
+                        }}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
+                      {typeof staged[kind]?.[name] === "boolean" && (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          Set for this thread
+                        </span>
+                      )}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
       </div>
       <ToolsFooter
         state={footer}
         permitted={permitted}
         failure={failure}
         sending={sending}
-        onReload={() => void reload()}
+        onRestart={() => void restart()}
       />
     </div>
   );
@@ -438,7 +532,7 @@ function ToolSwitchRow({
 }: {
   label: string;
   description: string;
-  estimatedTokens: number;
+  estimatedTokens?: number;
   on: boolean;
   onChange: (on: boolean) => void;
   asListItem?: boolean;
@@ -450,9 +544,11 @@ function ToolSwitchRow({
         <span className="block font-medium text-sm">{label}</span>
         <span className="block text-muted-foreground text-xs">{description}</span>
       </span>
-      <span className="pt-0.5 font-mono text-muted-foreground text-xs tabular-nums">
-        ~{formatTokenEstimate(estimatedTokens)}
-      </span>
+      {estimatedTokens === undefined ? null : (
+        <span className="pt-0.5 font-mono text-muted-foreground text-xs tabular-nums">
+          ~{formatTokenEstimate(estimatedTokens)}
+        </span>
+      )}
     </label>
   );
   return asListItem ? <li>{content}</li> : content;
@@ -463,13 +559,13 @@ function ToolsFooter({
   permitted,
   failure,
   sending,
-  onReload,
+  onRestart,
 }: {
   state: ToolsFooterState;
   permitted: boolean;
   failure: string | null;
   sending: boolean;
-  onReload: () => void;
+  onRestart: () => void;
 }) {
   const blocked = state.kind === "running" || state.kind === "background";
   return (
@@ -477,19 +573,19 @@ function ToolsFooter({
       <div className="min-w-0 flex-1 text-xs" aria-live="polite">
         {state.kind === "running" ? (
           <p className="text-warning-foreground">
-            A turn is running. Stop it or wait for it to finish, then reload. Your switches are
-            kept.
+            A turn is running. Stop it or wait for it to finish, then restart the agent session.
+            Your switches are kept.
           </p>
         ) : state.kind === "background" ? (
           <p className="text-warning-foreground">
-            This session is running background agents or commands that a reload would end. Wait for
+            This session is running background agents or commands that a restart would end. Wait for
             them, or press Stop.
           </p>
         ) : state.kind === "unchanged" ? (
           <>
             <p>Nothing changed</p>
             <p className="text-muted-foreground">
-              Reload anyway to pick up changed settings, skills or MCP servers.
+              Restart the agent session to pick up changed settings, skills or MCP servers.
             </p>
           </>
         ) : (
@@ -510,9 +606,9 @@ function ToolsFooter({
         size="xs"
         variant={state.kind === "unchanged" ? "outline" : "default"}
         disabled={blocked || sending || !permitted}
-        onClick={onReload}
+        onClick={onRestart}
       >
-        Reload session
+        Restart agent session
       </Button>
     </footer>
   );

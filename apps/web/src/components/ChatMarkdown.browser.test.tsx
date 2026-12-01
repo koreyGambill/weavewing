@@ -1,5 +1,5 @@
 import { MISSING_FILE_ACCESS_MESSAGE } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { artifactHtmlDocument, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -187,6 +187,72 @@ function setup() {
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
+
+it.each([
+  ["markdown", "# Fence heading", "Fence heading"],
+  [
+    "html",
+    '<h2>Fence heading</h2><script>document.body.dataset.ran = "yes"</script>' +
+      '<link rel="preconnect" href="https://example.invalid"><a href="https://example.invalid"><span>Offsite</span></a>' +
+      '<meta name="blocked" content="yes"><form><input></form>',
+    "Fence heading",
+  ],
+  [
+    "svg",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="30"><text y="20">Fence heading</text></svg>',
+    "Fence heading",
+  ],
+])("toggles a %s fence between source and preview", async (language, source, heading) => {
+  setup();
+  const props = { previewCodeFences: true };
+  await using screen = await renderText(["```" + language, source, "```"].join("\n"), props);
+  const preview = screen.getByRole("button", { name: "Show preview" });
+  await expect.element(preview).toBeVisible();
+  await preview.click();
+  if (language === "markdown") {
+    await expect.element(screen.getByRole("heading", { name: heading })).toBeVisible();
+  } else {
+    const frame = screen.container.querySelector("iframe")!;
+    expect(frame).toHaveAttribute("title", `${language.toUpperCase()} preview`);
+    expect(frame.sandbox.contains("allow-scripts")).toBe(false);
+    const previewDocument = document.createElement("template");
+    previewDocument.innerHTML = frame.srcdoc;
+    expect(
+      previewDocument.content.querySelector(language === "html" ? "h2" : "svg text"),
+    ).toHaveTextContent(heading);
+    expect(
+      previewDocument.content.querySelector("script, a[href], link, meta[name=blocked], form"),
+    ).toBeNull();
+    const policy = 'meta[http-equiv="Content-Security-Policy"]';
+    const sharedDocument = new DOMParser().parseFromString(
+      artifactHtmlDocument("", "light"),
+      "text/html",
+    );
+    expect(previewDocument.content.querySelector(policy)?.getAttribute("content")).toBe(
+      sharedDocument.querySelector(policy)?.getAttribute("content"),
+    );
+  }
+  await screen.getByRole("button", { name: "Show source" }).click();
+  await expect.element(preview).toBeVisible();
+});
+
+it("fits short markup and caps tall or viewport-height markup at 320 pixels", async () => {
+  setup();
+  const text = ["<p>Short</p>", '<div style="height:200vh">Tall</div>']
+    .map((code) => ["```html", code, "```"].join("\n"))
+    .join("\n\n");
+  await using screen = await renderText(text, { previewCodeFences: true });
+  const controls = screen.getByRole("button", { name: "Show preview" });
+  await controls.first().click();
+  await controls.first().click();
+  await vi.waitFor(() => {
+    const [short, tall] = screen.container.querySelectorAll("iframe");
+    expect(short?.parentElement?.clientHeight).toBeGreaterThan(0);
+    expect(short?.parentElement?.clientHeight).toBeLessThan(120);
+    expect(short?.clientHeight).toBe(320);
+    expect(tall?.parentElement?.clientHeight).toBe(320);
+  });
+});
 
 function buttonsLabelled(container: HTMLElement, label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(

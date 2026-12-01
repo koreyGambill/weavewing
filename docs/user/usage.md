@@ -1,5 +1,7 @@
 # Usage and limits
 
+The first time you open Usage after updating, choose which agents Weavewing may read usage from. The choice is saved per agent and environment. You can change it in **Settings → Providers**. Your thread API cost comes from turns already recorded in Weavewing and is available independently of this choice.
+
 Open **Usage** from the sidebar or the command palette, or press `mod+u` on web and
 desktop when the terminal is not focused. Customize `usage.open` in
 **Settings → Keybindings**.
@@ -29,7 +31,8 @@ Cursor reads account usage from Cursor's API for the account you signed in with 
 account counts once across connected environments. T3 does not estimate missing tokens from
 conversation text.
 
-Usage includes each configured account's history, including disabled accounts. Custom homes follow
+Usage includes history for accounts you allowed, even when you disable the account. If you move
+the default account to a custom home, its grant also covers the original home. Custom homes follow
 the account's home setting or its `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, or `GROK_HOME` environment
 variable. Pi reads `~/.pi/agent/sessions`, or the `sessions` directory under
 `PI_CODING_AGENT_DIR`. Set `PI_CODING_AGENT_SESSION_DIR` to read a different session directory.

@@ -14,7 +14,7 @@ import {
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings, resolveThreadAgentTools } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -309,7 +309,8 @@ const make = Effect.gen(function* () {
 
     const convention = FILE_CONVENTIONS[driver];
     const home = yield* HostProcess.HomeDirectory;
-    const entry = (yield* settings.getSettings.pipe(Effect.option)).pipe(
+    const configuration = yield* settings.getSettings.pipe(Effect.option);
+    const entry = configuration.pipe(
       Option.flatMap((value) => Option.fromNullishOr(value.providerInstances[instanceId])),
       Option.getOrUndefined,
     );
@@ -373,7 +374,18 @@ const make = Effect.gen(function* () {
         notes.push("Claude Code also reads CLAUDE.md files above $HOME; this preview stops there.");
     }
 
-    const skills = yield* skillSources.list({ instanceId, driver, entry, cwd, configDir });
+    const skills = yield* skillSources.list({
+      instanceId,
+      driver,
+      entry,
+      cwd,
+      configDir,
+      disabledSkills: Option.match(configuration, {
+        onNone: () => [],
+        onSome: (value) =>
+          resolveThreadAgentTools(value, projectId, thread?.toolOverrides).disabledSkills,
+      }),
+    });
     for (const skill of skills.skills) {
       const also = skill.duplicates.length > 0 ? ` · also ${skill.duplicates.join(", ")}` : "";
       push(

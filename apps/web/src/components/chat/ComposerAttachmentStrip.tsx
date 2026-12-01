@@ -135,7 +135,7 @@ function SnapShotAttachmentFrame({
 
 /** Image, SnapShot and video tiles above the composer editor. */
 export function ComposerAttachmentMediaRow({
-  images,
+  onPreviewDraftImage,
   expandedImages,
   preparingImages,
   videos,
@@ -154,7 +154,7 @@ export function ComposerAttachmentMediaRow({
   onRemoveImage,
   onRemoveFile,
 }: {
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
+  readonly onPreviewDraftImage: (imageId: string) => void;
   readonly expandedImages: ReadonlyArray<ComposerImageAttachment>;
   readonly preparingImages: ReadonlyArray<PreparingComposerImage>;
   readonly videos: ReadonlyArray<ComposerFileAttachment>;
@@ -224,11 +224,7 @@ export function ComposerAttachmentMediaRow({
                   className={cn("h-full w-full", ready && "cursor-zoom-in")}
                   aria-label={`Preview ${image.name}`}
                   disabled={!ready}
-                  onClick={() => {
-                    const preview = buildExpandedImagePreview(images, image.id);
-                    if (!preview) return;
-                    onExpandImage(preview);
-                  }}
+                  onClick={() => onPreviewDraftImage(image.id)}
                 >
                   <ComposerImageThumbnail
                     file={image.file}
@@ -584,15 +580,13 @@ export function ComposerFilePreviewDialog({
 /** Thumbnails beside the single-line prompt while the composer rests. */
 export function ComposerRestingImagePreviews({
   images,
-  allImages,
   resolvedTheme,
-  onExpandImage,
+  onPreviewDraftImage,
   onShowMore,
 }: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
-  readonly allImages: ReadonlyArray<ComposerImageAttachment>;
   readonly resolvedTheme: "light" | "dark";
-  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onPreviewDraftImage: (imageId: string) => void;
   readonly onShowMore: () => void;
 }) {
   const counts = getRestingComposerImagePreviewCounts(images.length);
@@ -606,10 +600,7 @@ export function ComposerRestingImagePreviews({
           className="relative size-7 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border/70 bg-muted/60"
           aria-label={`Preview ${image.name}`}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            const preview = buildExpandedImagePreview(allImages, image.id);
-            if (preview) onExpandImage(preview);
-          }}
+          onClick={() => onPreviewDraftImage(image.id)}
         >
           {image.previewUrl ? (
             <ComposerImageThumbnail

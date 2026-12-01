@@ -37,6 +37,7 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | "handoff-thread"
   | "archive"
   | "delete";
 
@@ -80,6 +81,7 @@ export function buildDraftActionMenuItems(options: {
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
+  readonly canHandoffThread?: boolean;
   readonly canFind?: boolean;
   readonly canOpenChanges?: boolean;
   readonly showThreadTools?: boolean;
@@ -127,6 +129,7 @@ export interface ThreadActionMenuState {
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   if (action.startsWith("group")) return false;
   return ![
+    "handoff-thread",
     "move-up",
     "move-down",
     "find",
@@ -321,6 +324,16 @@ export function buildThreadActionMenuItems(
       ],
     },
     { id: "project-settings", label: "Project settings", icon: "settings" },
+    ...(state.canHandoffThread
+      ? [
+          {
+            id: "handoff-thread" as const,
+            label: "Continue on another machine…",
+            icon: "arrow-right",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
     {
       id: "archive",
       label: "Archive thread",

@@ -1,5 +1,8 @@
 import {
+  defaultInstanceIdForDriver,
+  isManagedDriverAllowed,
   type ProviderInstanceConfig,
+  resolveProviderInstanceEnabled,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
@@ -341,17 +344,39 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const usageEntries = (
+    driver: Pick<ProviderDriver<unknown, unknown, unknown>, "driverKind" | "metadata">,
+    settings: ServerSettingsValue,
+  ) => {
+    if (!isManagedDriverAllowed(settingsService.managedPolicy, driver.driverKind)) return [];
+    const entries = Object.entries(settings.providerInstances).filter(
+      ([, instance]) => instance.driver === driver.driverKind,
+    );
+    const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+    const defaultInstance = { driver: driver.driverKind };
+    if (
+      driver.metadata.hasDefaultInstance !== false &&
+      !Object.hasOwn(settings.providerInstances, defaultId) &&
+      resolveProviderInstanceEnabled(defaultInstance)
+    ) {
+      entries.push([defaultId, defaultInstance]);
+    }
+    return entries;
+  };
+
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
   ) {
-    const entries: Array<
-      readonly [ProviderInstanceId, Pick<ProviderInstanceConfig, "config" | "environment">, boolean]
-    > = Object.entries(settings.providerInstances)
-      .filter(([, instance]) => instance.driver === driver.driverKind)
-      .map(([id, instance]) => [ProviderInstanceId.make(id), instance, true] as const);
-    // History in the driver's default home stays counted after every instance moves elsewhere; readers dedupe shared directories.
-    entries.push([ProviderInstanceId.make(driver.driverKind), {}, false]);
+    const entries: Array<readonly [ProviderInstanceId, ProviderInstanceConfig, boolean]> =
+      usageEntries(driver, settings)
+        .filter(([, instance]) => instance.usageAccess === "allowed")
+        .map(([id, instance]) => [ProviderInstanceId.make(id), instance, true]);
+    const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+    // The default account's grant covers its original home after it moves to a custom one.
+    if (entries.some(([id]) => id === defaultId)) {
+      entries.push([defaultId, { driver: driver.driverKind }, false]);
+    }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries,
@@ -773,7 +798,15 @@ export const make = Effect.gen(function* () {
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
           Effect.flatMap((instances) =>
-            reader.scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }),
+            instances.length === 0
+              ? Effect.succeed([])
+              : reader.scan({
+                  instances,
+                  settings,
+                  windowStartMs,
+                  retentionCutoffMs,
+                  awaitRefresh,
+                }),
           ),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>
@@ -1138,6 +1171,13 @@ export const make = Effect.gen(function* () {
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      accessRequests: BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
+        usageEntries(driver, settings).flatMap(([id, instance]) =>
+          instance.usageAccess === undefined
+            ? [{ instanceId: ProviderInstanceId.make(id), driver: driver.driverKind }]
+            : [],
+        ),
+      ),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
     } satisfies UsageSummary;
     return { summary, fromMemory };

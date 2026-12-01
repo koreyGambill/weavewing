@@ -602,6 +602,43 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
+  it.effect("replays remote machine pressure and recovery to new config subscribers", () =>
+    Effect.gen(function* () {
+      const options = { machinePressure: true };
+      const { factory, sockets } = yield* makeFactory(options);
+      const session = yield* factory.connect(PREPARED);
+      const ready = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket, ENCODED_SERVER_CONFIG, options);
+      yield* Fiber.join(ready);
+      const observed = yield* Queue.unbounded<ServerConfigStreamEventType>();
+      yield* session.subscribeServerConfig().pipe(
+        Stream.runForEach((event) => Queue.offer(observed, event)),
+        Effect.forkChild,
+      );
+      expect((yield* Queue.take(observed)).type).toBe("snapshot");
+      for (const disk of ["severe", "none"] as const) {
+        const event = {
+          version: 1,
+          type: "machinePressureUpdated",
+          payload: { memory: "none", cpu: "none", disk },
+        } as const;
+        yield* publishConfigEvents(socket, [event]);
+        expect(yield* Queue.take(observed)).toEqual(event);
+        const replay = yield* session
+          .subscribeServerConfig()
+          .pipe(Stream.take(2), Stream.runCollect);
+        expect(replay[1]).toEqual(event);
+        const projected = applyServerConfigProjection(
+          applyServerConfigProjection(Option.none(), replay[0]!),
+          replay[1]!,
+        );
+        expect(Option.getOrThrow(projected).config.machinePressure).toEqual(event.payload);
+      }
+    }),
+  );
+
   it.effect("replays theme updates and deletion as authoritative events", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory({ environmentThemes: true });

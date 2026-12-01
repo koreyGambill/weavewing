@@ -1,3 +1,4 @@
+import { UsageAccessQuestion } from "./UsageAccessQuestion";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -213,6 +214,13 @@ export function UsagePage() {
     isPartial,
     refresh,
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  const accessPrompts = selectedEnvironments.flatMap(({ accessRequests, environmentId, label }) =>
+    (accessRequests ?? []).map((request) => ({
+      ...request,
+      environmentId,
+      environmentLabel: label,
+    })),
+  );
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
@@ -516,6 +524,8 @@ export function UsagePage() {
                   ? `Connect an environment to see ${showingLimits ? "limits" : "usage"}.`
                   : `Select an environment to see ${showingLimits ? "limits" : "usage"}.`}
               </p>
+            ) : accessPrompts.length > 0 ? (
+              <UsageAccessQuestion prompts={accessPrompts} />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}

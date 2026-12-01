@@ -1,3 +1,8 @@
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { usageProviderKind } from "../usage/usageProviders";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -110,7 +115,64 @@ function EnvironmentProviders({
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      <ProviderUsageAccessSettings environment={environment} providers={providers} />
     </>
+  );
+}
+
+function ProviderUsageAccessSettings({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, { reportFailure: false });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const instances = environment.serverConfig.settings.providerInstances;
+  const eligible = providers.filter(
+    (provider) =>
+      usageProviderKind(provider.driver) !== null &&
+      (provider.enabled || instances[provider.instanceId] !== undefined),
+  );
+
+  if (eligible.length === 0) return null;
+  const setAccess = async (provider: ServerProvider, allowed: boolean) => {
+    setSaving(true);
+    setError(null);
+    const result = await mutate({
+      environmentId: environment.environmentId,
+      input: {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "setUsageAccess",
+          instanceId: provider.instanceId,
+          driver: provider.driver,
+          usageAccess: allowed ? "allowed" : "denied",
+        },
+      },
+    });
+    setSaving(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      setError("Could not save usage access.");
+    }
+  };
+  return (
+    <View>
+      <Text className="px-4 pt-3 text-sm font-t3-medium text-foreground">Usage access</Text>
+      {eligible.map((provider) => (
+        <SettingsSwitchRow
+          key={provider.instanceId}
+          label={resolveProviderInstanceDisplayName(provider)}
+          subtitle={usageAccessReadsLabel(provider.driver)}
+          disabled={saving}
+          value={instances[provider.instanceId]?.usageAccess === "allowed"}
+          onValueChange={(allowed) => void setAccess(provider, allowed)}
+        />
+      ))}
+      {error ? <ErrorBanner message={error} /> : null}
+    </View>
   );
 }
 

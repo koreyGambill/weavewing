@@ -1,3 +1,4 @@
+import { isIndefiniteThreadSnooze } from "@t3tools/contracts";
 import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   canSnooze,
@@ -87,7 +88,10 @@ export function resolveThreadListV2SnoozePresets(input: {
   readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
 }): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets))
+    ? resolveSnoozePresets(new Date(input.now), {
+        ...presetOptions(input.presets),
+        includeIndefinite: true,
+      })
     : [];
 }
 
@@ -201,7 +205,7 @@ export function nextSnoozeWakeAfter(
 ): number | null {
   let next: number | null = null;
   for (const thread of threads) {
-    if (thread.snoozedUntil == null) continue;
+    if (thread.snoozedUntil == null || isIndefiniteThreadSnooze(thread.snoozedUntil)) continue;
     const wakeAtMs = Date.parse(thread.snoozedUntil);
     if (wakeAtMs > nowMs && (next === null || wakeAtMs < next)) next = wakeAtMs;
   }
@@ -220,7 +224,7 @@ export function threadListV2LayoutTime(input: {
   let previousWakeAt: number | undefined;
   let nextWakeAt: number | undefined;
   for (const thread of input.threads) {
-    if (thread.snoozedUntil == null) continue;
+    if (thread.snoozedUntil == null || isIndefiniteThreadSnooze(thread.snoozedUntil)) continue;
     const wakeAt = Date.parse(thread.snoozedUntil);
     if (!Number.isFinite(wakeAt)) continue;
     if (wakeAt <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? wakeAt, wakeAt);
@@ -892,6 +896,7 @@ export function buildThreadListV2Items(input: {
       snoozed.push(thread);
       if (
         thread.snoozedUntil != null &&
+        !isIndefiniteThreadSnooze(thread.snoozedUntil) &&
         (nextSnoozeWakeAt === null ||
           parseTimestampMs(thread.snoozedUntil) < parseTimestampMs(nextSnoozeWakeAt))
       ) {

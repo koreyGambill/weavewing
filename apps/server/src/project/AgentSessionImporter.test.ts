@@ -1017,6 +1017,7 @@ it.effect("repeated imports reach linked-worktree sessions behind the scan budge
                 },
                 [ProviderInstanceId.make("codex")]: {
                   driver: ProviderDriverKind.make("codex"),
+                  usageAccess: "allowed",
                   config: { homePath: codexHome },
                 },
                 // Keeps the default Pi instance off the developer's real ~/.pi.

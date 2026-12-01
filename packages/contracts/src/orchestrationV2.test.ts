@@ -615,26 +615,31 @@ describe("thread tool overrides", () => {
   });
 
   it("stores later tools where builds that predate them still read the thread", () => {
-    const encoded = encodeToolOverrides({
+    const overrides = {
       enabledBuiltinTools: ["Task", "SendMessage", "AskUserQuestion"],
       claudeAiConnectors: "on",
       omittedMcpServers: [],
-    });
+      mcpServers: { docs: false },
+      skills: { review: true },
+    } as const;
+    const encoded = encodeToolOverrides(overrides);
     expect(encoded).toEqual({
       enabledBuiltinTools: ["Task"],
       enabledLaterBuiltinTools: ["SendMessage", "AskUserQuestion"],
       claudeAiConnectors: "on",
       omittedMcpServers: [],
+      mcpServers: { docs: false },
+      skills: { review: true },
     });
     expect(decodeFirstBuildToolOverrides(encoded)).toEqual({
       enabledBuiltinTools: ["Task"],
       claudeAiConnectors: "on",
     });
-    expect(decodeToolOverrides(encoded).enabledBuiltinTools).toEqual([
-      "Task",
-      "SendMessage",
-      "AskUserQuestion",
-    ]);
+    expect(decodeToolOverrides(encoded)).toEqual(overrides);
+    expect(
+      decodeSetToolOverridesInput({ threadId: "thread-test", toolOverrides: encoded })
+        .toolOverrides,
+    ).toEqual(overrides);
   });
 
   it("drops tool names a newer build stored that this build does not know", () => {
@@ -833,6 +838,25 @@ describe("upstream client payloads", () => {
     expect(
       decodeDispatchCommand({ ...upstreamPayload, origin: { kind: "wake", detail: "check" } }),
     ).toMatchObject({ origin: { kind: "wake", detail: "check" } });
+  });
+
+  it("accepts archive requests and reserves transfer receipts for the server", () => {
+    const archive = { type: "thread.archive", commandId: "archive-1", threadId: "thread-1" };
+    expect(decodeDispatchCommand(archive)).toEqual(archive);
+    expect(() =>
+      decodeDispatchCommand({
+        ...archive,
+        handoff: {
+          snapshotSequence: 1,
+          target: {
+            environmentId: "env-peer",
+            threadId: "thread-peer",
+            title: "Continued thread",
+            environmentLabel: "Peer",
+          },
+        },
+      }),
+    ).toThrow(/Thread transfer receipts are set by the server/);
   });
 
   it("decodes launchThread's initialMessage without origin as a user turn", () => {

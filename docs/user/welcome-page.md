@@ -74,8 +74,9 @@ because Weavewing serves plain HTTP.
 
 ## Projects
 
-Weavewing finds directories that Claude Code, Codex or Pi has used. Git repositories
-are listed first, newest activity on top. When the remote is on GitHub, the
+Choose **Find my projects** to scan the history of enabled Claude Code, Codex and Pi
+instances with usage access. You can grant access in **Settings → Providers**, then scan again.
+Git repositories are listed first, newest activity on top. When the remote is on GitHub, the
 group shows the repository as `owner/name`. Clones with the same remote share
 one group. Directories that are not git repositories sit under "Other folders".
 
@@ -93,10 +94,9 @@ A large or malformed history can reach the scan limit. Weavewing keeps the
 projects it found and warns when projects or conversations may be missing.
 
 Imported projects include Claude, Codex and Pi conversations active within the last
-30 days. You can continue those conversations in Weavewing. Pi is off by default:
-open **Add more agents** and select **Turn on** next to Pi, and the page looks for
-its sessions too. Pi sessions
-are read from each enabled Pi provider's session directory, which follows
+30 days. You can continue those conversations in Weavewing. To include Pi, open
+**Add more agents**, turn Pi on, and allow its usage access. Weavewing reads each
+allowed Pi instance's session directory, which follows
 `PI_CODING_AGENT_SESSION_DIR` and `PI_CODING_AGENT_DIR` in its environment. A
 Pi conversation imports its active branch, the one Pi reopens.
 

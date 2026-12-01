@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
+  INDEFINITE_THREAD_SNOOZE_UNTIL,
   ProjectId,
   EventId,
   ProviderInstanceId,
@@ -738,6 +739,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
       Effect.andThen(Ref.get(settings)),
     ),
+    updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
     updateSettings,
     updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
     withSettingsSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
@@ -2309,37 +2311,51 @@ describe("ThreadSettlementServiceV2 terminals", () => {
 
 describe("isSnoozed", () => {
   const snoozed = { snoozedAt: at(-2 * DAY_MS), snoozedUntil: at(DAY_MS) };
-  it("defers existing input while new questions and approvals wake the thread", () => {
-    const request = {
-      id: RuntimeRequestId.make("question"),
-      kind: "user_input" as const,
-      createdAt: snoozed.snoozedAt,
-    };
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, pendingRuntimeRequest: request }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, pendingRuntimeRequest: { ...request, createdAt: at(-DAY_MS) } }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, pendingRuntimeRequest: { ...request, kind: "command" } }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, snoozedAt: null, pendingRuntimeRequest: request }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-  });
+  it.each([
+    ["timed", snoozed.snoozedUntil],
+    ["indefinite", DateTime.makeUnsafe(INDEFINITE_THREAD_SNOOZE_UNTIL)],
+  ] as const)(
+    "defers existing input while fresh questions and approvals wake a %s snooze",
+    (_kind, snoozedUntil) => {
+      const request = {
+        id: RuntimeRequestId.make("question"),
+        kind: "user_input" as const,
+        createdAt: snoozed.snoozedAt,
+      };
+      expect(
+        ThreadSettlementService.isSnoozed(
+          shell({ ...snoozed, snoozedUntil, pendingRuntimeRequest: request }),
+          NOW_MS,
+        ),
+      ).toBe(true);
+      expect(
+        ThreadSettlementService.isSnoozed(
+          shell({
+            ...snoozed,
+            snoozedUntil,
+            pendingRuntimeRequest: { ...request, createdAt: at(-DAY_MS) },
+          }),
+          NOW_MS,
+        ),
+      ).toBe(false);
+      expect(
+        ThreadSettlementService.isSnoozed(
+          shell({
+            ...snoozed,
+            snoozedUntil,
+            pendingRuntimeRequest: { ...request, kind: "command" },
+          }),
+          NOW_MS,
+        ),
+      ).toBe(false);
+      expect(
+        ThreadSettlementService.isSnoozed(
+          shell({ ...snoozed, snoozedUntil, snoozedAt: null, pendingRuntimeRequest: request }),
+          NOW_MS,
+        ),
+      ).toBe(false);
+    },
+  );
   it("keeps a run requested and completed after snoozing parked until the timer", () => {
     const thread = shell({
       ...snoozed,

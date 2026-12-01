@@ -1,3 +1,11 @@
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  openThreadHandoff,
+  ThreadHandoffSheetHost,
+  useCanHandoffThread,
+} from "./ThreadHandoffSheet";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -43,6 +51,12 @@ export function ThreadHeader(props: {
   readonly renderInspectorHeader?: (menu: AppBarMenu) => ReactNode;
 }) {
   const goBack = useWorkspaceBackNavigation();
+  const canHandoff = useCanHandoffThread(props.thread.environmentId);
+  const openLinkedThread = useOpenLinkedThread();
+  const handoffTarget = props.thread.continuedOn ?? props.thread.continuedFrom;
+  const { presentation: handoffMachine } = useEnvironmentPresentation(
+    handoffTarget?.environmentId ?? null,
+  );
   const recent = useRecentChats({ exclude: props.thread });
   const [openSheet, setOpenSheet] = useState<
     MessageMarkKind | "details" | "note" | "automations" | null
@@ -135,6 +149,27 @@ export function ThreadHeader(props: {
       });
     }
   }
+  if (!props.draft && canHandoff && props.thread.archivedAt === null) {
+    items.push({
+      id: "handoff-thread",
+      title: "Continue on another machine…",
+      icon: "arrow.right",
+      disabled: !threadRuntimeCanArchive(props.thread.runtime),
+      onPress: () =>
+        openThreadHandoff({ environmentId: props.thread.environmentId, threadId: props.thread.id }),
+    });
+  }
+  if (handoffTarget) {
+    items.push({
+      id: "handoff-reference",
+      title: props.thread.continuedOn
+        ? `Continued on ${handoffTarget.environmentLabel}`
+        : `Continued from ${handoffTarget.environmentLabel}`,
+      disabled: handoffMachine?.connection.phase !== "connected",
+      icon: "link",
+      onPress: () => openLinkedThread(handoffTarget),
+    });
+  }
   const menu: AppBarMenu = { title: "Thread actions and details", icon: "ellipsis", items };
 
   return (
@@ -163,6 +198,11 @@ export function ThreadHeader(props: {
         />
       )}
       {props.renderInspectorHeader ? null : recent.sheet}
+      {!props.draft && (
+        <ThreadHandoffSheetHost
+          thread={{ environmentId: props.thread.environmentId, threadId: props.thread.id }}
+        />
+      )}
       {openSheet === "details" ? (
         <ThreadDetailsSheet
           thread={props.thread}

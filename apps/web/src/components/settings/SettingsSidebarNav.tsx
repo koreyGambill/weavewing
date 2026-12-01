@@ -100,6 +100,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
+  "/settings/tools": WrenchIcon,
   "/settings/agent-context": FileStackIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,

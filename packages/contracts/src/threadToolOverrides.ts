@@ -1,3 +1,4 @@
+import { McpServerName } from "./agentTools.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -167,12 +168,15 @@ const ThreadClaudeAiConnectorsField = Schema.Union([Schema.Boolean, ThreadClaude
 );
 
 /**
- * What one Claude thread changes about its provider's tool defaults. `enabledBuiltinTools`
- * switches on built-in tools the provider leaves out, `claudeAiConnectors` follows or overrides
- * the provider's connectors default, and `omittedMcpServers` names MCP servers left out of this
- * thread only. An absent field on a thread means no override.
+ * Managed MCP servers and skills follow Settings when the thread has no override.
  */
+const managedToolOverrideFields = {
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.Boolean)),
+  skills: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+};
+
 const StoredThreadToolOverrides = Schema.Struct({
+  ...managedToolOverrideFields,
   enabledBuiltinTools: Schema.Array(Schema.String),
   enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(Schema.String)),
   claudeAiConnectors: ThreadClaudeAiConnectorsField,
@@ -186,6 +190,7 @@ const StrictStoredThreadToolOverrides = Schema.Struct({
   enabledLaterBuiltinTools: Schema.optionalKey(Schema.Array(ClaudeRemovableBuiltinTool)),
 });
 const DecodedThreadToolOverrides = Schema.Struct({
+  ...managedToolOverrideFields,
   enabledBuiltinTools: Schema.Array(ClaudeRemovableBuiltinTool),
   claudeAiConnectors: ThreadClaudeAiConnectors,
   omittedMcpServers: Schema.Array(Schema.String),
@@ -283,6 +288,12 @@ export function threadToolOverridesNotice(overrides: ThreadToolOverrides): strin
     ...(overrides.claudeAiConnectors === "off" ? ["claude.ai connectors off"] : []),
     ...(omitted === 0 ? [] : [`${omitted} MCP ${omitted === 1 ? "server" : "servers"} off`]),
   ];
+  if (
+    Object.keys(overrides.mcpServers ?? {}).length + Object.keys(overrides.skills ?? {}).length >
+    0
+  ) {
+    changes.push("thread MCP servers and skills updated");
+  }
   const summary = changes.length === 0 ? "the provider's defaults" : changes.join(", ");
   return `Tools changed: ${summary}. This applies from the next message.`;
 }

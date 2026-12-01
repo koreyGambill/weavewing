@@ -14,14 +14,23 @@ export async function serializeComposerImages(
   const staged = await Promise.all(
     images.map(async (image) => {
       try {
-        const dataUrl =
-          existingPersistedById.get(image.id)?.dataUrl ?? (await readFileAsDataUrl(image.file));
+        const existing = existingPersistedById.get(image.id);
+        const dataUrl = existing?.dataUrl ?? (await readFileAsDataUrl(image.file));
+        const originalFile = image.originalFile;
+        const original =
+          originalFile &&
+          (existing?.original ?? {
+            name: originalFile.name,
+            mimeType: originalFile.type,
+            dataUrl: await readFileAsDataUrl(originalFile),
+          });
         return {
           id: image.id,
           name: image.name,
           mimeType: image.mimeType,
           sizeBytes: image.sizeBytes,
           dataUrl,
+          ...(original ? { original } : {}),
           ...(image.source ? { source: image.source } : {}),
         };
       } catch {

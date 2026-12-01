@@ -13,6 +13,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
+  needsUsageAccessLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 
 export function antigravityUserAgent(platform: NodeJS.Platform, architecture: NodeJS.Architecture) {
@@ -211,6 +212,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   /** The profile the installed runtime uses; none when no runtime resolves. */
   readonly appDataDirectory: Effect.Effect<Option.Option<string>>;
   readonly authMethod: AntigravitySettings["authMethod"];
+  readonly usageAccess: Effect.Effect<boolean>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -235,6 +237,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+    }
+    if (!(yield* input.usageAccess)) {
+      cached = undefined;
+      return yield* needsUsageAccessLimits;
     }
     const tokenPath = Option.map(yield* input.appDataDirectory, (directory) =>
       path.join(directory, "acp_token.json"),

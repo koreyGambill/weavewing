@@ -2,6 +2,7 @@ import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
+  INDEFINITE_THREAD_SNOOZE_UNTIL,
   type CommandId,
   type RuntimeRequestId,
   ThreadId,
@@ -24,6 +25,7 @@ import {
   readCaller,
   readThread,
   threadNotFound,
+  assertFullAccess,
   unavailable,
 } from "../../threadAccess.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -31,6 +33,8 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
+import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
+import { callerLinkOrigin } from "../../linkOrigin.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -273,6 +277,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const { projection } = yield* readThread(input.threadId, ["contextTransfers"]);
         return {
+          ...(projection.thread.continuedFrom && {
+            continuedFrom: projection.thread.continuedFrom,
+          }),
+          ...(projection.thread.continuedOn && { continuedOn: projection.thread.continuedOn }),
           transfers: projection.contextTransfers.map(
             ({ id, sourceThreadId, targetThreadId, status }) => ({
               id,
@@ -284,48 +292,100 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         };
       }),
     ),
-    McpToolAccess.writesThreads(
-      (input) => [input.threadId, input.targetThreadId],
-      (input) =>
-        Effect.gen(function* () {
-          yield* limitedOutside((limits, callerThreadId) =>
-            limits.refuseOutside(callerThreadId, "fork or merge threads"),
-          );
-          const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
-          const { threads, projection } = yield* readThread(input.threadId);
-          const commandId = yield* newCommandId();
-          if (input.action === "merge_back") {
-            const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
-            yield* readThread(targetThreadId);
+    McpToolAccess.either(
+      (input) => input.action === "handoff" && input.conversation !== undefined,
+      McpToolAccess.startsThreads(
+        () => ({ runtimeMode: "approval-required" }),
+        (input, { interactionMode, linkOrigin }) =>
+          Effect.gen(function* () {
+            const { client } = yield* McpInvocationContext.McpInvocationContext;
+            if (
+              client?.linked !== true ||
+              client.senderThread === undefined ||
+              linkOrigin === undefined
+            ) {
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "Only a linked environment can send a thread handoff.",
+              });
+            }
+            const projectId = yield* required(input.projectId, "projectId");
+            const conversation = yield* required(input.conversation, "conversation");
+            const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+            return Option.isNone(handoff)
+              ? yield* unavailable()
+              : yield* handoff.value.receive(
+                  { projectId, ...conversation },
+                  client.senderThread,
+                  linkOrigin,
+                  interactionMode,
+                );
+          }),
+        "stamped",
+      ),
+      McpToolAccess.writesThreads(
+        (input) => [input.threadId, input.targetThreadId],
+        (input) =>
+          Effect.gen(function* () {
+            yield* limitedOutside((limits, callerThreadId) =>
+              limits.refuseOutside(callerThreadId, "fork or merge threads"),
+            );
+            if (input.action === "handoff") {
+              const caller = yield* readCaller();
+              yield* assertFullAccess(caller, "Handing off a conversation requires full access.");
+              if (callerLinkOrigin(caller) !== undefined) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "A linked caller cannot send conversations to other environments.",
+                });
+              }
+              const destination = yield* required(input.destination, "destination");
+              const { projection } = yield* readThread(input.threadId);
+              const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+              return Option.isNone(handoff)
+                ? yield* unavailable()
+                : yield* handoff.value.move({
+                    threadId: projection.thread.id,
+                    destination,
+                    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                  });
+            }
+            const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
+            const { threads, projection } = yield* readThread(input.threadId);
+            const commandId = yield* newCommandId();
+            if (input.action === "merge_back") {
+              const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
+              yield* readThread(targetThreadId);
+              const result = yield* threads
+                .dispatch({
+                  type: "thread.merge_back",
+                  commandId,
+                  sourceThreadId: projection.thread.id,
+                  targetThreadId,
+                  sourcePoint,
+                  scope: input.scope ?? "additional",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                })
+                .pipe(Effect.mapError(dispatchFailure));
+              return { sequence: result.sequence, targetThreadId };
+            }
+            const targetThreadId = ThreadId.make(`${commandId}:fork`);
             const result = yield* threads
               .dispatch({
-                type: "thread.merge_back",
+                type: "thread.fork",
                 commandId,
                 sourceThreadId: projection.thread.id,
                 targetThreadId,
                 sourcePoint,
-                scope: input.scope ?? "additional",
+                ...(input.title === undefined ? {} : { title: input.title }),
                 createdBy: "agent",
                 creationSource: "mcp",
               })
               .pipe(Effect.mapError(dispatchFailure));
             return { sequence: result.sequence, targetThreadId };
-          }
-          const targetThreadId = ThreadId.make(`${commandId}:fork`);
-          const result = yield* threads
-            .dispatch({
-              type: "thread.fork",
-              commandId,
-              sourceThreadId: projection.thread.id,
-              targetThreadId,
-              sourcePoint,
-              ...(input.title === undefined ? {} : { title: input.title }),
-              createdBy: "agent",
-              creationSource: "mcp",
-            })
-            .pipe(Effect.mapError(dispatchFailure));
-          return { sequence: result.sequence, targetThreadId };
-        }),
+          }),
+      ),
     ),
   ),
   t3_thread_configure: McpToolAccess.either(
@@ -491,7 +551,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               message: "snooze requires snoozedUntil.",
             });
           }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
+          command = {
+            ...common,
+            type: "thread.snooze",
+            snoozedUntil:
+              input.snoozedUntil === "indefinitely"
+                ? INDEFINITE_THREAD_SNOOZE_UNTIL
+                : input.snoozedUntil,
+          };
           break;
         case "unsnooze":
         case "unsettle":

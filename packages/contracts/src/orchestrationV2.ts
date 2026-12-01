@@ -201,6 +201,11 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
+const OrchestrationV2ThreadContinuation = Schema.Struct({
+  ...OrchestrationV2LinkedSender.fields,
+  environmentLabel: Schema.String,
+});
+
 export const OrchestrationV2NativeRefStrength = Schema.Literals(["strong", "weak", "none"]);
 export type OrchestrationV2NativeRefStrength = typeof OrchestrationV2NativeRefStrength.Type;
 
@@ -625,6 +630,19 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+/** The reserved wake timestamp for threads with no scheduled wake. */
+export const INDEFINITE_THREAD_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+const indefiniteThreadSnoozeMs = Date.parse(INDEFINITE_THREAD_SNOOZE_UNTIL);
+
+/** Identify the manual-wake choice in persisted or serialized thread state. */
+export function isIndefiniteThreadSnooze(until: string | DateTime.Utc | null | undefined): boolean {
+  if (until == null) return false;
+  return (
+    (typeof until === "string" ? Date.parse(until) : DateTime.toEpochMillis(until)) ===
+    indefiniteThreadSnoozeMs
+  );
+}
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -651,6 +669,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
+  continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   /** Set on a delegated child when its parent named a role. */
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
@@ -2528,6 +2548,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
+  continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
   /** The automation whose run started this thread, named by its first message. Absent from older servers. */
@@ -3471,6 +3493,7 @@ export const OrchestrationV2Command = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     /** Only the server sets this, after resolving `worktreePath` from Xwing. */
     developmentEnvironment: Schema.optional(OrchestrationV2DevelopmentEnvironmentCheckout),
+    toolOverrides: Schema.optionalKey(ThreadToolOverrides),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3509,6 +3532,12 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.archive"),
     commandId: CommandId,
     threadId: ThreadId,
+    handoff: Schema.optionalKey(
+      Schema.Struct({
+        snapshotSequence: NonNegativeInt,
+        target: OrchestrationV2ThreadContinuation,
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.close"),
@@ -4411,8 +4440,44 @@ export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
 });
 export type OrchestrationV2ThreadLaunchResult = typeof OrchestrationV2ThreadLaunchResult.Type;
 
+export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
+  type: Schema.Literal("thread.transfer"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  destination: EnvironmentId,
+  projectId: Schema.optionalKey(ProjectId),
+});
+export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
+
+export const ThreadHandoffConversation = Schema.Struct({
+  title: Schema.String,
+  messages: Schema.Array(
+    Schema.Struct({
+      role: Schema.Literals(["user", "assistant"]),
+      text: Schema.String,
+      createdAt: IsoDateTime,
+    }),
+  ).check(Schema.isMaxLength(2_000)),
+});
+export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
+
+const ThreadHandoffResult = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  sourceArchived: Schema.Boolean,
+  environmentLabel: Schema.String,
+});
+export type ThreadHandoffResult = typeof ThreadHandoffResult.Type;
+
+export const ThreadTransferTarget = Schema.Struct({
+  sequence: NonNegativeInt,
+  targetThreadId: ThreadId,
+  continuation: Schema.optionalKey(ThreadHandoffResult),
+});
+
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({
   sequence: NonNegativeInt,
+  continuation: Schema.optionalKey(ThreadHandoffResult),
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
 
@@ -4883,7 +4948,7 @@ export class OrchestrationV2SetThreadToolOverridesError extends Schema.TaggedErr
       case "invalid-mcp-server":
         return "An MCP server name with a double underscore cannot be left out on its own.";
       case "failed":
-        return "Failed to reload the session with the new tools.";
+        return "Failed to restart the agent session with the new tools.";
     }
   }
 }
@@ -5140,17 +5205,25 @@ export const OrchestrationV2RpcSchemas = {
     output: OrchestrationV2SearchThreadResult,
   },
   dispatchCommand: {
-    input: OrchestrationV2Command.check(
-      Schema.makeFilter((command) =>
-        command.type === "thread.metadata.update" &&
-        (command.linkDevelopmentEnvironments !== undefined ||
-          command.unlinkDevelopmentEnvironmentId !== undefined)
-          ? "Environment discovery links are set by the server."
-          : command.type === "delegated_task.request" &&
-              command.developmentEnvironment !== undefined
-            ? "A delegated task's Xwing checkout is set by the server."
-            : true,
-      ),
+    input: Schema.Union([OrchestrationV2Command, OrchestrationV2ThreadTransferCommand]).check(
+      Schema.makeFilter((command) => {
+        if (command.type === "thread.archive" && command.handoff !== undefined) {
+          return "Thread transfer receipts are set by the server.";
+        }
+        if (
+          command.type === "thread.metadata.update" &&
+          (command.linkDevelopmentEnvironments !== undefined ||
+            command.unlinkDevelopmentEnvironmentId !== undefined)
+        )
+          return "Environment discovery links are set by the server.";
+        if (
+          command.type === "delegated_task.request" &&
+          command.developmentEnvironment !== undefined
+        ) {
+          return "A delegated task's Xwing checkout is set by the server.";
+        }
+        return true;
+      }),
     ),
     output: OrchestrationV2DispatchCommandResult,
   },

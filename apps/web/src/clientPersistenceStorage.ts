@@ -1,6 +1,19 @@
+import { migrateSidebarRowItems } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
+
+const StoredClientSettings = Schema.Unknown.pipe(
+  Schema.decodeTo(ClientSettingsSchema, {
+    // ClientSettingsSchema validates the migrated value as it decodes.
+    decode: SchemaGetter.transform(
+      (input) => migrateSidebarRowItems(input) as typeof ClientSettingsSchema.Encoded,
+    ),
+    encode: SchemaGetter.transform((settings) => settings),
+  }),
+);
 
 const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
 
@@ -13,7 +26,7 @@ export function readBrowserClientSettings(): ClientSettings | null {
     return null;
   }
 
-  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
 }
 
 export function writeBrowserClientSettings(settings: ClientSettings): void {

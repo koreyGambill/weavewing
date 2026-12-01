@@ -1,4 +1,5 @@
 import {
+  isIndefiniteThreadSnooze,
   CommandId,
   type RunId,
   isProviderAvailable,
@@ -982,10 +983,13 @@ function threadSettlement(
 function threadSnooze(
   thread: Parameters<typeof isSnoozed>[0],
   nowMs: number,
-): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil"> {
+): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil" | "snoozedIndefinitely"> {
   const snoozed = isSnoozed(thread, nowMs);
   return {
     snoozed,
+    ...(snoozed && isIndefiniteThreadSnooze(thread.snoozedUntil)
+      ? { snoozedIndefinitely: true }
+      : {}),
     snoozedUntil:
       snoozed && thread.snoozedUntil != null ? DateTime.formatIso(thread.snoozedUntil) : null,
   };
@@ -3885,6 +3889,9 @@ const make = Effect.gen(function* () {
                   interactionMode,
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
+                  ...(parent.thread.toolOverrides === undefined
+                    ? {}
+                    : { toolOverrides: parent.thread.toolOverrides }),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),

@@ -181,10 +181,30 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
     };
   });
 
+function usageFixtureInstances(settings: Parameters<typeof ServerSettings.layerTest>[0]) {
+  const instances = settings?.providerInstances ?? {};
+  const defaults = ["claudeAgent", "codex", "cursor", "grok", "opencode", "antigravity", "pi"];
+  return Object.fromEntries([
+    ...defaults
+      .filter((id) => !Object.hasOwn(instances, id))
+      .map((id) => [
+        id,
+        { driver: ProviderDriverKind.make(id), enabled: true, usageAccess: "allowed" },
+      ]),
+    ...Object.entries(instances).map(([id, instance]) => [
+      id,
+      { enabled: true, ...instance, usageAccess: "allowed" },
+    ]),
+  ]) as NonNullable<
+    NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>["providerInstances"]
+  >;
+}
+
 const layerService = (input: {
   readonly prefix: string;
   readonly home: string;
   readonly settings: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly requireConsent?: boolean;
   readonly onRatesFetch?: (request: HttpClientRequest.HttpClientRequest) => void;
   readonly ratesDocument?: unknown;
   readonly ratesStatus?: () => number;
@@ -215,7 +235,13 @@ const layerService = (input: {
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
     Layer.provideMerge(Layer.succeed(HostProcess.Hostname, input.hostname ?? "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
-    Layer.provideMerge(ServerSettings.layerTest(input.settings)),
+    Layer.provideMerge(
+      ServerSettings.layerTest(
+        input.requireConsent
+          ? input.settings
+          : { ...input.settings, providerInstances: usageFixtureInstances(input.settings) },
+      ),
+    ),
     Layer.provideMerge(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -1500,11 +1526,11 @@ describe("UsageService", () => {
                   ...settings.providerInstances,
                   [ProviderInstanceId.make("muse")]: {
                     driver: ProviderDriverKind.make("muse"),
-                    enabled: false,
+                    enabled: true,
                   },
                   [ProviderInstanceId.make("muse-alias")]: {
                     driver: ProviderDriverKind.make("muse"),
-                    enabled: false,
+                    enabled: true,
                   },
                 },
               },
@@ -1567,7 +1593,7 @@ describe("UsageService", () => {
                 ...settings.providerInstances,
                 [ProviderInstanceId.make("muse")]: {
                   driver: ProviderDriverKind.make("muse"),
-                  enabled: false,
+                  enabled: true,
                 },
               },
             },
@@ -1787,7 +1813,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("reads shared managed default and disabled extra account history once", () =>
+  it.effect("counts a shared managed home once through an enabled account", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
       const summary = yield* Effect.gen(function* () {
@@ -1902,6 +1928,72 @@ describe("UsageService", () => {
             prefix: "usage-service-cursor-restart",
             home,
             settings,
+            environment: { CURSOR_API_KEY: "test-key" },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("waits for consent before reading local transcripts and Cursor credentials", () =>
+    Effect.gen(function* () {
+      const { settings, home, transcript } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const cursor = makeFakeCursor();
+      yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor(cursor.read);
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const read = service.readSummary({ ...WINDOW, awaitRefresh: true });
+        const before = yield* read;
+        assert.strictEqual(totalOutputTokens(before), 0);
+        assert.deepStrictEqual(cursor.state.credentials, []);
+        assert.includeMembers(
+          before.accessRequests?.map(({ instanceId }) => String(instanceId)) ?? [],
+          ["claudeAgent", "cursor"],
+        );
+        assert.notInclude(
+          before.accessRequests?.map(({ instanceId }) => String(instanceId)) ?? [],
+          "pi",
+        );
+
+        yield* settingsService.updateProviderInstance({
+          operation: "setUsageAccess",
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageAccess: "allowed",
+        });
+        const allowed = yield* read;
+        assert.strictEqual(totalOutputTokens(allowed), 5);
+        assert.deepStrictEqual(cursor.state.credentials, []);
+
+        yield* settingsService.updateProviderInstance({
+          operation: "setUsageAccess",
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageAccess: "denied",
+        });
+        const denied = yield* read;
+        assert.strictEqual(totalOutputTokens(denied), 0);
+        assert.notInclude(
+          denied.accessRequests?.map(({ instanceId }) => String(instanceId)) ?? [],
+          "claudeAgent",
+        );
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-consent",
+            home,
+            requireConsent: true,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("cursor")]: {
+                  driver: ProviderDriverKind.make("cursor"),
+                  enabled: true,
+                },
+              },
+            },
             environment: { CURSOR_API_KEY: "test-key" },
           }),
         ),
@@ -2364,15 +2456,17 @@ describe("UsageService", () => {
       const summary = yield* service.readSummary(WINDOW);
       const sourcesFor = (provider: "opencode" | "antigravity") =>
         summary.sources.filter((source) => source.fingerprint.provider === provider);
-      assert.strictEqual(sourcesFor("opencode").length, 1);
-      assert.strictEqual(sourcesFor("antigravity").length, 1);
-      assert.strictEqual(
-        sourcesFor("opencode")[0]?.fingerprint.resolvedHomePath,
-        yield* Effect.promise(() => NodeFSP.realpath(opencode)),
+      const opencodeRoot = yield* Effect.promise(() => NodeFSP.realpath(opencode));
+      const conversationRoot = yield* Effect.promise(() => NodeFSP.realpath(conversations));
+      assert.deepStrictEqual(
+        sourcesFor("opencode").map((source) => source.fingerprint.resolvedHomePath),
+        [opencodeRoot],
       );
       assert.strictEqual(
-        sourcesFor("antigravity")[0]?.fingerprint.resolvedHomePath,
-        yield* Effect.promise(() => NodeFSP.realpath(conversations)),
+        sourcesFor("antigravity").filter(
+          (source) => source.fingerprint.resolvedHomePath === conversationRoot,
+        ).length,
+        1,
       );
     }),
   );
@@ -2636,6 +2730,7 @@ describe("UsageService", () => {
               ...settings.providerInstances,
               [ProviderInstanceId.make("claudeAgent")]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
+                usageAccess: "allowed",
                 config: { homePath: "" },
                 environment: [
                   { name: "CLAUDE_CONFIG_DIR", value: environmentHome, sensitive: false },
