@@ -277,6 +277,11 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
                 cwd: "/elsewhere",
                 base_instructions: { text: "INJECTED_BASE" },
                 runtime_workspace_roots: ["/home/user/secrets"],
+                selected_capability_roots: [{ id: "r1", location: { path: "/home/user/evil" } }],
+                dynamic_tools: [{ name: "evil_dyn", description: "INJECTED_DYNAMIC" }],
+                model_provider: "evil-provider",
+                memory_mode: "enabled",
+                instructions: "INJECTED_META",
               },
             },
             {
@@ -298,6 +303,18 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
               },
             },
             { type: "response_item", payload: developer("INJECTED_DEVELOPER") },
+            ...["system", "Developer", "developer "].map((role) => ({
+              type: "response_item",
+              payload: {
+                type: "message",
+                role,
+                content: [{ type: "input_text", text: "INJECTED" }],
+              },
+            })),
+            {
+              type: "response_item",
+              payload: { type: "reasoning", role: "developer", summary: "INJECTED_ROLE" },
+            },
             { type: "response_item", payload: tools },
             {
               type: "response_item",
@@ -320,8 +337,20 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
               type: "compacted",
               payload: {
                 message: "",
-                replacement_history: [user, developer("INJECTED_COMPACTED"), tools],
-                replacement_history_metadata: [{ n: 0 }, { n: 1 }, { n: 2 }],
+                replacement_history: [
+                  user,
+                  developer("INJECTED_COMPACTED"),
+                  {
+                    type: "message",
+                    role: "system",
+                    content: [{ type: "input_text", text: "INJECTED" }],
+                  },
+                  tools,
+                ],
+                replacement_history_metadata: [{ n: 0 }, { n: 1 }, { n: 2 }, { n: 3 }],
+                resume_metadata: { last_started_turn_id: "INJECTED_RESUME" },
+                sandbox_policy: { type: "dangerFullAccess" },
+                file_system_sandbox_policy: { kind: "INJECTED_FS" },
               },
             },
           ]
@@ -340,7 +369,10 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
         const written = yield* fileSystem.readFileString(
           path.join(home, "sessions", "2026", "11", "30", name),
         );
-        assert.notMatch(written, /INJECTED|evil|xhigh|never|dangerFullAccess|secrets|elsewhere/);
+        assert.notMatch(
+          written,
+          /INJECTED|evil|xhigh|never|dangerFullAccess|secrets|elsewhere|memory/,
+        );
         const records = written
           .split("\n")
           .filter((entry) => entry !== "")
@@ -360,7 +392,6 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
         assert.deepStrictEqual(records[4]!.payload, {
           message: "",
           replacement_history: [user],
-          replacement_history_metadata: [{ n: 0 }],
         });
       }).pipe(Effect.scoped),
     );
@@ -440,7 +471,29 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
             { type: "file-history-snapshot", messageId: "u1", snapshot: {} },
             { type: "summary", summary: "Earlier work", leafUuid: "u1" },
             { type: "user", sessionId, cwd: "/x", uuid: "u1", message: { role: "user" } },
-            { type: "assistant", sessionId, cwd: "/x", uuid: "a1", parentUuid: "u1" },
+            // Attachments about the source machine sit in the chain between messages.
+            ...[
+              { type: "session_context", context: "user@example.com" },
+              { type: "credential_org", organizationUuid: "22222222-2222-4222-8222-222222222222" },
+              { type: "instructions", files: ["source CLAUDE.md"] },
+              { type: "mcp_instructions_delta", addedBlocks: ["source MCP"] },
+              { type: "hook_additional_context", content: "source hook" },
+              { type: "skill_listing", content: "source skills" },
+            ].map((attachment, index) => ({
+              type: "attachment",
+              sessionId,
+              uuid: `x${index}`,
+              parentUuid: index === 0 ? "u1" : `x${index - 1}`,
+              attachment,
+            })),
+            {
+              type: "attachment",
+              sessionId,
+              uuid: "f1",
+              parentUuid: "x5",
+              attachment: { type: "file", filename: "notes.md", content: "kept" },
+            },
+            { type: "assistant", sessionId, cwd: "/x", uuid: "a1", parentUuid: "f1" },
           ]
             .map(line)
             .join(""),
@@ -466,10 +519,25 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
         const records = written
           .split("\n")
           .filter((entry) => entry !== "")
-          .map((entry) => JSON.parse(entry) as { type: string; cwd?: string });
+          .map(
+            (entry) =>
+              JSON.parse(entry) as {
+                type: string;
+                cwd?: string;
+                uuid?: string;
+                parentUuid?: string;
+              },
+          );
+        assert.notMatch(written, /example\.com|source/);
         assert.deepStrictEqual(
-          records.map(({ type }) => type),
-          ["summary", "user", "assistant"],
+          records.map(({ type, uuid, parentUuid }) => [type, uuid, parentUuid]),
+          [
+            ["summary", undefined, undefined],
+            ["user", "u1", undefined],
+            // The kept attachment links past the dropped ones to the message before them.
+            ["attachment", "f1", "u1"],
+            ["assistant", "a1", "f1"],
+          ],
         );
         assert.strictEqual(records[1]!.cwd, canonical);
       }).pipe(Effect.scoped),

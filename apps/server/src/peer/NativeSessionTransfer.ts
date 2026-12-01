@@ -52,6 +52,24 @@ const CLAUDE_KEPT_RECORDS: ReadonlySet<unknown> = new Set([
   "progress",
   "summary",
 ]);
+/**
+ * The attachments that are conversation content: files and folders the user brought in, edits
+ * and diagnostics the agent saw, a message queued mid-turn, task state and a fork's briefing.
+ * Attachments about the source machine, such as its session context, account, instructions,
+ * MCP and skill listings and hook output, are left out.
+ */
+const CLAUDE_KEPT_ATTACHMENTS: ReadonlySet<unknown> = new Set([
+  "file",
+  "directory",
+  "compact_file_reference",
+  "edited_text_file",
+  "queued_command",
+  "structured_output",
+  "diagnostics",
+  "task_status",
+  "task_reminder",
+  "fork_briefing",
+]);
 /** The Codex rollout records a resume reads; settings, world state and usage are left out. */
 const CODEX_KEPT_RECORDS: ReadonlySet<unknown> = new Set([
   "session_meta",
@@ -84,6 +102,26 @@ const CODEX_KEPT_EVENTS: ReadonlySet<unknown> = new Set([
   "agent_message",
   "agent_reasoning",
 ]);
+/** The roles a carried conversation message may have; every other one is dropped. */
+const CODEX_KEPT_ROLES: ReadonlySet<unknown> = new Set(["user", "assistant"]);
+/**
+ * What a session record keeps. Its provider, instructions, tools, workspace and capability
+ * roots, memory and the like come from this machine, so they are left out.
+ */
+const CODEX_KEPT_SESSION_META = [
+  "id",
+  "session_id",
+  "timestamp",
+  "cwd",
+  "originator",
+  "cli_version",
+  "source",
+  "history_mode",
+  "context_window",
+  "git",
+] as const;
+/** What a compacted record keeps: its summary and the history that replaces earlier turns. */
+const CODEX_KEPT_COMPACTED = ["message", "replacement_history"] as const;
 /** What a turn context keeps; its model, effort, permissions and instructions come from here. */
 const CODEX_KEPT_TURN_CONTEXT = [
   "turn_id",
@@ -192,15 +230,22 @@ const parseRecord = (line: string) => {
   }
 };
 
+/** Whether Claude's record carries over: a kept record type, and only a kept attachment. */
+const isKeptClaudeRecord = (record: Record<string, unknown>) =>
+  CLAUDE_KEPT_RECORDS.has(record.type) &&
+  (record.type !== "attachment" ||
+    (isObject(record.attachment) && CLAUDE_KEPT_ATTACHMENTS.has(record.attachment.type)));
+
 /**
- * A Claude transcript with every record's working directory moved to `cwd` and only the records
- * in `CLAUDE_KEPT_RECORDS`. Each line must be a JSON object, and every session id it
- * names must be `nativeId`. Message content is history, so paths inside it stay as they were.
+ * A Claude transcript with every record's working directory moved to `cwd`, holding only kept
+ * records. Each line must be a JSON object, and every session id it names must be `nativeId`.
+ * Records link to their parent by uuid, so a record whose parent was left out links to the
+ * nearest kept ancestor instead. Message content is history, so paths in it stay as they were.
  */
 function rewriteClaudeTranscript(text: string, nativeId: string, cwd: string, what: string) {
   let named = false;
-  const lines = text.split("\n").flatMap((line, index) => {
-    if (line.trim() === "") return [line];
+  const records = text.split("\n").map((line, index) => {
+    if (line.trim() === "") return null;
     const record = parseRecord(line);
     if (record === undefined)
       throw invalid(`Line ${index + 1} of the ${what} is not a JSON object.`);
@@ -210,11 +255,48 @@ function rewriteClaudeTranscript(text: string, nativeId: string, cwd: string, wh
       }
       named = true;
     }
-    if (!CLAUDE_KEPT_RECORDS.has(record.type)) return [];
-    return [typeof record.cwd === "string" ? JSON.stringify({ ...record, cwd }) : line];
+    return { line, record, kept: isKeptClaudeRecord(record) };
   });
   if (!named) throw invalid(`The ${what} names no session.`);
-  return lines.join("\n");
+  const droppedParents = new Map<string, unknown>();
+  for (const entry of records) {
+    if (entry !== null && !entry.kept && typeof entry.record.uuid === "string") {
+      droppedParents.set(entry.record.uuid, entry.record.parentUuid ?? null);
+    }
+  }
+  const keptAncestor = (parent: unknown) => {
+    const seen = new Set<unknown>();
+    let current = parent;
+    while (typeof current === "string" && droppedParents.has(current) && !seen.has(current)) {
+      seen.add(current);
+      current = droppedParents.get(current);
+    }
+    return typeof current === "string" && droppedParents.has(current) ? null : current;
+  };
+  return records
+    .flatMap((entry) => {
+      if (entry === null) return [""];
+      if (!entry.kept) return [];
+      const { record } = entry;
+      const relinked = Object.fromEntries(
+        (["parentUuid", "logicalParentUuid"] as const).flatMap((key) =>
+          typeof record[key] === "string" && droppedParents.has(record[key])
+            ? [[key, keptAncestor(record[key])]]
+            : [],
+        ),
+      );
+      const changed = typeof record.cwd === "string" || Object.keys(relinked).length > 0;
+      return [
+        changed
+          ? JSON.stringify({
+              ...record,
+              ...relinked,
+              ...(typeof record.cwd === "string" && { cwd }),
+            })
+          : entry.line,
+      ];
+    })
+    .join("\n");
 }
 
 /** Why a rollout cannot be carried as its own session, from its session record, or null. */
@@ -225,27 +307,25 @@ function codexSessionProblem(meta: Record<string, unknown>, nativeId: string) {
   return null;
 }
 
-/** A conversation item another machine's settings could not have added: no developer message. */
-const isCodexConversationItem = (item: unknown) =>
-  isObject(item) && CODEX_KEPT_ITEMS.has(item.type) && item.role !== "developer";
-
 /**
- * A compacted history with only conversation items. Its metadata runs alongside the items, so
- * an entry goes with its item.
+ * A conversation item another machine's settings could not have added: a message from the user
+ * or the assistant, or a kept item that has no role at all.
  */
+const isCodexConversationItem = (item: unknown) =>
+  isObject(item) &&
+  CODEX_KEPT_ITEMS.has(item.type) &&
+  (item.type === "message" ? CODEX_KEPT_ROLES.has(item.role) : !("role" in item));
+
+/** Only `keys` of `record`, in that order, leaving out any it lacks. */
+const picked = (record: Record<string, unknown>, keys: ReadonlyArray<string>) =>
+  Object.fromEntries(keys.flatMap((key) => (key in record ? [[key, record[key]]] : [])));
+
+/** A compacted record with only its kept keys and the conversation items of its history. */
 function codexCompacted(payload: Record<string, unknown>) {
-  const history = payload.replacement_history;
-  if (!Array.isArray(history)) return payload;
-  const metadata = payload.replacement_history_metadata;
-  const kept = history.flatMap((item, index) => (isCodexConversationItem(item) ? [index] : []));
-  return {
-    ...payload,
-    replacement_history: kept.map((index) => history[index]),
-    ...(Array.isArray(metadata) &&
-      metadata.length === history.length && {
-        replacement_history_metadata: kept.map((index) => metadata[index]),
-      }),
-  };
+  const kept = picked(payload, CODEX_KEPT_COMPACTED);
+  return Array.isArray(kept.replacement_history)
+    ? { ...kept, replacement_history: kept.replacement_history.filter(isCodexConversationItem) }
+    : kept;
 }
 
 /**
@@ -271,20 +351,10 @@ function rewriteCodexRollout(text: string, nativeId: string, cwd: string) {
         const problem = codexSessionProblem(payload, nativeId);
         if (problem !== null) throw invalid(problem);
         meta = true;
-        const {
-          base_instructions: _instructions,
-          runtime_workspace_roots: _roots,
-          ...kept
-        } = payload;
-        return withPayload({ ...kept, cwd });
+        return withPayload({ ...picked(payload, CODEX_KEPT_SESSION_META), cwd });
       }
       case "turn_context":
-        return withPayload({
-          ...Object.fromEntries(
-            CODEX_KEPT_TURN_CONTEXT.flatMap((key) => (key in payload ? [[key, payload[key]]] : [])),
-          ),
-          cwd,
-        });
+        return withPayload({ ...picked(payload, CODEX_KEPT_TURN_CONTEXT), cwd });
       case "response_item":
         return isCodexConversationItem(payload) ? [line] : [];
       case "event_msg":
