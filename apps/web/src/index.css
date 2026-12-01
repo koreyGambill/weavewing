@@ -2880,6 +2880,34 @@ code {
   }
 }
 
+[data-timeline-transition-scope]:active-view-transition-type(timeline-collapse) {
+  --timeline-collapse-duration: 240ms;
+  view-transition-scope: all;
+}
+
+[data-timeline-transition-scope]:active-view-transition-type(
+    timeline-collapse
+  )::view-transition-group-children(root) {
+  overflow: clip;
+}
+
+[data-timeline-transition-scope]:active-view-transition-type(timeline-collapse)
+  .messages-timeline-row-frame {
+  view-transition-name: match-element;
+}
+
+[data-timeline-transition-scope]:active-view-transition-type(
+    timeline-collapse
+  )::view-transition-group(*) {
+  animation-duration: var(--timeline-collapse-duration);
+  animation-timing-function: ease-out;
+}
+
+[data-timeline-transition-scope]:active-view-transition-type(timeline-collapse)
+  button[aria-expanded="false"]:focus {
+  background-color: var(--accent);
+}
+
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }

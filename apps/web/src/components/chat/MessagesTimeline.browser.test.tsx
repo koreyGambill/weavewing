@@ -532,6 +532,76 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("keeps the open work being read when another turn starts", async () => {
+    const props = { ...baseProps(), liveFollowEnabled: false };
+    const runId = RunId.make("existing-run");
+    const latestRun = {
+      runId,
+      status: "completed" as const,
+      startedAt: CREATED_AT,
+      completedAt: CREATED_AT,
+      turnEnded: true,
+    };
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const offscreen = Array.from({ length: 16 }, (_, index) =>
+      message(`Earlier work ${index}`, {}, `earlier-work-${index}`),
+    );
+    const entries = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `context-${index}`),
+      ),
+      ...retriedWork(runId),
+      message("Done", { role: "assistant", runId }, "final"),
+    ];
+    await using screen = await render(
+      <MessagesTimeline
+        {...props}
+        latestRun={latestRun}
+        timelineEntries={[...offscreen, ...entries]}
+      />,
+      { container },
+    );
+    const heading = screen.getByRole("button", { name: /^Worked for/ });
+    await expect.element(heading).toBeVisible();
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+    });
+    await heading.click();
+    const reading = screen.getByText("Attempt 0 failed", { exact: true });
+    await expect.element(reading).toBeInTheDocument();
+    const { top: viewportTop, bottom: viewportBottom } = viewport.getBoundingClientRect();
+    const top = reading.element().getBoundingClientRect().top;
+    expect(top).toBeGreaterThan(viewportTop);
+    expect(top).toBeLessThan(viewportBottom);
+    const lastOffscreen = screen.getByText("Earlier work 15", { exact: true }).query();
+    expect(lastOffscreen?.getBoundingClientRect().bottom ?? viewportTop).toBeLessThanOrEqual(
+      viewportTop,
+    );
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        isWorking
+        latestRun={{
+          ...latestRun,
+          runId: RunId.make("next-run"),
+          status: "running",
+          turnEnded: false,
+        }}
+        timelineEntries={[...entries, message("New turn", {}, "new-turn")]}
+      />,
+    );
+    expect(reading.query()).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(reading.element().getBoundingClientRect().top).toBeCloseTo(top, 0),
+    );
+    await heading.click();
+    await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+    await expect.element(reading).not.toBeInTheDocument();
+  });
+
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
