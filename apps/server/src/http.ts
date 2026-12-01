@@ -526,7 +526,12 @@ const handoffBlobStatus: Record<HandoffBlobs.HandoffBlobError["reason"], number>
   "signing-key": 500,
 };
 
+/** A failure's kind only: the request and its errors can carry the upload token. */
+const failureKind = (cause: unknown) =>
+  typeof cause === "object" && cause !== null && "_tag" in cause ? String(cause._tag) : "unknown";
+
 // The signed link is the credential, as for attachment uploads, so no bearer token is needed.
+// Its path is that credential, so the request logger never records it.
 export const layerHandoffBlobUploadRoute = HttpRouter.add(
   "POST",
   `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/*`,
@@ -554,12 +559,14 @@ export const layerHandoffBlobUploadRoute = HttpRouter.add(
             ),
         }),
         Effect.catch((cause) =>
-          Effect.logWarning("Failed to stage a handoff blob.", { cause }).pipe(
+          Effect.logWarning("Failed to stage a handoff blob.", {
+            failure: failureKind(cause),
+          }).pipe(
             Effect.as(HttpServerResponse.text("Failed to store the upload.", { status: 500 })),
           ),
         ),
       );
-  }),
+  }).pipe(HttpMiddleware.withLoggerDisabled),
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(

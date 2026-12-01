@@ -4,11 +4,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -17,10 +19,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 
-const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-blobs-" });
+// Each test gets its own service and state directory, as a fresh server process would.
 const layer = HandoffBlobs.layer.pipe(
-  Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-  Layer.provideMerge(layerConfig),
+  Layer.provideMerge(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-blobs-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
 );
 
@@ -30,24 +32,33 @@ const sha256 = (data: Uint8Array) => NodeCrypto.createHash("sha256").update(data
 const tokenOf = (relativeUrl: string) =>
   relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length);
 
+const issueWith = (blobs: HandoffBlobs.HandoffBlobs["Service"], data: Uint8Array = bytes) =>
+  blobs
+    .issueUpload({ sizeBytes: data.byteLength, sha256: sha256(data) })
+    .pipe(Effect.map((issued) => ({ ...issued, token: tokenOf(issued.relativeUrl) })));
+
 const issue = (data: Uint8Array = bytes) =>
-  Effect.gen(function* () {
-    const blobs = yield* HandoffBlobs.HandoffBlobs;
-    const issued = yield* blobs.issueUpload({ sizeBytes: data.byteLength, sha256: sha256(data) });
-    return { ...issued, token: tokenOf(issued.relativeUrl), sha256: sha256(data) };
+  HandoffBlobs.HandoffBlobs.pipe(Effect.flatMap((blobs) => issueWith(blobs, data)));
+
+const uploadWith = (
+  blobs: HandoffBlobs.HandoffBlobs["Service"],
+  token: string,
+  body: Uint8Array,
+  contentLength?: string,
+) => {
+  // Two chunks, so the size and hash checks see a streamed body.
+  const middle = Math.floor(body.byteLength / 2);
+  return blobs.receive({
+    token,
+    contentLength,
+    body: Stream.make(body.subarray(0, middle), body.subarray(middle)),
   });
+};
 
 const upload = (token: string, body: Uint8Array, contentLength?: string) =>
-  Effect.gen(function* () {
-    const blobs = yield* HandoffBlobs.HandoffBlobs;
-    // Two chunks, so the size and hash checks see a streamed body.
-    const middle = Math.floor(body.byteLength / 2);
-    yield* blobs.receive({
-      token,
-      contentLength,
-      body: Stream.make(body.subarray(0, middle), body.subarray(middle)),
-    });
-  });
+  HandoffBlobs.HandoffBlobs.pipe(
+    Effect.flatMap((blobs) => uploadWith(blobs, token, body, contentLength)),
+  );
 
 const take = (blob: HandoffBlobs.HandoffBlobRef) =>
   Effect.gen(function* () {
@@ -56,101 +67,151 @@ const take = (blob: HandoffBlobs.HandoffBlobRef) =>
     return yield* fileSystem.readFile(yield* blobs.take(blob));
   }).pipe(Effect.scoped);
 
+const refOf = (issued: { readonly blobId: string }, data: Uint8Array = bytes) => ({
+  blobId: issued.blobId,
+  sizeBytes: data.byteLength,
+  sha256: sha256(data),
+});
+
+const stagingDirectory = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  return path.join(config.stateDir, "handoff-blobs");
+});
+
 const failureReason = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) return "succeeded";
   const reason = exit.cause.reasons[0];
   return reason?._tag === "Fail" ? (reason.error as { reason?: string }).reason : reason?._tag;
 };
 
-it.layer(layer)("HandoffBlobs", (it) => {
-  it.effect("stages an upload that exactly one handoff can take", () =>
-    Effect.gen(function* () {
-      const issued = yield* issue();
-      yield* upload(issued.token, bytes, String(bytes.byteLength));
-      const blob = { blobId: issued.blobId, sizeBytes: bytes.byteLength, sha256: issued.sha256 };
+it.effect("stages an upload that exactly one handoff can take", () =>
+  Effect.gen(function* () {
+    const issued = yield* issue();
+    yield* upload(issued.token, bytes, String(bytes.byteLength));
 
-      assert.deepStrictEqual(yield* take(blob), bytes);
-      assert.strictEqual(failureReason(yield* Effect.exit(take(blob))), "missing");
-    }),
-  );
+    assert.deepStrictEqual(yield* take(refOf(issued)), bytes);
+    assert.strictEqual(failureReason(yield* Effect.exit(take(refOf(issued)))), "missing");
+  }).pipe(Effect.provide(layer)),
+);
 
-  it.effect("refuses a reused, forged or expired upload link", () =>
-    Effect.gen(function* () {
-      const issued = yield* issue();
-      yield* upload(issued.token, bytes);
-      assert.strictEqual(failureReason(yield* Effect.exit(upload(issued.token, bytes))), "spent");
+it.effect("refuses a reused, forged or expired upload link", () =>
+  Effect.gen(function* () {
+    const issued = yield* issue();
+    yield* upload(issued.token, bytes);
+    assert.strictEqual(failureReason(yield* Effect.exit(upload(issued.token, bytes))), "spent");
 
-      const fresh = yield* issue();
-      const [payload] = fresh.token.split(".");
-      const forged = `${payload}.${"A".repeat(43)}`;
-      assert.strictEqual(failureReason(yield* Effect.exit(upload(forged, bytes))), "invalid-token");
+    const fresh = yield* issue();
+    const [payload] = fresh.token.split(".");
+    const forged = `${payload}.${"A".repeat(43)}`;
+    assert.strictEqual(failureReason(yield* Effect.exit(upload(forged, bytes))), "invalid-token");
 
-      yield* TestClock.adjust("11 minutes");
-      assert.strictEqual(
-        failureReason(yield* Effect.exit(upload(fresh.token, bytes))),
-        "invalid-token",
-      );
-    }),
-  );
+    yield* TestClock.adjust("11 minutes");
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(upload(fresh.token, bytes))),
+      "invalid-token",
+    );
+  }).pipe(Effect.provide(layer)),
+);
 
-  it.effect("refuses an upload whose size or hash differs from its link", () =>
-    Effect.gen(function* () {
-      const declared = yield* issue();
-      assert.strictEqual(
-        failureReason(yield* Effect.exit(upload(declared.token, bytes, "3"))),
-        "size-mismatch",
-      );
+it.effect("refuses a link an earlier server process issued", () =>
+  Effect.gen(function* () {
+    const earlier = yield* issue();
+    // The same signing key and state directory, as after a restart.
+    const restarted = Context.get(
+      yield* Layer.build(Layer.fresh(HandoffBlobs.layer)),
+      HandoffBlobs.HandoffBlobs,
+    );
 
-      const short = yield* issue();
-      assert.strictEqual(
-        failureReason(yield* Effect.exit(upload(short.token, bytes.subarray(1)))),
-        "size-mismatch",
-      );
+    const exit = yield* Effect.exit(uploadWith(restarted, earlier.token, bytes));
+    assert.strictEqual(failureReason(exit), "invalid-token");
+    const current = yield* issueWith(restarted);
+    yield* uploadWith(restarted, current.token, bytes);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
 
-      const long = yield* issue();
-      const longer = new Uint8Array([...bytes, 0x21]);
-      assert.strictEqual(
-        failureReason(yield* Effect.exit(upload(long.token, longer))),
-        "size-mismatch",
-      );
+it.effect("refuses an upload whose size or hash differs from its link", () =>
+  Effect.gen(function* () {
+    const declared = yield* issue();
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(upload(declared.token, bytes, "3"))),
+      "size-mismatch",
+    );
 
-      const swapped = yield* issue();
-      const other = new TextEncoder().encode("bundle BYTES");
-      assert.strictEqual(
-        failureReason(yield* Effect.exit(upload(swapped.token, other))),
-        "hash-mismatch",
-      );
-      const blob = { blobId: swapped.blobId, sizeBytes: bytes.byteLength, sha256: swapped.sha256 };
-      assert.strictEqual(failureReason(yield* Effect.exit(take(blob))), "missing");
-    }),
-  );
+    const short = yield* issue();
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(upload(short.token, bytes.subarray(1)))),
+      "size-mismatch",
+    );
 
-  it.effect("refuses to hand over a blob that differs from what the handoff declares", () =>
-    Effect.gen(function* () {
-      const issued = yield* issue();
-      yield* upload(issued.token, bytes);
-      const declared = {
-        blobId: issued.blobId,
-        sizeBytes: bytes.byteLength,
-        sha256: "0".repeat(64),
-      };
-      assert.strictEqual(failureReason(yield* Effect.exit(take(declared))), "hash-mismatch");
-    }),
-  );
+    const long = yield* issue();
+    const longer = new Uint8Array([...bytes, 0x21]);
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(upload(long.token, longer))),
+      "size-mismatch",
+    );
 
-  it.effect("sweeps blobs no handoff took within the hour", () =>
-    Effect.gen(function* () {
-      const issued = yield* issue();
-      yield* upload(issued.token, bytes);
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const staged = yield* fileSystem.stat(`${config.stateDir}/handoff-blobs/${issued.blobId}`);
-      const stagedAt = Option.getOrThrow(staged.mtime).getTime();
+    const swapped = yield* issue();
+    const other = new TextEncoder().encode("bundle BYTES");
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(upload(swapped.token, other))),
+      "hash-mismatch",
+    );
+    assert.strictEqual(failureReason(yield* Effect.exit(take(refOf(swapped)))), "missing");
+  }).pipe(Effect.provide(layer)),
+);
 
+it.effect("refuses to hand over a blob that differs from what the handoff declares", () =>
+  Effect.gen(function* () {
+    const issued = yield* issue();
+    yield* upload(issued.token, bytes);
+    const declared = { ...refOf(issued), sha256: "0".repeat(64) };
+    assert.strictEqual(failureReason(yield* Effect.exit(take(declared))), "hash-mismatch");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sweeps blobs no handoff took within the hour but keeps one in use", () =>
+  Effect.gen(function* () {
+    const unused = yield* issue();
+    yield* upload(unused.token, bytes);
+    const inUse = yield* issue();
+    yield* upload(inUse.token, bytes);
+    const staging = yield* stagingDirectory;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const staged = yield* fileSystem.stat(path.join(staging, unused.blobId));
+    const stagedAt = Option.getOrThrow(staged.mtime).getTime();
+
+    yield* Effect.gen(function* () {
+      const blobs = yield* HandoffBlobs.HandoffBlobs;
+      const held = yield* blobs.take(refOf(inUse));
       yield* TestClock.setTime(stagedAt + 61 * 60_000);
       yield* issue();
-      const blob = { blobId: issued.blobId, sizeBytes: bytes.byteLength, sha256: issued.sha256 };
-      assert.strictEqual(failureReason(yield* Effect.exit(take(blob))), "missing");
-    }),
-  );
-});
+      assert.deepStrictEqual(yield* fileSystem.readFile(held), bytes);
+    }).pipe(Effect.scoped);
+
+    assert.strictEqual(failureReason(yield* Effect.exit(take(refOf(unused)))), "missing");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sweeps files an earlier server process left behind", () =>
+  Effect.gen(function* () {
+    yield* issue();
+    const kept = yield* issue();
+    yield* upload(kept.token, bytes);
+    const staging = yield* stagingDirectory;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const abandoned = [
+      "00000000-0000-4000-8000-000000000000.taken-0123abcd-11111111-2222-4333-8444-555555555555",
+      "00000000-0000-4000-8000-000000000001.part-0123abcd",
+    ].map((name) => path.join(staging, name));
+    for (const file of abandoned) yield* fileSystem.writeFileString(file, "left behind");
+
+    // Past the sweep interval, but well inside the hour a staged blob is kept.
+    yield* TestClock.adjust("16 minutes");
+    yield* issue();
+    for (const file of abandoned) assert.isFalse(yield* fileSystem.exists(file));
+    assert.deepStrictEqual(yield* take(refOf(kept)), bytes);
+  }).pipe(Effect.provide(layer)),
+);

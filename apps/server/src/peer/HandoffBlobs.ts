@@ -31,6 +31,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const Claims = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literal("handoff-blob-upload"),
+  instance: Schema.String,
   blobId: Schema.String,
   sizeBytes: Schema.Number,
   sha256: Schema.String,
@@ -118,8 +119,12 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const staging = path.join(config.stateDir, "handoff-blobs");
-  // Links already used since start; a restart forgets them, but every link stays bound to its hash.
+  // Links name the process that issued them, so a restart voids every earlier link.
+  const instance = (yield* random.uuidV4().pipe(Effect.orDie)).replaceAll("-", "");
+  // Links used by this process.
   const spent = new Map<string, number>();
+  // Files an upload is writing or a handoff holds, which the sweep must leave alone.
+  const active = new Set<string>();
   let lastSweep: number | undefined;
 
   const fail = (reason: HandoffBlobError["reason"]) => new HandoffBlobError({ reason });
@@ -135,8 +140,14 @@ const make = Effect.gen(function* () {
     let removed = 0;
     for (const entry of entries) {
       const file = path.join(staging, entry);
+      if (active.has(file)) continue;
+      // An earlier process's partial upload or held blob was abandoned when it stopped.
+      const owner = /\.(?:part|taken)-([0-9a-f]+)/.exec(entry)?.[1];
       const modified = Option.getOrUndefined((yield* fileSystem.stat(file)).mtime);
-      if (modified !== undefined && modified.getTime() + STAGED_TTL_MS <= now) {
+      if (
+        (owner !== undefined && owner !== instance) ||
+        (modified !== undefined && modified.getTime() + STAGED_TTL_MS <= now)
+      ) {
         yield* fileSystem.remove(file, { force: true });
         removed++;
       }
@@ -168,6 +179,7 @@ const make = Effect.gen(function* () {
         encodeClaims({
           version: 1,
           kind: "handoff-blob-upload",
+          instance,
           blobId,
           sizeBytes: input.sizeBytes,
           sha256: input.sha256,
@@ -198,6 +210,7 @@ const make = Effect.gen(function* () {
     });
     if (
       claims === undefined ||
+      claims.instance !== instance ||
       !BLOB_ID.test(claims.blobId) ||
       claims.expiresAt <= (yield* Clock.currentTimeMillis)
     ) {
@@ -223,9 +236,10 @@ const make = Effect.gen(function* () {
     if (spent.has(claims.blobId)) return yield* fail("spent");
     spent.set(claims.blobId, claims.expiresAt);
 
-    const partPath = `${stagedPath(claims.blobId)}.part`;
+    const partPath = `${stagedPath(claims.blobId)}.part-${instance}`;
     const hash = NodeCrypto.createHash("sha256");
     let receivedBytes = 0;
+    active.add(partPath);
     yield* Effect.gen(function* () {
       yield* ensureStaging;
       yield* Stream.run(
@@ -241,21 +255,33 @@ const make = Effect.gen(function* () {
       if (receivedBytes !== claims.sizeBytes) return yield* fail("size-mismatch");
       if (hash.digest("hex") !== claims.sha256) return yield* fail("hash-mismatch");
       yield* fileSystem.rename(partPath, stagedPath(claims.blobId));
-    }).pipe(Effect.ensuring(fileSystem.remove(partPath, { force: true }).pipe(Effect.ignore)));
+    }).pipe(
+      Effect.ensuring(
+        fileSystem
+          .remove(partPath, { force: true })
+          .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(partPath)))),
+      ),
+    );
   });
 
   const take: HandoffBlobs["Service"]["take"] = Effect.fn("HandoffBlobs.take")(function* (blob) {
     if (!BLOB_ID.test(blob.blobId)) return yield* fail("missing");
     const suffix = yield* random.uuidV4().pipe(Effect.orDie);
+    const held = `${stagedPath(blob.blobId)}.taken-${instance}-${suffix}`;
     const taken = yield* Effect.acquireRelease(
-      fileSystem.rename(stagedPath(blob.blobId), `${stagedPath(blob.blobId)}.taken-${suffix}`).pipe(
-        Effect.as(`${stagedPath(blob.blobId)}.taken-${suffix}`),
+      Effect.sync(() => active.add(held)).pipe(
+        Effect.andThen(fileSystem.rename(stagedPath(blob.blobId), held)),
+        Effect.as(held),
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
           () => Effect.fail(fail("missing")),
         ),
+        Effect.tapError(() => Effect.sync(() => active.delete(held))),
       ),
-      (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+      (file) =>
+        fileSystem
+          .remove(file, { force: true })
+          .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(file)))),
     );
     if (Number((yield* fileSystem.stat(taken)).size) !== blob.sizeBytes) {
       return yield* fail("size-mismatch");
