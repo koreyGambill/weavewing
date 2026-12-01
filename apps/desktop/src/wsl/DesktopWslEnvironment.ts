@@ -264,11 +264,9 @@ const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
 /**
- * Points $HOME/.t3/command/weavewing at a ready runtime's t3, so SSH launches into this home reach
- * its server without downloading their own version. Run it once that runtime's server is healthy:
- * the command is what SSH launches use, and staging a runtime must not move it. It writes the text,
- * mode and ownership check DesktopCliShim uses for the packaged desktop's command, so a file
- * without its marker stays.
+ * Points $HOME/.t3/command/weavewing, which SSH launches run, at a runtime's t3. Run it only once
+ * that runtime's server is healthy, so staging never moves it. It writes DesktopCliShim's text,
+ * mode and marker, and leaves a file without that marker alone.
  */
 export const buildWslCommandShimScript = (runtimeId: string): string =>
   [
