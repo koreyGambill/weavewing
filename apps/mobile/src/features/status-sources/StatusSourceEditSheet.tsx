@@ -105,7 +105,7 @@ export function StatusSourceEditSheet(props: {
         ) : error ? (
           <Notice tone="danger" icon="exclamationmark.triangle" message={error} />
         ) : null}
-        <Field
+        <StatusSourceField
           label="Name"
           value={draft.name}
           disabled={pending}
@@ -113,7 +113,7 @@ export function StatusSourceEditSheet(props: {
         />
         {polls ? (
           <>
-            <Field
+            <StatusSourceField
               label="Interval (seconds)"
               value={draft.intervalSeconds}
               hint="30 to 86400"
@@ -121,7 +121,7 @@ export function StatusSourceEditSheet(props: {
               disabled={pending}
               onChange={(intervalSeconds) => edit({ intervalSeconds })}
             />
-            <Field
+            <StatusSourceField
               label="Timeout (seconds)"
               value={draft.timeoutSeconds}
               hint="1 to 60"
@@ -139,11 +139,13 @@ export function StatusSourceEditSheet(props: {
   );
 }
 
-function Field(props: {
+export function StatusSourceField(props: {
   readonly label: string;
   readonly value: string;
   readonly hint?: string;
   readonly numeric?: boolean;
+  /** Takes a URL: no autocapitalization or autocorrection. */
+  readonly url?: boolean;
   readonly disabled: boolean;
   readonly onChange: (value: string) => void;
 }) {
@@ -155,7 +157,9 @@ function Field(props: {
         accessibilityHint={props.hint}
         value={props.value}
         editable={!props.disabled}
-        keyboardType={props.numeric ? "number-pad" : "default"}
+        keyboardType={props.numeric ? "number-pad" : props.url ? "url" : "default"}
+        autoCapitalize={props.url ? "none" : undefined}
+        autoCorrect={props.url ? false : undefined}
         placeholder={props.hint}
         onChangeText={props.onChange}
       />

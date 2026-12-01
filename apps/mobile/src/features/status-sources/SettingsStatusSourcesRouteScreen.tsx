@@ -18,7 +18,12 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { statusSourcesForEnvironments, upsertStatusSource } from "../../state/status-sources";
+import {
+  deleteStatusSource,
+  statusSourceAddPermissions,
+  statusSourcesForEnvironments,
+  upsertStatusSource,
+} from "../../state/status-sources";
 import { useSettingsEnvironmentMenu } from "../settings/components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -26,7 +31,9 @@ import {
   useSettingsEnvironmentFilter,
   type SettingsTarget,
 } from "../settings/settings-environment-filter";
+import { StatusSourceAddSheet, type StatusSourceDestination } from "./StatusSourceAddSheet";
 import { StatusSourceEditSheet } from "./StatusSourceEditSheet";
+import { useStatusSourceRemoval } from "./useStatusSourceRemoval";
 import {
   findEditableStatusSource,
   isStatusEnvironmentReadable,
@@ -42,6 +49,8 @@ import {
 
 const CONFIGURE_HINT =
   "Add checks in Settings › Status sources in the web or desktop app. They appear here once a server runs them.";
+const ADD_HINT =
+  "Add an HTTP health or Wing status check here. Add command and webhook checks in the web or desktop app.";
 
 export function SettingsStatusSourcesRouteScreen() {
   const insets = useSafeAreaInsets();
@@ -58,6 +67,16 @@ export function SettingsStatusSourcesRouteScreen() {
     .filter(isStatusEnvironmentReadable)
     .map((environment) => environment.environmentId);
   const results = useAtomValue(statusSourcesForEnvironments(readableIds.join("\n")));
+  const addable = useAtomValue(statusSourceAddPermissions(readableIds.join("\n")));
+  const destinations: ReadonlyArray<StatusSourceDestination> = selectedTargets
+    .filter((target) => addable.has(target.environmentId))
+    .map((target) => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      machineKind: resolveEnvironmentMachineKind(target.serverConfig),
+      sharing: target.serverConfig.environment.capabilities.statusSourceSharing === true,
+    }));
+  const [adding, setAdding] = useState(false);
   const view = statusScreenView(environments, results.map(statusEnvironmentResult));
   const targetsById = new Map(selectedTargets.map((target) => [target.environmentId, target]));
   const [editing, setEditing] = useState<StatusSourceEditTarget | null>(null);
@@ -67,7 +86,18 @@ export function SettingsStatusSourcesRouteScreen() {
       : null;
 
   return (
-    <SettingsScreen title="Status" menus={[environmentMenu]}>
+    <SettingsScreen
+      title="Status"
+      actions={[
+        {
+          accessibilityLabel: "Add status check",
+          icon: "plus",
+          disabled: destinations.length === 0,
+          onPress: () => setAdding(true),
+        },
+      ]}
+      menus={[environmentMenu]}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -91,7 +121,16 @@ export function SettingsStatusSourcesRouteScreen() {
             detail="This device isn't allowed to read status on the connected servers."
           />
         ) : view.kind === "no-sources" ? (
-          <EmptyState title="No status checks yet" detail={CONFIGURE_HINT} />
+          destinations.length > 0 ? (
+            <EmptyState
+              title="No status checks yet"
+              detail={ADD_HINT}
+              actionLabel="Add status check"
+              onAction={() => setAdding(true)}
+            />
+          ) : (
+            <EmptyState title="No status checks yet" detail={CONFIGURE_HINT} />
+          )
         ) : (
           view.groups.map((group) => (
             <EnvironmentStatusSection
@@ -114,6 +153,9 @@ export function SettingsStatusSourcesRouteScreen() {
           // Only this sheet's target is cleared, in case a late close follows another opening.
           onClose={() => setEditing((current) => (current === editing ? null : current))}
         />
+      ) : null}
+      {adding ? (
+        <StatusSourceAddSheet destinations={destinations} onClose={() => setAdding(false)} />
       ) : null}
     </SettingsScreen>
   );
@@ -162,6 +204,7 @@ function EnvironmentStatusSection(props: {
           <StatusSourceRow
             key={source.config.id}
             environmentId={group.environmentId}
+            environmentLabel={group.label}
             source={source}
             first={index === 0}
             onEdit={() => props.onEdit(source)}
@@ -174,6 +217,7 @@ function EnvironmentStatusSection(props: {
 
 function StatusSourceRow(props: {
   readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
   readonly source: StatusSource;
   readonly first: boolean;
   readonly onEdit: () => void;
@@ -183,6 +227,13 @@ function StatusSourceRow(props: {
   const canEdit = useAtomValue(
     upsertStatusSource.permissionAtom(props.environmentId, { kind: source.config.kind }),
   );
+  const canRemove = useAtomValue(deleteStatusSource.permissionAtom(props.environmentId));
+  const { removing, confirmRemove } = useStatusSourceRemoval(
+    props.environmentId,
+    props.environmentLabel,
+    source,
+  );
+  const owned = isStatusSourceEditable(source);
   const state = statusStatePresentation(source.latest.state);
   const stateText = statusSourceStateText(source, useNowMinuteMs());
   const snoozeEndsAt =
@@ -266,15 +317,30 @@ function StatusSourceRow(props: {
               {`Notifications snoozed until ${new Date(snoozedUntil).toLocaleString()}`}
             </Text>
           ) : null}
-          {isStatusSourceEditable(source) && canEdit ? (
-            <View className="items-start">
-              <Button
-                label="Edit"
-                icon="square.and.pencil"
-                size="compact"
-                accessibilityHint={`Edits the name and timing of ${source.config.name}`}
-                onPress={props.onEdit}
-              />
+          {owned && (canEdit || canRemove) ? (
+            <View className="flex-row flex-wrap gap-2">
+              {canEdit ? (
+                <Button
+                  label="Edit"
+                  icon="square.and.pencil"
+                  size="compact"
+                  disabled={removing}
+                  accessibilityHint={`Edits the name and timing of ${source.config.name}`}
+                  onPress={props.onEdit}
+                />
+              ) : null}
+              {canRemove ? (
+                <Button
+                  label={removing ? "Removing…" : "Remove"}
+                  icon="trash"
+                  tone="danger"
+                  size="compact"
+                  loading={removing}
+                  disabled={removing}
+                  accessibilityHint={`Asks before removing ${source.config.name} from ${props.environmentLabel}`}
+                  onPress={confirmRemove}
+                />
+              ) : null}
             </View>
           ) : null}
         </View>

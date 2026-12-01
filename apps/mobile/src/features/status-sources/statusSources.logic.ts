@@ -1,4 +1,5 @@
 import {
+  EnvironmentAuthorizationError,
   StatusSourceConfig,
   StatusSourceIntervalSeconds,
   StatusSourceTimeoutSeconds,
@@ -101,8 +102,33 @@ export interface StatusEnvironment {
   readonly permitted: boolean;
 }
 
-export function isStatusEnvironmentReadable(environment: StatusEnvironment): boolean {
+export function isStatusEnvironmentReadable(
+  environment: Pick<StatusEnvironment, "supported" | "permitted">,
+): boolean {
   return environment.supported && environment.permitted;
+}
+
+/** What a status source change needs to know about its environment as of now. */
+export interface StatusSourceHostState extends Pick<StatusEnvironment, "supported" | "permitted"> {
+  readonly connected: boolean;
+}
+
+export function statusSourceHostReady(host: StatusSourceHostState): boolean {
+  return host.connected && isStatusEnvironmentReadable(host);
+}
+
+/**
+ * The environment's own source with `sourceId` in its live list, or null once the host cannot
+ * take the change or the row is gone, unloaded or only a mirrored copy.
+ */
+export function removableStatusSource(
+  host: StatusSourceHostState,
+  result: AsyncResult.AsyncResult<ReadonlyArray<StatusSource>, unknown>,
+  sourceId: string,
+): StatusSource | null {
+  if (!statusSourceHostReady(host) || !AsyncResult.isSuccess(result)) return null;
+  const source = result.value.find((candidate) => candidate.config.id === sourceId);
+  return source && isStatusSourceEditable(source) ? source : null;
 }
 
 export interface StatusEnvironmentGroup {
@@ -208,9 +234,11 @@ export type StatusSourceEditResult =
   | { readonly kind: "save"; readonly input: StatusSourceUpsertInput };
 
 const isName = Schema.is(StatusSourceConfig.fields.name);
+const isTarget = Schema.is(StatusSourceConfig.fields.target);
 const isInterval = Schema.is(StatusSourceIntervalSeconds);
 const isTimeout = Schema.is(StatusSourceTimeoutSeconds);
 const isStatusSourcesError = Schema.is(StatusSourcesError);
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 function wholeNumber(text: string): number | null {
   return /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
@@ -262,4 +290,97 @@ export function statusSourceSaveErrorMessage(error: unknown): string {
   if (isStatusSourcesError(error) && error.operation === "source-not-found")
     return "This source was removed on the server.";
   return error instanceof Error && error.message ? error.message : "Could not save the source.";
+}
+
+/** The kinds this client can create; command and webhook sources need the web or desktop app. */
+export type StatusSourceAddKind = Extract<StatusSourceKind, "wing-status" | "http-health">;
+
+export interface StatusSourceAddDraft {
+  readonly environmentId: EnvironmentId | null;
+  readonly kind: StatusSourceAddKind;
+  readonly name: string;
+  readonly target: string;
+  readonly intervalSeconds: string;
+  readonly timeoutSeconds: string;
+  readonly shared: boolean;
+}
+
+/** The web app's defaults for a new source. */
+export function statusSourceAddDraft(environmentId: EnvironmentId | null): StatusSourceAddDraft {
+  return {
+    environmentId,
+    kind: "wing-status",
+    name: "",
+    target: "",
+    intervalSeconds: "60",
+    timeoutSeconds: "10",
+    shared: true,
+  };
+}
+
+export type StatusSourceAddResult =
+  | { readonly kind: "invalid"; readonly message: string }
+  | { readonly kind: "save"; readonly input: StatusSourceUpsertInput };
+
+/**
+ * The upsert that creates `draft`. The server checks the URL and assigns the ID; this only catches
+ * what a person can fix before sending. Sharing is sent only when turned off, as the web app does,
+ * and only to an environment that shares sources.
+ */
+export function statusSourceAddInput(
+  draft: StatusSourceAddDraft,
+  sharing: boolean,
+): StatusSourceAddResult {
+  const name = draft.name.trim();
+  if (!isName(name)) return { kind: "invalid", message: "Enter a name of up to 200 characters." };
+  const target = draft.target.trim();
+  if (!isTarget(target) || !isHttpUrl(target))
+    return { kind: "invalid", message: "Enter an http or https URL." };
+  const intervalSeconds = wholeNumber(draft.intervalSeconds);
+  if (intervalSeconds === null || !isInterval(intervalSeconds))
+    return { kind: "invalid", message: "Use an interval of 30 to 86400 seconds." };
+  const timeoutSeconds = wholeNumber(draft.timeoutSeconds);
+  if (timeoutSeconds === null || !isTimeout(timeoutSeconds))
+    return { kind: "invalid", message: "Use a timeout of 1 to 60 seconds." };
+  return {
+    kind: "save",
+    input: {
+      name,
+      kind: draft.kind,
+      icon: "activity",
+      target,
+      intervalSeconds,
+      timeoutSeconds,
+      ...(sharing && !draft.shared ? { shared: false } : {}),
+    },
+  };
+}
+
+function isHttpUrl(text: string): boolean {
+  try {
+    const { protocol } = new URL(text);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Copy for an add or remove the server refused. It names no URL and repeats no server detail, so
+ * it is safe to show and never needs logging.
+ */
+export function statusSourceChangeErrorMessage(error: unknown, fallback: string): string {
+  if (isAuthorizationError(error))
+    return "This connection is not allowed to change status checks on this server.";
+  if (!isStatusSourcesError(error)) return fallback;
+  switch (error.operation) {
+    case "source-not-found":
+      return "This check was already removed on the server.";
+    case "invalid-target":
+      return "The server did not accept this URL. Enter an http or https URL.";
+    case "source-limit":
+      return "This server already runs as many status checks as it allows.";
+    default:
+      return fallback;
+  }
 }

@@ -37,7 +37,6 @@ import {
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
-import type { MenuAction } from "@react-native-menu/menu";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import {
   isAtomCommandInterrupted,
@@ -89,6 +88,7 @@ import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField"
 import { ScheduledTaskWebhookDeliveriesSheet } from "./components/ScheduledTaskWebhookDeliveriesSheet";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
@@ -251,71 +251,6 @@ function FormField(props: {
   );
 }
 
-function SelectRow(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly valueIcon?: ReactNode;
-  readonly actions: MenuAction[];
-  readonly onSelect: (id: string) => void;
-  readonly borderTop?: boolean;
-}) {
-  const value = (
-    <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
-      {props.valueIcon}
-      <Text
-        textRole="footnote"
-        className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
-      >
-        {props.value}
-      </Text>
-    </View>
-  );
-  if (props.actions.length === 0) {
-    return (
-      <View
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3"
-        }
-      >
-        <Text textRole="body" className="text-foreground">
-          {props.label}
-        </Text>
-        {value}
-      </View>
-    );
-  }
-  return (
-    <Menu
-      actions={props.actions}
-      onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
-    >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${props.label}, ${props.value}`}
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
-        }
-      >
-        <Text textRole="body" className="text-foreground">
-          {props.label}
-        </Text>
-        {value}
-        <SymbolView
-          name="chevron.down"
-          size={14}
-          tintColorClassName="accent-chevron"
-          type="monochrome"
-        />
-      </Pressable>
-    </Menu>
-  );
-}
-
 function WebhookFilterRows(props: {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   readonly disabled: boolean;
@@ -353,7 +288,7 @@ function WebhookFilterRows(props: {
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
-          <SelectRow
+          <SettingsSelectRow
             label="Test"
             value={WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? ""}
             actions={WEBHOOK_FILTER_OPS.map((option) => ({
@@ -504,7 +439,7 @@ function EventTriggerFields(props: {
   const atThreadLimit = event.threadIds.length >= MAX_EVENT_FILTER_THREADS;
   return (
     <>
-      <SelectRow
+      <SettingsSelectRow
         label="Runs when"
         value={scheduledTaskEventLabel(event.saved)}
         actions={[]}
@@ -513,7 +448,7 @@ function EventTriggerFields(props: {
       />
       {statusEvent ? (
         <>
-          <SelectRow
+          <SettingsSelectRow
             label="Status source"
             value={
               event.statusSource
@@ -544,7 +479,7 @@ function EventTriggerFields(props: {
               }))
             }
           />
-          <SelectRow
+          <SettingsSelectRow
             label="Changes to"
             value={event.toState ? STATUS_STATE_LABELS[event.toState] : "Any state"}
             borderTop
@@ -575,7 +510,7 @@ function EventTriggerFields(props: {
         </>
       ) : (
         <>
-          <SelectRow
+          <SettingsSelectRow
             label="Trigger projects"
             value={projectLabel}
             borderTop
@@ -823,13 +758,13 @@ function ReviewSettingsFields(props: {
   return (
     <>
       <SettingsSection title="Review">
-        <SelectRow
+        <SettingsSelectRow
           label="Reviews"
           value={REVIEW_KIND_LABELS[kind]}
           actions={[]}
           onSelect={() => {}}
         />
-        <SelectRow
+        <SettingsSelectRow
           label="Findings go to"
           value={reviewDeliveryLabel(kind, review.delivery)}
           borderTop
@@ -957,7 +892,7 @@ function ReviewSettingsFields(props: {
         {errorRows("instructionFiles")}
       </SettingsSection>
       <SettingsSection title="Targets">
-        <SelectRow
+        <SettingsSelectRow
           label="Threads"
           value={REVIEW_TARGET_LABELS[review.targetState]}
           actions={
@@ -1681,7 +1616,7 @@ function TaskForm({
           </Text>
         ) : null}
         <SettingsSection>
-          <SelectRow
+          <SettingsSelectRow
             label="Runs on"
             value={environmentLabel}
             valueIcon={
@@ -1722,7 +1657,7 @@ function TaskForm({
         </SettingsSection>
 
         <SettingsSection title="Context">
-          <SelectRow
+          <SettingsSelectRow
             label="Project"
             value={
               projects.find((project) => project.id === draft.projectId)?.title ??
@@ -1792,7 +1727,7 @@ function TaskForm({
             }
           >
             {offersThreadModes ? (
-              <SelectRow
+              <SettingsSelectRow
                 label="Runs go to"
                 value={THREAD_MODE_LABELS[draft.threadMode]}
                 actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
@@ -1827,7 +1762,7 @@ function TaskForm({
         ) : null}
 
         <SettingsSection title="Workspace">
-          <SelectRow
+          <SettingsSelectRow
             label="Run in"
             value={
               workspace === "worktree"
@@ -1984,7 +1919,7 @@ function TaskForm({
                   }}
                 />
               ) : null}
-              <SelectRow
+              <SettingsSelectRow
                 label="Repeat"
                 value={repeatLabel(draft.schedule.weekdays)}
                 borderTop

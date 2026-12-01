@@ -1,10 +1,20 @@
-import { EnvironmentId, StatusSourcesError, type StatusSource } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  EnvironmentAuthorizationError,
+  EnvironmentId,
+  StatusSourcesError,
+  type StatusSource,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   findEditableStatusSource,
+  removableStatusSource,
+  statusSourceAddDraft,
+  statusSourceAddInput,
+  statusSourceChangeErrorMessage,
   statusSourceEditDraft,
   statusSourceEditInput,
   statusSourceSaveErrorMessage,
@@ -324,5 +334,127 @@ describe("statusSourceSaveErrorMessage", () => {
     expect(
       statusSourceSaveErrorMessage(new Error("This connection requires settings.write.")),
     ).toBe("This connection requires settings.write.");
+  });
+});
+
+describe("removableStatusSource", () => {
+  const ready = { connected: true, supported: true, permitted: true };
+  const live = AsyncResult.success([
+    source(),
+    source({
+      config: { ...source().config, id: "shared" },
+      origin: { environmentId: desktop, label: "Desktop" },
+    }),
+  ]);
+
+  it("resolves the environment's own row from its live list", () => {
+    expect(removableStatusSource(ready, live, "ci")?.config.id).toBe("ci");
+  });
+
+  it("refuses a row that is gone, mirrored or not loaded yet", () => {
+    expect(removableStatusSource(ready, live, "removed")).toBeNull();
+    expect(removableStatusSource(ready, live, "shared")).toBeNull();
+    expect(removableStatusSource(ready, AsyncResult.initial(true), "ci")).toBeNull();
+  });
+
+  it("refuses once the host disconnects, stops serving status or loses read access", () => {
+    for (const host of [
+      { ...ready, connected: false },
+      { ...ready, supported: false },
+      { ...ready, permitted: false },
+    ]) {
+      expect(removableStatusSource(host, live, "ci")).toBeNull();
+    }
+  });
+});
+
+describe("statusSourceAddInput", () => {
+  const draft = {
+    ...statusSourceAddDraft(laptop),
+    name: " Fixture status ",
+    target: " http://127.0.0.1:4791/api/status ",
+  };
+
+  it("creates a source with the web defaults, the default icon and no ID", () => {
+    expect(statusSourceAddInput(draft, true)).toEqual({
+      kind: "save",
+      input: {
+        name: "Fixture status",
+        kind: "wing-status",
+        icon: "activity",
+        target: "http://127.0.0.1:4791/api/status",
+        intervalSeconds: 60,
+        timeoutSeconds: 10,
+      },
+    });
+  });
+
+  it("sends sharing only when turned off on an environment that shares sources", () => {
+    const unshared = { ...draft, kind: "http-health" as const, shared: false };
+    expect(statusSourceAddInput(unshared, true)).toMatchObject({
+      input: { kind: "http-health", shared: false },
+    });
+    const withoutSharing = statusSourceAddInput(unshared, false);
+    expect(withoutSharing.kind === "save" && "shared" in withoutSharing.input).toBe(false);
+  });
+
+  it("accepts http and https URLs and rejects other or malformed targets", () => {
+    expect(statusSourceAddInput({ ...draft, target: "https://status.example.test/health" }, true).kind).toBe(
+      "save",
+    );
+    for (const target of ["", "   ", "status.example.test/health", "ftp://127.0.0.1/status", "http//x"]) {
+      expect(statusSourceAddInput({ ...draft, target }, true)).toEqual({
+        kind: "invalid",
+        message: "Enter an http or https URL.",
+      });
+    }
+  });
+
+  it("holds name and timing to the contract bounds", () => {
+    expect(statusSourceAddInput({ ...draft, name: "  " }, true).kind).toBe("invalid");
+    expect(statusSourceAddInput({ ...draft, name: "x".repeat(201) }, true).kind).toBe("invalid");
+    for (const timing of [
+      { intervalSeconds: "29" },
+      { intervalSeconds: "86401" },
+      { intervalSeconds: "60.5" },
+      { timeoutSeconds: "0" },
+      { timeoutSeconds: "61" },
+      { timeoutSeconds: "" },
+    ]) {
+      expect(statusSourceAddInput({ ...draft, ...timing }, true).kind).toBe("invalid");
+    }
+    for (const timing of [
+      { intervalSeconds: "30", timeoutSeconds: "1" },
+      { intervalSeconds: "86400", timeoutSeconds: "60" },
+    ]) {
+      expect(statusSourceAddInput({ ...draft, ...timing }, true).kind).toBe("save");
+    }
+  });
+});
+
+describe("statusSourceChangeErrorMessage", () => {
+  it("explains known refusals without repeating server detail", () => {
+    const message = (operation: string) =>
+      statusSourceChangeErrorMessage(new StatusSourcesError({ operation }), "Fallback.");
+    expect(message("invalid-target")).toBe(
+      "The server did not accept this URL. Enter an http or https URL.",
+    );
+    expect(message("source-limit")).toBe(
+      "This server already runs as many status checks as it allows.",
+    );
+    expect(message("source-not-found")).toBe("This check was already removed on the server.");
+    expect(message("persist")).toBe("Fallback.");
+    expect(
+      statusSourceChangeErrorMessage(
+        new EnvironmentAuthorizationError({
+          message: "This connection requires settings:write.",
+          requiredScope: AuthSettingsWriteScope,
+        }),
+        "Fallback.",
+      ),
+    ).toBe("This connection is not allowed to change status checks on this server.");
+    expect(
+      statusSourceChangeErrorMessage(new Error("connect ECONNREFUSED 10.0.0.5"), "Fallback."),
+    ).toBe("Fallback.");
   });
 });
