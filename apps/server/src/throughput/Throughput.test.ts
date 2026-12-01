@@ -36,7 +36,8 @@ interface Fixture {
 // @effect-diagnostics-next-line globalDate:off -- Fixtures write ISO times the way Sparkwing does.
 const iso = (at: number) => new Date(at).toISOString();
 
-const RUNNING: Reply = { stdout: JSON.stringify({ state: "running", pid: process.pid }) };
+// No pid, so the CPU sample reads no real /proc file before its sleep and the test clock stays in step.
+const RUNNING: Reply = { stdout: JSON.stringify({ state: "running" }) };
 const QUEUE: Reply = {
   stdout: JSON.stringify({
     resources: [{ key: "cores", capacity: 16, held: 4, external: 6 }],

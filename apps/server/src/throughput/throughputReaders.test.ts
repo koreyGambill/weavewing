@@ -29,8 +29,8 @@ const NOW = Date.parse("2026-11-30T18:30:00Z");
 const iso = (at: number) => new Date(at).toISOString();
 
 function journal(
-  records: ReadonlyArray<object>,
-  page: object = { kind: "page", truncated: false },
+  records: ReadonlyArray<unknown>,
+  page: unknown = { kind: "page", truncated: false },
 ) {
   return [...records, page].map((record) => JSON.stringify(record)).join("\n");
 }
