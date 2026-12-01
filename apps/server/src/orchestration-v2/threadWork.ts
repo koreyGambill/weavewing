@@ -51,7 +51,7 @@ type StartedRuns = ReadonlyArray<{
 }>;
 
 /** The latest run that started, or null; a queued run has not started. */
-export function latestStartedRunId(runs: StartedRuns): RunId | null {
+function latestStartedRunId(runs: StartedRuns): RunId | null {
   let latest: StartedRuns[number] | undefined;
   for (const run of runs) {
     if (run.status !== "queued" && (latest === undefined || run.ordinal > latest.ordinal)) {
