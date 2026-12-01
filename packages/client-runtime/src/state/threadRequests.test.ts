@@ -16,14 +16,24 @@ import {
   RunAttemptId,
   RuntimeRequestId,
   TurnItemId,
+  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
-import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import {
+  v2Now,
+  v2Projection,
+  v2ShellSnapshot,
+  v2ThreadShell,
+} from "./orchestrationV2TestFixtures.ts";
+import { PrimaryConnectionTarget } from "../connection/model.ts";
+import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import * as Option from "effect/Option";
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
@@ -891,7 +901,8 @@ describe("question history through exact row replacements", () => {
 
 it("keeps a discussed child approval in the parent while the child's agent explains it", () => {
   const environmentId = EnvironmentId.make("local");
-  const parent = { environmentId, threadId: ThreadId.make("parent") };
+  const root = v2ThreadShell;
+  const parent = { environmentId, threadId: root.id };
   const approval: ThreadPendingApproval = {
     requestId: RuntimeRequestId.make("child-approval"),
     requestKind: "command",
@@ -900,55 +911,89 @@ it("keeps a discussed child approval in the parent while the child's agent expla
     responseCapability: "live",
     supportsDiscuss: true,
   };
-  const shell = (hasPendingApprovals: boolean, discussingApproval = false) => ({
-    ...presentThreadShell(environmentId, v2ThreadShell),
+  const child = (fields: Partial<OrchestrationV2ThreadShell>) => ({
+    ...root,
     id: ThreadId.make("child"),
     title: "Cleanup",
-    hasPendingApprovals,
-    discussingApproval,
+    creationSource: "mcp" as const,
+    status: "running" as const,
+    activityRunStatus: "running" as const,
+    lineage: {
+      ...root.lineage,
+      parentThreadId: root.id,
+      relationshipToParent: "subagent" as const,
+    },
+    ...fields,
   });
-  const children = Atom.make([shell(true)]);
+  const asking = child({
+    pendingRuntimeRequest: { id: approval.requestId, kind: "command", createdAt: v2Now },
+  });
+  const discussing = child({ discussingApproval: true });
+  const snapshot = Atom.make<OrchestrationV2ShellSnapshot | null>({
+    ...v2ShellSnapshot,
+    threads: [root, asking],
+  });
+  const shells = createEnvironmentThreadShellAtoms({
+    catalogValueAtom: Atom.make({
+      isReady: true,
+      entries: new Map([
+        [
+          environmentId,
+          {
+            target: new PrimaryConnectionTarget({
+              environmentId,
+              label: "Environment",
+              httpBaseUrl: "https://example.test",
+              wsBaseUrl: "wss://example.test",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          },
+        ],
+      ]),
+    }),
+    snapshotAtom: () => snapshot,
+    hiddenThreadTagsAtom: () => Atom.make(null),
+  });
   const pending = Atom.make<PendingThreadRequests | null>({
     approvals: [approval],
     userInputs: [],
   });
   const cards = Atom.make<ThreadApprovalCards>({ statuses: new Map(), discussing: null });
-  const approvalsAtom = createChildThreadApprovalsAtom({
-    childThreadInputsAtom: () => children,
-    pendingRequestsAtom: () => pending,
-    approvalCardsAtom: () => cards,
-  });
+  const approvalsAtom = () =>
+    createChildThreadApprovalsAtom({
+      childThreadInputsAtom: shells.childThreadInputsAtom,
+      pendingRequestsAtom: () => pending,
+      approvalCardsAtom: () => cards,
+    })(parent);
   const registry = AtomRegistry.make();
-  const unmount = registry.mount(approvalsAtom(parent));
-  const shown = () =>
-    registry.get(approvalsAtom(parent)).map((entry) => [entry.approval.requestId, entry.status]);
+  const parentView = approvalsAtom();
+  const unmount = registry.mount(parentView);
+  const shown = (atom = parentView) =>
+    registry.get(atom).map((entry) => [entry.approval.requestId, entry.status]);
   expect(shown()).toEqual([[approval.requestId, "waiting"]]);
-  // Discuss resolves the request, so the child no longer reports one pending.
+  // Discuss resolves the request; only the shell's discussion flag says the child still shows it.
   registry.set(pending, { approvals: [], userInputs: [] });
   registry.set(cards, {
     statuses: new Map([[approval.requestId, "discussing" as const]]),
     discussing: approval,
   });
-  registry.set(children, [shell(false, true)]);
+  registry.set(snapshot, { ...v2ShellSnapshot, threads: [root, discussing] });
   expect(shown()).toEqual([[approval.requestId, "discussing"]]);
-  // A parent opened only now still finds the discussion through the child's shell.
-  const freshAtom = createChildThreadApprovalsAtom({
-    childThreadInputsAtom: () => children,
-    pendingRequestsAtom: () => pending,
-    approvalCardsAtom: () => cards,
-  });
-  const freshUnmount = registry.mount(freshAtom(parent));
-  expect(
-    registry.get(freshAtom(parent)).map((entry) => [entry.approval.requestId, entry.status]),
-  ).toEqual([[approval.requestId, "discussing"]]);
-  freshUnmount();
+  // A parent opened only now finds the discussion through the child's shell.
+  const freshView = approvalsAtom();
+  const unmountFresh = registry.mount(freshView);
+  expect(shown(freshView)).toEqual([[approval.requestId, "discussing"]]);
+  unmountFresh();
   registry.set(cards, {
     statuses: new Map([[approval.requestId, "discussed" as const]]),
     discussing: null,
   });
-  registry.set(children, [shell(false)]);
+  registry.set(snapshot, {
+    ...v2ShellSnapshot,
+    threads: [root, child({ status: "completed", activityRunStatus: null })],
+  });
   expect(shown()).toEqual([]);
-  expect(registry.get(approvalsAtom(parent))).toEqual([]);
   unmount();
   registry.dispose();
 });

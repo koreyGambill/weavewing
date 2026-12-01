@@ -523,15 +523,20 @@ export function createEnvironmentThreadShellAtoms(input: {
           if (seen.has(childKey)) continue;
           seen.add(childKey);
           pending.push(childKey);
-          if (subagentRequest(thread) !== null || sideChatRequest(thread) !== null) {
+          // A child discussing an approval has nothing pending, but the parent still shows its card.
+          if (
+            subagentRequest(thread) !== null ||
+            sideChatRequest(thread) !== null ||
+            thread.discussingApproval === true
+          ) {
             next.push(
               scopedThread(environmentId, thread, get(pendingSubagentRequestsAtom(environmentId))),
             );
           }
         }
       }
-      // Indicators read only ids, titles and the request kind, so other shell
-      // updates keep the old array.
+      // Indicators read only ids, titles, the request kind and an open discussion, so other
+      // shell updates keep the old array.
       if (
         previous.length === next.length &&
         previous.every(
@@ -539,7 +544,8 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.environmentId === next[index]?.environmentId &&
             thread.id === next[index]?.id &&
             thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
+            thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
+            thread.discussingApproval === next[index]?.discussingApproval,
         )
       ) {
         return previous;
