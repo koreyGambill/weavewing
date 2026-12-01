@@ -180,7 +180,6 @@ import {
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
@@ -656,24 +655,10 @@ function ThreadDetailBody(
       ? NO_DELEGATED_TASK_GROUPS_ATOM
       : environmentThreadDetails.pendingDelegatedTaskGroupsAtom(props.selectedThreadDetailRef),
   );
-  const backgroundStructure = useQuietThreadStructure(
-    props.selectedThread.pendingBackgroundTasks.some((task) => task.kind === "subagent")
-      ? props.selectedThreadDetailRef
-      : null,
-  );
-  // A stopped cohort can disappear while its remote turn item is still active.
-  const remoteBackgroundTaskIds = new Set(
-    backgroundStructure?.projection.turnItems.flatMap((item) =>
-      item.type === "subagent" && item.remoteChild !== undefined
-        ? [item.nativeItemRef?.nativeId || item.id]
-        : [],
-    ),
-  );
   const backgroundStopTargets = backgroundWorkStopTargets(
     props.selectedThread.pendingBackgroundTasks,
     pendingDelegatedTaskGroups,
     props.serverConfig?.environment.capabilities.threadStop === true,
-    remoteBackgroundTaskIds,
   );
   // A background Stop matters only while that work is still pending.
   const runStop =

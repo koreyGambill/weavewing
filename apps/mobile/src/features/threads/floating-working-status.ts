@@ -55,13 +55,18 @@ export function backgroundWorkStopTargets(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   groups: ReadonlyArray<PendingDelegatedTaskGroup>,
   supportsThreadStop: boolean,
-  remoteTaskIds?: ReadonlySet<string>,
 ): ReadonlyArray<{ readonly taskId: string }> {
-  if (groups.length === 0 && !remoteTaskIds?.size) return tasks;
   const groupedItems = groups.flatMap((group) => group.items);
   const groupedIds = new Set(groupedItems.map((item) => item.taskId));
+  // Remote delegated rows keep their generated turn-item ID and have no local child thread.
   const providerTasks = tasks.filter(
-    (task) => !groupedIds.has(task.taskId) && !remoteTaskIds?.has(task.taskId),
+    (task) =>
+      !groupedIds.has(task.taskId) &&
+      !(
+        task.kind === "subagent" &&
+        task.childThreadId === undefined &&
+        task.taskId.startsWith("turn-item:delegated-task:")
+      ),
   );
   // Only thread.stop reaches local children after the parent turn ends.
   return supportsThreadStop
