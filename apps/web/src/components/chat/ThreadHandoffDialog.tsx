@@ -18,7 +18,7 @@ import { useState } from "react";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useThreadShell } from "../../state/entities";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { environmentPresentations, useEnvironmentPresentation } from "../../state/presentation";
 import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -90,6 +90,10 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
     readonly reason: string;
   } | null>(null);
   const shell = useThreadShell(thread);
+  // The source server sends the files, so an older one carries only the conversation.
+  const carriesFiles =
+    useAtomValue(environmentPresentations.serverConfigsAtom).get(thread.environmentId)?.environment
+      .capabilities.threadHandoffWorkspace === true;
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
   const stopFirst = !queued && shell?.workInFlight === true;
@@ -204,7 +208,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
               )}
               {conversationOnly === null ? (
                 targets.map((link) => {
-                  const reason = linkConversationOnlyReason(link);
+                  const reason = linkConversationOnlyReason(link, { carriesFiles });
                   return (
                     <div key={link.environmentId} className="grid gap-1">
                       <Button

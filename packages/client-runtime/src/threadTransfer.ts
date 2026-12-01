@@ -1,12 +1,17 @@
 import type { PeerLinkSummary, ThreadHandoffResult } from "@t3tools/contracts";
 
 /**
- * Why a handoff to `link` would carry only the conversation, when the link alone says so. The
- * destination can still refuse the files for its own reasons; `conversationOnlyReason` reads those.
+ * Why a handoff to `link` would carry only the conversation, when this side can tell before
+ * asking: the source machine runs a version that cannot send files, or the link is not paired
+ * with full access. The destination can still refuse the files; `conversationOnlyReason` reads why.
  */
 export function linkConversationOnlyReason(
   link: Pick<PeerLinkSummary, "access" | "label">,
+  source: { readonly carriesFiles: boolean },
 ): string | null {
+  if (!source.carriesFiles) {
+    return "This machine runs a version that cannot send a thread's files.";
+  }
   return link.access === "full-access"
     ? null
     : `The link to ${link.label} is not paired with full access, which carrying files needs.`;

@@ -1,7 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { conversationOnlyReason, handoffResultSummary } from "./threadTransfer.ts";
+import {
+  conversationOnlyReason,
+  handoffResultSummary,
+  linkConversationOnlyReason,
+} from "./threadTransfer.ts";
 
 const result = {
   environmentId: EnvironmentId.make("box"),
@@ -16,6 +20,19 @@ describe("conversationOnlyReason", () => {
     );
     expect(conversationOnlyReason(new Error("The thread is busy."))).toBeNull();
     expect(conversationOnlyReason(undefined)).toBeNull();
+  });
+});
+
+describe("linkConversationOnlyReason", () => {
+  it("says conversation only when the source cannot send files, whatever the link", () => {
+    const fullAccess = { access: "full-access", label: "Box" } as const;
+    expect(linkConversationOnlyReason(fullAccess, { carriesFiles: true })).toBeNull();
+    expect(linkConversationOnlyReason(fullAccess, { carriesFiles: false })).toBe(
+      "This machine runs a version that cannot send a thread's files.",
+    );
+    expect(
+      linkConversationOnlyReason({ access: "auto", label: "Box" }, { carriesFiles: true }),
+    ).toContain("full access");
   });
 });
 
