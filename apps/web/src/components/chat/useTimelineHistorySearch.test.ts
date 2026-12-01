@@ -12,7 +12,6 @@ function step(
   overrides: {
     readonly rows?: ReadonlyArray<string>;
     readonly pages?: number;
-    readonly loading?: boolean;
     readonly key?: string;
     readonly history?: { hasMoreHistory: boolean; loading: boolean; error: string | null };
   } = {},
@@ -22,7 +21,6 @@ function step(
       key: "thread-a",
       locate: locateQ3,
       pages: overrides.pages ?? 0,
-      loading: overrides.loading ?? false,
     },
     key: overrides.key ?? "thread-a",
     rows: overrides.rows ?? ["Q4", "Q5"],
@@ -39,8 +37,7 @@ describe("nextTimelineHistorySearchStep", () => {
     expect(step({ rows: ["Q3", "Q4"], pages: 2 })).toEqual({ _tag: "reveal", index: 0 });
   });
 
-  it("waits while its own page or another request's page is in flight", () => {
-    expect(step({ loading: true, pages: 1 })).toEqual({ _tag: "wait" });
+  it("waits while a page is in flight", () => {
     expect(step({ history: { ...moreHistory, loading: true } })).toEqual({ _tag: "wait" });
   });
 

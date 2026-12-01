@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { toastManager } from "../ui/toast";
 
@@ -25,8 +25,8 @@ export interface TimelineHistorySearchControls {
 
 interface ActiveSearch<Row> extends TimelineHistorySearchRequest<Row> {
   readonly key: string;
+  /** Pages this search has loaded so far. */
   readonly pages: number;
-  readonly loading: boolean;
 }
 
 export type TimelineHistorySearchStep =
@@ -38,17 +38,16 @@ export type TimelineHistorySearchStep =
 
 /** What a search for a row does next, given the rows and history the timeline has now. */
 export function nextTimelineHistorySearchStep<Row>(input: {
-  readonly search: Pick<ActiveSearch<Row>, "key" | "locate" | "pages" | "loading">;
+  readonly search: Pick<ActiveSearch<Row>, "key" | "locate" | "pages">;
   readonly key: string;
   readonly rows: ReadonlyArray<Row>;
   readonly history: Omit<TimelineHistorySearchControls, "onLoadEarlier"> | undefined;
 }): TimelineHistorySearchStep {
   const { search, history } = input;
   if (search.key !== input.key) return { _tag: "drop" };
-  if (search.loading) return { _tag: "wait" };
   const index = search.locate(input.rows);
   if (index >= 0) return { _tag: "reveal", index };
-  // Another request's page is in flight; the search resumes once it lands.
+  // A page is in flight, from this search or another request; the search resumes once it lands.
   if (history?.loading) return { _tag: "wait" };
   // An error left by an earlier page gets one retry, because loading again clears it.
   if (
@@ -72,56 +71,55 @@ export function useTimelineHistorySearch<Row>(input: {
   readonly reveal: (index: number, afterScroll?: () => void) => boolean;
 }) {
   const { key, rows, history } = input;
+  // Each snapshot is examined until it loads a page or ends; the page's settle sets the next one.
   const [search, setSearch] = useState<ActiveSearch<Row> | null>(null);
+  const consumedRef = useRef<ActiveSearch<Row> | null>(null);
+  const loadingToastRef = useRef<{ timer?: ReturnType<typeof setTimeout>; id?: string }>({});
   const reveal = useEffectEvent(input.reveal);
-  const advance = useEffectEvent(() => {
-    if (search === null) return;
-    const step = nextTimelineHistorySearchStep({ search, key, rows, history });
-    switch (step._tag) {
-      case "wait":
-        return;
-      case "drop":
-        setSearch(null);
-        return;
-      case "reveal":
-        setSearch(null);
-        if (!reveal(step.index, search.afterScroll)) search.notFound();
-        return;
-      case "notFound":
-        setSearch(null);
-        search.notFound();
-        return;
-      case "load": {
-        const loading = { ...search, pages: search.pages + 1, loading: true };
-        setSearch(loading);
-        const settle = () =>
-          setSearch((current) => (current === loading ? { ...loading, loading: false } : current));
-        void history?.onLoadEarlier(search.throughEntryId).then(settle, settle);
-      }
-    }
+  const hideLoadingToast = useEffectEvent(() => {
+    const toast = loadingToastRef.current;
+    clearTimeout(toast.timer);
+    if (toast.id !== undefined) toastManager.close(toast.id);
+    loadingToastRef.current = {};
   });
+  const showLoadingToast = useEffectEvent(() => {
+    if (loadingToastRef.current.timer !== undefined) return;
+    loadingToastRef.current = {
+      timer: setTimeout(() => {
+        loadingToastRef.current.id = toastManager.add({
+          type: "loading",
+          title: "Loading earlier turns…",
+        });
+      }, LOADING_TOAST_DELAY_MS),
+    };
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history pages until the sought row is loaded, then scrolls the list to it
   useEffect(() => {
-    advance();
-  }, [search, key, rows, history?.loading, history?.hasMoreHistory, history?.error]);
+    if (search === null || consumedRef.current === search) return;
+    const step = nextTimelineHistorySearchStep({ search, key, rows, history });
+    if (step._tag === "wait") return;
+    consumedRef.current = search;
+    if (step._tag === "load") {
+      showLoadingToast();
+      const settle = () =>
+        setSearch((current) =>
+          current === search ? { ...search, pages: search.pages + 1 } : current,
+        );
+      void history?.onLoadEarlier(search.throughEntryId).then(settle, settle);
+      return;
+    }
+    hideLoadingToast();
+    if (step._tag === "reveal" && reveal(step.index, search.afterScroll)) return;
+    if (step._tag !== "drop") search.notFound();
+  }, [search, key, rows, history]);
 
-  const showsLoading = search !== null && search.pages > 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows a toast in the external toast stack while a search pages history
-  useEffect(() => {
-    if (!showsLoading) return;
-    let toastId: string | undefined;
-    const timer = setTimeout(() => {
-      toastId = toastManager.add({ type: "loading", title: "Loading earlier turns…" });
-    }, LOADING_TOAST_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-      if (toastId !== undefined) toastManager.close(toastId);
-    };
-  }, [showsLoading]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes the loading toast from the external toast stack when the timeline unmounts mid-search
+  useEffect(() => () => hideLoadingToast(), []);
 
   return (request: TimelineHistorySearchRequest<Row>) => {
     if (history?.hasMoreHistory !== true) return false;
-    setSearch({ ...request, key, pages: 0, loading: false });
+    setSearch({ ...request, key, pages: 0 });
     return true;
   };
 }
