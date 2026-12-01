@@ -181,7 +181,9 @@ it.each([
       "environments",
       "inspect",
     ],
-    ["artifacts", "links", "activity", "details", "evidence"],
+    // The old rail predates Questions, so it stays visible as the thread view here, and the
+    // migration keeps Checklist hidden instead of forcing it back to hold the last thread view.
+    ["checklist", "artifacts", "links", "activity", "details", "evidence"],
   ],
 ])("migrates and reloads picker visibility from the old rail list %j", async (hidden, expected) => {
   const storage = memoryStorage({
