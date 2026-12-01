@@ -52,6 +52,8 @@ const NEVER_CARRIED_SEGMENTS = new Set([".git", ".t3"]);
 const EVIDENCE_ROOT_NAME = "evidence";
 const ARCHIVE_MAGIC = new TextEncoder().encode("T3EVIDENCE1\n");
 const ENTRY_PATH_MAX_BYTES = 4096;
+// The longest file or folder name common file systems accept.
+const NAME_MAX_BYTES = 255;
 const COPY_CHUNK_BYTES = 1024 * 1024;
 const LISTED_PATHS_MAX = 200;
 const COMMAND_TEXT_MAX = 64 * 1024;
@@ -96,10 +98,41 @@ const excludedFileReason = (name: string) =>
 
 const neverCarried = (segment: string) => NEVER_CARRIED_SEGMENTS.has(segment.toLowerCase());
 
+// Splits a shell command into the simple commands its operators join.
+const COMMAND_SEPARATORS = /&&|\|\||[;|\n]/;
+const REDIRECT_TARGET = /\d?>>?\s*([^\s;&|<>]+)/g;
+const REDIRECTION = /\d?(?:<<?|>>?)&?\s*\S*/g;
+
+const unquote = (word: string) => word.replace(/^(['"])(.*)\1$/, "$2");
+
+/** The paths a shell command writes: redirection targets, `tee`, `mkdir`, and `cp` or `mv` destinations. */
+function commandWriteTargets(command: string): ReadonlyArray<string> {
+  const targets: Array<string> = [];
+  for (const segment of command.split(COMMAND_SEPARATORS)) {
+    for (const [, target] of segment.matchAll(REDIRECT_TARGET)) targets.push(unquote(target!));
+    const words = segment
+      .replace(REDIRECTION, " ")
+      .trim()
+      .split(/\s+/)
+      .map(unquote)
+      .filter((word) => word !== "");
+    let start = 0;
+    while (start < words.length && (words[start] === "sudo" || /^\w+=/.test(words[start]!)))
+      start++;
+    const [program, ...rest] = words.slice(start);
+    const operands = rest.filter((word) => !word.startsWith("-"));
+    if (program === "tee" || program === "mkdir") targets.push(...operands);
+    else if ((program === "cp" || program === "mv") && operands.length >= 2) {
+      targets.push(operands.at(-1)!);
+    }
+  }
+  return targets;
+}
+
 /**
- * The evidence folders and other Xwing environments named by a thread's file changes and
- * commands. A path counts in any spelling of the home folder: `~`, `$HOME`, `${HOME}` or its
- * absolute path.
+ * The evidence folders and other Xwing environments a thread wrote to: the paths of its file
+ * changes, and what its commands write. A path counts in any spelling of the home folder: `~`,
+ * `$HOME`, `${HOME}` or its absolute path. Paths it only read do not count.
  */
 export function threadOutsideWrites(input: {
   readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
@@ -107,25 +140,32 @@ export function threadOutsideWrites(input: {
   readonly ownEnvironments: ReadonlyArray<string>;
 }): ThreadOutsideWrites {
   const home = `(?:~|\\$HOME|\\$\\{HOME\\}|${escapeRegExp(input.home.replace(/\/+$/, ""))})`;
-  const evidence = new RegExp(`${home}/${EVIDENCE_ROOT_NAME}/(${SEGMENT})/(${SEGMENT})`, "g");
-  const environment = new RegExp(`${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/`, "g");
-  const texts = input.items.flatMap(({ item }) =>
+  const evidence = new RegExp(`^${home}/${EVIDENCE_ROOT_NAME}/(${SEGMENT})/(${SEGMENT})`);
+  const environment = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/`);
+  const written = input.items.flatMap(({ item }) =>
     item.type === "file_change"
       ? [
           item.fileName,
           ...(item.changes ?? []).flatMap((change) => [change.path, change.oldPath ?? ""]),
         ]
       : item.type === "command_execution"
-        ? [item.input.slice(0, COMMAND_TEXT_MAX)]
+        ? commandWriteTargets(item.input.slice(0, COMMAND_TEXT_MAX))
         : [],
   );
   const folders = new Set<string>();
   const environments = new Set<string>();
-  for (const text of texts) {
-    for (const [, project, work] of text.matchAll(evidence)) {
-      if (validSegment(project!) && validSegment(work!)) folders.add(`${project}/${work}`);
+  for (const path of written) {
+    const [, project, work] = evidence.exec(path) ?? [];
+    if (
+      project !== undefined &&
+      work !== undefined &&
+      validSegment(project) &&
+      validSegment(work)
+    ) {
+      folders.add(`${project}/${work}`);
     }
-    for (const [, id] of text.matchAll(environment)) environments.add(id!);
+    const id = environment.exec(path)?.[1];
+    if (id !== undefined) environments.add(id);
   }
   for (const own of input.ownEnvironments) environments.delete(own);
   return { evidenceFolders: [...folders].sort(), otherEnvironments: [...environments].sort() };
@@ -207,6 +247,9 @@ const u64 = (value: number) => {
   return bytes;
 };
 
+const hardLinked = (info: { readonly nlink: Option.Option<bigint> }) =>
+  Option.isSome(info.nlink) && info.nlink.value > 1n;
+
 const sameIno = (left: Option.Option<bigint>, right: Option.Option<bigint>) =>
   Option.isNone(left) || Option.isNone(right) || left.value === right.value;
 
@@ -257,6 +300,9 @@ const make = Effect.gen(function* () {
             const excluded = excludedFileReason(name);
             if (excluded !== null) {
               filtered.push(`${child} (${excluded})`);
+            } else if (hardLinked(info.value)) {
+              // A second name for a file can bring one from outside the folder inside it.
+              filtered.push(`${child} (hard link)`);
             } else if (sizeBytes > EVIDENCE_FILE_MAX_BYTES) {
               filtered.push(`${child} (over ${EVIDENCE_FILE_MAX_BYTES / (1024 * 1024)} MiB)`);
             } else {
@@ -278,8 +324,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const handle = yield* fileSystem.open(file, { flag: "r", noFollow: true });
         const before = yield* handle.stat;
+        // A folder swapped for a symlink since the listing would have led the open elsewhere.
+        if ((yield* fileSystem.realPath(path.dirname(file))) !== path.dirname(file)) return null;
         if (
           before.type !== "File" ||
+          hardLinked(before) ||
           Number(before.size) !== listed.sizeBytes ||
           !sameIno(before.ino, listed.ino)
         ) {
@@ -400,7 +449,12 @@ const make = Effect.gen(function* () {
   const safeSegments = (raw: string) => {
     if (raw.startsWith("/") || raw.includes("\\") || raw.includes("\0")) return null;
     const segments = raw.split("/");
-    if (segments.length < 3 || !segments.every(validSegment) || segments.some(neverCarried)) {
+    if (
+      segments.length < 3 ||
+      !segments.every(validSegment) ||
+      segments.some(neverCarried) ||
+      segments.some((segment) => new TextEncoder().encode(segment).byteLength > NAME_MAX_BYTES)
+    ) {
       return null;
     }
     return segments;
@@ -547,9 +601,10 @@ const make = Effect.gen(function* () {
               continue;
             }
             const target = path.join(folder, entry.segments.at(-1)!);
+            // A fixed-length name, so any name the archive may carry still fits beside it.
             const partial = path.join(
               folder,
-              `.${entry.segments.at(-1)!}.t3-partial-${NodeCrypto.randomBytes(6).toString("hex")}`,
+              `.t3-partial-${NodeCrypto.randomBytes(8).toString("hex")}`,
             );
             const published = yield* Effect.scoped(
               Effect.gen(function* () {
@@ -571,9 +626,14 @@ const make = Effect.gen(function* () {
                 }
                 yield* out.sync;
               }).pipe(
-                // A hard link appears only complete and never replaces a file that exists.
-                Effect.andThen(fileSystem.link(partial, target)),
-                Effect.as(true),
+                // The folder must still be where it was made, not a symlink swapped in since.
+                Effect.andThen(fileSystem.realPath(folder)),
+                Effect.flatMap((real) =>
+                  real === folder
+                    ? // A hard link appears only complete and never replaces a file that exists.
+                      fileSystem.link(partial, target).pipe(Effect.as(true))
+                    : Effect.succeed(false),
+                ),
                 Effect.catchIf(
                   (error) => error.reason._tag === "AlreadyExists",
                   () => Effect.succeed(false),

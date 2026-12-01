@@ -505,6 +505,28 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /**
+   * The `rev-list` exclusions for the commits a bundle of `tip` carries: those `remote` lacks, or
+   * the tip's own commit when the remote has it all, since Git refuses an empty bundle.
+   */
+  const committedRange = Effect.fn("WorkspaceTransfer.committedRange")(function* (
+    source: ReturnType<typeof makeSourceGit>,
+    tip: string,
+    remote: string,
+  ) {
+    const exclude = `--remotes=${remote}`;
+    const unpushed = yield* source.run("unpushed", ["rev-list", "--count", tip, "--not", exclude]);
+    if (unpushed !== "0") return ["--not", exclude];
+    const parent = yield* source.execute(
+      "parent",
+      ["rev-parse", "--verify", "--quiet", `${tip}^`],
+      {
+        allowNonZeroExit: true,
+      },
+    );
+    return parent.exitCode === 0 ? ["--not", parent.stdout.trim()] : [];
+  });
+
   const preflight: WorkspaceTransfer["Service"]["preflight"] = Effect.fn(
     "WorkspaceTransfer.preflight",
   )(function* (input) {
@@ -526,14 +548,7 @@ const make = Effect.gen(function* () {
           return yield* new WorkspaceCaptureError({ reason: "no-commits" });
         }
         const head = resolved.stdout.trim();
-        const exclusions = ["--not", `--remotes=${input.remote}`];
-        const unpushed = yield* source.run("preflight.unpushed", [
-          "rev-list",
-          "--count",
-          head,
-          ...exclusions,
-        ]);
-        if (unpushed !== "0") yield* inspectRange(source, head, exclusions);
+        yield* inspectRange(source, head, yield* committedRange(source, head, input.remote));
       }),
     );
   });
@@ -585,24 +600,7 @@ const make = Effect.gen(function* () {
         yield* source.run("storeSnapshot", ["update-ref", bundleRef, tip]);
       }
 
-      const exclude = `--remotes=${input.remote}`;
-      const unpushed = yield* source.run("unpushed", [
-        "rev-list",
-        "--count",
-        tip,
-        "--not",
-        exclude,
-      ]);
-      // Git refuses an empty bundle, so a tip the remote already has travels with its own commit.
-      const parentLookup =
-        unpushed === "0"
-          ? yield* source.execute("parent", ["rev-parse", "--verify", "--quiet", `${tip}^`], {
-              allowNonZeroExit: true,
-            })
-          : null;
-      const parent = parentLookup?.exitCode === 0 ? parentLookup.stdout.trim() : null;
-      const exclusions =
-        unpushed !== "0" ? ["--not", exclude] : parent === null ? [] : ["--not", parent];
+      const exclusions = yield* committedRange(source, tip, input.remote);
       yield* inspectRange(source, tip, exclusions);
 
       const bundlePath = path.join(scratch, "workspace.bundle");

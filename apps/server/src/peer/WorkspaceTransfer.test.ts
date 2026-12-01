@@ -284,6 +284,21 @@ it.layer(layer)("WorkspaceTransfer", (it) => {
         }),
     );
 
+    it.effect("finds an LFS pointer in a pushed tip before a handoff stops anything", () =>
+      Effect.gen(function* () {
+        const { source } = yield* makeMachines;
+        yield* write(source, "model.bin", LFS_POINTERS[0]!);
+        yield* commitAll(source, "add a model through LFS");
+        yield* git(source, "push", "--quiet", "origin", "main");
+        const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
+
+        const preflight = yield* Effect.exit(transfer.preflight({ cwd: source, remote: "origin" }));
+
+        assert.strictEqual(failureReason(preflight), "lfs");
+        assert.strictEqual(failureReason(yield* Effect.exit(capture(source))), "lfs");
+      }),
+    );
+
     it.effect("refuses a gitlink that only a merge introduces", () =>
       Effect.gen(function* () {
         const { source, base } = yield* makeMachines;

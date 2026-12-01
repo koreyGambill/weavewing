@@ -17,26 +17,44 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 
-/** What a handed-off workspace was: a retry with the same identity replays the outcome. */
-const WorkspaceIdentity = Schema.Struct({
+/**
+ * Everything a source sent that decides what lands: a retry may replay or resume only when all
+ * of it matches, including an evidence archive's absence and the link that sent it.
+ */
+const HandoffPayload = Schema.Struct({
   tip: Schema.String,
   branch: Schema.NullOr(Schema.String),
   snapshot: Schema.Boolean,
+  evidenceSha256: Schema.NullOr(Schema.String),
+  sessionId: Schema.String,
+});
+export type HandoffPayload = typeof HandoffPayload.Type;
+
+const Notice = Schema.Struct({
+  message: Schema.String,
+  level: Schema.Literals(["info", "warning"]),
 });
 
 const HandoffImportRecord = Schema.Struct({
   version: Schema.Literal(1),
-  workspace: WorkspaceIdentity,
-  /** Set once the checkout and evidence steps finished, with what they applied. */
-  outcome: Schema.optionalKey(
-    Schema.Struct({
-      receipt: ThreadHandoffWorkspaceReceipt,
-      evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
-      notice: Schema.NullOr(
-        Schema.Struct({ message: Schema.String, level: Schema.Literals(["info", "warning"]) }),
-      ),
-    }),
-  ),
+  payload: HandoffPayload,
+  /** Where the import planned the checkout, so a binding can be matched to this import. */
+  plan: Schema.Struct({
+    branch: Schema.String,
+    commit: Schema.String,
+    restoreSnapshot: Schema.NullOr(Schema.String),
+    renamedFrom: Schema.NullOr(Schema.String),
+  }),
+  /**
+   * `imported`: nothing is bound or published, so a changed payload may import again.
+   * `bound`: the checkout is bound and evidence is not fully published; only this payload goes on.
+   * `complete`: everything sent has landed; a retry with this payload replays the outcome.
+   */
+  stage: Schema.Literals(["imported", "bound", "complete"]),
+  receipt: Schema.optionalKey(ThreadHandoffWorkspaceReceipt),
+  evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  /** The notice the thread shows for this import, kept with the outcome it describes. */
+  notice: Schema.NullOr(Notice),
 });
 export type HandoffImportRecord = typeof HandoffImportRecord.Type;
 const RecordJson = Schema.fromJsonString(HandoffImportRecord);

@@ -102,6 +102,10 @@ const changedDuringCheck = () =>
   refused(
     "The thread changed while the other machine was checking it, so it was not stopped. Try again.",
   );
+const conversationOnlyImported = () =>
+  refused(
+    "The destination already has this conversation without its files. Fork this thread to continue it there with them.",
+  );
 const BUSY_MESSAGE =
   "Wait for the thread and its background work to finish before continuing it elsewhere.";
 const REPORTED_NOTICE_PATHS = 5;
@@ -250,7 +254,7 @@ function uncovered(
 
 /** Text a linked machine chose, made safe to show: no control characters, and bounded. */
 const peerText = (text: string) =>
-  text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, PEER_TEXT_MAX);
+  text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "").slice(0, PEER_TEXT_MAX);
 
 const listed = (paths: ReadonlyArray<string>) => {
   const shown = paths.slice(0, REPORTED_NOTICE_PATHS).map(peerText).join(", ");
@@ -264,7 +268,7 @@ function workspaceNotice(input: {
   readonly sourceLabel: string;
   readonly repositoryPath: string;
   readonly receipt: ThreadHandoffWorkspaceReceipt;
-  readonly plan: WorkspaceTransfer.WorkspaceImportPlan;
+  readonly plan: { readonly commit: string; readonly restoreSnapshot: string | null };
   readonly evidence: ThreadHandoffEvidenceReceipt | undefined;
   readonly evidenceProblem: string | null;
   readonly otherEnvironments: ReadonlyArray<string>;
@@ -273,11 +277,11 @@ function workspaceNotice(input: {
   const source = peerText(input.sourceLabel);
   const lines = [
     receipt.worktreePath === null
-      ? `The files arrived, but no checkout was made: ${receipt.problem ?? "the checkout failed."} The commits are in ${input.repositoryPath}: \`git branch ${receipt.branch} ${plan.commit}\` recreates the branch${plan.restoreSnapshot === null ? "" : `, and commit ${plan.restoreSnapshot} holds the uncommitted edits`}.`
+      ? `The files arrived, but no checkout was made: ${receipt.problem ?? "the checkout failed."} The commits are in ${input.repositoryPath}: \`git branch ${peerText(receipt.branch)} ${plan.commit}\` recreates the branch${plan.restoreSnapshot === null ? "" : `, and commit ${plan.restoreSnapshot} holds the uncommitted edits`}.`
       : null,
     receipt.renamedFrom === undefined
       ? null
-      : `Branch '${receipt.renamedFrom}' already exists here, so this work is on '${receipt.branch}'.`,
+      : `Branch '${peerText(receipt.renamedFrom)}' already exists here, so this work is on '${peerText(receipt.branch)}'.`,
     input.evidenceProblem,
     input.evidence === undefined || input.evidence.skipped.length === 0
       ? null
@@ -897,11 +901,19 @@ const make = Effect.gen(function* () {
     origin: OrchestrationV2LinkOrigin,
     workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
   ) {
-    yield* admit(input, yield* incomingThreadId(input, source), origin);
+    const threadId = yield* incomingThreadId(input, source);
+    const admitted = yield* admit(input, threadId, origin);
     if (workspace === undefined) return { accepted: true } as const;
     const target = yield* workspaceTarget(input.projectId, origin);
     if ("refused" in target) {
       return { accepted: true, workspace: { refused: target.refused } } as const;
+    }
+    // Refused here, before the source stops anything or uploads its files.
+    if (
+      admitted.imported &&
+      (yield* records.read(threadId).pipe(Effect.mapError(unavailable))) === null
+    ) {
+      return yield* conversationOnlyImported();
     }
     const uploads = yield* Effect.forEach(workspace.blobs, (blob) =>
       blobs.issueUpload({ ...blob, owner: origin.sessionId }).pipe(
@@ -1073,9 +1085,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Imports the workspace and checks it out on a new thread, or resumes the checkout of an
-   * earlier attempt that did not finish. A record of what was imported exists before any
-   * evidence is written, and it keeps the outcome, so a retry with the same files replays it.
+   * Imports the workspace and checks it out on a new thread, or carries on from an earlier
+   * attempt. The import record decides which: a changed payload may import again only while
+   * nothing is bound and nothing is published; after that only the same payload goes on, and a
+   * complete import with the same payload replays its outcome.
    */
   const receiveWithWorkspace = Effect.fn("ThreadHandoff.receiveWithWorkspace")(function* (input: {
     readonly conversation: IncomingConversation;
@@ -1088,35 +1101,115 @@ const make = Effect.gen(function* () {
     readonly target: { readonly repositoryPath: string; readonly remote: string };
   }) {
     const { conversation, threadId, workspace, target, origin } = input;
-    const identity = { tip: workspace.tip, branch: workspace.branch, snapshot: workspace.snapshot };
+    const payload: HandoffImportRecords.HandoffPayload = {
+      tip: workspace.tip,
+      branch: workspace.branch,
+      snapshot: workspace.snapshot,
+      evidenceSha256: workspace.evidence?.archive.sha256 ?? null,
+      sessionId: origin.sessionId,
+    };
     const record = yield* records.read(threadId).pipe(Effect.mapError(unavailable));
-    const sameFiles =
+    const samePayload =
       record !== null &&
-      record.workspace.tip === identity.tip &&
-      record.workspace.branch === identity.branch &&
-      record.workspace.snapshot === identity.snapshot;
+      record.payload.tip === payload.tip &&
+      record.payload.branch === payload.branch &&
+      record.payload.snapshot === payload.snapshot &&
+      record.payload.evidenceSha256 === payload.evidenceSha256 &&
+      record.payload.sessionId === payload.sessionId;
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    const changedFiles = () =>
+      refused(
+        "The destination already has this conversation with earlier files bound or copied there. The files changed here since, so this thread stays here. Fork it to continue with the newer files.",
+      );
+    if (record === null && input.selection === null) return yield* conversationOnlyImported();
+    if (record !== null && (record.stage !== "imported" || shell?.worktreePath != null)) {
+      if (!samePayload) return yield* changedFiles();
+    }
     const noticeOrdinal = conversation.messages.length + 1;
-    if (record?.outcome !== undefined && record.outcome.receipt.worktreePath !== null) {
-      if (!sameFiles) {
-        return yield* refused(
-          `The destination already continued this conversation with earlier files, checked out at ${record.outcome.receipt.worktreePath}. The files changed here since, so this thread stays here. Fork it to continue with the newer files.`,
-        );
-      }
-      // A lost answer: replay what the first attempt applied.
-      if (record.outcome.notice !== null) {
-        yield* writeNotice(threadId, noticeOrdinal, record.outcome.notice);
-      }
+    const finish = Effect.fn("ThreadHandoff.finishImport")(function* (
+      next: HandoffImportRecords.HandoffImportRecord,
+    ) {
+      // A clean retry replaces an earlier warning instead of leaving it up.
+      const notice =
+        next.notice ??
+        (record?.notice != null && next.receipt?.worktreePath != null
+          ? {
+              message: `The files arrived and are checked out at ${next.receipt.worktreePath}.`,
+              level: "info" as const,
+            }
+          : null);
+      yield* records.write(threadId, { ...next, notice }).pipe(Effect.mapError(unavailable));
+      if (notice !== null) yield* writeNotice(threadId, noticeOrdinal, notice);
       return {
-        workspace: record.outcome.receipt,
-        ...(record.outcome.evidence !== undefined && { evidence: record.outcome.evidence }),
+        ...(next.receipt !== undefined && { workspace: next.receipt }),
+        ...(next.evidence !== undefined && { evidence: next.evidence }),
+      };
+    });
+    const noticeFor = (
+      next: Pick<HandoffImportRecords.HandoffImportRecord, "plan" | "receipt">,
+      evidence: ThreadHandoffEvidenceReceipt | undefined,
+      evidenceProblem: string | null,
+    ) =>
+      workspaceNotice({
+        sourceLabel: origin.label,
+        repositoryPath: target.repositoryPath,
+        receipt: next.receipt!,
+        plan: next.plan,
+        evidence,
+        evidenceProblem,
+        otherEnvironments: workspace.otherEnvironments ?? [],
+      });
+    /** Publishes the evidence of a bound import, and records the import complete when it lands. */
+    const publishBound = Effect.fn("ThreadHandoff.publishBound")(function* (
+      bound: HandoffImportRecords.HandoffImportRecord,
+    ) {
+      const staged = yield* stageEvidence(workspace);
+      const published = yield* publishEvidence(workspace, staged);
+      const notice = noticeFor(bound, published.receipt, published.problem);
+      return yield* finish(
+        published.problem === null
+          ? {
+              ...bound,
+              stage: "complete",
+              ...(published.receipt !== undefined && { evidence: published.receipt }),
+              notice,
+            }
+          : { ...bound, stage: "bound", notice },
+      );
+    });
+
+    if (record !== null && samePayload && record.stage === "complete") {
+      // A lost answer: replay what the first attempt applied.
+      if (record.notice !== null) yield* writeNotice(threadId, noticeOrdinal, record.notice);
+      return {
+        ...(record.receipt !== undefined && { workspace: record.receipt }),
+        ...(record.evidence !== undefined && { evidence: record.evidence }),
       };
     }
-    if (input.selection === null && record === null) {
-      return yield* refused(
-        "The destination already has this conversation without its files, so this thread stays here.",
-      );
+    if (record !== null && samePayload && record.stage === "bound") {
+      // The checkout is bound; only its evidence is left to publish.
+      return yield* publishBound(record);
+    }
+    if (shell?.worktreePath != null) {
+      // An attempt bound a checkout and stopped before recording it. Only this import's own
+      // binding is taken over; anything else is not this payload's checkout.
+      if (record === null || !samePayload || shell.branch !== record.plan.branch) {
+        return yield* changedFiles();
+      }
+      const receipt: ThreadHandoffWorkspaceReceipt = {
+        branch: shell.branch,
+        worktreePath: shell.worktreePath,
+        ...(shell.developmentEnvironment && {
+          xwingEnvironmentId: shell.developmentEnvironment.xwingEnvironmentId,
+        }),
+        ...(record.plan.renamedFrom !== null && { renamedFrom: record.plan.renamedFrom }),
+      };
+      const bound = { ...record, stage: "bound" as const, receipt };
+      yield* records.write(threadId, bound).pipe(Effect.mapError(unavailable));
+      return yield* publishBound(bound);
     }
 
+    // Nothing is bound or published, so this payload imports, replacing any earlier one.
     const bundle = yield* takeBlob(workspace.bundle, "workspace bundle");
     const launchKey = CommandId.make(`thread-handoff:${threadId}:workspace`);
     const launchHash = yield* digest
@@ -1128,7 +1221,7 @@ const make = Effect.gen(function* () {
         remote: target.remote,
         threadId,
         bundlePath: bundle,
-        workspace: identity,
+        workspace: { tip: payload.tip, branch: payload.branch, snapshot: payload.snapshot },
         peerLabel: origin.label,
         unnamedBranch: `${WORKTREE_BRANCH_PREFIX}/${sanitizeBranchFragment(conversation.title).slice(0, 40)}-${Hex.encode(launchHash).slice(0, 8)}`,
       })
@@ -1141,78 +1234,75 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+    // A bad evidence archive refuses the handoff before anything is created.
     const staged = yield* stageEvidence(workspace);
-    // The record owns everything written from here on, so a retry finds it.
-    yield* records
-      .write(threadId, { version: 1, workspace: identity })
-      .pipe(Effect.mapError(unavailable));
-    const branch = plan.checkout.branch;
-    if (input.selection !== null) {
-      yield* createThread({ ...input, selection: input.selection, branch });
-    }
-    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
-    const launched =
-      shell?.worktreePath != null
-        ? // An attempt that bound the checkout but stopped before recording it.
-          ({
-            _tag: "Success",
-            success: {
-              branch: shell.branch ?? branch,
-              worktreePath: shell.worktreePath,
-              xwingEnvironmentId: shell.developmentEnvironment?.xwingEnvironmentId,
-            },
-          } as const)
-        : yield* worktrees
-            .launchIntoXwingEnvironment({
-              threadId,
-              projectId: conversation.projectId,
-              title: conversation.title,
-              launchKey,
-              branch,
-              baseCommit: plan.commit,
-              expectedXwingEnvironmentId: null,
-              ...(plan.restoreSnapshot !== null && { restoreSnapshot: plan.restoreSnapshot }),
-              binding: {},
-            })
-            .pipe(Effect.result);
-    const renamed = plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom };
-    const receipt: ThreadHandoffWorkspaceReceipt =
-      launched._tag === "Success"
-        ? {
-            branch: launched.success.branch,
-            worktreePath: launched.success.worktreePath,
-            ...(launched.success.xwingEnvironmentId !== undefined && {
-              xwingEnvironmentId: launched.success.xwingEnvironmentId,
-            }),
-            ...renamed,
-          }
-        : { branch, worktreePath: null, ...renamed, problem: launched.failure.message };
-    const published = yield* publishEvidence(workspace, staged);
-    const notice = workspaceNotice({
-      sourceLabel: origin.label,
-      repositoryPath: target.repositoryPath,
-      receipt,
-      plan,
-      evidence: published.receipt,
-      evidenceProblem: published.problem,
-      otherEnvironments: workspace.otherEnvironments ?? [],
-    });
-    yield* records
-      .write(threadId, {
-        version: 1,
-        workspace: identity,
-        outcome: {
-          receipt,
-          ...(published.receipt !== undefined && { evidence: published.receipt }),
-          notice,
-        },
-      })
-      .pipe(Effect.mapError(unavailable));
-    if (notice !== null) yield* writeNotice(threadId, noticeOrdinal, notice);
-    return {
-      workspace: receipt,
-      ...(published.receipt !== undefined && { evidence: published.receipt }),
+    const imported: HandoffImportRecords.HandoffImportRecord = {
+      version: 1,
+      payload,
+      plan: {
+        branch: plan.checkout.branch,
+        commit: plan.commit,
+        restoreSnapshot: plan.restoreSnapshot,
+        renamedFrom: plan.renamedFrom,
+      },
+      stage: "imported",
+      notice: record?.notice ?? null,
     };
+    // The record owns everything written from here on, so a retry finds it.
+    yield* records.write(threadId, imported).pipe(Effect.mapError(unavailable));
+    if (input.selection !== null) {
+      yield* createThread({ ...input, selection: input.selection, branch: plan.checkout.branch });
+    }
+    const launched = yield* worktrees
+      .launchIntoXwingEnvironment({
+        threadId,
+        projectId: conversation.projectId,
+        title: conversation.title,
+        launchKey,
+        branch: plan.checkout.branch,
+        baseCommit: plan.commit,
+        expectedXwingEnvironmentId: null,
+        ...(plan.restoreSnapshot !== null && { restoreSnapshot: plan.restoreSnapshot }),
+        binding: {},
+      })
+      .pipe(Effect.result);
+    const renamed = plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom };
+    if (launched._tag === "Failure") {
+      // Nothing bound, so no evidence is published and a later payload may still import.
+      const failed = {
+        ...imported,
+        receipt: {
+          branch: plan.checkout.branch,
+          worktreePath: null,
+          ...renamed,
+          problem: launched.failure.message,
+        },
+      };
+      return yield* finish({ ...failed, notice: noticeFor(failed, undefined, null) });
+    }
+    const bound: HandoffImportRecords.HandoffImportRecord = {
+      ...imported,
+      stage: "bound",
+      receipt: {
+        branch: launched.success.branch,
+        worktreePath: launched.success.worktreePath,
+        xwingEnvironmentId: launched.success.xwingEnvironmentId,
+        ...renamed,
+      },
+    };
+    yield* records.write(threadId, bound).pipe(Effect.mapError(unavailable));
+    const published = yield* publishEvidence(workspace, staged);
+    const notice = noticeFor(bound, published.receipt, published.problem);
+    return yield* finish(
+      published.problem === null
+        ? {
+            ...bound,
+            stage: "complete",
+            ...(published.receipt !== undefined && { evidence: published.receipt }),
+            notice,
+          }
+        : { ...bound, notice },
+    );
   });
 
   const receive = Effect.fn("ThreadHandoff.receive")(function* (

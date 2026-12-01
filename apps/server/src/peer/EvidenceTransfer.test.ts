@@ -147,22 +147,42 @@ const itemsOf = (
 
 it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
   describe("threadOutsideWrites", () => {
-    it("finds evidence folders and other environments in any spelling of home", () => {
+    it("counts only the folders a thread's edits and commands write, in any spelling of home", () => {
       const found = EvidenceTransfer.threadOutsideWrites({
         home: "/Users/me",
         ownEnvironments: ["2112"],
         items: itemsOf(
-          { type: "command_execution", input: "tee ~/evidence/weavewing/pc/gate.log" },
+          {
+            type: "command_execution",
+            input: "pnpm test 2>&1 | tee ~/evidence/weavewing/pc/gate.log",
+          },
           { type: "command_execution", input: 'mkdir -p "$HOME/evidence/weavewing/mobile-parity"' },
+          {
+            type: "command_execution",
+            input: "echo ok > ${HOME}/evidence/weavewing/redirected/out.log",
+          },
+          {
+            type: "command_execution",
+            input: "cp ~/evidence/weavewing/read-from/a.png ~/evidence/weavewing/copied-to/",
+          },
           { type: "file_change", fileName: "/Users/me/evidence/sparkwing/release/notes.md" },
-          { type: "command_execution", input: "cat ~/evidence/weavewing/../../.ssh/id_rsa" },
+          { type: "command_execution", input: "cat ~/evidence/weavewing/only-read/README.md" },
+          { type: "command_execution", input: "rg TODO ~/evidence/weavewing/only-searched" },
+          { type: "command_execution", input: "tee ~/evidence/weavewing/../../.ssh/id_rsa" },
           { type: "file_change", fileName: "/Users/me/.xwing/envs/2064/weavewing/a.ts" },
           { type: "file_change", fileName: "/Users/me/.xwing/envs/2112/weavewing/b.ts" },
-          { type: "command_execution", input: "ls /tmp/evidence/other/work" },
+          { type: "command_execution", input: "cat /Users/me/.xwing/envs/2090/weavewing/c.ts" },
+          { type: "command_execution", input: "mkdir -p /tmp/evidence/other/work" },
         ),
       });
       assert.deepStrictEqual(found, {
-        evidenceFolders: ["sparkwing/release", "weavewing/mobile-parity", "weavewing/pc"],
+        evidenceFolders: [
+          "sparkwing/release",
+          "weavewing/copied-to",
+          "weavewing/mobile-parity",
+          "weavewing/pc",
+          "weavewing/redirected",
+        ],
         otherEnvironments: ["2064"],
       });
     });
@@ -220,6 +240,26 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             packed.filtered.filter((entry) => entry.endsWith("(secret-like file)")).length,
             6,
           );
+        }),
+      ),
+    );
+
+    it.effect("leaves out a hard link, which can bring a file from outside the folder", () =>
+      withHome(({ home, evidence, write }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* write(".ssh/id_ed25519", "private key\n");
+          yield* write("evidence/weavewing/pc/notes.md", "notes\n");
+          yield* fileSystem.link(
+            path.join(home, ".ssh", "id_ed25519"),
+            path.join(home, "evidence", "weavewing", "pc", "looks-harmless.txt"),
+          );
+
+          const packed = yield* packedEntries(evidence, ["weavewing/pc"]);
+
+          assert.deepStrictEqual(packed.entries, [["weavewing/pc/notes.md", "notes\n"]]);
+          assert.include(packed.filtered, "weavewing/pc/looks-harmless.txt (hard link)");
         }),
       ),
     );
@@ -332,6 +372,42 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           assert.strictEqual(error._tag, "EvidenceArchiveError");
           assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
           assert.isFalse(yield* fileSystem.exists(path.join(home, "escaped.txt")));
+        }),
+      ),
+    );
+
+    it.effect("publishes a file whose name is as long as a file system allows", () =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const name = `${"n".repeat(251)}.log`;
+          const archive = yield* writeArchive(archiveOf([[`weavewing/pc/${name}`, "long\n"]]));
+
+          const merged = yield* merge(evidence, archive);
+
+          assert.strictEqual(merged.merged, 1);
+          assert.strictEqual(
+            yield* fileSystem.readFileString(path.join(home, "evidence", "weavewing", "pc", name)),
+            "long\n",
+          );
+        }),
+      ),
+    );
+
+    it.effect("refuses an archive naming a file longer than a file system allows", () =>
+      withHome(({ home, evidence, writeArchive }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const archive = yield* writeArchive(
+            archiveOf([[`weavewing/pc/${"n".repeat(256)}`, "too long\n"]]),
+          );
+
+          const error = yield* evidence.stage(archive).pipe(Effect.flip);
+
+          assert.strictEqual(error._tag, "EvidenceArchiveError");
+          assert.isFalse(yield* fileSystem.exists(path.join(home, "evidence")));
         }),
       ),
     );

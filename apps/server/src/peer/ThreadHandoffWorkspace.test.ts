@@ -224,14 +224,21 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
   );
 
 /**
- * Stands in for Xwing: a plain `git worktree add` on the planned branch, then the real restore.
- * Binding the thread is `launchIntoXwingEnvironment`'s own concern and is tested beside it.
+ * Stands in for Xwing: a plain `git worktree add` on the planned branch, the real restore, then
+ * the thread's binding. `interrupt.afterBind` launches stop right after binding, as a destination
+ * that went down then would.
  */
-const fakeXwing = (machines: Machines, launches: Array<{ branch: string; worktreePath: string }>) =>
+const fakeXwing = (
+  machines: Machines,
+  launches: Array<{ branch: string; worktreePath: string }>,
+  interrupt: { afterBind: number },
+) =>
   Layer.effect(
     WorktreeMcpService.WorktreeMcpService,
     Effect.gen(function* () {
       const transfer = yield* WorkspaceTransfer.WorkspaceTransfer;
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -264,6 +271,26 @@ const fakeXwing = (machines: Machines, launches: Array<{ branch: string; worktre
               yield* transfer.restoreSnapshot({ worktreePath, snapshot: input.restoreSnapshot });
             }
             launches.push({ branch: input.branch, worktreePath });
+            const { thread } = yield* projections
+              .getThreadProjection(input.threadId)
+              .pipe(Effect.orDie);
+            yield* sink
+              .write({
+                events: [
+                  {
+                    id: EventId.make(`fake-xwing:${input.threadId}:${launches.length}`),
+                    type: "thread.metadata-updated",
+                    threadId: input.threadId,
+                    occurredAt: DateTime.makeUnsafe(now),
+                    payload: { ...thread, branch: input.branch, worktreePath },
+                  },
+                ],
+              })
+              .pipe(Effect.orDie);
+            if (interrupt.afterBind > 0) {
+              interrupt.afterBind--;
+              return yield* Effect.die("the destination stopped right after binding");
+            }
             return {
               worktreePath,
               branch: input.branch,
@@ -288,18 +315,27 @@ const serveBox = (
   machines: Machines,
   descriptor: ExecutionEnvironmentDescriptor,
   launches: Array<{ branch: string; worktreePath: string }>,
-  worktreeProvider: "xwing" | "t3" = "xwing",
+  options: {
+    readonly worktreeProvider?: "xwing" | "t3";
+    readonly interrupt?: { afterBind: number };
+  } = {},
 ) =>
   Effect.gen(function* () {
+    const worktreeProvider = options.worktreeProvider ?? "xwing";
+    const threadsContext = yield* Layer.build(layerThreads());
     const box = yield* Layer.build(
       ThreadHandoff.layer.pipe(
-        Layer.provideMerge(layerThreads()),
+        Layer.provideMerge(Layer.succeedContext(threadsContext)),
         Layer.provideMerge(
           HandoffBlobs.layer.pipe(
             Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
           ),
         ),
-        Layer.provide(fakeXwing(machines, launches)),
+        Layer.provide(
+          fakeXwing(machines, launches, options.interrupt ?? { afterBind: 0 }).pipe(
+            Layer.provide(Layer.succeedContext(threadsContext)),
+          ),
+        ),
         Layer.provide(Layer.merge(EvidenceTransfer.layer, HandoffImportRecords.layer)),
         Layer.provideMerge(layerGit),
         Layer.provide(identityMocks(machines.boxRepo, worktreeProvider)),
@@ -547,6 +583,9 @@ const runningTurn = {
   },
 };
 
+const laptopEvidenceOf = (machines: Machines) => `${machines.laptopHome}/evidence/weavewing/pc`;
+const boxEvidenceOf = (machines: Machines) => `${machines.boxHome}/evidence/weavewing/pc`;
+
 const checkoutState = (cwd: string) =>
   Effect.gen(function* () {
     return {
@@ -678,9 +717,17 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.strictEqual(target.thread.branch, "feature");
       assert.strictEqual(target.thread.worktreePath, null);
       assert.strictEqual(target.visibleTurnItems.length, 3);
+      // Evidence waits for a bound checkout, so a newer copy is not skipped as already there.
+      const boxVerification = path.join(boxEvidenceOf(machines), "lead-verification.md");
+      assert.isFalse(yield* fileSystem.exists(boxVerification));
+      yield* write(
+        path.join(laptopEvidenceOf(machines), "lead-verification.md"),
+        "verified again\n",
+      );
 
       yield* fileSystem.remove(path.join(machines.root, "box", "envs"), { recursive: true });
       const retried = yield* laptopSide.move();
+      assert.strictEqual(yield* read(boxVerification), "verified again\n");
 
       assert.strictEqual(retried.targetThreadId, moved.targetThreadId);
       assert.isTrue(retried.continuation!.sourceArchived);
@@ -718,6 +765,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const lost = yield* laptopSide.move().pipe(Effect.flip);
       assert.include(lost.message, "stopped answering");
       assert.deepStrictEqual(dispatched, []);
+      // Only an evidence file changes: the earlier outcome no longer covers what is sent.
+      const path = yield* Path.Path;
+      const verification = path.join(laptopEvidenceOf(machines), "lead-verification.md");
+      yield* write(verification, "verified twice\n");
+      const refusal = yield* laptopSide.move().pipe(Effect.flip);
+      assert.include(refusal.message, "earlier files");
+      assert.deepStrictEqual(dispatched, []);
+      yield* write(verification, "verified on the laptop\n");
 
       const retried = yield* laptopSide.move();
 
@@ -755,10 +810,85 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("takes over a binding cut short only for the payload that made it", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches, {
+        interrupt: { afterBind: 1 },
+      });
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched);
+      yield* laptopSide.move().pipe(Effect.flip);
+      assert.deepStrictEqual(dispatched, []);
+
+      yield* write(path.join(machines.laptopRepo, "README.md"), "hello, edited again\n");
+      const refusal = yield* laptopSide.move().pipe(Effect.flip);
+      assert.include(refusal.message, "earlier files");
+      assert.deepStrictEqual(dispatched, []);
+
+      yield* write(path.join(machines.laptopRepo, "README.md"), "hello, edited\n");
+      const moved = yield* laptopSide.move();
+      assert.isTrue(moved.continuation!.sourceArchived);
+      assert.strictEqual(moved.continuation!.workspace?.worktreePath, launches[0]!.worktreePath);
+      assert.strictEqual(moved.continuation!.evidence?.merged, 1);
+      assert.strictEqual(launches.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source until its evidence lands, then publishes it on a retry", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched);
+      yield* fileSystem.chmod(boxEvidenceOf(machines), 0o555);
+
+      const moved = yield* laptopSide
+        .move()
+        .pipe(Effect.ensuring(fileSystem.chmod(boxEvidenceOf(machines), 0o755).pipe(Effect.orDie)));
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.isString(moved.continuation!.workspace?.worktreePath);
+      assert.include(moved.continuation!.notice ?? "", "evidence");
+      assert.deepStrictEqual(dispatched, []);
+
+      const retried = yield* laptopSide.move();
+      assert.isTrue(retried.continuation!.sourceArchived);
+      assert.strictEqual(retried.continuation!.evidence?.merged, 1);
+      assert.strictEqual(launches.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses files for a conversation the destination already took on its own", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const handoff = Context.get(box, ThreadHandoff.ThreadHandoff);
+      const conversation = {
+        projectId,
+        title: "Ship the handoff",
+        messages: [{ role: "user" as const, text: "Continue", createdAt: now }],
+      };
+      const sender = { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" };
+      const link = { sessionId: "laptop-session", label: "Laptop", access: "full-access" } as const;
+      yield* handoff.receive(conversation, sender, link, "default");
+
+      const refusal = yield* handoff
+        .check(conversation, sender, link, { blobs: [] })
+        .pipe(Effect.flip);
+
+      assert.include(refusal.message, "Fork this thread");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("stops nothing when the destination does not use Xwing environments", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
-      const { peer } = yield* serveBox(machines, workspaceCapable, [], "t3");
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], { worktreeProvider: "t3" });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         running: true,
@@ -834,7 +964,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           tip: captured.tip,
           branch: "feature",
           snapshot: captured.snapshot,
-          otherEnvironments: ["2064\u001b]8;;https://example.com\u0007", "x".repeat(500)],
+          otherEnvironments: [
+            "2064\u001b]8;;https://example.com\u0007",
+            "x".repeat(500),
+            "20\u202e46\u200b",
+          ],
         },
       );
 
@@ -847,6 +981,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.include(message, "2064]8;;https://example.com");
       assert.notMatch(message, /[\u0000-\u0009\u000b-\u001f\u007f]/);
       assert.notInclude(message, "x".repeat(201));
+      assert.include(message, "2046");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
