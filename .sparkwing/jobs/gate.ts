@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { definePipeline, memoKey, noMemo } from "@sparkwing/sdk";
@@ -17,8 +18,9 @@ import {
 } from "../lib/checkout.ts";
 
 // Two gates fit beside the daemon's machine reserve on 16 cores. check-changed weighs typecheck
-// by its worker count, so a budget below 6 queued typecheck behind knip (+25 s measured).
-const GATE_CORES = 6;
+// by its worker count, so a budget below 6 queued typecheck behind knip (+25 s measured). A smaller
+// machine asks for half its cores: 6 of 10 waits until background load drops under 2 cores.
+const GATE_CORES = Math.min(6, Math.floor(NodeOS.availableParallelism() / 2));
 
 interface LockPackage {
   readonly version?: string;
