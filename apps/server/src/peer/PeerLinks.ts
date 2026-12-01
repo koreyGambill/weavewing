@@ -81,7 +81,11 @@ const nearbyOrigins = (urls: ReadonlyArray<string>) => {
     const parsed = URL.parse(url);
     if (parsed === null || parsed.port === "") continue;
     const port = Number(parsed.port);
-    for (let candidate = port - NEARBY_PORT_SPAN; candidate <= port + NEARBY_PORT_SPAN; candidate++) {
+    for (
+      let candidate = port - NEARBY_PORT_SPAN;
+      candidate <= port + NEARBY_PORT_SPAN;
+      candidate++
+    ) {
       if (candidate < 1 || candidate > 65_535) continue;
       parsed.port = String(candidate);
       if (!own.has(parsed.origin)) nearby.add(parsed.origin);
