@@ -1559,6 +1559,41 @@ it.effect("shells flag a queued or open run that carries an approval discussion"
       });
       assert.deepEqual(yield* flags, [expected, expected], status);
     }
+    // Batched behind an earlier message, the discussion is a later input of the run.
+    const earlier = MessageId.make("message:earlier");
+    for (const [name, inputs, expected] of [
+      [
+        "batched",
+        [earlier, approvalDiscussionMessageId(RuntimeRequestId.make("request:batched"))],
+        true,
+      ],
+      ["look-alike", [MessageId.make("APPROVAL-DISCUSS:request:other")], undefined],
+    ] as const) {
+      const run = {
+        ...discussion,
+        id: RunId.make(`run:approval-discussion:${name}`),
+        ordinal: discussion.ordinal + (name === "batched" ? 1 : 2),
+        userMessageId: inputs[0],
+        inputMessageIds: [...inputs],
+      };
+      yield* store.apply({
+        id: EventId.make(`event:approval-discussion:${name}:queued`),
+        type: "run.created",
+        threadId,
+        runId: run.id,
+        occurredAt: at,
+        payload: { ...run, status: "queued" },
+      });
+      assert.deepEqual(yield* flags, [expected, expected], name);
+      yield* store.apply({
+        id: EventId.make(`event:approval-discussion:${name}:completed`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: at,
+        payload: { ...run, status: "completed", completedAt: at },
+      });
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

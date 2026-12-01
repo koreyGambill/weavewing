@@ -2058,7 +2058,10 @@ export function threadShellFromProjection(
     ...(projection.runs.some(
       (run) =>
         SHELL_OPEN_RUN_STATUSES.has(run.status) &&
-        run.userMessageId.startsWith(APPROVAL_DISCUSSION_MESSAGE_PREFIX),
+        // A discussion batched behind an earlier message rides in the run's later inputs.
+        [run.userMessageId, ...(run.inputMessageIds ?? [])].some((messageId) =>
+          messageId.startsWith(APPROVAL_DISCUSSION_MESSAGE_PREFIX),
+        ),
     )
       ? { discussingApproval: true }
       : {}),
@@ -8899,8 +8902,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 WHERE discussion.thread_id = t.thread_id
                   AND discussion.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
-                  AND json_extract(discussion.payload_json, '$.userMessageId')
-                    LIKE ${`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}%`}
+                  AND (
+                    -- GLOB is case-sensitive, as startsWith is in the projection path.
+                    json_extract(discussion.payload_json, '$.userMessageId')
+                      GLOB ${`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}*`}
+                    OR EXISTS (
+                      SELECT 1
+                      FROM json_each(discussion.payload_json, '$.inputMessageIds') input
+                      WHERE input.value GLOB ${`${APPROVAL_DISCUSSION_MESSAGE_PREFIX}*`}
+                    )
+                  )
               ) AS discussing_approval,
               (
                 SELECT secret.payload_json
