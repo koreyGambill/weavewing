@@ -34,6 +34,7 @@ const BUILD_TIMEOUT = Duration.minutes(5);
 const RUNTIME_INSTALL_TIMEOUT = Duration.minutes(2);
 const RUNTIME_PRUNE_TIMEOUT = Duration.seconds(30);
 const RUNTIME_INVALIDATE_TIMEOUT = Duration.seconds(15);
+const COMMAND_SHIM_TIMEOUT = Duration.seconds(15);
 const USER_HOME_TIMEOUT = Duration.seconds(5);
 const TOOLCHAIN_TRANSPORT_RETRY_LIMIT = 12;
 const BUILD_TRANSPORT_RETRY_LIMIT = 2;
@@ -106,6 +107,8 @@ export class DesktopWslEnvironment extends Context.Service<
       archive: WslRuntimeArchive,
     ) => Effect.Effect<PrepareWslRuntimeResult>;
     readonly pruneRuntimes: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
+    /** Points the home's `weavewing` command at a runtime whose server is healthy; logs a failure. */
+    readonly publishCommandShim: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
     readonly invalidateRuntime: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
     readonly ensureNodePty: (
       distro: string | null,
@@ -260,43 +263,57 @@ const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
-// Writes $HOME/.t3/command/weavewing to run $runtime_root/t3, with the text, mode and ownership
-// check DesktopCliShim uses for the packaged desktop's command; a file without its marker stays.
-const WSL_COMMAND_SHIM_WRITER = [
-  `command_shim="$HOME/.t3/command/${CLI_COMMAND_NAME}"`,
-  String.raw`shell_word() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }`,
-  "write_command_shim() {",
-  `  if [ -e "$command_shim" ] && ! grep -qF -- ${shellQuote(DesktopCliShim.MARKER)} "$command_shim"; then`,
-  "    return 0",
-  "  fi",
-  '  mkdir -p "${command_shim%/*}" || return 1',
-  '  shim_tmp=$(mktemp "$command_shim.tmp.XXXXXX") || return 1',
-  "  if ! {",
-  `    printf '%s\\n' '#!/bin/sh' ${shellQuote(`# ${DesktopCliShim.MARKER}`)}`,
-  `    printf 'export T3CODE_CLI_PATH=%s\\n' "$(shell_word "$command_shim")"`,
-  `    printf 'home=%s\\n' "$(shell_word "$HOME/.t3")"`,
-  `    printf '%s\\n' ${shellQuote('export T3CODE_HOME="${T3CODE_HOME:-$home}"')}`,
-  `    printf 'app=%s\\n' "$(shell_word "$runtime_root/t3")"`,
-  `    printf '%s\\n' ${[
-    'if [ ! -x "$app" ]; then',
-    `  echo "${DesktopCliShim.MOVED}" >&2`,
-    "  exit 127",
+/**
+ * Points $HOME/.t3/command/weavewing at a ready runtime's t3, so SSH launches into this home reach
+ * its server without downloading their own version. Run it once that runtime's server is healthy:
+ * the command is what SSH launches use, and staging a runtime must not move it. It writes the text,
+ * mode and ownership check DesktopCliShim uses for the packaged desktop's command, so a file
+ * without its marker stays.
+ */
+export const buildWslCommandShimScript = (runtimeId: string): string =>
+  [
+    "set -eu",
+    `runtime_root="$HOME/.t3/wsl-runtime/${sanitizeWslRuntimeId(runtimeId)}"`,
+    'if [ ! -x "$runtime_root/t3" ]; then',
+    "  printf 'WSL runtime %s has no t3 executable\\n' \"$runtime_root\" >&2",
+    "  exit 1",
     "fi",
-    'exec "$app" "$@"',
-  ]
-    .map(shellQuote)
-    .join(" ")}`,
-  '  } > "$shim_tmp" || ! chmod 755 "$shim_tmp"; then',
-  '    rm -f "$shim_tmp"',
-  "    return 1",
-  "  fi",
-  '  if cmp -s "$shim_tmp" "$command_shim"; then',
-  '    rm -f "$shim_tmp"',
-  "  else",
-  '    mv -f "$shim_tmp" "$command_shim" || { rm -f "$shim_tmp"; return 1; }',
-  "  fi",
-  "}",
-];
+    `command_shim="$HOME/.t3/command/${CLI_COMMAND_NAME}"`,
+    String.raw`shell_word() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }`,
+    "write_command_shim() {",
+    `  if [ -e "$command_shim" ] && ! grep -qF -- ${shellQuote(DesktopCliShim.MARKER)} "$command_shim"; then`,
+    "    return 0",
+    "  fi",
+    '  mkdir -p "${command_shim%/*}" || return 1',
+    '  shim_tmp=$(mktemp "$command_shim.tmp.XXXXXX") || return 1',
+    "  if ! {",
+    `    printf '%s\\n' '#!/bin/sh' ${shellQuote(`# ${DesktopCliShim.MARKER}`)}`,
+    `    printf 'export T3CODE_CLI_PATH=%s\\n' "$(shell_word "$command_shim")"`,
+    `    printf 'home=%s\\n' "$(shell_word "$HOME/.t3")"`,
+    `    printf '%s\\n' ${shellQuote('export T3CODE_HOME="${T3CODE_HOME:-$home}"')}`,
+    `    printf 'app=%s\\n' "$(shell_word "$runtime_root/t3")"`,
+    `    printf '%s\\n' ${[
+      'if [ ! -x "$app" ]; then',
+      `  echo "${DesktopCliShim.MOVED}" >&2`,
+      "  exit 127",
+      "fi",
+      'exec "$app" "$@"',
+    ]
+      .map(shellQuote)
+      .join(" ")}`,
+    '  } > "$shim_tmp" || ! chmod 755 "$shim_tmp"; then',
+    '    rm -f "$shim_tmp"',
+    "    return 1",
+    "  fi",
+    // A command that lost its mode is rewritten, not kept for matching text.
+    '  if [ -x "$command_shim" ] && cmp -s "$shim_tmp" "$command_shim"; then',
+    '    rm -f "$shim_tmp"',
+    "  else",
+    '    mv -f "$shim_tmp" "$command_shim" || { rm -f "$shim_tmp"; return 1; }',
+    "  fi",
+    "}",
+    "write_command_shim",
+  ].join("\n");
 
 // A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
 export const buildWslRuntimeInstallScript = (
@@ -307,13 +324,6 @@ export const buildWslRuntimeInstallScript = (
 ): string => {
   const stateDirectory = serverStateDirectoryName({ devUrl });
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
-  // Like the packaged desktop's own command, so SSH launches into this home reach the selected
-  // runtime's server without downloading their own version. A dev runtime writes none.
-  const commandShim = devUrl === undefined ? WSL_COMMAND_SHIM_WRITER : [];
-  const selectCommandShim = (indent: string) =>
-    devUrl === undefined
-      ? [`${indent}write_command_shim || printf 'Could not write %s\\n' "$command_shim" >&2`]
-      : [];
   const readyCheck = [
     "set -eu",
     'runtime_parent="$HOME/.t3/wsl-runtime"',
@@ -347,7 +357,6 @@ export const buildWslRuntimeInstallScript = (
     '    mv -f "$ready_marker.tmp" "$ready_marker"',
     "  fi",
     "}",
-    ...commandShim,
     'mkdir -p "$runtime_parent"',
     `runtime_lock="$runtime_parent/.${safeRuntimeId}.install.lock"`,
     "trap 'exit 1' HUP INT TERM",
@@ -355,7 +364,6 @@ export const buildWslRuntimeInstallScript = (
     "flock -x 9",
     "if runtime_is_ready; then",
     `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
-    ...selectCommandShim("  "),
     `  printf 'runtimeRoot:%s\\n' "$runtime_root"`,
     "  exit 0",
     "fi",
@@ -421,7 +429,6 @@ export const buildWslRuntimeInstallScript = (
     "  exit 1",
     "fi",
     `touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
-    ...selectCommandShim(""),
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
   ].join("\n");
 };
@@ -972,6 +979,25 @@ const pruneWslRuntimesImpl = Effect.fn("desktop.wsl.pruneRuntimesImpl")(function
   });
 });
 
+const publishWslCommandShimImpl = Effect.fn("desktop.wsl.publishCommandShimImpl")(function* (
+  distro: string | null,
+  runtimeId: string,
+): Effect.fn.Return<void, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const result = yield* runWslShell(
+    distro,
+    buildWslCommandShimScript(runtimeId),
+    COMMAND_SHIM_TIMEOUT,
+    { resolveNode: false },
+  );
+  if (result.transportFailure === null && result.exitCode === 0) return;
+
+  const detail = `${result.stdout}${result.stderr}`.trim().slice(-500);
+  yield* Effect.logWarning(
+    "Could not write the weavewing command in the WSL home; SSH connections to it will download their own server.",
+    { distro, runtimeId, detail: detail || `exit ${result.exitCode}` },
+  );
+});
+
 const invalidateWslRuntimeImpl = Effect.fn("desktop.wsl.invalidateRuntimeImpl")(function* (
   distro: string | null,
   runtimeId: string,
@@ -1194,6 +1220,7 @@ export interface DesktopWslEnvironmentTestStub {
     archive: WslRuntimeArchive,
   ) => PrepareWslRuntimeResult;
   readonly pruneRuntimes?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
+  readonly publishCommandShim?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
   readonly invalidateRuntime?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
   readonly ensureNodePty?: (
     distro: string | null,
@@ -1239,6 +1266,11 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
       pruneRuntimes: Effect.fn("DesktopWslEnvironment.pruneRuntimes")(function (distro, runtimeId) {
         return stub.pruneRuntimes?.(distro, runtimeId) ?? Effect.void;
       }),
+      publishCommandShim: Effect.fn("DesktopWslEnvironment.publishCommandShim")(
+        function (distro, runtimeId) {
+          return stub.publishCommandShim?.(distro, runtimeId) ?? Effect.void;
+        },
+      ),
       invalidateRuntime: Effect.fn("DesktopWslEnvironment.invalidateRuntime")(
         function (distro, runtimeId) {
           return stub.invalidateRuntime?.(distro, runtimeId) ?? Effect.void;
@@ -1354,6 +1386,11 @@ export const layer = Layer.effect(
       }),
       pruneRuntimes: Effect.fn("desktop.wsl.pruneRuntimes")(function (distro, runtimeId) {
         return provideSpawner(pruneWslRuntimesImpl(distro, runtimeId));
+      }),
+      publishCommandShim: Effect.fn("desktop.wsl.publishCommandShim")(function (distro, runtimeId) {
+        // Like DesktopCliShim, only a packaged app owns the home's command.
+        if (!environment.isPackaged || Option.isSome(environment.devServerUrl)) return Effect.void;
+        return provideSpawner(publishWslCommandShimImpl(distro, runtimeId));
       }),
       invalidateRuntime: Effect.fn("desktop.wsl.invalidateRuntime")(function (distro, runtimeId) {
         return provideSpawner(invalidateWslRuntimeImpl(distro, runtimeId));

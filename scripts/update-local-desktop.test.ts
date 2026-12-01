@@ -28,6 +28,8 @@ import {
   installedReceiptPath,
   selectUpdatePath,
   publishUpdateMarker,
+  restoreCommandShim,
+  snapshotCommandShim,
   runtimeHealth,
   stopLocalRuntime,
 } from "./update-local-desktop.ts";
@@ -818,5 +820,55 @@ it("publishes the update marker SSH launches wait on", () => {
     ]);
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["a desktop that wrote none", null],
+  ["the command it had", '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-old/t3 "$@"\n'],
+] as const)("rolls the WSL command back to %s", (_name, previous) => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
+  try {
+    const home = NodePath.join(root, ".t3");
+    const shim = NodePath.join(home, "command/weavewing");
+    const saved = NodePath.join(root, "output/command-rollback");
+    if (previous !== null) {
+      NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+      NodeFS.writeFileSync(shim, previous, { mode: 0o755 });
+    }
+    expect(snapshotCommandShim(home, saved)).toEqual({ existed: previous !== null });
+    // The candidate desktop pointed the command at its runtime once that was healthy.
+    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+    NodeFS.writeFileSync(shim, '#!/bin/sh\nexec /home/me/.t3/wsl-runtime/sha256-new/t3 "$@"\n', {
+      mode: 0o755,
+    });
+
+    restoreCommandShim(home, saved);
+
+    if (previous === null) expect(NodeFS.existsSync(shim)).toBe(false);
+    else {
+      expect(NodeFS.readFileSync(shim, "utf8")).toBe(previous);
+      expect(NodeFS.statSync(shim).mode & 0o777).toBe(0o755);
+    }
+    expect(NodeFS.readdirSync(NodePath.dirname(shim))).toEqual(
+      previous === null ? [] : ["weavewing"],
+    );
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("leaves the WSL command alone when no snapshot was taken", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "update-command-"));
+  try {
+    const shim = NodePath.join(root, ".t3/command/weavewing");
+    NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+    NodeFS.writeFileSync(shim, "current");
+    expect(restoreCommandShim(NodePath.join(root, ".t3"), NodePath.join(root, "none"))).toEqual({
+      restored: false,
+    });
+    expect(NodeFS.readFileSync(shim, "utf8")).toBe("current");
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });

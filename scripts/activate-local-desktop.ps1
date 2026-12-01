@@ -294,6 +294,12 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       } $responsiveSeconds
     }
 
+    # A healthy desktop points the WSL weavewing command at its runtime; one older than that cannot
+    # point it back after a rollback, so the update restores the copy it saved before stopping.
+    function Restore-UpdateCommand {
+      try { $details.commandRestore = Probe-Update 'restore-command' } catch { $details.commandRestoreError = $_.Exception.Message }
+    }
+
     function Windows-UpdateWorker($operation, [string[]]$extra = @(), [double]$seconds = 30) {
       $previous = $env:ELECTRON_RUN_AS_NODE
       $env:ELECTRON_RUN_AS_NODE = '1'
@@ -504,6 +510,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         $old = Probe-Update 'health' @($oldDigest)
         if (-not $old.healthy) { throw 'Installed runtime is unhealthy; refusing restart.' }
         $details.runtimeInstall = Probe-Update 'install-runtime'
+        $details.commandSnapshot = Probe-Update 'snapshot-command'
         Save-UpdateStatus 'backing-up'
         $details.wslBackup = Probe-Update 'backup' @() 300
         if (@(Get-UpdateProcesses | Where-Object { $_.MainWindowHandle -ne 0 }).Count -ne 1) { throw 'Runtime-only updates require a running desktop supervisor; start the desktop first.' }
@@ -516,6 +523,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           Save-UpdateRecovering
           # The supervisor may already have restarted either selection.
           try { Probe-Update 'stop-runtime' @($config.digest) | Out-Null } catch { Add-Content -LiteralPath $log -Value $_ }
+          Restore-UpdateCommand
           $details.rollbackHealthy = Wait-UpdateHealthy $oldDigest
           if (-not $details.rollbackHealthy) {
             try { Close-UpdateDesktop } catch {
@@ -550,6 +558,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $old = Probe-Update 'health' @($oldDigest)
       if (-not $old.healthy) { throw 'Installed runtime became unhealthy before activation.' }
       $details.runtimeInstall = Probe-Update 'install-runtime'
+      $details.commandSnapshot = Probe-Update 'snapshot-command'
       Save-UpdateStatus 'backing-up'
       $details.wslBackup = Probe-Update 'backup' @() 300
       $env:ELECTRON_RUN_AS_NODE = '1'
@@ -627,6 +636,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           if ($details.installed -eq 'none') { throw "Nothing is installed at $install; the previous app is in $(Join-Path $rollback 'app') and the candidate in $payload." }
           # A close that timed out may still finish; deciding on the first look would leave no desktop.
           if ($details.closeRequested) { Wait-UpdateDesktopExit 90 | Out-Null }
+          if ($details.installed -eq 'previous') { Restore-UpdateCommand }
           if (@(Get-UpdateProcesses).Count -eq 0) { Start-UpdateDesktop }
           $details.rollbackHealthy = Wait-UpdateHealthy $(if ($details.installed -eq 'candidate') { $config.digest } else { $oldDigest })
         } catch { $details.recoveryError = $_.Exception.Message }

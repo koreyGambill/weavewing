@@ -146,6 +146,7 @@ interface MakeInstanceInput {
     DesktopTelemetryPublisher.DesktopTelemetryPublisher["Service"]
   >;
   readonly pruneRuntimes?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
+  readonly publishCommandShim?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
   readonly invalidateRuntime?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
 }
 
@@ -182,6 +183,9 @@ function makeTestInstance(input: MakeInstanceInput) {
     DesktopBrowserHost.layer,
     DesktopWslEnvironment.layerTest({
       ...(input.pruneRuntimes === undefined ? {} : { pruneRuntimes: input.pruneRuntimes }),
+      ...(input.publishCommandShim === undefined
+        ? {}
+        : { publishCommandShim: input.publishCommandShim }),
       ...(input.invalidateRuntime === undefined
         ? {}
         : { invalidateRuntime: input.invalidateRuntime }),
@@ -241,6 +245,40 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(yield* Fiber.join(waiter));
       yield* instance.stop();
       assert.isFalse(yield* instance.waitForReady(Duration.seconds(15)));
+    }),
+  );
+
+  it.effect("points the WSL command at a staged runtime only once its backend answers", () =>
+    Effect.gen(function* () {
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const calls: string[] = [];
+      const instance = yield* makeTestInstance({
+        config: { ...baseConfig, runningDistro: "Ubuntu", wslRuntimeId: "runtime" },
+        publishCommandShim: (distro, id) =>
+          Effect.sync(() => calls.push(`publish ${distro}:${id}`)),
+        pruneRuntimes: (distro, id) => Effect.sync(() => calls.push(`prune ${distro}:${id}`)),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.acquireRelease(
+              Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
+              () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
+            ),
+          ),
+        ),
+        httpClientLayer: layerHttpClient((request) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((now) => responseForRequest(request, now < 300 ? 503 : 200)),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.millis(200));
+      assert.deepEqual(calls, []);
+
+      yield* TestClock.adjust(Duration.millis(400));
+      assert.deepEqual(calls, ["publish Ubuntu:runtime", "prune Ubuntu:runtime"]);
+      yield* instance.stop();
     }),
   );
 

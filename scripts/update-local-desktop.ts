@@ -456,6 +456,40 @@ export function publishUpdateMarker(home: string, now = Date.now()) {
   return { published: true, expiresAt };
 }
 
+const commandShimPath = (home: string) => NodePath.join(home, "command", "weavewing");
+
+/**
+ * Saves the home's weavewing command before activation. A healthy desktop points it at its runtime,
+ * but a desktop older than that cannot point it back after a rollback, so the update restores it.
+ */
+export function snapshotCommandShim(home: string, directory: string) {
+  NodeFS.rmSync(directory, { recursive: true, force: true });
+  NodeFS.mkdirSync(directory, { recursive: true });
+  const existed = NodeFS.existsSync(commandShimPath(home));
+  if (existed) NodeFS.copyFileSync(commandShimPath(home), NodePath.join(directory, "weavewing"));
+  NodeFS.writeFileSync(NodePath.join(directory, "snapshot.json"), JSON.stringify({ existed }));
+  return { existed };
+}
+
+/** Puts back the command {@link snapshotCommandShim} saved, removing one that did not exist. */
+export function restoreCommandShim(home: string, directory: string) {
+  const record = NodePath.join(directory, "snapshot.json");
+  if (!NodeFS.existsSync(record)) return { restored: false };
+  const { existed } = JSON.parse(NodeFS.readFileSync(record, "utf8"));
+  const shim = commandShimPath(home);
+  if (!existed) {
+    NodeFS.rmSync(shim, { force: true });
+    return { restored: true, existed };
+  }
+  NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+  // Renamed into place: an SSH launch must never run a half-written command.
+  const staging = `${shim}.${process.pid}.restore`;
+  NodeFS.copyFileSync(NodePath.join(directory, "weavewing"), staging);
+  NodeFS.chmodSync(staging, 0o755);
+  NodeFS.renameSync(staging, shim);
+  return { restored: true, existed };
+}
+
 export async function runtimeHealth(home: string, digest: string, environmentId?: string) {
   try {
     const runtime = JSON.parse(
@@ -825,6 +859,10 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     });
     return { installed: true, digest: config.digest };
   }
+  if (mode === "snapshot-command")
+    return snapshotCommandShim(config.wslHome, NodePath.join(config.output, "command-rollback"));
+  if (mode === "restore-command")
+    return restoreCommandShim(config.wslHome, NodePath.join(config.output, "command-rollback"));
   if (mode === "mark-update") return publishUpdateMarker(config.wslHome);
   if (mode === "stop-runtime") {
     publishUpdateMarker(config.wslHome);
