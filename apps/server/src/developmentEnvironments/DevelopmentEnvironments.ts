@@ -144,9 +144,12 @@ export class DevelopmentEnvironments extends Context.Service<
       | DevelopmentEnvironmentProjectNotFoundError
       | DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckoutUnavailableError
     >;
-    /** Checkouts of the project's repository a thread here could launch in or move to. */
+    /**
+     * Checkouts of the project's repository a thread here could launch in or move to, or of
+     * every repository when no project is given.
+     */
     readonly listCheckouts: (input: {
-      readonly projectId: ProjectId;
+      readonly projectId?: ProjectId | undefined;
     }) => Effect.Effect<
       ReadonlyArray<DevelopmentEnvironmentCheckoutChoice>,
       DevelopmentEnvironmentProjectNotFoundError | XwingListError
@@ -502,6 +505,7 @@ const make = Effect.gen(function* () {
   const listCheckouts: DevelopmentEnvironments["Service"]["listCheckouts"] = Effect.fn(
     "DevelopmentEnvironments.listCheckouts",
   )(function* (input) {
+    if (input.projectId === undefined) return yield* checkouts.listAll();
     return yield* checkouts.list({ workspaceRoot: yield* projectRoot(input.projectId) });
   });
 

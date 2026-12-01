@@ -78,6 +78,11 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
     readonly list: (input: {
       readonly workspaceRoot: string;
     }) => Effect.Effect<ReadonlyArray<DevelopmentEnvironmentCheckoutChoice>, XwingListError>;
+    /** Every active environment's present checkout of every repository, from Xwing's catalog. */
+    readonly listAll: () => Effect.Effect<
+      ReadonlyArray<DevelopmentEnvironmentCheckoutChoice>,
+      XwingListError
+    >;
     /**
      * Brings back a bound thread's missing checkout through Xwing: restores an archived
      * environment, and re-adds the repository on `branch` when an active one lacks its checkout.
@@ -212,6 +217,25 @@ const makeXwing = Effect.gen(function* () {
     return choices.filter((choice) => choice !== null);
   });
 
+  const listAll = Effect.fn("DevelopmentEnvironmentCheckouts.listAll")(function* () {
+    const environments = yield* xwing.list();
+    return environments.flatMap((environment) =>
+      environment.status === "active"
+        ? environment.repositories
+            .filter((repository) => repository.present)
+            .map((repository): DevelopmentEnvironmentCheckoutChoice => ({
+              xwingEnvironmentId: environment.id,
+              ...(environment.number === undefined ? {} : { number: environment.number }),
+              name: environment.name,
+              ...(environment.ticket === undefined ? {} : { ticket: environment.ticket }),
+              repositoryName: repository.name,
+              branch: repository.branch,
+              checkoutPath: path.resolve(repository.path),
+            }))
+        : [],
+    );
+  });
+
   const resolve = Effect.fn("DevelopmentEnvironmentCheckouts.resolve")(function* (input: {
     readonly xwingEnvironmentId: string;
     readonly workspaceRoot: string;
@@ -312,7 +336,7 @@ const makeXwing = Effect.gen(function* () {
     }
   });
 
-  return DevelopmentEnvironmentCheckouts.of({ resolve, list, recover });
+  return DevelopmentEnvironmentCheckouts.of({ resolve, list, listAll, recover });
 });
 
 /** Resolves checkouts through this machine's Xwing CLI. */

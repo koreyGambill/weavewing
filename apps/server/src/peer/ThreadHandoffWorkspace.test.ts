@@ -735,6 +735,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(notice?.type === "system_notice" ? notice.message : "", "environments 2064");
         assert.include(
           notice?.type === "system_notice" ? notice.message : "",
+          '`t3_xwing_environment_pull {"source":"laptop","xwingEnvironment":"2064"}`',
+        );
+        assert.include(
+          notice?.type === "system_notice" ? notice.message : "",
           "weavewing/pc/README.md",
         );
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
@@ -1087,6 +1091,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.notMatch(message, /[\u0000-\u0009\u000b-\u001f\u007f]/);
       assert.notInclude(message, "x".repeat(201));
       assert.include(message, "2046");
+      // None of these ids is plain enough to quote in a call.
+      assert.notInclude(message, "`t3_xwing_environment_pull {");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

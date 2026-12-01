@@ -97,6 +97,7 @@ import * as ThreadHandoff from "./peer/ThreadHandoff.ts";
 import * as EvidenceTransfer from "./peer/EvidenceTransfer.ts";
 import * as HandoffImportRecords from "./peer/HandoffImportRecords.ts";
 import * as WorkspaceTransfer from "./peer/WorkspaceTransfer.ts";
+import * as XwingEnvironmentPull from "./peer/XwingEnvironmentPull.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerStatusSources from "./peer/PeerStatusSources.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
@@ -982,6 +983,8 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
+  // t3_xwing_environment_pull here, and the capture it asks a linked machine for.
+  Layer.provide(XwingEnvironmentPull.layer.pipe(Layer.provide(WorkspaceTransfer.layer))),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.

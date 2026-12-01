@@ -471,7 +471,29 @@ Over a link paired with full access, the thread's work goes with it:
   behind.
 
 The destination thread names any other Xwing environments the thread edited;
-those stay on the source machine.
+those stay on the source machine. To bring one over later, ask an agent on the
+destination to pull it. Its notice shows the `t3_xwing_environment_pull` call
+for each one.
+
+### Pull an Xwing environment from another machine
+
+An agent can copy an Xwing environment from a linked machine to this one with
+`t3_xwing_environment_pull`. Pulling copies every repository in the
+environment that has a project on this machine, matched by repository like a
+handoff. Each repository brings its branch, the commits its origin lacks and
+its uncommitted edits. They land in one new Xwing environment here, with the
+edits still uncommitted. Repositories without a matching project are listed
+and skipped. Nothing is pushed, the other machine's checkout is left as it
+was, and a branch name this machine already has gets the same
+`<branch>-from-<machine>-<commit>` name as a handoff. No thread moves into the
+new environment until you or an agent picks it, for example with
+`t3_xwing_environment_select`.
+
+This machine fetches the work over its own link, so it needs a link to the
+other machine paired with full access, and both machines need a version that
+can pull. A link only in the other direction is not enough. To find an
+environment there, an agent calls `t3_xwing_environment_list` with that
+machine's `environmentId` and no project.
 
 When the files cannot go, the dialog says **Conversation only** and why before
 you continue: the link is not paired with full access, the destination runs an

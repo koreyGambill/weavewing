@@ -451,3 +451,68 @@ it.effect.each([
     ),
   ),
 );
+
+it.effect("lists every active environment's present checkouts, of any repository", () =>
+  Effect.gen(function* () {
+    const summary = (
+      id: string,
+      number: number,
+      status: "active" | "archived",
+      repositories: ReadonlyArray<XwingRepositorySummary>,
+    ): XwingEnvironmentSummary => ({
+      id: XwingEnvironmentId.make(id),
+      number,
+      name: `env ${number}`,
+      status,
+      rootPath: "/xwing/envs",
+      createdAt: "2026-11-07T00:00:00Z",
+      updatedAt: "2026-11-07T00:00:00Z",
+      repositories,
+    });
+    const checkout = (name: string, path: string, present = true) => ({
+      name,
+      sourcePath: `/code/${name}`,
+      path,
+      branch: `${name}-work`,
+      present,
+    });
+    const listed = yield* Effect.flatMap(
+      DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
+      (checkouts) => checkouts.listAll(),
+    ).pipe(
+      Effect.provide(
+        DevelopmentEnvironmentCheckouts.layerXwing.pipe(
+          Layer.provide(
+            Layer.mock(XwingEnvironments.XwingEnvironments)({
+              list: () =>
+                Effect.succeed([
+                  summary("aaaaaaaa", 1, "active", [
+                    checkout("app", "/xwing/envs/1/app"),
+                    checkout("docs", "/xwing/envs/1/docs", false),
+                  ]),
+                  summary("bbbbbbbb", 2, "archived", [checkout("app", "/xwing/archive/2/app")]),
+                  summary("cccccccc", 3, "active", [checkout("api", "/xwing/envs/3/api")]),
+                ]),
+            }),
+          ),
+          Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
+          Layer.provide(GitVcsDriver.layer),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "xwing-list-all-" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+
+    assert.deepEqual(
+      listed.map((choice) => [
+        choice.xwingEnvironmentId,
+        choice.repositoryName,
+        choice.checkoutPath,
+      ]),
+      [
+        ["aaaaaaaa", "app", "/xwing/envs/1/app"],
+        ["cccccccc", "api", "/xwing/envs/3/api"],
+      ],
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

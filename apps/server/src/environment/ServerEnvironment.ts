@@ -323,6 +323,7 @@ export const make = Effect.gen(function* () {
       peerLinks: true,
       threadHandoff: true,
       threadHandoffWorkspace: true,
+      xwingEnvironmentPull: true,
       mcpModeLimitHeader: true,
       linkFence: true,
       mcpApprovalCodes: true,
