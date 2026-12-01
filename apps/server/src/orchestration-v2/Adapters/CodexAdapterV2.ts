@@ -7843,6 +7843,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
           params: Record<string, unknown>,
+          /**
+           * The resumed thread's own policy. A session runtime can serve several threads, so a
+           * reload or rollback that has only the session's policy sends none and keeps the
+           * thread's mode as it was.
+           */
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
         ) {
           const resume = client.raw.request("thread/resume", {
@@ -7903,7 +7908,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   runtimePolicy: input.runtimePolicy,
                 }),
               },
-              input.runtimePolicy,
+              undefined,
             );
           }
           const reverted = yield* ensureInitialized.pipe(
@@ -8259,7 +8264,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         runtimePolicy: input.runtimePolicy,
                       }),
                     },
-                    input.runtimePolicy,
+                    undefined,
                   ),
                 ),
                 Effect.andThen(request),
@@ -8601,7 +8606,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       : { runtimePolicy: threadInput.runtimePolicy }),
                   }),
                 },
-                threadInput.runtimePolicy ?? input.runtimePolicy,
+                threadInput.runtimePolicy,
               );
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(resume),

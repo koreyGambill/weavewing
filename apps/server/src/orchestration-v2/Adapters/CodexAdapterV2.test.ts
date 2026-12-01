@@ -9223,7 +9223,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 id: 4,
                 method: "thread/resume",
                 params: {
-                  ...CODEX_FULL_ACCESS_RESUME,
+                  // The session runtime is shared, so a reload must not apply its policy here.
                   threadId: nativeThreadId,
                   excludeTurns: true,
                   config: CodexAdapterV2.CODEX_THREAD_CONFIG,
@@ -11017,7 +11017,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "archived-rollback-thread";
       const resumeParams = {
-        ...CODEX_FULL_ACCESS_RESUME,
+        // A rollback reload has only the session's policy, which may be another thread's.
         threadId: nativeThreadId,
         excludeTurns: true,
         cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
