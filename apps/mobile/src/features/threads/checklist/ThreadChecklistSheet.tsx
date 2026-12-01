@@ -155,9 +155,8 @@ function ChecklistList(props: {
       });
     } catch (cause) {
       setError(classifyChecklistError(cause).message);
-    } finally {
-      setPendingId(null);
     }
+    setPendingId(null);
   };
   const actions = {
     toggle: (item: ListItem) => void changeState(item, item.state === "open" ? "done" : "open"),
