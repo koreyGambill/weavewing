@@ -46,8 +46,8 @@ export interface McpClientCaller {
    */
   readonly linked?: boolean | undefined;
   /**
-   * The environment a linked client's session was approved for. It comes from the link
-   * record, never from a request, so it can name where that client's own work lives.
+   * The environment the peer declared when it linked, as its session records it. No request
+   * can change it, but nothing here verified the declaration itself.
    */
   readonly peerEnvironmentId?: EnvironmentId | undefined;
   /**

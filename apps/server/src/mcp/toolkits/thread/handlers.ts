@@ -129,8 +129,8 @@ const linkedHandoffSender = Effect.fn("ThreadToolkit.linkedHandoffSender")(funct
   return { thread: client.senderThread, origin: linkOrigin };
 });
 /**
- * A linked machine may hand off only to itself, pulling the thread there. Which machine that is
- * comes from its link's session record, never from the request.
+ * A linked machine may hand off only to itself, pulling the thread there: to the environment it
+ * declared when it linked, which its session records, never to one a request names.
  */
 const handoffDestination = Effect.fn("ThreadToolkit.handoffDestination")(function* (
   caller: Caller,

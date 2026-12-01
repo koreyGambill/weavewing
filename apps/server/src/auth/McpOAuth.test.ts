@@ -6,6 +6,7 @@ import {
   type AuthCreatePairingCredentialInput,
   type EnvironmentCloudLinkStateResult,
   EnvironmentHttpApi,
+  EnvironmentId,
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
 } from "@t3tools/contracts";
@@ -458,6 +459,42 @@ it.live("signs in a hosted agent with an https callback that asked for a client 
         ),
       );
       expect(signedIn).toMatchObject({ label: "Hosted bot", access: "approval-required" });
+    }),
+  ),
+);
+
+it.live("records the environment a peer link declared, and none for an ordinary client", () =>
+  withRoutes((_handler, auth) =>
+    Effect.gen(function* () {
+      const signIn = (input: { readonly peerLink: boolean; readonly peerEnvironmentId?: string }) =>
+        auth
+          .issueMcpClientSession({
+            label: "Linked environment · Laptop",
+            access: "full-access",
+            peerLink: input.peerLink,
+            ...(input.peerEnvironmentId === undefined
+              ? {}
+              : { peerEnvironmentId: EnvironmentId.make(input.peerEnvironmentId) }),
+            client: { deviceType: "bot" },
+          })
+          .pipe(
+            Effect.flatMap(({ token }) =>
+              auth.authenticateMcpClient(
+                HttpServerRequest.fromWeb(
+                  at("/mcp", { headers: { authorization: `Bearer ${token}` } }),
+                ),
+              ),
+            ),
+          );
+      expect(yield* signIn({ peerLink: true, peerEnvironmentId: "laptop" })).toMatchObject({
+        peerLink: true,
+        peerEnvironmentId: "laptop",
+      });
+      // An agent's own sign-in names no environment, even when it claims one.
+      expect(
+        (yield* signIn({ peerLink: false, peerEnvironmentId: "laptop" })).peerEnvironmentId,
+      ).toBeUndefined();
+      expect((yield* signIn({ peerLink: true })).peerEnvironmentId).toBeUndefined();
     }),
   ),
 );

@@ -621,9 +621,10 @@ the thread off exactly as **Continue on another machine** does there, with the
 same checks, the same **Stop and continue** behavior, and the same archive once
 this machine confirms what arrived.
 
-- The other machine sends a pulled thread only to the machine that asked. It
-  knows which machine that is from the link it approved, not from the request,
-  and refuses any other destination.
+- The other machine sends a pulled thread only to the machine that asked: the
+  environment that machine declared when it linked, which the link records. A
+  request cannot name another destination. The declaration itself is not
+  checked, so link only machines you trust.
 - Asking needs this machine's link to the other one paired with full access.
   The thread then travels over the other machine's link back to this one, so
   that link must exist too, with full access for the files to come along.

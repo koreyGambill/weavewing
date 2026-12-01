@@ -881,6 +881,65 @@ it.effect("a linked machine pulls a thread only to the machine its link was appr
   );
 });
 
+it.effect("a thread a linked machine delegated here cannot pull a thread back to it", () => {
+  const moves: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "t3_thread_transfer",
+        arguments: { action: "handoff", threadId: "other-thread", destination: "laptop" },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(result)).toMatchObject({
+      code: "capability_denied",
+      message: "A linked caller cannot send conversations to other environments.",
+    });
+    expect(moves).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadHandoff.ThreadHandoff)({
+            move: (input) =>
+              Effect.sync(() => {
+                moves.push(input);
+                return { sequence: 1, targetThreadId: ThreadId.make("arrived") };
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            // The calling thread was started here by a full-access link from the laptop.
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === threadId
+                  ? {
+                      ...McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "full-access" }),
+                      linkOrigin: {
+                        sessionId: "link-session",
+                        label: "Laptop",
+                        access: "full-access" as const,
+                      },
+                    }
+                  : McpToolAccessTestkit.liveThreadShell(id),
+              ),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
