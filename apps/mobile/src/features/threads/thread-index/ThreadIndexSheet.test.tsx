@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   RunId,
   ThreadId,
+  ThreadMarksError,
   type ListItem,
   type ThreadArtifactMetadata,
   type ThreadMark,
@@ -574,6 +575,19 @@ it("keeps tickets visible and retries both reads when conversation links fail", 
   await sheet.press("Try again");
   expect(harness.links.refresh).toHaveBeenCalledOnce();
   expect(harness.tickets.refresh).toHaveBeenCalledOnce();
+});
+
+it("hides cached tickets when the marks read reports a deleted thread", async () => {
+  harness.tickets = sampleTickets();
+  await using sheet = await render("links");
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(true);
+
+  const failure = new ThreadMarksError({ message: "This thread was deleted." });
+  harness.links = { ...harness.links, failure, error: failure.message };
+  await sheet.rerender();
+  expect(sheet.container.textContent).toContain("This thread is no longer on its server.");
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(false);
+  expect(sheet.has("Copy all")).toBe(false);
 });
 
 it("shows loading until the first read arrives", async () => {

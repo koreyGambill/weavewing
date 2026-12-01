@@ -1,6 +1,12 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
-import type { ScopedThreadRef, ThreadArtifactMetadata, ThreadId } from "@t3tools/contracts";
+import {
+  ThreadMarksError,
+  type ScopedThreadRef,
+  type ThreadArtifactMetadata,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -48,6 +54,7 @@ const ORDER_TITLES: Record<LinkOrder, string> = {
   newest: "Newest first",
   oldest: "Oldest first",
 };
+const isThreadMarksError = Schema.is(ThreadMarksError);
 
 /**
  * A read-only index of one thread's artifacts or links. Opening an artifact shows its latest
@@ -227,7 +234,14 @@ function LinkList(props: {
 }) {
   const read = useThreadLinkMarks(props.threadRef);
   const ticketRead = useThreadChecklistRead(props.threadRef);
-  const view = answerArtifactView(read);
+  const marksView = answerArtifactView(read);
+  // The marks RPC identifies deleted threads with a specific message within its error tag.
+  const view =
+    marksView.kind === "failed" &&
+    isThreadMarksError(read.failure) &&
+    read.failure.message === "This thread was deleted."
+      ? ({ kind: "missing" } as const)
+      : marksView;
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<LinkChoice>(ALL_LINKS);
   const [order, setOrder] = useState<LinkOrder>("newest");
