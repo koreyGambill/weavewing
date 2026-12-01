@@ -80,7 +80,8 @@ export function ThroughputView({
   );
   useVisibleRefresh(query.refresh);
   const summary = query.data;
-  const full = layout === "full";
+  // Three tile columns need room; a full page on a phone still gets two.
+  const full = layout === "full" && width >= 640;
 
   return (
     <section aria-label="Throughput" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
