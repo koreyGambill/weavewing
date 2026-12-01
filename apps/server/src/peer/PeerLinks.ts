@@ -64,8 +64,39 @@ export const probeTimeout = (origin: string) =>
  * dropped within this long of Tailscale no longer listing it.
  */
 const TAILNET_MEMBERSHIP_TTL = Duration.seconds(10);
-/** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
+/**
+ * How long a listing waits on a link's addresses, and again on ports near them
+ * when none answers. A real call still gives a waking peer `probeTimeout`.
+ */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/**
+ * How far from a link's port its peer is looked for when it stops answering there.
+ * The desktop app scans up from its default port for its own server, and for a
+ * WSL environment until that has a saved port, so either can come back a few
+ * ports away after a restart or reinstall.
+ */
+const NEARBY_PORT_SPAN = 8;
+
+/** The hosts of `urls` at each port within `NEARBY_PORT_SPAN` of their own, except `urls` themselves. */
+const nearbyOrigins = (urls: ReadonlyArray<string>) => {
+  const own = new Set(urls.flatMap((url) => URL.parse(url)?.origin ?? []));
+  const nearby = new Set<string>();
+  for (const url of urls) {
+    const parsed = URL.parse(url);
+    if (parsed === null || parsed.port === "") continue;
+    const port = Number(parsed.port);
+    for (
+      let candidate = port - NEARBY_PORT_SPAN;
+      candidate <= port + NEARBY_PORT_SPAN;
+      candidate++
+    ) {
+      if (candidate < 1 || candidate > 65_535) continue;
+      parsed.port = String(candidate);
+      if (!own.has(parsed.origin)) nearby.add(parsed.origin);
+    }
+  }
+  return [...nearby];
+};
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 export const certificateErrorCode = (error: unknown) => {
@@ -280,13 +311,13 @@ const make = Effect.gen(function* () {
     );
 
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
-  const probe = (origin: string) => {
+  const probe = (origin: string, retries = 1) => {
     const timeout = probeTimeout(origin);
     return clientFor(origin).pipe(
       Effect.flatMap((client) => client.metadata.descriptor()),
       // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
       Effect.retry({
-        times: 1,
+        times: retries,
         schedule: Schedule.spaced("1 second"),
         while: (error) => certificateErrorCode(error) === undefined,
       }),
@@ -300,10 +331,28 @@ const make = Effect.gen(function* () {
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
     url: string,
     environmentId: EnvironmentId,
+    retries?: number,
   ) {
-    const found = yield* probe(url).pipe(Effect.option);
+    const found = yield* probe(url, retries).pipe(Effect.option);
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
+
+  /** The first of `urls` to answer as `environmentId`. They race, so a silent one never delays one that answers. */
+  const firstAnswering = (
+    urls: ReadonlyArray<string>,
+    environmentId: EnvironmentId,
+    retries?: number,
+  ) =>
+    urls.length === 0
+      ? Effect.succeedNone
+      : Effect.raceAll(
+          urls.map((url) =>
+            answersAs(url, environmentId, retries).pipe(
+              Effect.flatMap(Effect.fromOption),
+              Effect.map((peer) => ({ url, peer })),
+            ),
+          ),
+        ).pipe(Effect.option);
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
@@ -525,7 +574,8 @@ const make = Effect.gen(function* () {
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
     // Anything can answer as a linked machine, so an address alone renews its
-    // link only where the link already reaches it, and never moves it.
+    // link only where the link already reaches it, and relinking never moves
+    // it. `relocate` follows a peer only to a port near the link's own.
     if (input.expectedEnvironmentId === undefined) {
       const row = yield* readRow(peer.environmentId);
       const existing = Option.isSome(row) ? yield* toLink(row.value) : undefined;
@@ -617,21 +667,54 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
+  /**
+   * The peer at a port near one of the link's addresses it would send the token
+   * to, for when none answers as it. A nearby port shares that address's scheme
+   * and host. The link keeps the port that answers in place of those it replaces.
+   */
+  const relocate = Effect.fn("PeerLinks.relocate")(function* (link: PeerLink) {
+    const trusted = yield* Effect.filter(link.urls, (url) =>
+      peerOrigin(url, tailnetAddresses).pipe(Effect.isSuccess),
+    );
+    const nearby = nearbyOrigins(trusted);
+    // A nearby port is only a guess, so a dropped request there gets no second try.
+    const found = yield* firstAnswering(nearby, link.environmentId, 0).pipe(
+      Effect.timeoutOption(LIST_PROBE_TIMEOUT),
+      Effect.map(Option.flatten),
+    );
+    if (Option.isNone(found)) return Option.none();
+    const urls = [
+      found.value.url,
+      ...link.urls.filter((url) => !nearbyOrigins([url]).includes(found.value.url)),
+    ];
+    // A relink in the meantime chose its own addresses, so they stay.
+    yield* Effect.gen(function* () {
+      const before = yield* encodeUrls(link.urls);
+      const after = yield* encodeUrls(urls);
+      yield* sql`
+        UPDATE peer_environment_links SET urls_json = ${after}
+        WHERE environment_id = ${link.environmentId} AND urls_json = ${before}
+      `;
+    }).pipe(Effect.ignoreCause({ log: true }));
+    return Option.some({ ...found.value, link: { ...link, urls } });
+  });
+
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     if (link.lastError === LINK_CREDENTIAL_REFUSED) return { ...link, status: "unauthorized" };
-    // A race over no addresses never settles.
-    if (link.urls.length === 0) return { ...link, status: "unreachable" };
-    const answered = yield* Effect.raceAll(
-      link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
-      ),
-    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
+    const direct = yield* firstAnswering(link.urls, link.environmentId).pipe(
+      Effect.timeoutOption(LIST_PROBE_TIMEOUT),
+      Effect.map(Option.flatten),
+    );
+    const answered = Option.isSome(direct)
+      ? Option.some({ ...direct.value, link })
+      : yield* relocate(link);
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    const { peer } = answered.value;
+    return { ...(yield* withLabel(answered.value.link, peer.label)), status: "reachable" };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -700,23 +783,15 @@ const make = Effect.gen(function* () {
         });
       }
       // The token goes only to an address that still answers as this peer,
-      // so one that now answers as another machine never receives it. The
-      // addresses race, so a silent one never delays one that answers.
-      const answered =
-        urls.length === 0
-          ? Option.none()
-          : yield* Effect.raceAll(
-              urls.map((url) =>
-                answersAs(url, environmentId).pipe(
-                  Effect.flatMap(Effect.fromOption),
-                  Effect.map((peer) => ({ url, peer })),
-                ),
-              ),
-            ).pipe(Effect.option);
+      // so one that now answers as another machine never receives it.
+      const direct = yield* firstAnswering(urls, environmentId);
+      const answered = Option.isSome(direct)
+        ? Option.some({ ...direct.value, link })
+        : yield* relocate(link);
       if (Option.isNone(answered)) {
         return yield* new PeerLinkError({
           reason: "unreachable",
-          message: `${link.label} did not answer at ${urls.join(", ")}.`,
+          message: `${link.label} did not answer at ${urls.join(", ")} or a port near it. Check that it is running and that this machine can reach it; if it moved to another machine or address, link it again with a pairing code from there.`,
         });
       }
       const { url, peer } = answered.value;
@@ -729,7 +804,7 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        link: yield* withLabel(link, peer.label),
+        link: yield* withLabel(answered.value.link, peer.label),
         url,
         token: new TextDecoder().decode(stored.value),
         secretName: row.value.secret_name,

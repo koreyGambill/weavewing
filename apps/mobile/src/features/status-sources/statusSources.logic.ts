@@ -1,6 +1,18 @@
-import type { EnvironmentId, StatusItem, StatusSource, StatusState } from "@t3tools/contracts";
+import {
+  StatusSourceConfig,
+  StatusSourceIntervalSeconds,
+  StatusSourceTimeoutSeconds,
+  type EnvironmentId,
+  type StatusItem,
+  type StatusSource,
+  StatusSourcesError,
+  type StatusSourceKind,
+  type StatusSourceUpsertInput,
+  type StatusState,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { relativeTime } from "../../lib/time";
@@ -149,4 +161,105 @@ export function statusSourceStateText(
   return transition && transition.to === source.latest.state
     ? `${label} for ${relativeTime(transition.at, nowMs)}`
     : label;
+}
+
+/** A source this environment runs itself; a copy mirrored from a linked environment is read-only. */
+export function isStatusSourceEditable(source: Pick<StatusSource, "origin">): boolean {
+  return source.origin === undefined;
+}
+
+/** Webhook sources wait to be pushed to, so they have no interval or timeout. */
+export function statusSourcePolls(kind: StatusSourceKind): boolean {
+  return kind !== "webhook";
+}
+
+/**
+ * The environment's own source with `sourceId`, or null once it is gone, still loading, or only
+ * a mirrored copy. `groups` are the groups the page currently shows.
+ */
+export function findEditableStatusSource(
+  groups: ReadonlyArray<StatusEnvironmentGroup>,
+  environmentId: EnvironmentId,
+  sourceId: string,
+): StatusSource | null {
+  const group = groups.find((candidate) => candidate.environmentId === environmentId);
+  if (group?.result.kind !== "loaded") return null;
+  const source = group.result.sources.find((candidate) => candidate.config.id === sourceId);
+  return source && isStatusSourceEditable(source) ? source : null;
+}
+
+export interface StatusSourceEditDraft {
+  readonly name: string;
+  readonly intervalSeconds: string;
+  readonly timeoutSeconds: string;
+}
+
+export function statusSourceEditDraft(source: Pick<StatusSource, "config">): StatusSourceEditDraft {
+  return {
+    name: source.config.name,
+    intervalSeconds: String(source.config.intervalSeconds),
+    timeoutSeconds: String(source.config.timeoutSeconds),
+  };
+}
+
+export type StatusSourceEditResult =
+  | { readonly kind: "invalid"; readonly message: string }
+  | { readonly kind: "unchanged" }
+  | { readonly kind: "save"; readonly input: StatusSourceUpsertInput };
+
+const isName = Schema.is(StatusSourceConfig.fields.name);
+const isInterval = Schema.is(StatusSourceIntervalSeconds);
+const isTimeout = Schema.is(StatusSourceTimeoutSeconds);
+const isStatusSourcesError = Schema.is(StatusSourcesError);
+
+function wholeNumber(text: string): number | null {
+  return /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
+}
+
+/**
+ * The upsert that applies `draft` to `source`. It names the source's current kind and icon because
+ * the payload requires them, and leaves out unchanged timings, the target, headers and sharing, so
+ * the server keeps what it stores, including credentials this client never sees.
+ */
+export function statusSourceEditInput(
+  source: Pick<StatusSource, "config">,
+  draft: StatusSourceEditDraft,
+  initial: Pick<StatusSource, "config"> = source,
+): StatusSourceEditResult {
+  const { config } = source;
+  const startingConfig = initial.config;
+  if (startingConfig.kind !== config.kind)
+    return { kind: "invalid", message: "This source changed type. Reopen it to edit." };
+  const name = draft.name === startingConfig.name ? config.name : draft.name.trim();
+  if (!isName(name)) return { kind: "invalid", message: "Enter a name of up to 200 characters." };
+  let timing: Pick<StatusSourceUpsertInput, "intervalSeconds" | "timeoutSeconds"> = {};
+  if (statusSourcePolls(config.kind)) {
+    const intervalSeconds = wholeNumber(draft.intervalSeconds);
+    if (intervalSeconds === null || !isInterval(intervalSeconds))
+      return { kind: "invalid", message: "Use an interval of 30 to 86400 seconds." };
+    const timeoutSeconds = wholeNumber(draft.timeoutSeconds);
+    if (timeoutSeconds === null || !isTimeout(timeoutSeconds))
+      return { kind: "invalid", message: "Use a timeout of 1 to 60 seconds." };
+    timing = {
+      ...(intervalSeconds === startingConfig.intervalSeconds ||
+      intervalSeconds === config.intervalSeconds
+        ? {}
+        : { intervalSeconds }),
+      ...(timeoutSeconds === startingConfig.timeoutSeconds ||
+      timeoutSeconds === config.timeoutSeconds
+        ? {}
+        : { timeoutSeconds }),
+    };
+  }
+  if (name === config.name && Object.keys(timing).length === 0) return { kind: "unchanged" };
+  return {
+    kind: "save",
+    input: { id: config.id, name, kind: config.kind, icon: config.icon, ...timing },
+  };
+}
+
+export function statusSourceSaveErrorMessage(error: unknown): string {
+  if (isStatusSourcesError(error) && error.operation === "source-not-found")
+    return "This source was removed on the server.";
+  return error instanceof Error && error.message ? error.message : "Could not save the source.";
 }
