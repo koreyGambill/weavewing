@@ -19,6 +19,16 @@ export function isBufferedProviderNotification(
   );
 }
 
+/**
+ * Whether Stop holds a queued run carrying this message. Stop cancels a buffered notification
+ * outright and a delegated-task completion with its cohort, so only the rest stay queued.
+ */
+export function stopHoldsQueuedMessage(
+  message: Parameters<typeof isBufferedProviderNotification>[0],
+): boolean {
+  return !isBufferedProviderNotification(message) && message.delegatedCompletion === undefined;
+}
+
 /** Acceptance and receipts cannot commit atomically; reuse message ids for at-least-once delivery. */
 export function isUndeliveredMailboxSteer(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,

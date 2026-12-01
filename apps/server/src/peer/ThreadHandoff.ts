@@ -36,6 +36,7 @@ import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   threadStopExpectation,
+  threadHasHeldQueuedRun,
   threadUnchangedSince,
   threadWorkInFlight,
 } from "../orchestration-v2/threadWork.ts";
@@ -140,11 +141,11 @@ function isChildThread(thread: OrchestrationV2AppThread) {
   return thread.lineage.parentThreadId !== null && thread.lineage.relationshipToParent !== "fork";
 }
 
-/** Stop holds queued follow-ups rather than ending them, so waiting cannot clear them. */
+/** A run Stop held stays queued, so waiting cannot clear it; a wake Stop cancels still counts. */
 function hasWorkStopCanEnd(projection: OrchestrationV2ThreadProjection) {
   return threadWorkInFlight({
     ...projection,
-    runs: projection.runs.filter((run) => run.status !== "queued"),
+    runs: projection.runs.filter((run) => !(run.status === "queued" && run.queueHeld === true)),
   });
 }
 
@@ -253,10 +254,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.result);
     if (stop._tag === "Failure") {
       const { projection: current } = yield* snapshotOf(threadId);
-      if (threadUnchangedSince(current, expected)) return yield* stopFailed();
-      return yield* current.runs.some((run) => run.status === "queued")
-        ? queuedWork()
-        : changedDuringCheck();
+      if (threadHasHeldQueuedRun(current)) return yield* queuedWork();
+      return yield* threadUnchangedSince(current, expected) ? stopFailed() : changedDuringCheck();
     }
     for (const request of questionsStopLeaves(projection)) {
       // One the user answered meanwhile is gone; the re-check below sees any that remains.
@@ -340,7 +339,7 @@ const make = Effect.gen(function* () {
           !isChildThread(projection.thread) &&
           threadWorkInFlight(projection);
         // Stop holds a queued follow-up, and the guard below would then refuse it.
-        if (stoppable && projection.runs.some((run) => run.status === "queued")) {
+        if (stoppable && threadHasHeldQueuedRun(projection)) {
           return yield* queuedWork();
         }
         if (stoppable && historyFits(stoppingMessages)) {

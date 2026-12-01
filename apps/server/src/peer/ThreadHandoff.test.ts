@@ -9,6 +9,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ServerCommand,
   ProjectId,
   ProviderInstanceId,
@@ -40,7 +41,8 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import { threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
+import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
+import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 const now = "2026-11-30T10:00:00.000Z";
@@ -276,7 +278,7 @@ const writeRun = (sink: EventSink.EventSinkV2["Service"], next: OrchestrationV2R
     .write({
       events: [
         {
-          id: EventId.make(`${next.id}:${next.status}`),
+          id: EventId.make(`${next.id}:${next.status}${next.queueHeld === true ? ":held" : ""}`),
           type: "run.updated",
           threadId: next.threadId,
           runId: next.id,
@@ -328,6 +330,59 @@ const writeQuestion = (
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 const decodeAcceptance = Schema.decodeUnknownEffect(ThreadHandoffAcceptance);
 
+/** As Stop does to a thread's queue: it cancels a notification wake and holds a follow-up. */
+const settleQueue = (
+  sink: EventSink.EventSinkV2["Service"],
+  projection: OrchestrationV2ThreadProjection,
+) =>
+  Effect.forEach(
+    projection.runs.filter((queued) => queued.status === "queued"),
+    (queued) => {
+      const message = projection.messages.find(({ id }) => id === queued.userMessageId);
+      return writeRun(
+        sink,
+        message !== undefined && !stopHoldsQueuedMessage(message)
+          ? { ...queued, status: "cancelled", completedAt: DateTime.makeUnsafe(now) }
+          : { ...queued, queueHeld: true },
+      );
+    },
+    { discard: true },
+  );
+
+/** A buffered notification that wakes the agent, queued as `run ordinal`. */
+const writeWake = (sink: EventSink.EventSinkV2["Service"], threadId: ThreadId, ordinal: number) =>
+  sink
+    .write({
+      events: [
+        {
+          id: EventId.make(`wake:${threadId}:${ordinal}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: DateTime.makeUnsafe(now),
+          payload: {
+            id: run(threadId, ordinal, "queued").userMessageId,
+            threadId,
+            runId: run(threadId, ordinal, "queued").id,
+            nodeId: null,
+            role: "user",
+            text: "Background activity updated",
+            attachments: [],
+            streaming: false,
+            createdAt: DateTime.makeUnsafe(now),
+            updatedAt: DateTime.makeUnsafe(now),
+            createdBy: "agent",
+            creationSource: "provider",
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "updated",
+              summary: "Background activity updated",
+            },
+          },
+        },
+      ],
+    })
+    .pipe(Effect.orDie);
+
 /** What each stop does to the thread's running turn `run 1`. */
 type StopBehavior =
   | "stop-settles"
@@ -364,17 +419,22 @@ const stopFirstScenario = (
         ),
       dispatch: (command) =>
         Effect.gen(function* () {
-          if (command.type === "thread.stop" && command.onlyIfUnchanged !== undefined) {
+          if (command.type === "thread.stop") {
             const { projection } = yield* projections
               .getThreadSnapshot(command.threadId)
               .pipe(Effect.orDie);
-            // The decider's own check, which runs with the stop in the thread's command order.
-            if (!threadUnchangedSince(projection, command.onlyIfUnchanged)) {
+            // The decider's checks, which run with the stop in the thread's command order.
+            if (
+              command.onlyIfUnchanged !== undefined &&
+              (!threadUnchangedSince(projection, command.onlyIfUnchanged) ||
+                threadHasHeldQueuedRun(projection))
+            ) {
               return yield* new Orchestrator.OrchestratorDispatchError({
                 commandId: command.commandId,
                 commandType: command.type,
               });
             }
+            yield* settleQueue(sink, projection);
           }
           commands.push(command);
           if (command.type === "thread.stop") {
@@ -537,6 +597,29 @@ it.effect("refuses a thread with a queued follow-up before stopping it", () => {
     );
     expect(scenario.commands).toEqual([]);
     expect(scenario.peerActions).toEqual([]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
+it.effect("stops a thread whose only queued run is a notification wake and hands it off", () => {
+  const scenario = stopFirstScenario("stop-settles");
+  return Effect.gen(function* () {
+    const { handoff, sink, threadId, request } = yield* receiveThread("running", "queued");
+    yield* writeWake(sink, threadId, 2);
+    // The clients offer Stop and continue rather than asking to remove the wake.
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const shells = [
+      yield* projections.getThreadShell(threadId),
+      ProjectionStore.threadShellFromProjection(yield* projections.getThreadProjection(threadId)),
+    ];
+    expect(shells.map((shell) => [shell?.workInFlight, shell?.hasQueuedRun])).toEqual([
+      [true, false],
+      [true, false],
+    ]);
+
+    const moved = yield* handoff.move(request);
+    expect(moved.continuation?.sourceArchived).toBe(true);
+    expect(commandTypes(scenario.commands)).toEqual(["thread.stop", "thread.archive"]);
+    expect(scenario.forceStops).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
 });
 

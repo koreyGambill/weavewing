@@ -15847,6 +15847,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "The thread changed since this Stop was requested, so nothing was stopped.",
       });
     }
+    // Planned with the stop, so the outcome is exactly what Stop does to each queued run.
+    const refuseHeldQueue = Effect.fnUntraced(function* () {
+      if (command.onlyIfUnchanged === undefined) return;
+      const planned = yield* Ref.get(events);
+      const held = projection.runs.some((run) => {
+        if (run.status !== "queued") return false;
+        const update = planned.findLast(
+          (event) => event.type === "run.updated" && event.payload.id === run.id,
+        );
+        return (update?.type === "run.updated" ? update.payload.status : run.status) === "queued";
+      });
+      if (held) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Stop would hold a queued message, so nothing was stopped.",
+        });
+      }
+    });
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||
@@ -15895,6 +15914,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
         yield* stopDelegatedTasks;
+        yield* refuseHeldQueue();
         return interrupted.value;
       }
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
@@ -15946,6 +15966,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
+    yield* refuseHeldQueue();
     return undefined;
   });
 

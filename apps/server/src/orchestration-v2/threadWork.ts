@@ -1,9 +1,12 @@
 import {
   isOrchestrationV2WorkActive,
+  type MessageId,
   type ProjectId,
   type OrchestrationV2Subagent,
   type RunId,
 } from "@t3tools/contracts";
+
+import { stopHoldsQueuedMessage } from "./NotificationMailbox.ts";
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -71,14 +74,30 @@ export function threadStopExpectation(records: {
   return { projectId: records.thread.projectId, latestRunId: latestStartedRunId(records.runs) };
 }
 
-/** Same project, nothing queued, and no run started since the expectation was taken. */
+/** Same project, and no run started since the expectation was taken. */
 export function threadUnchangedSince(
   records: Parameters<typeof threadStopExpectation>[0],
   expected: ThreadStopExpectation,
 ): boolean {
   return (
     records.thread.projectId === expected.projectId &&
-    !records.runs.some((run) => run.status === "queued") &&
     latestStartedRunId(records.runs) === expected.latestRunId
   );
+}
+
+/**
+ * A queued run Stop would hold, such as a user's follow-up, which a handoff refuses. A run
+ * whose message is missing counts as held.
+ */
+export function threadHasHeldQueuedRun(records: {
+  readonly runs: ReadonlyArray<{ readonly status: string; readonly userMessageId: MessageId }>;
+  readonly messages: ReadonlyArray<
+    { readonly id: MessageId } & Parameters<typeof stopHoldsQueuedMessage>[0]
+  >;
+}): boolean {
+  return records.runs.some((run) => {
+    if (run.status !== "queued") return false;
+    const message = records.messages.find((candidate) => candidate.id === run.userMessageId);
+    return message === undefined || stopHoldsQueuedMessage(message);
+  });
 }

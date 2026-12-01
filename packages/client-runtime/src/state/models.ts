@@ -177,7 +177,7 @@ export interface EnvironmentThreadShell {
   readonly blockedOnThreadWait?: boolean;
   /** The server's handoff guard sees work it would stop first; absent from older servers. */
   readonly workInFlight?: boolean;
-  /** A queued run, which a handoff refuses until it is sent or removed; absent from older servers. */
+  /** A queued follow-up Stop would hold, which a handoff refuses; absent from older servers. */
   readonly hasQueuedRun?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;

@@ -113,7 +113,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
-import { threadWorkInFlight } from "./threadWork.ts";
+import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -1265,6 +1265,7 @@ type ShellThreadRow = {
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
   readonly unfinished_run_status: string | null;
+  readonly queued_runs_json: string | null;
   readonly active_subagent_status: OrchestrationV2Subagent["status"] | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
@@ -1458,6 +1459,25 @@ const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
 const decodeReplyText = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
+const decodeQueuedRuns = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ userMessageId: MessageId, message: Schema.NullOr(Schema.String) }),
+    ),
+  ),
+);
+
+/** A shell row's queued runs, judged by the same rule as a thread projection's. */
+const shellHasHeldQueuedRun = Effect.fnUntraced(function* (queuedRunsJson: string | null) {
+  const queued = queuedRunsJson === null ? [] : yield* decodeQueuedRuns(queuedRunsJson);
+  const messages = yield* Effect.forEach(queued, ({ message }) =>
+    message === null ? Effect.undefined : decodeMessagePayload(message),
+  );
+  return threadHasHeldQueuedRun({
+    runs: queued.map(({ userMessageId }) => ({ status: "queued", userMessageId })),
+    messages: messages.filter((message) => message !== undefined),
+  });
+});
 const decodePlanJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
@@ -2030,7 +2050,7 @@ export function threadShellFromProjection(
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     workInFlight: threadWorkInFlight(projection),
-    hasQueuedRun: projection.runs.some((run) => run.status === "queued"),
+    hasQueuedRun: threadHasHeldQueuedRun(projection),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
@@ -8721,10 +8741,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE r.thread_id = t.thread_id
                   -- Every non-terminal status, listed so the lookup seeks instead of scanning.
                   AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
-                -- A queued run comes first, so this one value also answers hasQueuedRun.
-                ORDER BY r.status = 'queued' DESC
                 LIMIT 1
               ) AS unfinished_run_status,
+              (
+                -- Each queued run's message, so threadHasHeldQueuedRun decides as Stop does.
+                SELECT json_group_array(
+                  json_object(
+                    'userMessageId', json_extract(r.payload_json, '$.userMessageId'),
+                    'message', message.payload_json
+                  )
+                )
+                FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                LEFT JOIN orchestration_v2_projection_messages message
+                  ON message.message_id = json_extract(r.payload_json, '$.userMessageId')
+                WHERE r.thread_id = t.thread_id AND r.status = 'queued'
+              ) AS queued_runs_json,
               (
                 SELECT subagent.status
                 FROM orchestration_v2_projection_subagents subagent
@@ -9442,7 +9474,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               row.active_subagent_status === null ? [] : [{ status: row.active_subagent_status }],
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
-          hasQueuedRun: row.unfinished_run_status === "queued",
+          hasQueuedRun: yield* shellHasHeldQueuedRun(row.queued_runs_json),
           activityRunStartedAt:
             row.activity_run_started_at === null
               ? null

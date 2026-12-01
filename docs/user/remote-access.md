@@ -458,8 +458,10 @@ why, when it changes while the other machine checks it, when a new turn starts
 during the stop, or when it still does not stop. The other machine must run a
 version with this check.
 
-A thread with a queued message cannot move until you send or remove that
-message. The dialog says so and leaves the machines disabled.
+A thread with a queued message you sent cannot move until you send or remove
+that message. The dialog says so and leaves the machines disabled. Queued
+notifications, such as a finished task's result, do not block it: Stop cancels
+them with the rest of the work.
 
 The source moves to Archived after the destination saves the conversation.
 Open the archived thread to see where it went, or restore it to continue the

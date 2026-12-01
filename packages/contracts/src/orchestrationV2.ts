@@ -2575,7 +2575,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * servers, which cannot stop a thread for a handoff.
    */
   workInFlight: Schema.optional(Schema.Boolean),
-  /** A queued run, which a handoff refuses until it is sent or removed. Absent from older servers. */
+  /**
+   * A queued run Stop would hold, such as a user's follow-up, which a handoff refuses until it is
+   * sent or removed. Absent from older servers.
+   */
   hasQueuedRun: Schema.optional(Schema.Boolean),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
@@ -3487,9 +3490,10 @@ export const OrchestrationV2Command = Schema.Union([
      */
     stopDelegatedTasks: Schema.optional(Schema.Boolean),
     /**
-     * Stop only if the thread is still in this project, has no queued run, and its latest
-     * started run is `latestRunId` (null: none); otherwise refuse and stop nothing. A handoff
-     * sets it to what it saw before asking the other machine.
+     * Stop only if the thread is still in this project, its latest started run is
+     * `latestRunId` (null: none), and Stop would hold no queued run, such as a user's follow-up;
+     * otherwise refuse and stop nothing. A handoff sets it to what it saw before asking the
+     * other machine.
      */
     onlyIfUnchanged: Schema.optional(
       Schema.Struct({ projectId: ProjectId, latestRunId: Schema.NullOr(RunId) }),

@@ -714,39 +714,64 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["a follow-up is queued", "a turn starts", "nothing changes"] as const)(
-  "a Stop that expects the thread unchanged applies only if it is: %s",
-  (change) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make(`thread:stop-unchanged:${change}`);
-      yield* createWatchingThread(threadId, 9);
-      if (change !== "a turn starts") yield* send(threadId, "active", "start_immediately");
-      const seen = yield* orchestrator.getThreadProjection(threadId);
-      const expected = threadStopExpectation(seen);
-      if (change === "a turn starts") yield* send(threadId, "active", "start_immediately");
-      if (change === "a follow-up is queued") {
-        yield* send(threadId, "follow-up", "queue_after_active");
-      }
-      const before = yield* orchestrator.getThreadEventSequence(threadId);
+it.effect.each([
+  "a follow-up is queued",
+  "a turn starts",
+  "nothing changes",
+  "a notification wake is queued",
+] as const)("a Stop that expects the thread unchanged applies only if it is: %s", (change) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make(`thread:stop-unchanged:${change}`);
+    yield* createWatchingThread(threadId, 9);
+    if (change !== "a turn starts") yield* send(threadId, "active", "start_immediately");
+    const seen = yield* orchestrator.getThreadProjection(threadId);
+    const expected = threadStopExpectation(seen);
+    if (change === "a turn starts") yield* send(threadId, "active", "start_immediately");
+    if (change === "a follow-up is queued") {
+      yield* send(threadId, "follow-up", "queue_after_active");
+    }
+    if (change === "a notification wake is queued") {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        commandId: CommandId.make(`wake:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`wake:${threadId}`),
+        text: "Background activity updated",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "provider",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background activity updated",
+        },
+        dispatchMode: { type: "queue_after_active" },
+      });
+    }
+    const before = yield* orchestrator.getThreadEventSequence(threadId);
 
-      const stop = yield* orchestrator
-        .dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make(`stop-unchanged:${change}`),
-          threadId,
-          onlyIfUnchanged: expected,
-        })
-        .pipe(Effect.result);
-      const after = yield* orchestrator.getThreadEventSequence(threadId);
-      if (change === "nothing changes") {
-        assert.equal(stop._tag, "Success");
-        assert.isAbove(after, before);
-      } else {
-        assert.equal(stop._tag, "Failure");
-        assert.equal(after, before);
-      }
-    }).pipe(Effect.provide(layerTest)),
+    const stop = yield* orchestrator
+      .dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`stop-unchanged:${change}`),
+        threadId,
+        onlyIfUnchanged: expected,
+      })
+      .pipe(Effect.result);
+    const after = yield* orchestrator.getThreadEventSequence(threadId);
+    if (change === "nothing changes" || change === "a notification wake is queued") {
+      assert.equal(stop._tag, "Success");
+      assert.isAbove(after, before);
+      // Stop cancels the wake it settles, so no queued run remains.
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isFalse(runs.some((run) => run.status === "queued"));
+    } else {
+      assert.equal(stop._tag, "Failure");
+      assert.equal(after, before);
+    }
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a message the user sends after Stop releases the held queue; an agent's does not", () =>
