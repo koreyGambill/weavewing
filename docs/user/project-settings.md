@@ -264,8 +264,9 @@ Additional deliveries are accepted without a log entry, and coalesced deliveries
 always replace the persisted payload. Coalesced updates count toward a separate
 60-per-minute validation limit; exceeding it receives HTTP 429.
 
-On desktop and web, pick **Deliveries** from a task's menu to see recent
-requests and the prompt each one produced.
+Pick **Deliveries** from a task's menu, on desktop, web or mobile, to see
+recent requests and the prompt each one produced. Viewing them needs
+permission to operate the environment.
 
 If the environment is offline, the sender gets an error and nothing runs;
 redeliver from the sender, such as GitHub's **Recent Deliveries**, once it is
