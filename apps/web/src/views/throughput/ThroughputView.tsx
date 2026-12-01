@@ -5,7 +5,7 @@ import type {
   ThroughputSummary,
 } from "@t3tools/contracts";
 import { RefreshCwIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { Button } from "../../components/ui/button";
@@ -19,24 +19,39 @@ import { useGlobalViewEnvironmentId } from "../globalViewEnvironment";
 import type { ViewLayout, ViewTarget } from "../viewRegistry";
 import {
   THROUGHPUT_REFRESH_MS,
+  canRefreshManually,
   createVisibleRefresher,
   formatCores,
   formatDurationMs,
   formatRate,
   gatesWindowLabel,
+  isStale,
   landingsNote,
   throughputHeadline,
+  throughputQueryEnabled,
+  waitedOverFiveMinutes,
 } from "./throughput.logic";
 
 type Section = ThroughputSummary[Exclude<keyof ThroughputSummary, "generatedAt">];
 
-/** Refetches every minute while the page is visible; unmounting stops it. */
+const subscribeVisibility = (onChange: () => void) => {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+};
+const documentVisible = () => document.visibilityState === "visible";
+
+/** Whether the page is on screen; a hidden tab holds no query. */
+function useDocumentVisible() {
+  return useSyncExternalStore(subscribeVisibility, documentVisible, () => true);
+}
+
+/** Refetches every minute while mounted; the view only mounts its query while visible. */
 function useVisibleRefresh(refresh: () => void) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps a refresh timer and the page's visibility listener in step with the mounted view.
   useEffect(() => {
     const refresher = createVisibleRefresher({
       intervalMs: THROUGHPUT_REFRESH_MS,
-      isVisible: () => document.visibilityState === "visible",
+      isVisible: documentVisible,
       now: () => Date.now(),
       refresh,
       setTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
@@ -65,13 +80,15 @@ export function ThroughputView({
   // A server's label defaults to its host name, so it shows only when there are servers to tell apart.
   const severalEnvironments = useEnvironments().environments.length > 1;
   const permitted = useAtomValue(throughputSummary.permissionAtom(environmentId));
+  const visible = useDocumentVisible();
   const shell = useThreadShell(target.threadRef);
   const projects = useProjects();
   const projectId =
     shell?.projectId ??
     projects.find((project) => project.environmentId === environmentId && !project.isScratch)?.id;
+  const [lastManualRefresh, setLastManualRefresh] = useState<number | null>(null);
   const query = useEnvironmentQuery(
-    permitted && environmentId !== null
+    throughputQueryEnabled({ permitted, visible, environmentId }) && environmentId !== null
       ? throughputSummary({
           environmentId,
           input: projectId === undefined ? {} : { projectId },
@@ -82,6 +99,12 @@ export function ThroughputView({
   const summary = query.data;
   // Three tile columns need room; a full page on a phone still gets two.
   const full = layout === "full" && width >= 640;
+  const refreshNow = () => {
+    const now = Date.now();
+    if (!canRefreshManually(lastManualRefresh, now)) return;
+    setLastManualRefresh(now);
+    query.refresh();
+  };
 
   return (
     <section aria-label="Throughput" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -109,13 +132,15 @@ export function ThroughputView({
                   variant="ghost"
                   size="icon-sm"
                   disabled={!permitted || query.isPending}
-                  onClick={() => query.refresh()}
+                  onClick={refreshNow}
                 />
               }
             >
               <RefreshCwIcon className={cn(query.isPending && "motion-safe:animate-spin")} />
             </TooltipTrigger>
-            <TooltipPopup>Refresh. It also refreshes every minute while shown.</TooltipPopup>
+            <TooltipPopup>
+              Refresh, at most every few seconds. It also refreshes every minute while shown.
+            </TooltipPopup>
           </Tooltip>
         </div>
         {summary ? <ThroughputSections summary={summary} full={full} width={width} /> : null}
@@ -127,6 +152,8 @@ export function ThroughputView({
   );
 }
 
+const jobs = (count: number) => `${count} ${count === 1 ? "job" : "jobs"}`;
+
 function ThroughputSections({
   summary,
   full,
@@ -136,11 +163,12 @@ function ThroughputSections({
   readonly full: boolean;
   readonly width: number;
 }) {
-  const { machine, scheduler, gates, landings, controllerCpu, dispatch } = summary;
+  const { machine, scheduler, cpuShare, gates, landings, controllerCpu, dispatch } = summary;
+  const at = summary.generatedAt;
   const tileGrid = cn("grid gap-2", full ? "grid-cols-3" : "grid-cols-2");
   return (
     <>
-      <Block title="Machine" section={machine}>
+      <Block title="Machine" section={machine} generatedAt={at}>
         {machine.status === "measured" ? (
           <div className={tileGrid}>
             <Tile
@@ -156,42 +184,48 @@ function ThroughputSections({
                   ? "Not measured"
                   : formatCores(machine.data.busyCores)
               }
-              note="over one second"
+              note="this server's own sample over one second"
             />
-            {scheduler.status === "measured" ? (
-              <>
-                <Tile
-                  label="Outside the scheduler"
-                  value={
-                    scheduler.data.outsideShare === null
-                      ? "Not measured"
-                      : `${Math.round(scheduler.data.outsideShare * 100)}%`
-                  }
-                  note="of busy CPU"
-                />
-                <Tile
-                  label="Admitted"
-                  value={`${formatCores(scheduler.data.admittedCores)} cores`}
-                  note={`${formatCores(scheduler.data.heldCores)} of ${formatCores(scheduler.data.capacityCores)} held${scheduler.data.admittedMeasured ? "" : "; some not yet measured"}`}
-                />
-                <Tile
-                  label="Not admitted"
-                  value={`${formatCores(scheduler.data.externalCores)} cores`}
-                  note="as Sparkwing measures it"
-                />
-                <Tile
-                  label="Waiting"
-                  value={String(scheduler.data.waiting)}
-                  note="jobs waiting for admission"
-                />
-              </>
-            ) : null}
           </div>
         ) : null}
       </Block>
-      {scheduler.status === "not-measured" ? <Block title="Scheduler" section={scheduler} /> : null}
 
-      <Block title="Admitted jobs" section={gates}>
+      <Block title="Scheduler" section={scheduler} generatedAt={at} keepChildren>
+        <div className={tileGrid}>
+          {cpuShare.status === "measured" ? (
+            <Tile
+              label="Outside the scheduler"
+              value={`${Math.round(cpuShare.data.share * 100)}%`}
+              note={`Sparkwing's estimate of CPU outside admitted jobs: ${formatCores(cpuShare.data.externalCores)} of ${formatCores(cpuShare.data.admittedCores + cpuShare.data.externalCores)} cores`}
+              age={cpuShare}
+              generatedAt={at}
+            />
+          ) : (
+            <NotMeasuredTile label="Outside the scheduler" section={cpuShare} generatedAt={at} />
+          )}
+          {scheduler.status === "measured" ? (
+            <>
+              <Tile
+                label="Used by admitted jobs"
+                value={`${formatCores(scheduler.data.admittedCores)} cores`}
+                note={`CPU when Sparkwing last sampled them${scheduler.data.admittedMeasured ? "" : "; some not yet sampled"}`}
+              />
+              <Tile
+                label="Reserved by leases"
+                value={`${formatCores(scheduler.data.heldCores)} cores`}
+                note={`of ${formatCores(scheduler.data.capacityCores)} Sparkwing may admit`}
+              />
+              <Tile
+                label="Waiting"
+                value={String(scheduler.data.waiting)}
+                note="jobs waiting for admission"
+              />
+            </>
+          ) : null}
+        </div>
+      </Block>
+
+      <Block title="Admitted jobs" section={gates} generatedAt={at}>
         {gates.status === "measured" ? (
           <>
             <p className="text-muted-foreground text-xs">{gatesWindowLabel(gates.data)}</p>
@@ -208,12 +242,7 @@ function ThroughputSections({
                     : `median; 90th percentile ${formatDurationMs(gates.data.waitP90Ms)}`
                 }
               />
-              <Tile
-                label="Waited over 5 min"
-                value={String(gates.data.waitedOver5Min)}
-                note="jobs"
-                alert={gates.data.waitedOver5Min > 0}
-              />
+              <Tile label="Waited over 5 min" {...waitedOverFiveMinutes(gates.data)} />
               <Tile
                 label="Run time"
                 value={
@@ -230,7 +259,7 @@ function ThroughputSections({
         ) : null}
       </Block>
 
-      <Block title="Landings" section={landings}>
+      <Block title="Landings" section={landings} generatedAt={at}>
         {landings.status === "measured" ? (
           <>
             <p className="text-muted-foreground text-xs">
@@ -250,18 +279,22 @@ function ThroughputSections({
             <p className="text-sm">
               {landings.data.perDay.at(-1)?.count ?? 0} today;{" "}
               {landings.data.perDay.reduce((sum, bucket) => sum + (bucket.count ?? 0), 0)} in{" "}
-              {landings.data.perDay.filter((bucket) => bucket.count !== null).length} days
-              {landings.data.perDay.some((bucket) => bucket.count === null)
-                ? " (the checkout's history reaches back no further)"
-                : ""}
-              .
+              {landings.data.perDay.filter((bucket) => bucket.count !== null).length} days.
             </p>
+            {landings.data.perHour.some((bucket) => bucket.count === null) ||
+            landings.data.perDay.some((bucket) => bucket.count === null) ? (
+              <p className="text-muted-foreground text-xs">
+                This checkout's history of the branch starts at{" "}
+                {new Date(landings.data.measuredSince).toLocaleString()}; earlier periods are not
+                measured and the period holding that moment is partial.
+              </p>
+            ) : null}
             <p className="text-muted-foreground text-xs">{landingsNote(landings.data)}</p>
           </>
         ) : null}
       </Block>
 
-      <Block title="Scheduler's controller" section={controllerCpu} keepChildren>
+      <Block title="Scheduler's controller" section={controllerCpu} generatedAt={at} keepChildren>
         <div className={tileGrid}>
           {controllerCpu.status === "measured" ? (
             <Tile
@@ -270,7 +303,7 @@ function ThroughputSections({
               note={`${Math.round(controllerCpu.data.share * 100)}% of the machine, over one second`}
             />
           ) : (
-            <NotMeasuredTile label="CPU" detail={controllerCpu.detail} />
+            <NotMeasuredTile label="CPU" section={controllerCpu} generatedAt={at} />
           )}
           {dispatch.status === "measured" ? (
             <Tile
@@ -278,15 +311,25 @@ function ThroughputSections({
               value={`${formatRate(dispatch.data.perMinute)} a minute`}
               note={`${jobs(dispatch.data.grants)} admitted${
                 scheduler.status === "measured"
-                  ? `; ${jobs(scheduler.data.waiting)} waiting for admission now`
+                  ? `; ${jobs(scheduler.data.waiting)} waiting for admission when the queue was read`
                   : ""
               }`}
+              age={dispatch}
+              generatedAt={at}
             />
           ) : (
-            <NotMeasuredTile label="Dispatch, 15 min" detail={dispatch.detail} />
+            <NotMeasuredTile label="Dispatch, 15 min" section={dispatch} generatedAt={at} />
           )}
-          <LatencyTile label="API latency, 15 min" section={summary.controllerLatency15m} />
-          <LatencyTile label="API latency, 24 h" section={summary.controllerLatency24h} />
+          <LatencyTile
+            label="API latency, 15 min"
+            section={summary.controllerLatency15m}
+            generatedAt={at}
+          />
+          <LatencyTile
+            label="API latency, 24 h"
+            section={summary.controllerLatency24h}
+            generatedAt={at}
+          />
         </div>
       </Block>
     </>
@@ -297,11 +340,13 @@ function ThroughputSections({
 function Block({
   title,
   section,
+  generatedAt,
   keepChildren,
   children,
 }: {
   readonly title: string;
   readonly section: Section;
+  readonly generatedAt: number;
   /** The children show their own "not measured" parts, so the block keeps them. */
   readonly keepChildren?: true;
   readonly children?: ReactNode;
@@ -310,7 +355,7 @@ function Block({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <h3 className="font-medium text-sm">{title}</h3>
-        <SectionAge section={section} />
+        <SectionAge section={section} generatedAt={generatedAt} />
       </div>
       {section.status === "not-measured" && !keepChildren ? (
         <NotMeasured section={section} />
@@ -321,12 +366,27 @@ function Block({
   );
 }
 
-function SectionAge({ section }: { readonly section: Section }) {
+/** Where a number came from and how old it is, marked stale when it was old at answer time. */
+function SectionAge({
+  section,
+  generatedAt,
+}: {
+  readonly section: Section;
+  readonly generatedAt: number;
+}) {
   const at = new Date(section.measuredAt);
+  const stale = isStale(section, generatedAt);
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className="text-muted-foreground text-xs" />}>
+      <TooltipTrigger
+        render={
+          <span
+            className={cn("text-xs", stale ? "text-warning-foreground" : "text-muted-foreground")}
+          />
+        }
+      >
         {section.source}, <RelativeTime timestamp={at.toISOString()} />
+        {stale ? ", stale" : ""}
       </TooltipTrigger>
       <TooltipPopup>Read {at.toLocaleString()}</TooltipPopup>
     </Tooltip>
@@ -347,11 +407,16 @@ function Tile({
   value,
   note,
   alert,
+  age,
+  generatedAt,
 }: {
   readonly label: string;
   readonly value: string;
   readonly note: string;
   readonly alert?: boolean;
+  /** A source other than the block's, whose own age the tile then shows. */
+  readonly age?: Section;
+  readonly generatedAt?: number;
 }) {
   return (
     <div className="flex min-w-0 flex-col rounded-md border bg-card px-2.5 py-2">
@@ -362,16 +427,28 @@ function Tile({
         {value}
       </span>
       <span className="text-muted-foreground text-xs">{note}</span>
+      {age && generatedAt !== undefined ? (
+        <SectionAge section={age} generatedAt={generatedAt} />
+      ) : null}
     </div>
   );
 }
 
-function NotMeasuredTile({ label, detail }: { readonly label: string; readonly detail: string }) {
+function NotMeasuredTile({
+  label,
+  section,
+  generatedAt,
+}: {
+  readonly label: string;
+  readonly section: ThroughputNotMeasured;
+  readonly generatedAt: number;
+}) {
   return (
     <div className="flex min-w-0 flex-col rounded-md border border-dashed px-2.5 py-2">
       <span className="text-muted-foreground text-xs">{label}</span>
       <span className="font-medium text-sm">Not measured</span>
-      <span className="text-muted-foreground text-xs">{detail}</span>
+      <span className="text-muted-foreground text-xs">{section.detail}</span>
+      <SectionAge section={section} generatedAt={generatedAt} />
     </div>
   );
 }
@@ -379,12 +456,14 @@ function NotMeasuredTile({ label, detail }: { readonly label: string; readonly d
 function LatencyTile({
   label,
   section,
+  generatedAt,
 }: {
   readonly label: string;
   readonly section: ThroughputSummary["controllerLatency15m"];
+  readonly generatedAt: number;
 }) {
   if (section.status === "not-measured") {
-    return <NotMeasuredTile label={label} detail={section.detail} />;
+    return <NotMeasuredTile label={label} section={section} generatedAt={generatedAt} />;
   }
   const { meanMs, p90Ms, requests, windowMs } = section.data;
   return (
@@ -392,17 +471,17 @@ function LatencyTile({
       label={label}
       value={formatDurationMs(meanMs)}
       note={`mean; 90th percentile ${formatDurationMs(p90Ms)}; ${requests} requests over ${formatDurationMs(windowMs)} of the log`}
+      age={section}
+      generatedAt={generatedAt}
     />
   );
 }
-
-const jobs = (count: number) => `${count} ${count === 1 ? "job" : "jobs"}`;
 
 const CHART_HEIGHT = 96;
 const AXIS_WIDTH = 28;
 const BAR_GAP = 2;
 
-/** One series of counts as columns on one labelled axis, with a table for screen readers. */
+/** One series of counts as columns on one labelled axis, with a table any reader can open. */
 function ColumnChart({
   width,
   buckets,
@@ -507,20 +586,24 @@ function ColumnChart({
       </svg>
       <p aria-hidden className="h-4 text-muted-foreground text-xs tabular-nums">
         {hovered === null
-          ? `Most in one hour: ${peak}. Point at a column to read it.`
+          ? `Most in one hour: ${peak}. Point at a column, or open the table, to read it.`
           : `${periodLabel(hovered)}: ${hovered.count === null ? "not measured" : `${hovered.count} ${unit}`}`}
       </p>
-      <table className="sr-only">
-        <caption>{unit} per hour</caption>
-        <tbody>
-          {buckets.map((bucket) => (
-            <tr key={bucket.startAt}>
-              <th scope="row">{periodLabel(bucket)}</th>
-              <td>{bucket.count === null ? "not measured" : bucket.count}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <details className="text-xs">
+        <summary className="cursor-pointer text-muted-foreground">Table of {unit} per hour</summary>
+        <table className="mt-1 tabular-nums">
+          <tbody>
+            {buckets.map((bucket) => (
+              <tr key={bucket.startAt}>
+                <th scope="row" className="pe-3 text-start font-normal text-muted-foreground">
+                  {periodLabel(bucket)}
+                </th>
+                <td>{bucket.count === null ? "not measured" : bucket.count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </figure>
   );
 }
