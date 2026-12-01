@@ -8,7 +8,6 @@ export const pollSettledChecklist = Atom.family(
       (get) => {
         const result = get(query);
         if (!result.waiting) {
-          // @effect-diagnostics-next-line globalTimers:off - This timer belongs to the mounted atom.
           const timer = setTimeout(() => get.refresh(query), 5_000);
           get.addFinalizer(() => clearTimeout(timer));
         }
