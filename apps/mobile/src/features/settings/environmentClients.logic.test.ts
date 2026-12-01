@@ -1,6 +1,5 @@
 import {
   AuthAccessStreamError,
-  type AuthAccessStreamEvent,
   type AuthClientSession,
   AuthSessionId,
   EnvironmentAuthorizationError,
@@ -11,7 +10,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentClientsView } from "./environmentClients.logic";
+import { clientSessionExpiry, environmentClientsView } from "./environmentClients.logic";
 
 const NOW_MS = 1_780_315_200_000;
 const DAY_MS = 86_400_000;
@@ -39,197 +38,102 @@ function session(overrides: Partial<AuthClientSession> = {}): AuthClientSession 
   };
 }
 
-function snapshot(
-  clientSessions: ReadonlyArray<AuthClientSession>,
-): AsyncResult.AsyncResult<AuthAccessStreamEvent, unknown> {
-  return AsyncResult.success({
-    version: 1,
-    revision: 1,
-    type: "snapshot",
-    payload: {
-      pairingLinks: [],
-      clientSessions,
-      connectDevices: [],
-    },
-  });
-}
-
-const granted = {
-  connected: true,
-  canRead: true,
-  denied: false,
-  sessionFailed: false,
-  nowMs: NOW_MS,
-};
-
 describe("environmentClientsView", () => {
   it("lists the current device first, then connected clients, then the most recently seen", () => {
-    const view = environmentClientsView({
-      ...granted,
-      result: snapshot([
+    const view = environmentClientsView(
+      AsyncResult.success([
         session({
           sessionId: AuthSessionId.make("old"),
-          client: { label: "Old", deviceType: "desktop" },
           lastConnectedAt: DateTime.makeUnsafe(NOW_MS - 5 * DAY_MS),
         }),
-        session({
-          sessionId: AuthSessionId.make("recent"),
-          client: { label: "Recent", deviceType: "desktop" },
-        }),
-        session({
-          sessionId: AuthSessionId.make("live"),
-          client: { label: "Live", deviceType: "desktop" },
-          connected: true,
-        }),
-        session({
-          sessionId: AuthSessionId.make("mine"),
-          client: { label: "Mine", deviceType: "mobile" },
-          connected: true,
-          current: true,
-        }),
+        session({ sessionId: AuthSessionId.make("recent") }),
+        session({ sessionId: AuthSessionId.make("live"), connected: true }),
+        session({ sessionId: AuthSessionId.make("mine"), connected: true, current: true }),
       ]),
-    });
+    );
     expect(
-      view.kind === "list" && view.rows.map((row) => [row.label, row.current, row.connected]),
+      view.kind === "list" && view.rows.map((row) => [row.key, row.current, row.connected]),
     ).toEqual([
-      ["Mine", true, true],
-      ["Live", false, true],
-      ["Recent", false, false],
-      ["Old", false, false],
+      ["mine", true, true],
+      ["live", false, true],
+      ["recent", false, false],
+      ["old", false, false],
     ]);
   });
 
-  it("hides retained rows the moment the environment disconnects or loses access reading", () => {
-    const result = snapshot([session()]);
-    expect(environmentClientsView({ ...granted, connected: false, result })).toEqual({
-      kind: "disconnected",
-    });
-    expect(environmentClientsView({ ...granted, canRead: false, denied: true, result })).toEqual({
-      kind: "denied",
-    });
-    expect(environmentClientsView({ ...granted, canRead: false, result })).toEqual({
-      kind: "checking",
-    });
-  });
-
   it("never shows rows a failed stream retained, and reads an authorization failure as denied", () => {
-    const previous = snapshot([session()]);
-    const denial = AsyncResult.failureWithPrevious<AuthAccessStreamEvent, unknown>(
+    const previous = AsyncResult.success([session()]);
+    const denial = AsyncResult.failureWithPrevious<ReadonlyArray<AuthClientSession>, unknown>(
       Cause.fail(
         new EnvironmentAuthorizationError({ message: "denied", requiredScope: "access:read" }),
       ),
       { previous: Option.some(previous) },
     );
-    expect(environmentClientsView({ ...granted, result: denial })).toEqual({ kind: "denied" });
-    const failed = AsyncResult.failureWithPrevious<AuthAccessStreamEvent, unknown>(
+    expect(environmentClientsView(denial)).toEqual({ kind: "denied" });
+    const failed = AsyncResult.failureWithPrevious<ReadonlyArray<AuthClientSession>, unknown>(
       Cause.fail(new AuthAccessStreamError({ message: "stream ended" })),
       { previous: Option.some(previous) },
     );
-    expect(environmentClientsView({ ...granted, result: failed })).toEqual({
-      kind: "failed",
-      retry: "clients",
-    });
-  });
-
-  it("offers a session retry when the permission lookup itself failed", () => {
-    expect(
-      environmentClientsView({
-        ...granted,
-        canRead: false,
-        sessionFailed: true,
-        result: AsyncResult.initial(),
-      }),
-    ).toEqual({ kind: "failed", retry: "session" });
+    expect(environmentClientsView(failed)).toEqual({ kind: "failed" });
   });
 
   it("is loading before the first snapshot and empty when it holds no sessions", () => {
-    expect(environmentClientsView({ ...granted, result: AsyncResult.initial(true) })).toEqual({
-      kind: "loading",
-    });
-    expect(environmentClientsView({ ...granted, result: snapshot([]) })).toEqual({ kind: "empty" });
+    expect(environmentClientsView(AsyncResult.initial(true))).toEqual({ kind: "loading" });
+    expect(environmentClientsView(AsyncResult.success([]))).toEqual({ kind: "empty" });
   });
 
-  it("keeps addresses, user agents, subjects, scopes and session IDs out of every row", () => {
-    const view = environmentClientsView({
-      ...granted,
-      result: snapshot([
-        session(),
-        session({
-          sessionId: AuthSessionId.make("session-fixture-2"),
-          client: { label: "Tailnet: 100.64.0.7", deviceType: "mobile" },
-        }),
-        session({
-          sessionId: AuthSessionId.make("session-fixture-3"),
-          client: {
-            deviceType: "desktop",
-            ipAddress: "198.51.100.4",
-            userAgent: "FixtureAgent/2.0",
-            browser: "Chrome",
-            os: "macOS",
-          },
-        }),
-      ]),
-    });
+  it("keeps sensitive fields and free-form presentation values out of every row", () => {
+    const clients = [
+      session().client,
+      { label: "Tailnet: 100.64.0.7", deviceType: "mobile" },
+      { label: "Tailnet: fixture-node", deviceType: "desktop" },
+      { label: "203.0.113.8", os: "opaque-fixture-value", deviceType: "desktop" },
+      { browser: "opaque-fixture-value", deviceType: "unknown" },
+      { deviceType: "bot" },
+      {
+        deviceType: "desktop",
+        ipAddress: "198.51.100.4",
+        userAgent: "FixtureAgent/2.0",
+        browser: "Chrome",
+        os: "macOS",
+      },
+    ] satisfies ReadonlyArray<AuthClientSession["client"]>;
+    const view = environmentClientsView(
+      AsyncResult.success(
+        clients.map((client, index) =>
+          session({
+            sessionId: AuthSessionId.make(`session-fixture-${index}`),
+            client,
+            lastConnectedAt: DateTime.makeUnsafe(NOW_MS - index * 1000),
+          }),
+        ),
+      ),
+    );
     if (view.kind !== "list") throw new Error(`expected a list, got ${view.kind}`);
     expect(view.rows.map((row) => row.label)).toEqual([
-      "Fixture phone",
+      "Phone on iOS",
       "Tailscale device",
+      "Tailscale device",
+      "Desktop",
+      "Unnamed client",
+      "Agent",
       "Chrome on macOS",
     ]);
     const shown = JSON.stringify(view.rows.map(({ key: _key, ...row }) => row));
-    for (const hidden of [
-      "192.0.2.10",
-      "198.51.100.4",
-      "100.64.0.7",
-      "FixtureAgent",
-      "subject-fixture",
-      "session-fixture",
-      "access:read",
-      "bearer-access-token",
-    ]) {
-      expect(shown).not.toContain(hidden);
-    }
-  });
-
-  it("names a client by node name over Tailscale, then by device type, then generically", () => {
-    const labels = (clients: ReadonlyArray<AuthClientSession["client"]>) => {
-      const view = environmentClientsView({
-        ...granted,
-        result: snapshot(
-          clients.map((client, index) =>
-            session({
-              sessionId: AuthSessionId.make(`s${index}`),
-              client,
-              lastConnectedAt: DateTime.makeUnsafe(NOW_MS - index * 1000),
-            }),
-          ),
-        ),
-      });
-      return view.kind === "list" ? view.rows.map((row) => row.label) : [];
-    };
-    expect(
-      labels([
-        { label: "Tailnet: fixture-node", deviceType: "mobile" },
-        { deviceType: "bot" },
-        { deviceType: "unknown" },
-      ]),
-    ).toEqual(["fixture-node", "Agent", "Unnamed client"]);
-  });
-
-  it("shows expiry only when it is near", () => {
-    const expiries = [90 * DAY_MS, 2 * DAY_MS + 1000, 3_600_000, -1000].map((offset, index) =>
-      session({
-        sessionId: AuthSessionId.make(`e${index}`),
-        expiresAt: DateTime.makeUnsafe(NOW_MS + offset),
-        lastConnectedAt: DateTime.makeUnsafe(NOW_MS - index * 1000),
-      }),
+    expect(shown).not.toMatch(
+      /192\.0\.2\.10|198\.51\.100\.4|100\.64\.0\.7|203\.0\.113\.8|FixtureAgent|subject-fixture|session-fixture|access:read|bearer-access-token|opaque-fixture-value|fixture-node/,
     );
-    const view = environmentClientsView({ ...granted, result: snapshot(expiries) });
-    expect(view.kind === "list" && view.rows.map((row) => row.expiry)).toEqual([
-      null,
-      "Expires in 2 days",
-      "Expires within a day",
-      "Expired",
-    ]);
+  });
+});
+
+describe("clientSessionExpiry", () => {
+  it.each([
+    { expiresIn: 90 * DAY_MS, label: null, nextChangeInMs: 75 * DAY_MS + 1 },
+    { expiresIn: 2 * DAY_MS + 1000, label: "Expires in 2 days", nextChangeInMs: 1001 },
+    { expiresIn: DAY_MS, label: "Expires in 1 day", nextChangeInMs: 1 },
+    { expiresIn: 3_600_000, label: "Expires within a day", nextChangeInMs: 3_600_000 },
+    { expiresIn: 0, label: "Expired", nextChangeInMs: null },
+  ])("reports the next display boundary for $label", ({ expiresIn, label, nextChangeInMs }) => {
+    expect(clientSessionExpiry(NOW_MS + expiresIn, NOW_MS)).toEqual({ label, nextChangeInMs });
   });
 });

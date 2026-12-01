@@ -1,30 +1,21 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { AuthAccessReadScope, type EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { useState } from "react";
+import { useIsFocused } from "@react-navigation/native";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { StatusPill } from "../../components/StatusPill";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
-import { authEnvironment } from "../../state/auth";
-import {
-  environmentSession,
-  useEnvironmentScope,
-  useEnvironmentScopeDenied,
-} from "../../state/session";
+import { useEnvironmentClientSessions } from "../../state/environment-clients";
 import { connectionTone } from "../connection/connectionTone";
 import { SettingsSection } from "./components/SettingsSection";
 import {
   CLIENT_ROW_LIMIT,
   type EnvironmentClientRow,
+  clientSessionExpiry,
   environmentClientsView,
 } from "./environmentClients.logic";
-
-const CLOSED_ACCESS_ATOM = Atom.make(AsyncResult.initial<never, never>()).pipe(
-  Atom.withLabel("mobile-environment-clients:closed"),
-);
 
 /** Who holds a session on this environment, read while the section is open. */
 export function EnvironmentClientsSection(props: {
@@ -32,6 +23,7 @@ export function EnvironmentClientsSection(props: {
   readonly connected: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const focused = useIsFocused();
   return (
     <SettingsSection title="Clients with access">
       <SettingsActionRow
@@ -39,47 +31,23 @@ export function EnvironmentClientsSection(props: {
         label={open ? "Hide clients" : "Show clients"}
         onPress={() => setOpen((value) => !value)}
       />
-      {open ? <EnvironmentClients {...props} /> : null}
+      {open && focused ? (
+        props.connected ? (
+          <EnvironmentClients environmentId={props.environmentId} />
+        ) : (
+          <Note text="Connect this environment to see its clients." />
+        )
+      ) : null}
     </SettingsSection>
   );
 }
 
-function EnvironmentClients({
-  environmentId,
-  connected,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly connected: boolean;
-}) {
+function EnvironmentClients({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const [showAll, setShowAll] = useState(false);
-  // Expiry is shown in whole days, so the time the section opened is precise enough.
-  const [nowMs] = useState(Date.now);
-  const canRead = useEnvironmentScope(environmentId, AuthAccessReadScope);
-  const denied = useEnvironmentScopeDenied(environmentId, AuthAccessReadScope);
-  const sessionAtom = environmentSession.sessionStateAtom(environmentId);
-  const sessionFailed = useAtomValue(sessionAtom, AsyncResult.isFailure);
-  const refreshSession = useAtomRefresh(sessionAtom);
-  // Read only while this route's session may read access; the idle stream's last value stays unread.
-  const accessAtom =
-    connected && canRead
-      ? authEnvironment.accessChanges({ environmentId, input: null })
-      : CLOSED_ACCESS_ATOM;
-  const result = useAtomValue(accessAtom);
-  const refreshAccess = useAtomRefresh(accessAtom);
-  const view = environmentClientsView({
-    connected,
-    canRead,
-    denied,
-    sessionFailed,
-    result,
-    nowMs,
-  });
+  const { result, refresh } = useEnvironmentClientSessions(environmentId);
+  const view = environmentClientsView(result);
 
   switch (view.kind) {
-    case "disconnected":
-      return <Note text="Connect this environment to see its clients." />;
-    case "checking":
-      return <Note text="Checking this connection's permissions…" />;
     case "denied":
       return <Note text="This connection does not have permission to see who has access." />;
     case "loading":
@@ -90,17 +58,9 @@ function EnvironmentClients({
       return (
         <>
           <View className="px-4 py-3">
-            <Text className="text-sm text-danger-foreground">
-              {view.retry === "session"
-                ? "Could not check this connection's permissions."
-                : "Could not load clients."}
-            </Text>
+            <Text className="text-sm text-danger-foreground">Could not load clients.</Text>
           </View>
-          <SettingsActionRow
-            icon="arrow.clockwise"
-            label="Try again"
-            onPress={view.retry === "session" ? refreshSession : refreshAccess}
-          />
+          <SettingsActionRow icon="arrow.clockwise" label="Try again" onPress={refresh} />
         </>
       );
     case "list": {
@@ -150,8 +110,30 @@ function ClientRow({ row }: { readonly row: EnvironmentClientRow }) {
             Last connected <RelativeTime timestamp={row.lastConnectedAt} /> ago
           </>
         )}
-        {row.expiry ? ` · ${row.expiry}` : null}
+        <ClientExpiry expiresAtMs={row.expiresAtMs} />
       </Text>
     </View>
   );
+}
+
+function ClientExpiry({ expiresAtMs }: { readonly expiresAtMs: number }) {
+  const subscribe = (onChange: () => void) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const { nextChangeInMs } = clientSessionExpiry(expiresAtMs, Date.now());
+      if (nextChangeInMs === null) return;
+      timer = setTimeout(
+        () => {
+          onChange();
+          schedule();
+        },
+        Math.min(nextChangeInMs, 2_147_483_647),
+      );
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  };
+  const getSnapshot = () => clientSessionExpiry(expiresAtMs, Date.now()).label;
+  const label = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return label ? ` · ${label}` : null;
 }
