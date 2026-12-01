@@ -271,7 +271,8 @@ const layerSessionImport = (providerHomes: ProviderHomes, process: SessionProces
     Layer.sync(ProviderSessionManager.ProviderSessionManagerV2, () => {
       let asked = 0;
       return {
-        isLive: () => Effect.sync(() => (++asked > 1 ? process !== "closed" : process === "open")),
+        isRunning: () =>
+          Effect.sync(() => (++asked > 1 ? process !== "closed" : process === "open")),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
     }),
     NativeSessionTransfer.layer,
@@ -531,8 +532,12 @@ interface SourceSession {
   readonly model: string;
   /** A Claude rollback moved the conversation head, which only this machine records. */
   readonly rolledBack?: boolean;
-  /** A rewind left a summary of the turns it removed, which the next message has yet to carry. */
-  readonly pendingRewind?: boolean;
+  /**
+   * `pending`: a rewind left a summary of the turns it removed, which the next message has yet
+   * to carry. `inherited`: the thread is a fork made after its parent's rewind, so it shows the
+   * summary without owning its record.
+   */
+  readonly rewind?: "pending" | "inherited";
 }
 
 /**
@@ -676,7 +681,7 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
             payload: sessionProviderThread!,
           },
         ]),
-    ...(session?.pendingRewind !== true || providerThread === undefined
+    ...(session?.rewind !== "pending" || providerThread === undefined
       ? []
       : [
           {
@@ -700,6 +705,10 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
               updatedAt: at,
             },
           },
+        ]),
+    ...(session?.rewind === undefined || providerThread === undefined
+      ? []
+      : [
           {
             id: EventId.make("laptop:rewind-summary-item"),
             type: "turn-item.updated" as const,
@@ -715,7 +724,7 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
               fromProviderInstanceIds: [providerThread.providerInstanceId],
               toProviderInstanceId: providerThread.providerInstanceId,
               strategy: "checkpoint_summary" as const,
-              summary: "Two turns tried a migration and were rewound.",
+              summary: rewindItemSummary,
             },
           },
         ]),
@@ -723,6 +732,7 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
 };
 
 const rewindHandoffId = ContextHandoffId.make("context-handoff:laptop:rewind");
+const rewindItemSummary = "Two turns tried a migration and were rewound.";
 const rewindSummaryText = "Rewound: two turns tried a migration that failed; keep the old schema.";
 
 /**
@@ -1252,6 +1262,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.isTrue(retried.continuation!.sourceArchived);
       assert.strictEqual(retried.continuation!.workspace?.worktreePath, launches[0]!.worktreePath);
       assert.strictEqual(launches.length, 1);
+      // The session the first attempt bound is still what the destination resumes.
+      assert.deepStrictEqual(retried.continuation!.nativeSession, {
+        driver: ProviderDriverKind.make("claudeAgent"),
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -1710,9 +1724,15 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     },
     {
       name: "a rewind's summary has not reached the session yet",
-      options: { pendingRewind: true },
+      options: { rewind: "pending" as const },
       boxHasSession: false,
       notice: "The Claude session stayed here: its last rollback or rewind has not reached it yet.",
+    },
+    {
+      name: "a fork made after a rewind keeps its parent's summary",
+      options: { rewind: "inherited" as const, sessionProcess: "open" as const },
+      boxHasSession: false,
+      notice: "The Claude session stayed here: the provider session is still open on the source.",
     },
     {
       name: "a rollback has not reached the session yet",
@@ -1770,7 +1790,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           nativeId: claudeSessionId,
           model: "claude-opus-5-5",
           ...("rolledBack" in scenario.options && { rolledBack: true }),
-          ...("pendingRewind" in scenario.options && { pendingRewind: true }),
+          ...("rewind" in scenario.options && { rewind: scenario.options.rewind }),
         },
         ...("sessionProcess" in scenario.options && {
           sessionProcess: scenario.options.sessionProcess,
@@ -1808,11 +1828,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         destinationNotice?.type === "system_notice" ? destinationNotice.message : "",
       ].join("\n");
       assert.include(notices, scenario.notice);
-      if ("pendingRewind" in scenario.options) {
-        // The summary goes with the text history, which the first turn there receives.
+      if ("rewind" in scenario.options) {
+        // The summary goes with the text history, which the first turn there receives; a fork
+        // carries the summary its item shows.
         assert.include(
           target.messages.map((message) => message.text),
-          rewindSummaryText,
+          scenario.options.rewind === "pending" ? rewindSummaryText : rewindItemSummary,
         );
       }
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),

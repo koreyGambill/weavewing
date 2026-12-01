@@ -186,15 +186,16 @@ export class ThreadHandoff extends Context.Service<
 /**
  * The conversation as messages another machine can import. A rewind's summary stands in for the
  * turns it removed, and one not yet delivered would be lost, so it travels as the context the
- * next message carries.
+ * next message carries. A fork shows its parent's summary without owning the record, so the
+ * summary on the item stands in for it.
  */
 function historyMessages(
   projection: Pick<OrchestrationV2ThreadProjection, "visibleTurnItems" | "contextHandoffs">,
 ) {
   const summaries = new Map(
     projection.contextHandoffs.flatMap((handoff) =>
-      handoff.strategy === "checkpoint_summary" && handoff.status === "ready"
-        ? [[handoff.id, handoff.summaryText] as const]
+      handoff.strategy === "checkpoint_summary"
+        ? [[handoff.id, handoff.status === "ready" ? handoff.summaryText : undefined] as const]
         : [],
     ),
   );
@@ -210,9 +211,11 @@ function historyMessages(
       ];
     }
     const summary =
-      item.type === "handoff" && item.strategy === "checkpoint_summary"
-        ? summaries.get(item.contextHandoffId)
-        : undefined;
+      item.type !== "handoff" || item.strategy !== "checkpoint_summary"
+        ? undefined
+        : summaries.has(item.contextHandoffId)
+          ? summaries.get(item.contextHandoffId)
+          : item.summary;
     return summary === undefined ? [] : [{ role: "user" as const, text: summary, createdAt }];
   });
 }
@@ -982,7 +985,7 @@ const make = Effect.gen(function* () {
           } else if (
             candidate !== null &&
             candidate.providerSessionId !== null &&
-            (yield* sessions.isLive(candidate.providerSessionId))
+            (yield* sessions.isRunning(candidate.providerSessionId))
           ) {
             nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
             candidate = null;
@@ -1040,7 +1043,7 @@ const make = Effect.gen(function* () {
             const moved =
               !sameNativeState(chosenFrom, latest.projection, workspacePlan.nativeDrivers) ||
               (candidate.providerSessionId !== null &&
-                (yield* sessions.isLive(candidate.providerSessionId)));
+                (yield* sessions.isRunning(candidate.providerSessionId)));
             if (moved) {
               const { nativeSession: _stale, ...withoutSession } = sent;
               sent = withoutSession;
@@ -1084,11 +1087,20 @@ const make = Effect.gen(function* () {
                     handoff: { snapshotSequence, target },
                   })
                   .pipe(Effect.result);
+          // An earlier attempt may have bound the session there, which then is what moved.
+          const nativeOutcome =
+            landed.nativeSession != null
+              ? landed.nativeSession
+              : native === null
+                ? undefined
+                : sent?.nativeSession === undefined
+                  ? null
+                  : (landed.nativeSession ?? null);
           const notice =
             problem ??
             (sent === null
               ? "Only the conversation moved. This thread's files stay on this machine."
-              : native?.problem != null
+              : native?.problem != null && nativeOutcome === null
                 ? `The ${driverLabel(native.driver)} session stayed here: ${native.problem} ${label} continues from the conversation.`
                 : null);
           return {
@@ -1101,10 +1113,7 @@ const make = Effect.gen(function* () {
               environmentLabel: target.environmentLabel,
               workspace: sent === null ? null : (landed.workspace ?? null),
               ...(landed.evidence !== undefined && { evidence: landed.evidence }),
-              ...(native !== null && {
-                nativeSession:
-                  sent?.nativeSession === undefined ? null : (landed.nativeSession ?? null),
-              }),
+              ...(nativeOutcome !== undefined && { nativeSession: nativeOutcome }),
               ...(notice !== null && { notice }),
             },
           };
@@ -1651,8 +1660,11 @@ const make = Effect.gen(function* () {
     }
     const noticeOrdinal = conversation.messages.length + 1;
     /** What the receipt says of a sent session; a checkout that never bound restores none. */
+    /** What the receipt says of the session: one an earlier attempt bound counts, sent or not. */
     const nativeReceipt = (next: HandoffImportRecords.HandoffImportRecord) =>
-      sentNative === undefined ? {} : { nativeSession: next.nativeSession?.receipt ?? null };
+      sentNative === undefined && next.nativeSession === undefined
+        ? {}
+        : { nativeSession: next.nativeSession?.receipt ?? null };
     /** Restores the sent provider session once the checkout is bound, once per import. */
     const withNativeSession = Effect.fn("ThreadHandoff.withNativeSession")(function* (
       bound: HandoffImportRecords.HandoffImportRecord,
