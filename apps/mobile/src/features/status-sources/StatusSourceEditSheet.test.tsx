@@ -137,11 +137,12 @@ async function openSheet(initial: StatusSource) {
   };
 }
 
-it("saves the edited name and timing to the source's own environment, then closes", async () => {
+it("saves the edited name and timing while leaving a live change to the timeout alone", async () => {
   await using sheet = await openSheet(source());
   harness.save.mockResolvedValue(source({ name: "Nightly" }));
   await sheet.type("Name", "Nightly");
   await sheet.type("Interval (seconds)", "300");
+  await sheet.render(source({ timeoutSeconds: 20 }));
   await sheet.press("Save");
   expect(harness.save).toHaveBeenCalledExactlyOnceWith({
     environmentId: laptop,
@@ -197,8 +198,9 @@ it("keeps the draft open with the reason when the server rejects the save", asyn
   expect(harness.closed).toBe(0);
 });
 
-it("closes an unchanged form without a request", async () => {
+it("closes an untouched form without overwriting a live source update", async () => {
   await using sheet = await openSheet(source());
+  await sheet.render(source({ name: "Updated elsewhere", timeoutSeconds: 20 }));
   await sheet.press("Save");
   expect(harness.save).not.toHaveBeenCalled();
   expect(sheet.container.textContent).toBe("closed");

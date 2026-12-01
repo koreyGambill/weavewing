@@ -224,9 +224,14 @@ function wholeNumber(text: string): number | null {
 export function statusSourceEditInput(
   source: Pick<StatusSource, "config">,
   draft: StatusSourceEditDraft,
+  initial: Pick<StatusSource, "config"> = source,
 ): StatusSourceEditResult {
   const { config } = source;
-  const name = draft.name.trim();
+  const startingConfig = initial.config;
+  if (startingConfig.kind !== config.kind)
+    return { kind: "invalid", message: "This source changed type. Reopen it to edit." };
+  const editedName = draft.name.trim();
+  const name = editedName === startingConfig.name ? config.name : editedName;
   if (!isName(name)) return { kind: "invalid", message: "Enter a name of up to 200 characters." };
   let timing: Pick<StatusSourceUpsertInput, "intervalSeconds" | "timeoutSeconds"> = {};
   if (statusSourcePolls(config.kind)) {
@@ -237,8 +242,14 @@ export function statusSourceEditInput(
     if (timeoutSeconds === null || !isTimeout(timeoutSeconds))
       return { kind: "invalid", message: "Use a timeout of 1 to 60 seconds." };
     timing = {
-      ...(intervalSeconds === config.intervalSeconds ? {} : { intervalSeconds }),
-      ...(timeoutSeconds === config.timeoutSeconds ? {} : { timeoutSeconds }),
+      ...(intervalSeconds === startingConfig.intervalSeconds ||
+      intervalSeconds === config.intervalSeconds
+        ? {}
+        : { intervalSeconds }),
+      ...(timeoutSeconds === startingConfig.timeoutSeconds ||
+      timeoutSeconds === config.timeoutSeconds
+        ? {}
+        : { timeoutSeconds }),
     };
   }
   if (name === config.name && Object.keys(timing).length === 0) return { kind: "unchanged" };

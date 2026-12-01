@@ -48,7 +48,7 @@ export function StatusSourceEditSheet(props: {
 
   const submit = async () => {
     if (saving.current || source === null || !canEdit) return;
-    const next = statusSourceEditInput(source, draft);
+    const next = statusSourceEditInput(source, draft, props.initialSource);
     if (next.kind === "invalid") return setError(next.message);
     if (next.kind === "unchanged") return setOpen(false);
     saving.current = true;
