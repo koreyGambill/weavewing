@@ -231,17 +231,38 @@ function LinkList(props: {
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<LinkChoice>(ALL_LINKS);
   const [order, setOrder] = useState<LinkOrder>("newest");
-  if (view.kind !== "ready") return <ReadState state={view} noun="links" read={read} />;
+  const refresh = () => {
+    read.refresh();
+    ticketRead.refresh();
+  };
+  const isPending = read.isPending || ticketRead.isPending;
+  const linkStatus =
+    view.kind === "ready" ? null : (
+      <ReadState state={view} noun="links" read={{ refresh, isPending }} />
+    );
   const ticketView = ticketReadView(ticketRead);
+  if (
+    view.kind === "denied" ||
+    view.kind === "missing" ||
+    (linkStatus && ticketView.tickets.length === 0)
+  ) {
+    return linkStatus;
+  }
+  const marks = view.kind === "ready" ? view.version : [];
   const {
     rows: links,
     tickets,
     services,
     choice,
-  } = threadLinkIndex(view.version, ticketView.tickets, { filter, choice: chosen, order });
+  } = threadLinkIndex(marks, ticketView.tickets, { filter, choice: chosen, order });
   // A refresh dropped the chosen service or every ticket; forget it so its return hides nothing.
-  if (chosen.kind !== "all" && choice.kind === "all") setChosen(ALL_LINKS);
-  const total = view.version.length + ticketView.tickets.length;
+  if (
+    choice.kind === "all" &&
+    (chosen.kind === "tickets" || (chosen.kind === "service" && view.kind === "ready"))
+  ) {
+    setChosen(ALL_LINKS);
+  }
+  const total = marks.length + ticketView.tickets.length;
   const shown = links.length + tickets.length;
   const filtered = filter.trim() !== "" || choice.kind !== "all";
   const choiceTitle = choice.kind === "service" ? choice.service : CHOICE_TITLES[choice.kind];
@@ -253,10 +274,6 @@ function LinkList(props: {
       if (next !== undefined) setChosen({ kind: "service", service: next });
     }
   };
-  const refresh = () => {
-    read.refresh();
-    ticketRead.refresh();
-  };
   const captions = links.length > 0 && tickets.length > 0;
   return (
     <>
@@ -264,8 +281,8 @@ function LinkList(props: {
         noun="links"
         filter={total > 0 ? filter : null}
         onFilter={setFilter}
-        onRefresh={refresh}
-        refreshing={read.isPending}
+        onRefresh={linkStatus === null ? refresh : undefined}
+        refreshing={isPending}
         pickers={
           total > 0 ? (
             <>
@@ -301,7 +318,7 @@ function LinkList(props: {
               >
                 <ControlPill variant="pill" icon="line.3.horizontal.decrease" label={choiceTitle} />
               </Menu>
-              {view.version.length > 0 ? (
+              {marks.length > 0 && choice.kind !== "tickets" ? (
                 <Menu
                   accessible
                   accessibilityRole="button"
@@ -337,6 +354,7 @@ function LinkList(props: {
           />
         ) : null}
       </Toolbar>
+      {linkStatus}
       {ticketView.failure === null ? null : (
         <Note text={`Could not load checklist tickets. ${ticketView.failure}`} />
       )}
@@ -541,7 +559,7 @@ function Toolbar(props: {
   /** Null hides the filter, such as while there is nothing to filter. */
   readonly filter: string | null;
   readonly onFilter: (filter: string) => void;
-  readonly onRefresh: () => void;
+  readonly onRefresh?: (() => void) | undefined;
   readonly refreshing: boolean;
   /** Native menus that narrow or reorder the list, on their own row. */
   readonly pickers?: ReactNode;
@@ -563,14 +581,16 @@ function Toolbar(props: {
       {props.pickers ? <View className="flex-row flex-wrap gap-2">{props.pickers}</View> : null}
       <View className="flex-row flex-wrap justify-end gap-2">
         {props.children}
-        <Button
-          label="Refresh"
-          icon="arrow.clockwise"
-          size="compact"
-          loading={props.refreshing}
-          accessibilityLabel={`Refresh ${props.noun}`}
-          onPress={props.onRefresh}
-        />
+        {props.onRefresh ? (
+          <Button
+            label="Refresh"
+            icon="arrow.clockwise"
+            size="compact"
+            loading={props.refreshing}
+            accessibilityLabel={`Refresh ${props.noun}`}
+            onPress={props.onRefresh}
+          />
+        ) : null}
       </View>
     </View>
   );

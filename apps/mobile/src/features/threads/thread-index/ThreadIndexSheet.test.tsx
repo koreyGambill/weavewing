@@ -560,16 +560,20 @@ it("explains a server too old to list artifacts", async () => {
   expect(sheet.container.textContent).toContain("server is too old to list artifacts here");
 });
 
-it("offers a retry after a failed read", async () => {
+it("keeps tickets visible and retries both reads when conversation links fail", async () => {
   harness.links = { ...ready(null), failure: new Error("Socket closed"), error: "Socket closed" };
+  harness.tickets = sampleTickets();
   await using sheet = await render("links");
   expect(sheet.container.textContent).toContain("Could not load links. Socket closed");
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(true);
   await sheet.press("Try again");
   expect(harness.links.refresh).toHaveBeenCalledOnce();
-  harness.links = { ...harness.links, isPending: true };
+  expect(harness.tickets.refresh).toHaveBeenCalledOnce();
+  harness.tickets = { ...harness.tickets, isPending: true };
   await sheet.rerender();
   await sheet.press("Try again");
   expect(harness.links.refresh).toHaveBeenCalledOnce();
+  expect(harness.tickets.refresh).toHaveBeenCalledOnce();
 });
 
 it("shows loading until the first read arrives", async () => {
@@ -689,10 +693,13 @@ it("narrows to tickets and copies shown tickets before links", async () => {
     { target: "links" },
   );
   await sheet.typeFilter("");
+  await sheet.press("Sort: Oldest first");
   await sheet.press("Service: Tickets");
   expect(sheet.has("Service, Tickets", "button")).toBe(true);
+  expect(sheet.has("Sort, Oldest first", "button")).toBe(false);
   expect(sheet.has("Open https://example.com/a")).toBe(false);
   await sheet.press("Service: Docs");
+  expect(sheet.has("Sort, Oldest first", "button")).toBe(true);
   expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(false);
   expect(sheet.has("Open https://example.com/a")).toBe(true);
 });
@@ -749,4 +756,10 @@ it("shows tickets when a thread has no conversation links and refreshes both rea
   await sheet.press("Refresh links");
   expect(harness.links.refresh).toHaveBeenCalledOnce();
   expect(harness.tickets.refresh).toHaveBeenCalledOnce();
+  harness.tickets = { ...harness.tickets, isPending: true };
+  await sheet.rerender();
+  await sheet.press("Refresh links");
+  expect(harness.links.refresh).toHaveBeenCalledOnce();
+  expect(harness.tickets.refresh).toHaveBeenCalledOnce();
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(true);
 });
