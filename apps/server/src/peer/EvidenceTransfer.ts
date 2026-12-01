@@ -19,9 +19,9 @@ import { WORKSPACE_BUNDLE_MAX_BYTES } from "./WorkspaceTransfer.ts";
 /** A larger evidence file stays behind: it is a recording or build output, and rebuildable. */
 export const EVIDENCE_FILE_MAX_BYTES = 25 * 1024 * 1024;
 /** The archive travels through the same upload route as the bundle, so it has the same cap. */
-export const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
+const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
 /** Database copies can hold real user data, and app builds are signed; neither travels. */
-export const EVIDENCE_EXCLUDED_FILE_PATTERNS: ReadonlyArray<RegExp> = [
+const EVIDENCE_EXCLUDED_FILE_PATTERNS: ReadonlyArray<RegExp> = [
   /\.sqlite/i,
   /\.db$/i,
   /-wal$/i,

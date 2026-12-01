@@ -469,8 +469,9 @@ those stay on the source machine.
 
 When the files cannot go, the dialog says **Conversation only** and why before
 you continue: the link is not paired with full access, the destination runs an
-older version, does not use Xwing environments, or has Git older than 2.48, or
-the work holds Git LFS files or submodule changes. You can then continue with
+older version, does not use Xwing environments, or has Git older than 2.48, the
+checkout has no Git remote, or the work holds Git LFS files or submodule
+changes. You can then continue with
 the conversation alone. An agent's `t3_thread_transfer` handoff is refused for
 the same reasons unless it passes `workspace: "skip"`.
 
