@@ -10,7 +10,7 @@ import {
   type XwingEnvironmentCapturedRepository,
   type XwingEnvironmentPullRepository,
   type XwingEnvironmentPullResult,
-  type XwingEnvironmentId,
+  XwingEnvironmentId,
   type XwingEnvironmentSummary,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
@@ -58,20 +58,21 @@ const PlannedRepository = Schema.Struct({
   commit: Schema.String,
   restoreSnapshot: Schema.NullOr(Schema.String),
   renamedFrom: Schema.NullOr(Schema.String),
-  /** Its checkout holds the pulled work, so a retry reports it and leaves it alone. */
+  /** Its checkout held the pulled work; a retry checks it still does and never changes it. */
   landed: Schema.Boolean,
 });
 type PlannedRepository = typeof PlannedRepository.Type;
 
 /**
  * One source environment's pulls from one linked machine. Retries of an incomplete pull keep its
- * generation, and so its Xwing environment; a pull after a complete one starts the next.
+ * generation and finish in the Xwing environment it recorded, found by id since its name can
+ * change; a pull after a complete one starts the next. Plans are keyed by repository identity.
  */
 const PullRecord = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(2),
   generation: Schema.Number,
   complete: Schema.Boolean,
-  environmentId: Schema.NullOr(Schema.String),
+  environmentId: Schema.NullOr(XwingEnvironmentId),
   repositories: Schema.Record(Schema.String, PlannedRepository),
 });
 const PullRecordJson = Schema.fromJsonString(PullRecord);
@@ -453,7 +454,7 @@ const make = Effect.gen(function* () {
     let environmentId = resuming ? earlier.environmentId : null;
     const save = (complete: boolean) =>
       writeRecord(recordKey, {
-        version: 1,
+        version: 2,
         generation,
         complete,
         environmentId,
@@ -476,24 +477,46 @@ const make = Effect.gen(function* () {
       }
     };
 
+    /** Whether a checkout is on the plan's branch and holds exactly the pulled work. */
+    const holdsPlan = Effect.fn("XwingEnvironmentPull.holdsPlan")(function* (
+      root: string,
+      plan: PlannedRepository,
+    ) {
+      if ((yield* currentBranch(root)) !== plan.branch) return false;
+      const content = yield* transfer.inspectCheckout({
+        worktreePath: root,
+        commit: plan.commit,
+        snapshot: plan.restoreSnapshot,
+      });
+      return content === (plan.restoreSnapshot === null ? "clean" : "snapshot");
+    });
+
     const pullRepository = Effect.fn("XwingEnvironmentPull.pullRepository")(function* (
       name: string,
+      identity: string,
       workspace: NonNullable<XwingEnvironmentCapturedRepository["workspace"]>,
       local: LocalRepository,
     ) {
-      let plan = planned.get(name);
+      let plan = planned.get(identity);
       if (plan?.landed === true) {
         const earlierCheckout =
           environmentId === null ? undefined : yield* checkoutIn(environmentId, local);
-        if (earlierCheckout?.root !== undefined && earlierCheckout.environment !== undefined) {
-          noteEnvironment(earlierCheckout.environment);
+        if (earlierCheckout?.root === undefined || earlierCheckout.environment === undefined) {
+          return {
+            name,
+            status: "failed",
+            reason:
+              "An earlier attempt checked it out, but that checkout is gone from this machine. Pull again to copy it into a new environment.",
+          } satisfies XwingEnvironmentPullRepository;
+        }
+        noteEnvironment(earlierCheckout.environment);
+        if (yield* holdsPlan(earlierCheckout.root, plan)) {
           return pulledFrom(name, plan, earlierCheckout.root);
         }
         return {
           name,
-          status: "failed",
-          reason:
-            "An earlier attempt checked it out, but that checkout is gone from this machine. Pull again to copy it into a new environment.",
+          status: "skipped",
+          reason: `It landed at ${earlierCheckout.root} earlier but has changed since, so this pull left it as it is.`,
         } satisfies XwingEnvironmentPullRepository;
       }
       if (plan === undefined || plan.tip !== workspace.tip || plan.projectId !== local.projectId) {
@@ -501,7 +524,7 @@ const make = Effect.gen(function* () {
         const imported = yield* transfer.import({
           repositoryPath: local.topLevel,
           remote: local.remote,
-          threadId: `${launchKey}:${name}`,
+          threadId: `${launchKey}:${identity}`,
           bundlePath: bundle,
           workspace: { tip: workspace.tip, branch: workspace.branch, snapshot: workspace.snapshot },
           peerLabel: label,
@@ -516,26 +539,37 @@ const make = Effect.gen(function* () {
           renamedFrom: imported.renamedFrom,
           landed: false,
         };
-        planned.set(name, plan);
+        planned.set(identity, plan);
         yield* save(false);
       }
-      const prepared = yield* lifecycle.prepareLaunch({
-        projectId: plan.projectId,
-        launchKey,
-        title,
-        branch: plan.branch,
-        baseRef: plan.commit,
-        startFromOrigin: false,
-        baseIsCommit: true,
-      });
-      noteEnvironment(prepared.xwingEnvironmentId);
-      if (environmentId !== prepared.xwingEnvironmentId) {
-        environmentId = prepared.xwingEnvironmentId;
+      let targetId = environmentId;
+      if (targetId === null) {
+        const prepared = yield* lifecycle.prepareLaunch({
+          projectId: plan.projectId,
+          launchKey,
+          title,
+          branch: plan.branch,
+          baseRef: plan.commit,
+          startFromOrigin: false,
+          baseIsCommit: true,
+        });
+        targetId = prepared.xwingEnvironmentId;
+        environmentId = targetId;
+        noteEnvironment(targetId);
         yield* save(false);
+      } else if ((yield* checkoutIn(targetId, local)).root === undefined) {
+        // The pull's own environment, by the id it recorded, never one found by name.
+        const attached = yield* lifecycle.attach({
+          xwingEnvironmentId: targetId,
+          projectId: plan.projectId,
+          branch: plan.branch,
+          base: plan.commit,
+        });
+        if (attached.failure !== null) return yield* refused(attached.failure.message);
       }
-      const checkout = yield* checkoutIn(prepared.xwingEnvironmentId, local);
+      const checkout = yield* checkoutIn(targetId, local);
       if (checkout.environment !== undefined) noteEnvironment(checkout.environment);
-      const environmentName = result.environment?.number ?? prepared.xwingEnvironmentId;
+      const environmentName = result.environment?.number ?? targetId;
       if (checkout.root === undefined) {
         return yield* refused(
           `Xwing environment ${environmentName} here has no checkout of this repository.`,
@@ -545,7 +579,7 @@ const make = Effect.gen(function* () {
       const branch = yield* currentBranch(root);
       if (branch !== plan.branch) {
         return yield* refused(
-          `The checkout at ${root} is on ${branch === null ? "no branch" : `'${branch}'`}, not the pulled branch '${plan.branch}', so nothing was restored there. Delete Xwing environment ${environmentName} here and pull again.`,
+          `The checkout at ${root} is on ${branch === null ? "no branch" : `'${branch}'`}, not the pulled branch '${plan.branch}', so nothing was restored there. Save any local edits there, then delete Xwing environment ${environmentName} here and pull again.`,
         );
       }
       const content = yield* transfer.inspectCheckout({
@@ -555,13 +589,13 @@ const make = Effect.gen(function* () {
       });
       if (content === "other") {
         return yield* refused(
-          `The checkout at ${root} holds other work, so the pulled edits were not restored there. Delete Xwing environment ${environmentName} here and pull again.`,
+          `The checkout at ${root} holds other work, so the pulled edits were not restored there. Save any local edits there, then delete Xwing environment ${environmentName} here and pull again.`,
         );
       }
       if (content === "clean" && plan.restoreSnapshot !== null) {
         yield* transfer.restoreSnapshot({ worktreePath: root, snapshot: plan.restoreSnapshot });
       }
-      planned.set(name, { ...plan, landed: true });
+      planned.set(identity, { ...plan, landed: true });
       yield* save(false);
       return pulledFrom(name, plan, root);
     });
@@ -574,9 +608,25 @@ const make = Effect.gen(function* () {
         peerText(repository.name),
       ]);
     }
+    // A retry finishes only in the environment the pull recorded, never in a second one.
+    const recorded =
+      environmentId === null
+        ? undefined
+        : (yield* xwing
+            .list()
+            .pipe(
+              Effect.mapError(() => refused("Xwing could not list this machine's environments.")),
+            )).find((entry) => entry.id === environmentId);
+    const unusable =
+      environmentId === null || recorded?.status === "active"
+        ? null
+        : recorded === undefined
+          ? `Xwing environment ${environmentId}, which an earlier attempt of this pull made, is gone from this machine, so nothing was pulled. Pull again to copy it into a new environment.`
+          : `Xwing environment ${recorded.number ?? environmentId}, which an earlier attempt of this pull made, is archived, so nothing was pulled. Restore it, then pull again to finish.`;
     const repositories: Array<XwingEnvironmentPullRepository> = [];
-    // Only a failure while rebuilding here keeps the pull open for a retry to finish.
-    let complete = true;
+    // Only a failure while rebuilding here keeps the pull open for a retry to finish; a gone
+    // environment closes it, so the next pull starts a new one.
+    let complete = recorded?.status !== "archived";
     for (const repository of captured.repositories) {
       const name = peerText(repository.name);
       const copies =
@@ -605,10 +655,12 @@ const make = Effect.gen(function* () {
               ? "No project on this machine matches this repository. Add it as a project here to pull it."
               : `${label} could not send it: ${peerText(repository.problem)}`,
         });
+      } else if (unusable !== null) {
+        repositories.push({ name, status: "failed", reason: unusable });
       } else {
-        const pulled = yield* Effect.scoped(pullRepository(name, repository.workspace, local)).pipe(
-          Effect.result,
-        );
+        const pulled = yield* Effect.scoped(
+          pullRepository(name, repository.canonicalKey!, repository.workspace, local),
+        ).pipe(Effect.result);
         if (pulled._tag === "Success") {
           repositories.push(pulled.success);
         } else {

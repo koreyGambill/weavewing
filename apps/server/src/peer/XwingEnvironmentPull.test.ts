@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the test derives the launch marker Xwing names.
+import * as NodeCrypto from "node:crypto";
+
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -295,8 +298,8 @@ interface XwingFaults {
 interface FakeEnvironment {
   readonly id: XwingEnvironmentId;
   readonly number: number;
-  readonly name: string;
-  readonly launchKey: string;
+  /** Mutable, as a person can rename an environment in Xwing. */
+  name: string;
   readonly repositories: Array<XwingEnvironmentSummary["repositories"][number]>;
 }
 
@@ -338,73 +341,103 @@ const boxPull = (
         updatedAt: now,
         repositories: [...environment.repositories],
       }));
+    const created_ = { count: 0 };
+    /** Adds the project's repository on `branch` at `base`, as `xwing env add` does. */
+    const attachTo = (
+      environment: FakeEnvironment,
+      projectId: string,
+      branch: string,
+      base: string,
+    ) =>
+      Effect.gen(function* () {
+        const topLevel = yield* gitOrDie(
+          projects.find((project) => project.id === projectId)!.root,
+          "rev-parse",
+          "--show-toplevel",
+        );
+        if (environment.repositories.some((repository) => repository.sourcePath === topLevel)) {
+          return;
+        }
+        const folder = path.basename(topLevel);
+        const failures = faults.failAttach?.get(folder) ?? 0;
+        if (failures > 0) {
+          faults.failAttach!.set(folder, failures - 1);
+          return yield* new DevelopmentEnvironmentLifecycleError({
+            operation: "attach",
+            reason: "xwing-unavailable",
+            xwingEnvironmentId: environment.id,
+          });
+        }
+        const worktreePath = path.join(
+          machines.root,
+          "box",
+          "envs",
+          String(environment.number),
+          folder,
+        );
+        const checkedOut = faults.wrongBranch === true ? `${branch}-elsewhere` : branch;
+        yield* gitOrDie(
+          topLevel,
+          "worktree",
+          "add",
+          "--quiet",
+          "-b",
+          checkedOut,
+          worktreePath,
+          base,
+        );
+        environment.repositories.push({
+          name: folder,
+          sourcePath: topLevel,
+          path: worktreePath,
+          branch: checkedOut,
+          present: true,
+        });
+        if ((faults.dieAfterAttach ?? 0) > 0) {
+          faults.dieAfterAttach!--;
+          return yield* Effect.die("the box stopped right after the checkout was made");
+        }
+      }).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
     const xwing = Layer.mergeAll(
       Layer.mock(DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle)({
         prepareLaunch: (input) =>
           Effect.gen(function* () {
-            const topLevel = yield* gitOrDie(
-              projects.find((project) => project.id === input.projectId)!.root,
-              "rev-parse",
-              "--show-toplevel",
-            );
-            let environment = environments.find((entry) => entry.launchKey === input.launchKey);
+            // Found by the marker at the end of its name, as Xwing's own catalog is searched.
+            const marker = `[t3 ${NodeCrypto.createHash("sha256").update(input.launchKey).digest("hex").slice(0, 8)}]`;
+            let environment = environments.find((entry) => entry.name.endsWith(marker));
             const created = environment === undefined;
             if (environment === undefined) {
-              const number = 7 + environments.length;
+              const number = 7 + created_.count++;
               environment = {
                 id: XwingEnvironmentId.make(`0a0b0c${number.toString(16).padStart(2, "0")}`),
                 number,
-                name: `${input.title} [t3 test]`,
-                launchKey: input.launchKey,
+                name: `${input.title} ${marker}`,
                 repositories: [],
               };
               environments.push(environment);
             }
-            if (environment.repositories.some((repository) => repository.sourcePath === topLevel)) {
-              return { xwingEnvironmentId: environment.id, created };
-            }
-            const folder = path.basename(topLevel);
-            const failures = faults.failAttach?.get(folder) ?? 0;
-            if (failures > 0) {
-              faults.failAttach!.set(folder, failures - 1);
-              return yield* new DevelopmentEnvironmentLifecycleError({
-                operation: "attach",
-                reason: "xwing-unavailable",
-                xwingEnvironmentId: environment.id,
-              });
-            }
-            const worktreePath = path.join(
-              machines.root,
-              "box",
-              "envs",
-              String(environment.number),
-              folder,
-            );
-            const branch =
-              faults.wrongBranch === true ? `${input.branch}-elsewhere` : input.branch!;
-            yield* gitOrDie(
-              topLevel,
-              "worktree",
-              "add",
-              "--quiet",
-              "-b",
-              branch,
-              worktreePath,
-              input.baseRef,
-            );
-            environment.repositories.push({
-              name: folder,
-              sourcePath: topLevel,
-              path: worktreePath,
-              branch,
-              present: true,
-            });
-            if ((faults.dieAfterAttach ?? 0) > 0) {
-              faults.dieAfterAttach!--;
-              return yield* Effect.die("the box stopped right after the checkout was made");
-            }
+            yield* attachTo(environment, input.projectId, input.branch!, input.baseRef);
             return { xwingEnvironmentId: environment.id, created };
-          }).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver)),
+          }),
+        attach: (input) =>
+          Effect.gen(function* () {
+            const environment = environments.find((entry) => entry.id === input.xwingEnvironmentId);
+            if (environment === undefined) return yield* Effect.die("no such environment");
+            const attached = yield* attachTo(
+              environment,
+              input.projectId,
+              input.branch,
+              input.base!,
+            ).pipe(Effect.result);
+            return {
+              xwingEnvironmentId: environment.id,
+              repository: null,
+              failure:
+                attached._tag === "Success"
+                  ? null
+                  : { reason: "xwing-unavailable" as const, message: attached.failure.message },
+            };
+          }),
       }),
       Layer.mock(XwingEnvironments.XwingEnvironments)({
         list: () => {
@@ -511,6 +544,26 @@ const afterInterruptedPull = Effect.fn("test.afterInterruptedPull")(function* <E
   return { result: yield* boxSide.pull(), checkout };
 });
 
+/** A pull of `app` and `api` where Xwing fails to add `api`, so only `app` lands in env 7. */
+const partialPull = Effect.gen(function* () {
+  const machines = yield* makeMachines;
+  const peer = yield* serveLaptop(
+    machines,
+    laptop,
+    catalogOf(machines, [
+      repositoryAt("app", machines.laptopApp, "feature"),
+      repositoryAt("api", machines.laptopApi, "api-work"),
+    ]),
+  );
+  const boxSide = yield* boxPull(machines, peer, "full-access", {
+    faults: { failAttach: new Map([["api", 1]]) },
+  });
+  const first = yield* boxSide.pull();
+  assert.strictEqual(reasonOf(first, "app"), "pulled");
+  assert.notStrictEqual(reasonOf(first, "api"), "pulled");
+  return { machines, boxSide, first };
+});
+
 // Real sockets and Git subprocesses, so these run on the wall clock.
 it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
   excludeTestServices: true,
@@ -535,7 +588,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         environment: {
           xwingEnvironmentId: XwingEnvironmentId.make("0a0b0c07"),
           number: 7,
-          name: `${title} [t3 test]`,
+          name: `${title} [t3 ${NodeCrypto.createHash("sha256").update("xwing-pull:laptop:0f0e0d0c:1").digest("hex").slice(0, 8)}]`,
         },
         repositories: [
           {
@@ -652,7 +705,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const checkout = path.join(machines.root, "box", "envs", "7", "api");
       assert.strictEqual(
         reasonOf(pulled, "api"),
-        `The checkout at ${checkout} is on 'api-work-elsewhere', not the pulled branch 'api-work', so nothing was restored there. Delete Xwing environment 7 here and pull again.`,
+        `The checkout at ${checkout} is on 'api-work-elsewhere', not the pulled branch 'api-work', so nothing was restored there. Save any local edits there, then delete Xwing environment 7 here and pull again.`,
       );
       assert.strictEqual(pulled.environment?.number, 7);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
@@ -660,26 +713,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
 
   it.effect("finishes a partial pull in the same environment when retried", () =>
     Effect.gen(function* () {
-      const machines = yield* makeMachines;
       const path = yield* Path.Path;
-      const peer = yield* serveLaptop(
-        machines,
-        laptop,
-        catalogOf(machines, [
-          repositoryAt("app", machines.laptopApp, "feature"),
-          repositoryAt("api", machines.laptopApi, "api-work"),
-        ]),
-      );
-      const boxSide = yield* boxPull(machines, peer, "full-access", {
-        faults: { failAttach: new Map([["api", 1]]) },
-      });
-
-      const first = yield* boxSide.pull();
-      assert.strictEqual(reasonOf(first, "app"), "pulled");
-      assert.notStrictEqual(reasonOf(first, "api"), "pulled");
-      const appCheckout = path.join(machines.root, "box", "envs", "7", "app");
-      yield* write(path.join(appCheckout, "notes.txt"), "kept\n");
-
+      const { machines, boxSide, first } = yield* partialPull;
       const second = yield* boxSide.pull();
 
       assert.strictEqual(reasonOf(second, "app"), "pulled");
@@ -690,8 +725,62 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         yield* read(path.join(machines.root, "box", "envs", "7", "api", "README.md")),
         "api, edited\n",
       );
-      // The repository that had landed was left alone, work added since included.
-      assert.strictEqual(yield* read(path.join(appCheckout, "notes.txt")), "kept\n");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("finishes in the recorded environment after it was renamed", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { machines, boxSide } = yield* partialPull;
+      boxSide.environments[0]!.name = "My renamed work";
+
+      const second = yield* boxSide.pull();
+
+      assert.strictEqual(reasonOf(second, "api"), "pulled");
+      assert.strictEqual(boxSide.environments.length, 1);
+      assert.deepStrictEqual(second.environment, {
+        xwingEnvironmentId: XwingEnvironmentId.make("0a0b0c07"),
+        number: 7,
+        name: "My renamed work",
+      });
+      assert.strictEqual(
+        yield* read(path.join(machines.root, "box", "envs", "7", "api", "README.md")),
+        "api, edited\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("never makes a second environment when the recorded one is gone", () =>
+    Effect.gen(function* () {
+      const { boxSide } = yield* partialPull;
+      boxSide.environments.splice(0);
+
+      const second = yield* boxSide.pull();
+
+      assert.strictEqual(
+        reasonOf(second, "api"),
+        "Xwing environment 0a0b0c07, which an earlier attempt of this pull made, is gone from this machine, so nothing was pulled. Pull again to copy it into a new environment.",
+      );
+      assert.deepStrictEqual(boxSide.environments, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("reports a landed checkout that changed since, and leaves it alone", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { machines, boxSide } = yield* partialPull;
+      const appCheckout = path.join(machines.root, "box", "envs", "7", "app");
+      yield* git(appCheckout, "switch", "--quiet", "-c", "my-own-work");
+
+      const second = yield* boxSide.pull();
+
+      assert.strictEqual(
+        reasonOf(second, "app"),
+        `It landed at ${appCheckout} earlier but has changed since, so this pull left it as it is.`,
+      );
+      assert.strictEqual(outcomeOf(second, "app")?.status, "skipped");
+      assert.strictEqual(yield* git(appCheckout, "branch", "--show-current"), "my-own-work");
+      assert.strictEqual(reasonOf(second, "api"), "pulled");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -728,7 +817,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       );
       assert.strictEqual(
         reasonOf(result, "app"),
-        `The checkout at ${checkout} holds other work, so the pulled edits were not restored there. Delete Xwing environment 7 here and pull again.`,
+        `The checkout at ${checkout} holds other work, so the pulled edits were not restored there. Save any local edits there, then delete Xwing environment 7 here and pull again.`,
       );
       assert.strictEqual(yield* read(path.join(checkout, "mine.txt")), "local\n");
       assert.strictEqual(yield* read(path.join(checkout, "README.md")), "app\n");

@@ -501,12 +501,19 @@ Some repositories are left out, and the result says why for each:
 A pull can also stop partway, for example when Xwing fails to add one
 repository. The result lists what landed and what failed, and names the
 environment as soon as it exists. Pulling the same environment again finishes
-the job in that same environment. A repository that already landed is left as
-it is, along with any work done in it since. Each one that has not landed yet
-is checked out, or its edits are restored into a checkout an earlier attempt
-made. A checkout that already holds other work is never overwritten. The
-result then says to delete that environment here and pull again. Once a pull
-finishes, the next pull of the same environment makes a new environment.
+the job in that same environment, found by its id, so renaming it in between
+is fine. When that environment has been deleted, the retry says so and pulls
+nothing, and the pull after it starts a new environment; when it is archived,
+restore it first.
+
+On a retry, a repository that already landed still counts as pulled only while
+its checkout is on the pulled branch and holds exactly the pulled work. One
+that has changed since is reported and left as it is. Each repository that has
+not landed yet is checked out, or its edits are restored into a checkout an
+earlier attempt made. A checkout that already holds other work is never
+overwritten. The result then says to save any local edits there, delete that
+environment here and pull again. Once a pull finishes, the next pull of the
+same environment makes a new environment.
 
 This machine fetches the work over its own link, so it needs a link to the
 other machine paired with full access, and both machines need a version that
