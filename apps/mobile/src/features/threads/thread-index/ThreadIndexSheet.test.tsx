@@ -102,10 +102,18 @@ vi.mock("../../../components/ui/Menu", () => ({
     title: string;
     actions: ReadonlyArray<{ id: string; title: string; state?: string }>;
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
+    accessible?: boolean;
+    accessibilityRole?: string;
+    accessibilityLabel?: string;
     children?: ReactNode;
   }) => (
     <>
-      {props.children}
+      <div
+        role={props.accessible ? props.accessibilityRole : undefined}
+        aria-label={props.accessible ? props.accessibilityLabel : undefined}
+      >
+        {props.children}
+      </div>
       {props.actions.map((action) => (
         <button
           key={action.id}
@@ -194,7 +202,8 @@ async function render(
       setter.call(input, text);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-  const has = (label: string) => container.querySelector(`[aria-label="${label}"]`) !== null;
+  const has = (label: string, role?: "button") =>
+    container.querySelector(`[aria-label="${label}"]${role ? `[role="${role}"]` : ""}`) !== null;
   const checked = (label: string) =>
     container.querySelector(`[aria-label="${label}"]`)?.getAttribute("aria-checked");
   return {
@@ -375,8 +384,8 @@ const serviceMarks = () => [
 it("copies exactly the links a service and text filter show, in the chosen order", async () => {
   harness.links = ready(serviceMarks());
   await using sheet = await render("links");
-  expect(sheet.has("Service, All services")).toBe(true);
-  expect(sheet.has("Sort, Newest first")).toBe(true);
+  expect(sheet.has("Service, All services", "button")).toBe(true);
+  expect(sheet.has("Sort, Newest first", "button")).toBe(true);
   await sheet.press("Service: Docs");
   await sheet.typeFilter("release");
   expect(sheet.has("Service, Docs")).toBe(true);
@@ -427,22 +436,24 @@ it("shows every service again when a refresh drops the chosen one", async () => 
 });
 
 it("copies one link with its UTC time, service and description", async () => {
+  const url = "sample-app://first\r\nsecond";
   harness.links = ready([
     mark({
-      url: "https://example.com/guide",
+      url,
+      name: "Sample app",
       service: "Docs",
       description: "Install guide",
       timestamp: "2026-01-02T14:05:09.123Z",
     }),
   ]);
   await using sheet = await render("links");
-  await sheet.press("https://example.com/guide: Copy with details");
+  await sheet.press("Sample app: Copy with details");
   expect(harness.copy).toHaveBeenCalledExactlyOnceWith(
-    "2026-01-02 14:05 UTC Docs https://example.com/guide Install guide",
+    "2026-01-02 14:05 UTC Docs sample-app://first%0D%0Asecond Install guide",
     { target: "link details" },
   );
-  await sheet.press("https://example.com/guide: Copy link");
-  expect(harness.copy).toHaveBeenLastCalledWith("https://example.com/guide", { target: "link" });
+  await sheet.press("Sample app: Copy link");
+  expect(harness.copy).toHaveBeenLastCalledWith(url, { target: "link" });
 });
 
 it("keeps custom schemes copy-only and thread links deferred under a service filter", async () => {

@@ -1,7 +1,7 @@
 import type { MenuAction, MenuComponentProps } from "@react-native-menu/menu";
 import type { ReactNode } from "react";
 import { use, useRef, useState } from "react";
-import type { StyleProp, ViewInstance, ViewStyle } from "react-native";
+import type { AccessibilityProps, StyleProp, ViewInstance, ViewStyle } from "react-native";
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
@@ -34,7 +34,10 @@ type OverlayFrame = {
   readonly height: number;
 };
 
-export type AndroidAnchoredMenuProps = {
+export type AndroidAnchoredMenuProps = Pick<
+  AccessibilityProps,
+  "accessible" | "accessibilityLabel" | "accessibilityRole"
+> & {
   readonly actions: readonly MenuAction[];
   readonly title?: string;
   readonly onPressAction?: MenuComponentProps["onPressAction"];
@@ -155,13 +158,22 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
       ) : (
         <Pressable
           ref={setAnchorNode}
-          accessibilityRole="button"
+          accessible={props.accessible}
+          accessibilityLabel={props.accessibilityLabel}
+          accessibilityRole={props.accessibilityRole ?? "button"}
           className={props.className}
           collapsable={false}
           style={props.style}
           onPress={open}
         >
-          <View pointerEvents="none">{props.children}</View>
+          <View
+            pointerEvents="none"
+            importantForAccessibility={
+              props.accessible && props.accessibilityLabel ? "no-hide-descendants" : undefined
+            }
+          >
+            {props.children}
+          </View>
         </Pressable>
       )}
       {anchor === null ? null : (

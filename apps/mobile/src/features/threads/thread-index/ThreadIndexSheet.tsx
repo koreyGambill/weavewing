@@ -255,6 +255,9 @@ function LinkList(props: {
           view.version.length > 0 ? (
             <>
               <Menu
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={`Service, ${serviceTitle}`}
                 title="Service"
                 actions={[
                   {
@@ -274,10 +277,12 @@ function LinkList(props: {
                   variant="pill"
                   icon="line.3.horizontal.decrease"
                   label={serviceTitle}
-                  accessibilityLabel={`Service, ${serviceTitle}`}
                 />
               </Menu>
               <Menu
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={`Sort, ${ORDER_TITLES[order]}`}
                 title="Sort"
                 actions={(["newest", "oldest"] as const).map((id) => ({
                   id,
@@ -293,7 +298,6 @@ function LinkList(props: {
                   variant="pill"
                   icon={order === "newest" ? "arrow.down" : "arrow.up"}
                   label={ORDER_TITLES[order]}
-                  accessibilityLabel={`Sort, ${ORDER_TITLES[order]}`}
                 />
               </Menu>
             </>
