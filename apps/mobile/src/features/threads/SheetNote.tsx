@@ -1,13 +1,14 @@
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
+import { Button, type ButtonProps } from "../../components/ui/Button";
 
 /** A sheet's read status line, with Try again when the read can be retried. */
 export function SheetNote(props: {
   readonly text: string;
   readonly onRetry?: () => void;
   readonly retrying?: boolean;
+  readonly retrySize?: ButtonProps["size"];
   readonly danger?: boolean;
   readonly selectable?: boolean;
 }) {
@@ -24,7 +25,12 @@ export function SheetNote(props: {
         {props.text}
       </Text>
       {props.onRetry ? (
-        <Button label="Try again" size="compact" onPress={props.onRetry} loading={props.retrying} />
+        <Button
+          label="Try again"
+          size={props.retrySize ?? "compact"}
+          onPress={props.onRetry}
+          loading={props.retrying}
+        />
       ) : null}
     </View>
   );

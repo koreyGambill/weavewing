@@ -112,6 +112,7 @@ export function ThreadInspectSheet(props: {
         text={`Could not load thread activity. ${view.kind === "failed" ? view.message : ""}`.trim()}
         onRetry={read.refresh}
         retrying={read.isPending}
+        retrySize="default"
         danger
         selectable={false}
       />
