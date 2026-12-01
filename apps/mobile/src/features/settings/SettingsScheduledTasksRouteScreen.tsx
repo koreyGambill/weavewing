@@ -121,6 +121,7 @@ import {
 } from "./scheduledTaskDraft";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
 import {
+  useScheduledTaskArchivedThreads,
   useScheduledTaskDestinationLabel,
   useScheduledTaskEditor,
   useScheduledTaskThread,
@@ -217,6 +218,7 @@ function repeatLabel(weekdays: ReadonlyArray<number>): string {
 
 function FormField(props: {
   readonly label: string;
+  readonly accessibilityLabel?: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly keyboardType?: "decimal-pad" | "number-pad";
@@ -233,7 +235,7 @@ function FormField(props: {
     >
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
       <RNTextInput
-        accessibilityLabel={props.label}
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
         value={props.value}
         readOnly={props.disabled}
         onChangeText={props.onChange}
@@ -787,8 +789,8 @@ function ReviewSettingsFields(props: {
   readonly environmentId: EnvironmentId;
   readonly review: ReviewSettingsDraft;
   readonly taskProjectId: ProjectId | null;
-  /** Thread events review the thread that fired them, not the targets. */
   readonly threadEventTrigger: boolean;
+  readonly connected: boolean;
   readonly disabled: boolean;
   readonly unavailableMessage: string | null;
   readonly onChange: (update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) => void;
@@ -797,6 +799,12 @@ function ReviewSettingsFields(props: {
   const { review, disabled, onChange } = props;
   const kind = review.saved.kind;
   const threads = useWatchedEventThreads(props.environmentId, review.threadIds);
+  const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
+  const archive = useScheduledTaskArchivedThreads(
+    props.connected && canRead && threads.length < review.threadIds.length
+      ? props.environmentId
+      : null,
+  );
   const errors = reviewSettingsErrors(review);
   const setRule = (id: string, field: "title" | "instructions", value: string) =>
     onChange((current) => ({
@@ -874,6 +882,7 @@ function ReviewSettingsFields(props: {
             </View>
             <FormField
               label="Title"
+              accessibilityLabel={`Rule ${index + 1} title`}
               value={rule.title}
               placeholder="Rule title"
               disabled={disabled}
@@ -881,6 +890,7 @@ function ReviewSettingsFields(props: {
             />
             <FormField
               label="Instructions"
+              accessibilityLabel={`Rule ${index + 1} instructions`}
               value={rule.instructions}
               placeholder="What the reviewer checks, and what counts as evidence"
               multiline
@@ -964,7 +974,9 @@ function ReviewSettingsFields(props: {
           }}
         />
         {review.threadIds.map((threadId) => {
-          const thread = threads.find((row) => row.id === threadId);
+          const thread =
+            threads.find((row) => row.id === threadId) ??
+            archive.threads.find((row) => row.id === threadId);
           return (
             <EventThreadRow
               key={threadId}
@@ -1001,8 +1013,9 @@ function ReviewSettingsFields(props: {
         </View>
         {props.threadEventTrigger ? (
           <Text className="px-4 pb-3 text-sm text-foreground-muted">
-            Each triggered run reviews the thread that fired it. Targets apply when you run the
-            review now.
+            Each triggered run reviews the thread that fired it. Run now uses these targets. When
+            the trigger watches only this task's project, selected threads can also limit where
+            findings go.
           </Text>
         ) : null}
       </SettingsSection>
@@ -1762,53 +1775,55 @@ function TaskForm({
           />
         </SettingsSection>
 
-        <SettingsSection
-          title="Destination"
-          footer={
-            draft.threadMode === "new_thread"
-              ? "Each run starts a new thread."
-              : `${
-                  draft.threadMode === "continue"
-                    ? "Runs continue one conversation."
-                    : "Runs share one thread, each in a fresh session without earlier runs' context."
-                }${
-                  draft.threadId === null ? " The first run starts the thread." : ""
-                } Deleting it also deletes this task.`
-          }
-        >
-          {offersThreadModes ? (
-            <SelectRow
-              label="Runs go to"
-              value={THREAD_MODE_LABELS[draft.threadMode]}
-              actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                (mode) => ({
-                  id: mode,
-                  title: THREAD_MODE_LABELS[mode],
-                  state: draft.threadMode === mode ? "on" : undefined,
-                }),
-              )}
-              onSelect={(id) => {
-                if (id === "new_thread")
-                  setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
-                else if (id === "continue" || id === "fresh_session")
-                  setDraft((current) => ({ ...current, threadMode: id }));
-              }}
-            />
-          ) : null}
-          {!offersThreadModes || draft.threadMode !== "new_thread" ? (
-            <PickerRow
-              label="Thread"
-              borderTop={offersThreadModes}
-              value={
-                draft.threadId === null && draft.threadMode !== "new_thread"
-                  ? "Started by the first run"
-                  : destinationLabel
-              }
-              onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
-              disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
-            />
-          ) : null}
-        </SettingsSection>
+        {!draft.review ? (
+          <SettingsSection
+            title="Destination"
+            footer={
+              draft.threadMode === "new_thread"
+                ? "Each run starts a new thread."
+                : `${
+                    draft.threadMode === "continue"
+                      ? "Runs continue one conversation."
+                      : "Runs share one thread, each in a fresh session without earlier runs' context."
+                  }${
+                    draft.threadId === null ? " The first run starts the thread." : ""
+                  } Deleting it also deletes this task.`
+            }
+          >
+            {offersThreadModes ? (
+              <SelectRow
+                label="Runs go to"
+                value={THREAD_MODE_LABELS[draft.threadMode]}
+                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                  (mode) => ({
+                    id: mode,
+                    title: THREAD_MODE_LABELS[mode],
+                    state: draft.threadMode === mode ? "on" : undefined,
+                  }),
+                )}
+                onSelect={(id) => {
+                  if (id === "new_thread")
+                    setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
+                  else if (id === "continue" || id === "fresh_session")
+                    setDraft((current) => ({ ...current, threadMode: id }));
+                }}
+              />
+            ) : null}
+            {!offersThreadModes || draft.threadMode !== "new_thread" ? (
+              <PickerRow
+                label="Thread"
+                borderTop={offersThreadModes}
+                value={
+                  draft.threadId === null && draft.threadMode !== "new_thread"
+                    ? "Started by the first run"
+                    : destinationLabel
+                }
+                onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
+                disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
+              />
+            ) : null}
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection title="Workspace">
           <SelectRow
@@ -2225,6 +2240,7 @@ function TaskForm({
             environmentId={environmentId}
             review={draft.review}
             taskProjectId={draft.projectId}
+            connected={!environmentUnavailable}
             threadEventTrigger={
               draft.schedule.mode === "event" &&
               draft.schedule.event !== undefined &&

@@ -24,6 +24,15 @@ const { Children, mocks } = vi.hoisted(() => ({
     alert: vi.fn(),
     selection: vi.fn(),
     search: vi.fn(),
+    archive: vi.fn(),
+    archivedThreads: [] as ReadonlyArray<{
+      id: ThreadId;
+      title: string;
+      projectId: ProjectId;
+      archivedAt: string;
+      updatedAt: string;
+      lineage: { relationshipToParent: null };
+    }>,
     connected: true,
     canRead: true,
     canOperate: true,
@@ -40,7 +49,9 @@ const { Children, mocks } = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
-  TextInput: () => null,
+  TextInput: ({ accessibilityLabel }: { accessibilityLabel?: string }) => (
+    <input aria-label={accessibilityLabel} />
+  ),
   Pressable: ({ children, onPress }: { children?: ReactNode; onPress: () => void }) => (
     <button onClick={onPress}>{children}</button>
   ),
@@ -156,6 +167,20 @@ vi.mock("../../components/ui/SelectionRow", () => ({
   },
 }));
 vi.mock("../../components/ui/useBarInset", () => ({ useSearchToolbarInset: () => 0 }));
+vi.mock("../archive/useArchivedThreadSnapshots", () => ({
+  useArchivedThreadSnapshots: (environmentIds: ReadonlyArray<EnvironmentId>) => {
+    mocks.archive(environmentIds);
+    return {
+      snapshots: environmentIds.map((environmentId) => ({
+        environmentId,
+        snapshot: { threads: mocks.archivedThreads },
+      })),
+      error: null,
+      isLoading: false,
+      refresh: vi.fn(),
+    };
+  },
+}));
 vi.mock("../threads/NewTaskContextPickerScreens", () => ({
   BranchPickerScreen: ({ project }: { project: { workspaceRoot: string } | null }) => (
     <output>{project?.workspaceRoot}</output>
@@ -287,6 +312,8 @@ beforeEach(() => {
   mocks.canRead = true;
   mocks.canOperate = true;
   mocks.search.mockReset();
+  mocks.archive.mockReset();
+  mocks.archivedThreads = [];
   mocks.selection.mockReset();
   mocks.capabilities = {};
   mocks.config = null;
@@ -583,6 +610,7 @@ describe("event trigger editing", () => {
       const selected = mocks.selection.mock.lastCall?.[0];
       expect(selected?.disabled).not.toBe(true);
       expect(mocks.search.mock.lastCall?.[0]).toEqual(["environment"]);
+      expect(mocks.archive).toHaveBeenLastCalledWith([]);
       mocks[access] = false;
       act(() => selected.onPress());
       expect(
@@ -733,8 +761,11 @@ describe("review settings", () => {
   const alerts = (review: ReviewSettingsDraft) => ({ ...review, delivery: "alerts" as const });
 
   it("saves an untouched review without an agent or grant", async () => {
+    expect(container.textContent).toContain("Each run starts a new thread.");
     act(() => editReview(agent));
     expect(container.textContent).toContain("Tell the thread");
+    expect(container.textContent).not.toContain("Each run starts a new thread.");
+    expect(container.textContent).not.toContain("Runs go to");
     act(() => button("Toggle enabled").click());
     await act(async () => button("Save changes").click());
     expect(mocks.upsert).toHaveBeenCalledOnce();
@@ -834,7 +865,9 @@ describe("review settings", () => {
     expect(container.textContent).toContain("Context use");
     expect(container.textContent).toContain("Propose in Workspace");
     expect(container.textContent).toContain("Each triggered run reviews the thread that fired it");
+    expect(container.textContent).toContain("selected threads can also limit where findings go");
     expect(container.textContent).not.toContain("Runs per hour");
+    expect(container.textContent).not.toContain("Each run starts a new thread.");
   });
 
   it("adds a review target from the task's project", () => {
@@ -859,12 +892,59 @@ describe("review settings", () => {
     ).toEqual(["review-thread"]);
   });
 
+  it("adds an archived review target from the task's project", () => {
+    const archivedThread = {
+      id: ThreadId.make("archived-review-thread"),
+      title: "Archived checklist",
+      projectId: ProjectId.make("project"),
+      archivedAt: "2026-10-21T00:00:00.000Z",
+      updatedAt: "2026-10-21T00:00:00.000Z",
+      lineage: { relationshipToParent: null },
+    };
+    mocks.archivedThreads = [
+      archivedThread,
+      {
+        ...archivedThread,
+        id: ThreadId.make("other-archive"),
+        title: "Other archive",
+        projectId: ProjectId.make("moved"),
+      },
+    ];
+    act(() => {
+      editReview({ ...agent, targets: { ...agent.targets, state: "closed" } });
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ScheduledTaskReviewThreadPickerRouteScreen />
+        </RegistryContext.Provider>,
+      );
+    });
+    expect(mocks.archive).toHaveBeenLastCalledWith(["environment"]);
+    expect(container.textContent).not.toContain("Other archive");
+    expect(mocks.selection).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Archived checklist", subtitle: "Project · Archived" }),
+    );
+    act(() => button("Archived checklist").click());
+    expect(
+      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.review?.threadIds,
+    ).toEqual(["archived-review-thread"]);
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <SettingsScheduledTaskEditRouteScreen />
+        </RegistryContext.Provider>,
+      ),
+    );
+    expect(container.textContent).toContain("Archived checklist");
+  });
+
   it("adds a rule with a fresh id", () => {
     act(() => editReview(agent));
     act(() => button("Add rule").click());
     expect(
       appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.review?.rules,
     ).toEqual([...agent.rules, { id: "new-rule", title: "", instructions: "" }]);
+    expect(container.querySelector('[aria-label="Rule 1 title"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Rule 2 instructions"]')).not.toBeNull();
   });
 
   it("explains why an older environment cannot edit review settings", () => {

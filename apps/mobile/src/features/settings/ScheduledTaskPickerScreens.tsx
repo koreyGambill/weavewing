@@ -7,6 +7,7 @@ import {
   isListedThreadLineage,
   MAX_EVENT_FILTER_THREADS,
   type EnvironmentId,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -36,6 +37,7 @@ import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
 import {
   NEW_THREAD_DESTINATION_LABEL,
+  useScheduledTaskArchivedThreads,
   useScheduledTaskThread,
   useScheduledTaskEditor,
 } from "./scheduled-task-editor";
@@ -323,7 +325,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
 }
 
 /** A watched thread with no loaded row still shows, so it can be removed. */
-function SelectedEventThreadRow(props: {
+function SelectedThreadRow(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly projectTitles: ReadonlyMap<ProjectId, string>;
@@ -391,6 +393,7 @@ export function ScheduledTaskReviewThreadPickerRouteScreen() {
       projectIds={projectId === null ? [] : [projectId]}
       selected={review?.threadIds ?? []}
       max={null}
+      includeArchived
       unreadableMessage="Reconnect to this environment to choose review threads."
       stillCurrent={(draft) => draft.review !== undefined && draft.projectId === projectId}
       onToggle={(threadId) =>
@@ -416,6 +419,7 @@ function ThreadFilterPicker(props: {
   readonly projectIds: ReadonlyArray<ProjectId> | null;
   readonly selected: ReadonlyArray<ThreadId>;
   readonly max: number | null;
+  readonly includeArchived?: boolean;
   readonly unreadableMessage: string;
   /** Rechecked at tap time, so a tap queued before the form changed is dropped. */
   readonly stillCurrent: (draft: ScheduledTaskDraft) => boolean;
@@ -431,6 +435,10 @@ function ThreadFilterPicker(props: {
     presentation?.connection.phase === "connected" && presentation.serverConfig !== null;
   const readAllowed = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const editAllowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canList = connected && readAllowed && props.available;
+  const archive = useScheduledTaskArchivedThreads(
+    canList && props.includeArchived ? environmentId : null,
+  );
   const [query, setQuery] = useState("");
   const search = {
     value: query,
@@ -444,7 +452,7 @@ function ThreadFilterPicker(props: {
   const searchToolbarInset = useSearchToolbarInset(search);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(
-    connected && readAllowed && environmentId !== null && props.available ? [environmentId] : [],
+    canList && environmentId !== null ? [environmentId] : [],
     query,
     projectIds === null ? { titlesOnly: true } : { titlesOnly: true, projectIds },
   );
@@ -489,25 +497,46 @@ function ThreadFilterPicker(props: {
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project.title]),
   );
+  const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>(
+    archive.threads
+      .filter((thread) => thread.archivedAt !== null)
+      .map((thread) => [thread.id, thread]),
+  );
+  for (const thread of shells) {
+    if (thread.environmentId === environmentId && thread.archivedAt === null) {
+      threadsById.set(thread.id, thread);
+    }
+  }
+  const toRow = (thread: OrchestrationV2ThreadShell) => {
+    const projectTitle = projectTitles.get(thread.projectId);
+    return {
+      key: thread.id,
+      threadId: thread.id,
+      title: thread.title.trim() || "Untitled thread",
+      subtitle:
+        thread.archivedAt === null
+          ? projectTitle
+          : projectTitle
+            ? `${projectTitle} · Archived`
+            : "Archived",
+    };
+  };
+  const selectedIds = new Set(selected);
   const rows = [
-    ...selected.map((threadId) => ({ key: threadId, threadId, title: null, subtitle: undefined })),
-    ...shells
+    ...selected.map((threadId) => {
+      const thread = threadsById.get(threadId);
+      return thread ? toRow(thread) : { key: threadId, threadId, title: null, subtitle: undefined };
+    }),
+    ...[...threadsById.values()]
       .filter(
         (thread) =>
-          thread.environmentId === environmentId &&
           (projectIds === null || projectIds.includes(thread.projectId)) &&
-          !selected.includes(thread.id) &&
-          thread.archivedAt === null &&
+          !selectedIds.has(thread.id) &&
           isListedThreadLineage(thread.lineage) &&
           thread.title.toLocaleLowerCase().includes(needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map((thread) => ({
-        key: thread.id,
-        threadId: thread.id,
-        title: thread.title.trim() || "Untitled thread",
-        subtitle: projectTitles.get(thread.projectId),
-      })),
+      .map(toRow),
   ];
 
   return (
@@ -533,20 +562,27 @@ function ThreadFilterPicker(props: {
             : Math.max(insets.bottom, 16) + 16,
         }}
         ListHeaderComponent={
-          !editAllowed || atLimit ? (
-            <Text className="px-1 pb-3 text-sm text-foreground-muted">
-              {editAllowed
-                ? `Watching the most threads allowed (${props.max}). Remove one to add another.`
-                : "This connection cannot edit scheduled tasks."}
-            </Text>
-          ) : null
+          <>
+            {!editAllowed || atLimit ? (
+              <Text className="px-1 pb-3 text-sm text-foreground-muted">
+                {editAllowed
+                  ? `Watching the most threads allowed (${props.max}). Remove one to add another.`
+                  : "This connection cannot edit scheduled tasks."}
+              </Text>
+            ) : null}
+            {props.includeArchived && (archive.isLoading || archive.error !== null) ? (
+              <Text className="px-1 pb-3 text-sm text-foreground-muted">
+                {archive.isLoading ? "Loading archived threads…" : archive.error}
+              </Text>
+            ) : null}
+          </>
         }
         ListEmptyComponent={
           <Text className="p-5 text-center text-sm text-foreground-muted">No matching threads</Text>
         }
         renderItem={({ item, index }) =>
           item.title === null ? (
-            <SelectedEventThreadRow
+            <SelectedThreadRow
               environmentId={environmentId}
               threadId={item.threadId}
               projectTitles={projectTitles}
@@ -560,8 +596,8 @@ function ThreadFilterPicker(props: {
               role="checkbox"
               title={item.title}
               subtitle={item.subtitle}
-              selected={false}
-              disabled={!editAllowed || atLimit}
+              selected={selectedIds.has(item.threadId)}
+              disabled={!editAllowed || (atLimit && !selectedIds.has(item.threadId))}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
               onPress={() => toggle(item.threadId)}

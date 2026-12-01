@@ -7,6 +7,7 @@ import { useMemo, useCallback, type Dispatch, type SetStateAction } from "react"
 import { useProjects, useServerConfigs, useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells, threadFamilies } from "../../state/threads";
+import { useArchivedThreadSnapshots } from "../archive/useArchivedThreadSnapshots";
 import { createDraft, scheduledTaskDefaultModel } from "./scheduledTaskDraft";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
@@ -65,6 +66,15 @@ export function useWatchedEventThreads(
   );
   // Use shell data only. Old watched threads keep their IDs without one family read per row.
   return useAtomValue(watched);
+}
+
+export function useScheduledTaskArchivedThreads(environmentId: EnvironmentId | null) {
+  const { snapshots, ...status } = useArchivedThreadSnapshots(
+    environmentId === null ? [] : [environmentId],
+  );
+  const threads =
+    snapshots.find((entry) => entry.environmentId === environmentId)?.snapshot.threads ?? [];
+  return { threads, ...status };
 }
 
 /** The form draft lives in an atom, so it survives while its native picker routes are on top. */
