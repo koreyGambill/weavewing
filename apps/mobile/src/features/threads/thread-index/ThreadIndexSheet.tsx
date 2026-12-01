@@ -1,7 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import type { ScopedThreadRef, ThreadArtifactMetadata, ThreadId } from "@t3tools/contracts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -18,6 +18,7 @@ import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useThreadArtifactList, useThreadLinkMarks } from "../../../state/thread-index";
 import { createInboxDismissal } from "../../inbox/inboxDismissal";
+import { ThreadHostRouteFocus } from "../thread-host-route-focus";
 import { useOpenLinkedThread } from "../useOpenLinkedThread";
 import { AnswerArtifact } from "../waiting/AnswerArtifact";
 import { answerArtifactView, type AnswerArtifactView } from "../waiting/answerArtifact.logic";
@@ -43,6 +44,7 @@ export function ThreadIndexSheet(props: {
 }) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const routeFocus = use(ThreadHostRouteFocus) ?? navigation;
   const openLinkedThread = useOpenLinkedThread();
   const [artifactId, setArtifactId] = useState<string | null>(null);
   const [open, setOpen] = useState(true);
@@ -53,20 +55,20 @@ export function ThreadIndexSheet(props: {
     const cancelLink = () => {
       if (pendingLink.current) pendingLink.current.cancelled = true;
     };
-    const unsubscribe = navigation.addListener("blur", cancelLink);
+    const unsubscribe = routeFocus.addListener("blur", cancelLink);
     return () => {
       unsubscribe();
       cancelLink();
       dismissal.dispose();
     };
-  }, [dismissal, navigation]);
+  }, [dismissal, routeFocus]);
   const finish = () => {
     const link = pendingLink.current;
     props.onClose();
-    if (link && !link.cancelled && navigation.isFocused()) openLinkedThread(link.target);
+    if (link && !link.cancelled && routeFocus.isFocused()) openLinkedThread(link.target);
   };
   const openThread = (threadId: ThreadId) => {
-    if (pendingLink.current || !navigation.isFocused()) return;
+    if (pendingLink.current || !routeFocus.isFocused()) return;
     pendingLink.current = {
       target: { environmentId: props.threadRef.environmentId, threadId },
       cancelled: false,

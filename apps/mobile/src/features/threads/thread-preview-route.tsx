@@ -20,9 +20,10 @@ import type {
   NativeStackNavigatorProps,
   NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 
 import { useMobileNavigationTheme } from "../../lib/useMobileNavigationTheme";
+import { ThreadHostRouteFocus } from "./thread-host-route-focus";
 
 function ThreadPreviewNavigator({
   id,
@@ -84,17 +85,20 @@ export function ThreadPreviewRoute(
   },
 ) {
   const host = useNavigation();
+  const hostFocus = use(ThreadHostRouteFocus) ?? host;
   const theme = useMobileNavigationTheme();
   const { environmentId, threadId } = props;
   return (
-    <NavigationIndependentTree>
-      <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
-        <Preview.Navigator key={`${environmentId}:${threadId}`}>
-          <Preview.Screen name="Thread" initialParams={{ environmentId, threadId }}>
-            {(screen) => props.children(screen.route)}
-          </Preview.Screen>
-        </Preview.Navigator>
-      </NavigationContainer>
-    </NavigationIndependentTree>
+    <ThreadHostRouteFocus value={hostFocus}>
+      <NavigationIndependentTree>
+        <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
+          <Preview.Navigator key={`${environmentId}:${threadId}`}>
+            <Preview.Screen name="Thread" initialParams={{ environmentId, threadId }}>
+              {(screen) => props.children(screen.route)}
+            </Preview.Screen>
+          </Preview.Navigator>
+        </NavigationContainer>
+      </NavigationIndependentTree>
+    </ThreadHostRouteFocus>
   );
 }

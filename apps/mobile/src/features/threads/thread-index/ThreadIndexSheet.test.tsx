@@ -7,9 +7,10 @@ import {
   type ThreadArtifactMetadata,
   type ThreadMark,
 } from "@t3tools/contracts";
-import { act, type ReactNode } from "react";
+import { act, type ContextType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { ThreadHostRouteFocus } from "../thread-host-route-focus";
 
 interface Read {
   readonly data: unknown;
@@ -149,18 +150,24 @@ beforeEach(() => {
   harness.focused = true;
 });
 
-async function render(view: ThreadIndexView, onClose = vi.fn()) {
+async function render(
+  view: ThreadIndexView,
+  hostFocus: ContextType<typeof ThreadHostRouteFocus> = null,
+) {
+  const onClose = vi.fn();
   const container = document.createElement("div");
   const root = createRoot(container);
   const rerender = () =>
     act(async () =>
       root.render(
-        <ThreadIndexSheet
-          view={view}
-          threadRef={threadRef}
-          workspaceRoot={null}
-          onClose={onClose}
-        />,
+        <ThreadHostRouteFocus value={hostFocus}>
+          <ThreadIndexSheet
+            view={view}
+            threadRef={threadRef}
+            workspaceRoot={null}
+            onClose={onClose}
+          />
+        </ThreadHostRouteFocus>,
       ),
     );
   await rerender();
@@ -255,6 +262,39 @@ it("cancels a pending link when the source loses focus before dismissal", async 
       vi.runOnlyPendingTimers();
     });
     await sheet.press("Native dismissal");
+    expect(sheet.onClose).toHaveBeenCalledOnce();
+    expect(harness.openThread).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("cancels a preview link when the host blurs while the preview stays focused", async () => {
+  vi.useFakeTimers();
+  harness.links = ready([
+    mark({
+      name: "Earlier thread",
+      contextSource: { threadId: ThreadId.make("source-thread"), runId: RunId.make("run-1") },
+    }),
+  ]);
+  let focused = true;
+  const blur = { notify: () => {} };
+  try {
+    await using sheet = await render("links", {
+      isFocused: () => focused,
+      addListener: (_event, notify) => {
+        blur.notify = notify;
+        return () => {};
+      },
+    });
+    await sheet.press("Open Earlier thread");
+    focused = false;
+    blur.notify();
+    focused = true;
+    await sheet.press("Native dismissal");
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
     expect(sheet.onClose).toHaveBeenCalledOnce();
     expect(harness.openThread).not.toHaveBeenCalled();
   } finally {
