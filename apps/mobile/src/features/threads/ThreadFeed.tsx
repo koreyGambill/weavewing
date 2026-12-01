@@ -30,6 +30,8 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
+import { rewindSummaryPresentation, rewindWithSummaryReply } from "./rewind-with-summary";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
   WorktreePreparingHeader,
@@ -1346,6 +1348,37 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
+/** The summary the agent wrote when the user rewound to a reply, folded out of the way. */
+function RewindSummaryRow(props: {
+  readonly title: string | null;
+  readonly summary: string | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly markdownStyles: MarkdownStyleSet;
+  readonly linkHandlers: MarkdownLinkHandlers;
+  readonly renderImage: MarkdownImageRenderer;
+  readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
+}) {
+  const presentation = rewindSummaryPresentation(props);
+  return (
+    <View className="mb-3 px-1">
+      <MarkdownDetailsFold summary={presentation.label} initiallyOpen={false}>
+        {presentation.markdown === null ? (
+          <Text className="text-sm text-foreground-muted">No summary text was saved.</Text>
+        ) : (
+          <AssistantMarkdownContent
+            markdown={presentation.markdown}
+            environmentId={props.environmentId}
+            markdownStyles={props.markdownStyles}
+            linkHandlers={props.linkHandlers}
+            renderImage={props.renderImage}
+            skills={props.skills}
+          />
+        )}
+      </MarkdownDetailsFold>
+    </View>
+  );
+}
+
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
@@ -1937,6 +1970,20 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group" && isContextHandoffActivityGroup(entry)) {
+    const { item } = entry.activities[0]!.projectedItem;
+    if (item.type === "handoff" && item.strategy === "checkpoint_summary") {
+      return (
+        <RewindSummaryRow
+          title={item.title}
+          summary={item.summary}
+          environmentId={props.environmentId}
+          markdownStyles={markdownStyles.assistant}
+          linkHandlers={props.markdownLinkHandlers}
+          renderImage={props.renderMarkdownImage}
+          skills={props.skills}
+        />
+      );
+    }
     return (
       <ThreadHandoffRow
         environmentId={props.environmentId}
@@ -2459,6 +2506,9 @@ function renderFeedEntry(
     }
 
     const enterAnimated = isFreshTimestamp(message.createdAt);
+    const rewindReply = message.projectedItem
+      ? rewindWithSummaryReply(props.threadId, message.projectedItem)
+      : null;
     return (
       <Animated.View
         className={cn(
@@ -2519,6 +2569,17 @@ function renderFeedEntry(
                 iconSize={props.replyActionSize.icon}
                 projectedItem={message.projectedItem}
                 sourceTitle={props.threadTitle}
+              />
+            ) : null}
+            {rewindReply ? (
+              <AssistantRewindWithSummaryButton
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                runId={rewindReply.runId}
+                messageId={rewindReply.messageId}
+                iconColor={iconSubtleColor}
+                buttonSize={props.replyActionSize.button}
+                iconSize={props.replyActionSize.icon}
               />
             ) : null}
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">

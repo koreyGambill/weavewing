@@ -113,6 +113,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { rewindWithSummaryInFlightAtom } from "./rewind-with-summary";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
@@ -669,9 +670,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     states: uploadStates,
   });
   const contextImports = useAtomValue(composerContextImportsAtom);
+  const rewindingWithSummary =
+    useAtomValue(rewindWithSummaryInFlightAtom(composerOwnerKey)) !== null;
   const sendBlockedReason =
     (queuedEdit?.saving === true ? "Saving…" : null) ??
     props.sendBlockedReason ??
+    (rewindingWithSummary ? "Writing the rewind summary…" : null) ??
     (pendingPastedTextAttachmentCount > 0 ? "Attaching pasted text" : null) ??
     attachmentBlockReason;
   const canSend =
