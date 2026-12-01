@@ -34,7 +34,7 @@ import {
   projectStoredEventForWire,
   projectProviderThreadsForWire,
 } from "./WireProjection.ts";
-import { threadShellFromProjection } from "./ProjectionStore.ts";
+import { emptyProjection, threadShellFromProjection } from "./ProjectionStore.ts";
 import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOutput";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
@@ -118,15 +118,19 @@ describe("orchestration V2 wire projection", () => {
   it("keeps transcript bodies out of shell rows", () => {
     const now = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
     const threadId = ThreadId.make("thread-shell-budget");
-    const projection = {
-      thread: {
+    const created = emptyProjection({
+      id: EventId.make("event-shell-budget"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
         createdBy: "user",
         creationSource: "web",
         id: threadId,
         projectId: ProjectId.make("project-shell-budget"),
         title: "Shell payload budget",
         providerInstanceId: ProviderInstanceId.make("codex"),
-        modelSelection: null,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
@@ -143,26 +147,21 @@ describe("orchestration V2 wire projection", () => {
         archivedAt: null,
         settledOverride: null,
         settledAt: null,
+        lastVisitedAt: null,
         deletedAt: null,
       },
-      runs: [],
-      attempts: [],
-      runtimeRequests: [],
+    });
+    const projection: OrchestrationV2ThreadProjection = {
+      ...created,
       messages: [
         {
           id: MessageId.make("message-shell-budget"),
           role: "assistant",
           text: "x".repeat(1_000_000),
           updatedAt: now,
-        },
+        } as OrchestrationV2ThreadProjection["messages"][number],
       ],
-      providerSessions: [],
-      providerThreads: [],
-      turnItems: [],
-      visibleTurnItems: [],
-      plans: [],
-      updatedAt: now,
-    } as unknown as OrchestrationV2ThreadProjection;
+    };
 
     const shell = threadShellFromProjection(projection);
 
