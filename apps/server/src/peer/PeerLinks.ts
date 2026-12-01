@@ -668,11 +668,9 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
   /**
-   * The peer at a port near the link's own, for when none of its addresses
-   * answers as it. Only near an address this environment would send the
-   * token to, since a nearby port shares its scheme and host. The link keeps
-   * the port that answers in place of the ones it replaces, so the next call
-   * goes straight there.
+   * The peer at a port near one of the link's addresses it would send the token
+   * to, for when none answers as it. A nearby port shares that address's scheme
+   * and host. The link keeps the port that answers in place of those it replaces.
    */
   const relocate = Effect.fn("PeerLinks.relocate")(function* (link: PeerLink) {
     const trusted = yield* Effect.filter(link.urls, (url) =>
