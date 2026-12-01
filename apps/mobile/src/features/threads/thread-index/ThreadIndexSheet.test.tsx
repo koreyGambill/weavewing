@@ -628,10 +628,14 @@ const sampleTickets = () =>
 it("lists each checklist ticket once and opens one only through the guarded opener", async () => {
   harness.tickets = sampleTickets();
   await using sheet = await render("links");
-  expect(sheet.container.querySelectorAll('[aria-label="Open ticket ABC-2"]')).toHaveLength(1);
+  expect(
+    sheet.container.querySelectorAll(
+      '[aria-label="Open ticket ABC-2, In progress, Ship the sample feature"]',
+    ),
+  ).toHaveLength(1);
   expect(sheet.container.textContent).toContain("ABC-2 · In progress");
   expect(sheet.container.textContent).toContain("Ship the sample feature");
-  await sheet.press("Open ticket ABC-2");
+  await sheet.press("Open ticket ABC-2, In progress, Ship the sample feature");
   expect(harness.openUrl).toHaveBeenCalledExactlyOnceWith(
     "https://tracker.example.com/ABC-2",
     "markdown-link",
@@ -646,12 +650,12 @@ it("copies a ticket it cannot open instead of handing its ID or scheme to the sy
   harness.tickets = sampleTickets();
   await using sheet = await render("links");
   expect(sheet.container.textContent).toContain("Details unavailable · Tap to copy");
-  await sheet.press("Copy ticket ABC-9");
+  await sheet.press("Copy ticket ABC-9, Details unavailable");
   expect(harness.copy).toHaveBeenLastCalledWith("ABC-9", { target: "ticket ID" });
   expect(sheet.has("ABC-9: Open ticket")).toBe(false);
   expect(sheet.has("ABC-9: Copy link")).toBe(false);
   expect(sheet.has("ABC-9: Copy ID and title")).toBe(false);
-  await sheet.press("Copy ticket ABC-7");
+  await sheet.press("Copy ticket ABC-7, Unknown, Details unavailable");
   expect(sheet.has("ABC-7: Open ticket")).toBe(false);
   await sheet.press("ABC-7: Copy link");
   expect(harness.copy).toHaveBeenLastCalledWith("sample-app://ABC-7", { target: "link" });
@@ -689,7 +693,7 @@ it("narrows to tickets and copies shown tickets before links", async () => {
   expect(sheet.has("Service, Tickets", "button")).toBe(true);
   expect(sheet.has("Open https://example.com/a")).toBe(false);
   await sheet.press("Service: Docs");
-  expect(sheet.has("Open ticket ABC-2")).toBe(false);
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(false);
   expect(sheet.has("Open https://example.com/a")).toBe(true);
 });
 
@@ -727,10 +731,10 @@ it("hides tickets once the device loses read access", async () => {
   harness.links = ready([mark({ url: "https://example.com/a" })]);
   harness.tickets = sampleTickets();
   await using sheet = await render("links");
-  expect(sheet.has("Open ticket ABC-2")).toBe(true);
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(true);
   harness.tickets = { ...ready(null), denied: true };
   await sheet.rerender();
-  expect(sheet.has("Open ticket ABC-2")).toBe(false);
+  expect(sheet.has("Open ticket ABC-2, In progress, Ship the sample feature")).toBe(false);
   harness.links = { ...ready(null), denied: true };
   await sheet.rerender();
   expect(sheet.container.textContent).toContain("This device can no longer read this thread.");
@@ -740,6 +744,7 @@ it("shows tickets when a thread has no conversation links and refreshes both rea
   harness.tickets = sampleTickets();
   await using sheet = await render("links");
   expect(sheet.has("Service, All services", "button")).toBe(true);
+  expect(sheet.has("Sort, Newest first", "button")).toBe(false);
   expect(sheet.container.textContent).not.toContain("Links from the conversation");
   await sheet.press("Refresh links");
   expect(harness.links.refresh).toHaveBeenCalledOnce();

@@ -4,6 +4,7 @@ import {
   EnvironmentAuthorizationError,
   RunId,
   ThreadId,
+  ThreadWorkspaceError,
   type ListItem,
   type ThreadArtifactMetadata,
   type ThreadMark,
@@ -330,7 +331,12 @@ describe("ticketReadView", () => {
   it("gives no tickets and no failure while loading or on an older server", () => {
     expect(read({ data: null })).toEqual({ tickets: [], failure: null });
     const failure = new Error("Unknown request tag: threadWorkspace.listRead");
-    expect(read({ data: null, failure, error: failure.message })).toEqual({
+    expect(read({ failure, error: failure.message })).toEqual({
+      tickets: [],
+      failure: null,
+    });
+    const missing = new ThreadWorkspaceError({ code: "not_found", message: "Thread missing" });
+    expect(read({ failure: missing, error: missing.message })).toEqual({
       tickets: [],
       failure: null,
     });
@@ -367,9 +373,7 @@ describe("threadLinkIndex", () => {
       "ABC-2",
     ]);
     expect(index(ALL_LINKS, "progress").tickets).toHaveLength(1);
-    expect(index(ALL_LINKS, "sample-app://").tickets.map((ticket) => ticket.id)).toEqual([
-      "ABC-1",
-    ]);
+    expect(index(ALL_LINKS, "sample-app://").tickets.map((ticket) => ticket.id)).toEqual(["ABC-1"]);
   });
 
   it("shows only tickets under Tickets and none under a link service named Tickets", () => {

@@ -43,7 +43,7 @@ const checklistQuery = (ref: ScopedThreadRef) => pollSettledQuery(checklistRead(
 
 /** Refetches the open checklist and the thread's workspace, so no reader keeps a stale revision. */
 export function refreshThreadChecklist(registry: AtomRegistry.AtomRegistry, ref: ScopedThreadRef) {
-  const query = checklistQuery(ref);
+  const query = checklistRead(ref);
   if (registry.getNodes().has(query)) registry.refresh(query);
   refreshThreadQuestions(registry, ref);
 }

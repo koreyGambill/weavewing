@@ -142,7 +142,7 @@ export function ticketReadView(read: {
   readonly denied: boolean;
 }): { readonly tickets: ReadonlyArray<TicketRow>; readonly failure: string | null } {
   const view = answerArtifactView(read);
-  if (view.kind === "denied") return { tickets: [], failure: null };
+  if (view.kind !== "ready" && view.kind !== "failed") return { tickets: [], failure: null };
   return {
     tickets: linkedTickets(read.data?.[0]?.items ?? []),
     failure: view.kind === "failed" ? view.message : null,

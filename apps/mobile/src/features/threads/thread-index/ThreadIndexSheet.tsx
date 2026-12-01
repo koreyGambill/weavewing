@@ -233,11 +233,12 @@ function LinkList(props: {
   const [order, setOrder] = useState<LinkOrder>("newest");
   if (view.kind !== "ready") return <ReadState state={view} noun="links" read={read} />;
   const ticketView = ticketReadView(ticketRead);
-  const { rows: links, tickets, services, choice } = threadLinkIndex(
-    view.version,
-    ticketView.tickets,
-    { filter, choice: chosen, order },
-  );
+  const {
+    rows: links,
+    tickets,
+    services,
+    choice,
+  } = threadLinkIndex(view.version, ticketView.tickets, { filter, choice: chosen, order });
   // A refresh dropped the chosen service or every ticket; forget it so its return hides nothing.
   if (chosen.kind !== "all" && choice.kind === "all") setChosen(ALL_LINKS);
   const total = view.version.length + ticketView.tickets.length;
@@ -298,33 +299,31 @@ function LinkList(props: {
                 ]}
                 onPressAction={({ nativeEvent }) => choose(nativeEvent.event)}
               >
-                <ControlPill
-                  variant="pill"
-                  icon="line.3.horizontal.decrease"
-                  label={choiceTitle}
-                />
+                <ControlPill variant="pill" icon="line.3.horizontal.decrease" label={choiceTitle} />
               </Menu>
-              <Menu
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel={`Sort, ${ORDER_TITLES[order]}`}
-                title="Sort"
-                actions={(["newest", "oldest"] as const).map((id) => ({
-                  id,
-                  title: ORDER_TITLES[id],
-                  ...(id === order ? { state: "on" as const } : {}),
-                }))}
-                onPressAction={({ nativeEvent }) => {
-                  const next = nativeEvent.event;
-                  if (next === "newest" || next === "oldest") setOrder(next);
-                }}
-              >
-                <ControlPill
-                  variant="pill"
-                  icon={order === "newest" ? "arrow.down" : "arrow.up"}
-                  label={ORDER_TITLES[order]}
-                />
-              </Menu>
+              {view.version.length > 0 ? (
+                <Menu
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={`Sort, ${ORDER_TITLES[order]}`}
+                  title="Sort"
+                  actions={(["newest", "oldest"] as const).map((id) => ({
+                    id,
+                    title: ORDER_TITLES[id],
+                    ...(id === order ? { state: "on" as const } : {}),
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    const next = nativeEvent.event;
+                    if (next === "newest" || next === "oldest") setOrder(next);
+                  }}
+                >
+                  <ControlPill
+                    variant="pill"
+                    icon={order === "newest" ? "arrow.down" : "arrow.up"}
+                    label={ORDER_TITLES[order]}
+                  />
+                </Menu>
+              ) : null}
             </>
           ) : null
         }
@@ -364,6 +363,8 @@ function LinkList(props: {
 
 function TicketLinkRow(props: { readonly ticket: TicketRow }) {
   const { ticket } = props;
+  const actionLabel = ticket.canOpen ? "Open ticket" : "Copy ticket";
+  const details = ticket.title ?? "Details unavailable";
   const copyId = () => copyTextWithHaptic(ticket.id, { target: "ticket ID" });
   const titleText = ticketTitleCopyText(ticket);
   const open = async () => {
@@ -394,9 +395,9 @@ function TicketLinkRow(props: { readonly ticket: TicketRow }) {
     >
       <Pressable
         accessibilityRole={ticket.canOpen ? "link" : "button"}
-        accessibilityLabel={
-          ticket.canOpen ? `Open ticket ${ticket.id}` : `Copy ticket ${ticket.id}`
-        }
+        accessibilityLabel={[`${actionLabel} ${ticket.id}`, ticket.state, details]
+          .filter(Boolean)
+          .join(", ")}
         onPress={() => void open()}
         className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 py-2 active:opacity-60"
       >
@@ -420,7 +421,7 @@ function TicketLinkRow(props: { readonly ticket: TicketRow }) {
               : "font-sans text-xs text-foreground-secondary"
           }
         >
-          {ticket.title ?? "Details unavailable"}
+          {details}
           {ticket.canOpen ? "" : " · Tap to copy"}
         </Text>
       </Pressable>
