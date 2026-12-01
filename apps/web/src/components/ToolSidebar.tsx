@@ -60,6 +60,7 @@ import { useStatusSignal } from "./statusSources/StatusSources";
 import { StatusSourceDot } from "./statusSources/StatusSourceIcon";
 import { useRouteDraft, useSideAreaDetailsSetter, useSideAreaThreadRef } from "./threadToolsHost";
 import {
+  INITIAL_SIDE_AREA,
   SIDE_AREA_WIDE_MEDIA_QUERY,
   canHideView,
   describeLockedThread,
@@ -373,11 +374,15 @@ function SideArea({
   maximizedWidth: number;
   besideStrip: boolean;
 }) {
-  const view = useToolSidebarStore((state) => state.view);
+  const storedView = useToolSidebarStore((state) => state.view);
   const locked = useToolSidebarStore((state) => state.locked);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
-  const definition = viewDefinition(view);
   const threadRef = useSideAreaThreadRef();
+  // A stored view this connection may not use opens as the default view, as an unknown id does.
+  const view = useUnavailableViews(threadRef).includes(storedView)
+    ? INITIAL_SIDE_AREA.view
+    : storedView;
+  const definition = viewDefinition(view);
   // Tiles belong to the thread on screen, so a view moves into that thread's tiles.
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),

@@ -1,8 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   MessageId,
   ThreadId,
   WS_METHODS,
+  type AuthEnvironmentScope,
   type ThreadWorkspace,
   type WaitingItemSummary,
 } from "@t3tools/contracts";
@@ -92,6 +95,7 @@ async function mountApp(
   width: number,
   path?: string,
   restore?: () => Promise<void>,
+  scopes?: ReadonlyArray<AuthEnvironmentScope>,
 ) {
   const stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
@@ -101,7 +105,9 @@ async function mountApp(
   useThreadContextSidebarStore.setState(useThreadContextSidebarStore.getInitialState());
   await restore?.();
   useRightPanelStore.setState({ byThreadKey: {} });
-  stack.use(installFakeEnvironment(threads, { messageBookmarks: true }));
+  stack.use(
+    installFakeEnvironment(threads, { messageBookmarks: true, ...(scopes ? { scopes } : {}) }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1029,4 +1035,21 @@ it("puts Alerts first and opens it at full width and as a tile", async () => {
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   await expect.element(screen.getByRole("tab", { name: "Alerts", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
+});
+
+it("opens a restored Throughput panel as Details on a connection without diagnostics", async () => {
+  const { stack, screen } = await mountApp(
+    [threadWithHistory("no-diagnostics", 1)],
+    1280,
+    undefined,
+    async () => {
+      useToolSidebarStore.setState({ open: true, pinned: true, view: "throughput" });
+    },
+    [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  );
+  await using _app = stack;
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Details" })).toBeVisible();
+  expect(panel.getByRole("heading", { name: "Throughput" }).query()).toBeNull();
+  expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
 });

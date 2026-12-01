@@ -7,7 +7,7 @@ import { observeResize } from "../../lib/observeResize";
 import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
 import { DeferEnvironmentQueries } from "../../state/query";
 import { getTileGroups } from "../../threadTileLayout";
-import { viewDefinition } from "../../views/viewRegistry";
+import { useUnavailableViews, viewDefinition } from "../../views/viewRegistry";
 import { viewTileThread, type ViewSurface } from "../../views/viewTiles.logic";
 import { useTileDetailsSetter } from "../threadToolsHost";
 import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
@@ -33,6 +33,8 @@ export function ViewTile(props: {
 function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedThreadRef }) {
   const definition = viewDefinition(surface.viewId);
   const thread = viewTileThread(surface, owner);
+  // The tile stays in the saved layout, so it returns when the connection gains the grant.
+  const unavailable = useUnavailableViews(thread ?? owner).includes(surface.viewId);
   const lockedState = useLockedThreadState(surface.threadRef ?? null);
   const ownerKey = scopedThreadKey(owner);
   const [deferred, setDeferred] = useState(() => settledWorkspaceKey !== ownerKey);
@@ -115,15 +117,21 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
           className="flex shrink-0 items-center justify-end gap-1 border-b px-1.5 py-1 empty:hidden"
         />
       )}
-      <DeferEnvironmentQueries value={deferred}>
-        {definition.render({
-          target: { threadRef: thread ?? owner, draft: null },
-          layout,
-          host: "tile",
-          width,
-          slots: { actions, setDetails },
-        })}
-      </DeferEnvironmentQueries>
+      {unavailable ? (
+        <p className="p-3 text-muted-foreground text-sm">
+          {definition.title} is not available on this connection.
+        </p>
+      ) : (
+        <DeferEnvironmentQueries value={deferred}>
+          {definition.render({
+            target: { threadRef: thread ?? owner, draft: null },
+            layout,
+            host: "tile",
+            width,
+            slots: { actions, setDetails },
+          })}
+        </DeferEnvironmentQueries>
+      )}
     </div>
   );
 }
