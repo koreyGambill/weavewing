@@ -14,6 +14,7 @@ import type {
   ElementContextSource,
   EnvironmentId,
   ProjectId,
+  ResponseContextRecord,
   ScopedThreadRef,
   WaitingItemContextRecord,
 } from "@t3tools/contracts";
@@ -453,7 +454,9 @@ export function ComposerContextSheet(props: {
 }
 
 /** A question reference in a sent message shows its question; anything else shows `fallback`. */
-function SentRecordSections(props: { readonly record: ComposerContextRecord }) {
+function SentRecordSections(props: {
+  readonly record: WaitingItemContextRecord | ResponseContextRecord;
+}) {
   return (
     <>
       {sentContextSections(props.record).map((section, index) =>
