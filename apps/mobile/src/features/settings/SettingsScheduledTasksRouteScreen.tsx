@@ -1230,6 +1230,13 @@ function TaskForm({
     }
     const limitsEdited = draftOffersLimits(draft) && editedLimitFields(draft).length > 0;
     if (limitsEdited) {
+      if (!draftOffersLimits({ task: liveTask ?? draft.task })) {
+        Dialog.alert(
+          "Task changed to a review automation",
+          "Reopen the task to see its current settings.",
+        );
+        return;
+      }
       const livePresentation = appAtomRegistry.get(
         environmentPresentations.presentationAtom(environmentId),
       );
@@ -1874,7 +1881,9 @@ function TaskForm({
             Time uses the environment's time zone, which may differ from your phone's.
           </Text>
         ) : null}
-        {draftOffersLimits(draft) && (offersLimits || editedLimitFields(draft).length > 0) ? (
+        {draftOffersLimits(draft) &&
+        draftOffersLimits({ task: grantTask }) &&
+        (offersLimits || editedLimitFields(draft).length > 0) ? (
           <LimitFields
             limits={draft.limits}
             eventTrigger={draft.schedule.mode === "event"}

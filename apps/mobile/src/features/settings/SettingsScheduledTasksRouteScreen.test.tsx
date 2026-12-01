@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
   AuthOrchestrationReadScope,
+  DEFAULT_REVIEW_TARGETS,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -661,5 +662,24 @@ describe("automation limits", () => {
     await act(async () => button("Save changes").click());
     expect(mocks.upsert).not.toHaveBeenCalled();
     expect(mocks.alert).toHaveBeenCalledWith("Limits are not available here", expect.any(String));
+  });
+
+  it("does not overwrite limits after the task becomes a review automation", async () => {
+    act(() => editWithLimits(stored));
+    mocks.tasks = [
+      {
+        ...mocks.tasks[0]!,
+        agent: {
+          type: "review",
+          kind: "standards",
+          rules: [{ id: "sample", title: "Sample rule", instructions: "Review the result" }],
+          targets: DEFAULT_REVIEW_TARGETS,
+          delivery: "alerts",
+        },
+      },
+    ];
+    act(() => setLimit("maxCostUsd", "2"));
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
   });
 });
