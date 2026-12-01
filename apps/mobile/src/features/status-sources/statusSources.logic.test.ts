@@ -17,7 +17,6 @@ import {
   statusSourceChangeErrorMessage,
   statusSourceEditDraft,
   statusSourceEditInput,
-  statusSourceSaveErrorMessage,
   statusEnvironmentResult,
   statusScreenView,
   statusItemPresentation,
@@ -316,6 +315,90 @@ describe("statusSourceEditInput", () => {
     ).toBe("save");
   });
 
+  it("omits a blank URL and headers so the server keeps what it stores", () => {
+    const credentialedHttp = withConfig({ hasCredentials: true });
+    const draft = { ...statusSourceEditDraft(credentialedHttp), name: "Renamed" };
+    expect(draft).toMatchObject({ target: "", headers: "" });
+    expect(statusSourceEditInput(credentialedHttp, { ...draft, target: "  ", headers: " \n " }))
+      .toEqual({
+        kind: "save",
+        input: { id: "ci", name: "Renamed", kind: "http-health", icon: "activity" },
+      });
+  });
+
+  it("replaces the URL and every header, or clears headers with an empty object", () => {
+    const wing = withConfig({ kind: "wing-status" });
+    const draft = statusSourceEditDraft(wing);
+    expect(
+      statusSourceEditInput(wing, {
+        ...draft,
+        target: " http://127.0.0.1:4791/api/status ",
+        headers: '{\n  "X-Fixture-Token": "fake-token-a"\n}',
+      }),
+    ).toEqual({
+      kind: "save",
+      input: {
+        id: "ci",
+        name: "CI",
+        kind: "wing-status",
+        icon: "activity",
+        target: "http://127.0.0.1:4791/api/status",
+        headers: { "X-Fixture-Token": "fake-token-a" },
+      },
+    });
+    expect(statusSourceEditInput(wing, { ...draft, headers: "{}" })).toEqual({
+      kind: "save",
+      input: { id: "ci", name: "CI", kind: "wing-status", icon: "activity", headers: {} },
+    });
+  });
+
+  it("refuses malformed URLs and headers with copy that never repeats the input", () => {
+    const draft = statusSourceEditDraft(source());
+    const tooMany = Object.fromEntries(
+      Array.from({ length: 33 }, (_, index) => [`X-Fake-${index}`, "fake-value"]),
+    );
+    for (const invalid of [
+      { target: "ftp://127.0.0.1/fake-secret-path" },
+      { target: "fake-secret-host/health" },
+      { target: `http://127.0.0.1/${"x".repeat(8192)}` },
+      { headers: '{"X-Fake": "fake-secret-value"' },
+      { headers: '["fake-secret-value"]' },
+      { headers: '"fake-secret-value"' },
+      { headers: "null" },
+      { headers: '{"X-Fake": 1}' },
+      { headers: JSON.stringify(tooMany) },
+      { headers: JSON.stringify({ ["x".repeat(201)]: "fake-secret-value" }) },
+      { headers: JSON.stringify({ "X-Fake": "x".repeat(8193) }) },
+      { headers: JSON.stringify({ "X-Fake": "fake-secret-value\r\nX-Injected: 1" }) },
+      { headers: JSON.stringify({ "X-Fake\n": "fake-secret-value" }) },
+    ]) {
+      const result = statusSourceEditInput(source(), { ...draft, ...invalid });
+      expect(result.kind).toBe("invalid");
+      expect(JSON.stringify(result)).not.toMatch(/fake-secret|X-Fake|xxxx/);
+    }
+    const atBounds = Object.fromEntries(
+      Array.from({ length: 32 }, (_, index) => [`${index}`.padEnd(200, "n"), "v".repeat(8192)]),
+    );
+    expect(
+      statusSourceEditInput(source(), { ...draft, headers: JSON.stringify(atBounds) }).kind,
+    ).toBe("save");
+  });
+
+  it("never sends a URL or headers for command and webhook sources", () => {
+    for (const kind of ["command", "webhook"] as const) {
+      const other = withConfig({ kind, target: "" });
+      const draft = {
+        ...statusSourceEditDraft(other),
+        name: "Renamed",
+        target: "http://127.0.0.1:8080/health",
+        headers: '{"X-Fixture-Token": "fake-token-a"}',
+      };
+      const result = statusSourceEditInput(other, draft);
+      expect(result.kind === "save" && ("target" in result.input || "headers" in result.input))
+        .toBe(false);
+    }
+  });
+
   it("ignores timings for a webhook source, which is never polled", () => {
     const webhook = withConfig({ kind: "webhook", target: "" });
     const draft = { ...statusSourceEditDraft(webhook), intervalSeconds: "x", name: "Pushes" };
@@ -323,17 +406,6 @@ describe("statusSourceEditInput", () => {
       kind: "save",
       input: { id: "ci", name: "Pushes", kind: "webhook", icon: "activity" },
     });
-  });
-});
-
-describe("statusSourceSaveErrorMessage", () => {
-  it("explains a source removed on the server", () => {
-    expect(
-      statusSourceSaveErrorMessage(new StatusSourcesError({ operation: "source-not-found" })),
-    ).toBe("This source was removed on the server.");
-    expect(
-      statusSourceSaveErrorMessage(new Error("This connection requires settings.write.")),
-    ).toBe("This connection requires settings.write.");
   });
 });
 
@@ -448,6 +520,7 @@ describe("statusSourceChangeErrorMessage", () => {
     expect(message("source-limit")).toBe(
       "This server already runs as many status checks as it allows.",
     );
+    expect(message("invalid-headers")).toBe("The server did not accept these headers.");
     expect(message("source-not-found")).toBe("This check was already removed on the server.");
     expect(message("persist")).toBe("Fallback.");
     expect(

@@ -5,6 +5,8 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   canEdit: true,
+  hostReady: true,
+  live: null as StatusSource | null,
   save: vi.fn(),
   permissionInputs: [] as Array<unknown>,
   closed: 0,
@@ -50,6 +52,7 @@ vi.mock("../../components/ui/Notice", () => ({
   Notice: ({ message }: { message: string }) => <span role="alert">{message}</span>,
 }));
 vi.mock("../../state/status-sources", () => ({
+  readRemovableStatusSource: () => (harness.hostReady ? harness.live : null),
   upsertStatusSource: {
     permissionAtom: (_environmentId: unknown, input: unknown) => {
       harness.permissionInputs.push(input);
@@ -97,6 +100,8 @@ function source(config: Partial<StatusSource["config"]> = {}): StatusSource {
 
 beforeEach(() => {
   harness.canEdit = true;
+  harness.hostReady = true;
+  harness.live = null;
   harness.save.mockReset();
   harness.permissionInputs = [];
   harness.closed = 0;
@@ -106,7 +111,8 @@ async function openSheet(initial: StatusSource) {
   const container = document.createElement("div");
   const root = createRoot(container);
   const render = (live: StatusSource | null) =>
-    act(async () =>
+    act(async () => {
+      harness.live = live;
       root.render(
         <StatusSourceEditSheet
           environmentId={laptop}
@@ -114,14 +120,17 @@ async function openSheet(initial: StatusSource) {
           initialSource={initial}
           onClose={() => harness.closed++}
         />,
-      ),
-    );
+      );
+    });
   await render(initial);
+  const input = (label: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
   const button = (label: string) =>
     Array.from(container.querySelectorAll("button")).find((node) => node.textContent === label)!;
   return {
     container,
     render,
+    input,
     button,
     press: (label: string) => act(async () => button(label).click()),
     type: (label: string, value: string) =>
@@ -137,12 +146,14 @@ async function openSheet(initial: StatusSource) {
   };
 }
 
-it("saves the edited name and timing while leaving a live change to the timeout alone", async () => {
+it("saves the edited name and timing while leaving live timeout, URL and header changes alone", async () => {
   await using sheet = await openSheet(source());
   harness.save.mockResolvedValue(source({ name: "Nightly" }));
   await sheet.type("Name", "Nightly");
   await sheet.type("Interval (seconds)", "300");
-  await sheet.render(source({ timeoutSeconds: 20 }));
+  await sheet.render(
+    source({ timeoutSeconds: 20, target: "https://other.example.com/", hasCredentials: false }),
+  );
   await sheet.press("Save");
   expect(harness.save).toHaveBeenCalledExactlyOnceWith({
     environmentId: laptop,
@@ -186,12 +197,17 @@ it("rejects an out-of-range timeout without a request", async () => {
   expect(sheet.container.textContent).toContain("Use a timeout of 1 to 60 seconds.");
 });
 
-it("keeps the draft open with the reason when the server rejects the save", async () => {
+it("keeps the draft open with neutral copy when the server rejects the save", async () => {
   await using sheet = await openSheet(source());
-  harness.save.mockRejectedValue(new StatusSourcesError({ operation: "source-not-found" }));
+  harness.save.mockRejectedValueOnce(new StatusSourcesError({ operation: "invalid-headers" }));
   await sheet.type("Name", "Renamed");
+  await sheet.type("Request headers (JSON)", '{"X-Fixture-Token": "fake-token-a"}');
   await sheet.press("Save");
-  expect(sheet.container.textContent).toContain("This source was removed on the server.");
+  expect(sheet.container.textContent).toContain("The server did not accept these headers.");
+  harness.save.mockRejectedValueOnce(new Error("rejected fake-token-a for X-Fixture-Token"));
+  await sheet.press("Save");
+  expect(sheet.container.textContent).toContain("Could not save the check. Try again.");
+  expect(sheet.container.querySelector('[role="alert"]')?.textContent).not.toContain("fake-token");
   expect(sheet.container.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe(
     "Renamed",
   );
@@ -224,8 +240,76 @@ it("keeps a live rename when editing only the timing of a source with a padded n
   });
 });
 
-it("offers no timing fields for a webhook source", async () => {
-  await using sheet = await openSheet(source({ kind: "webhook", target: "" }));
-  expect(sheet.container.querySelector('input[aria-label="Interval (seconds)"]')).toBeNull();
-  expect(sheet.container.querySelector('input[aria-label="Timeout (seconds)"]')).toBeNull();
+it("offers no timing fields for a webhook source and no URL or headers for command or webhook", async () => {
+  await using webhook = await openSheet(source({ kind: "webhook", target: "" }));
+  expect(webhook.input("Interval (seconds)")).toBeNull();
+  expect(webhook.input("Timeout (seconds)")).toBeNull();
+  await using command = await openSheet(source({ kind: "command", target: "" }));
+  for (const sheet of [webhook, command]) {
+    expect(sheet.input("Replacement URL")).toBeNull();
+    expect(sheet.input("Request headers (JSON)")).toBeNull();
+  }
+});
+
+it("starts the URL and headers blank and replaces both only when filled", async () => {
+  await using sheet = await openSheet(source());
+  expect(sheet.input("Replacement URL")?.value).toBe("");
+  expect(sheet.input("Request headers (JSON)")?.value).toBe("");
+  expect(sheet.container.textContent).toContain("Current URL origin");
+  harness.save.mockResolvedValue(source());
+  await sheet.type("Replacement URL", "http://127.0.0.1:8080/health-b");
+  await sheet.type("Request headers (JSON)", '{"X-Fixture-Token": "fake-token-a"}');
+  await sheet.press("Save");
+  expect(harness.save).toHaveBeenCalledExactlyOnceWith({
+    environmentId: laptop,
+    input: {
+      id: "ci",
+      name: "CI",
+      kind: "http-health",
+      icon: "activity",
+      target: "http://127.0.0.1:8080/health-b",
+      headers: { "X-Fixture-Token": "fake-token-a" },
+    },
+  });
+});
+
+it("clears saved headers with an empty object", async () => {
+  await using sheet = await openSheet(source());
+  harness.save.mockResolvedValue(source({ hasCredentials: false }));
+  await sheet.type("Request headers (JSON)", "{}");
+  await sheet.press("Save");
+  expect(harness.save).toHaveBeenCalledExactlyOnceWith({
+    environmentId: laptop,
+    input: { id: "ci", name: "CI", kind: "http-health", icon: "activity", headers: {} },
+  });
+});
+
+it("rejects malformed headers without a request or repeating them", async () => {
+  await using sheet = await openSheet(source());
+  await sheet.type("Request headers (JSON)", '{"X-Fixture-Token": "fake-token-a"');
+  await sheet.press("Save");
+  expect(harness.save).not.toHaveBeenCalled();
+  const alert = sheet.container.querySelector('[role="alert"]')?.textContent;
+  expect(alert).toBe("Headers must be a JSON object with string values.");
+  expect(sheet.input("Request headers (JSON)")?.value).toBe('{"X-Fixture-Token": "fake-token-a"');
+});
+
+it("refuses to save once the server disconnects, keeping the draft", async () => {
+  await using sheet = await openSheet(source());
+  await sheet.type("Request headers (JSON)", "{}");
+  harness.hostReady = false;
+  await sheet.press("Save");
+  expect(harness.save).not.toHaveBeenCalled();
+  expect(sheet.container.textContent).toContain("not connected or no longer allows status checks");
+  expect(sheet.input("Request headers (JSON)")?.value).toBe("{}");
+  expect(harness.closed).toBe(0);
+});
+
+it("refuses a replacement once the source changed kind while open", async () => {
+  await using sheet = await openSheet(source());
+  await sheet.type("Replacement URL", "http://127.0.0.1:8080/health-b");
+  await sheet.render(source({ kind: "wing-status" }));
+  await sheet.press("Save");
+  expect(harness.save).not.toHaveBeenCalled();
+  expect(sheet.container.textContent).toContain("This source changed type.");
 });
