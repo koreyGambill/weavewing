@@ -399,10 +399,16 @@ describe("statusSourceAddInput", () => {
   });
 
   it("accepts http and https URLs and rejects other or malformed targets", () => {
-    expect(statusSourceAddInput({ ...draft, target: "https://status.example.test/health" }, true).kind).toBe(
-      "save",
-    );
-    for (const target of ["", "   ", "status.example.test/health", "ftp://127.0.0.1/status", "http//x"]) {
+    expect(
+      statusSourceAddInput({ ...draft, target: "https://status.example.test/health" }, true).kind,
+    ).toBe("save");
+    for (const target of [
+      "",
+      "   ",
+      "status.example.test/health",
+      "ftp://127.0.0.1/status",
+      "http//x",
+    ]) {
       expect(statusSourceAddInput({ ...draft, target }, true)).toEqual({
         kind: "invalid",
         message: "Enter an http or https URL.",

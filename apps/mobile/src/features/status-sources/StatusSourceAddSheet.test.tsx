@@ -77,23 +77,26 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
   ),
 }));
 vi.mock("../settings/components/SettingsSection", () => ({
-  SettingsSection: ({ children }: { children: ReactNode }) => children,
+  SettingsSection: ({ children, title }: { children: ReactNode; title?: string }) => (
+    <section aria-label={title}>{children}</section>
+  ),
 }));
-vi.mock("../settings/components/SettingsSelectRow", () => ({
-  SettingsSelectRow: (props: {
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: (props: {
     label: string;
-    value: string;
-    actions: ReadonlyArray<{ id: string; title: string }>;
-    onSelect: (id: string) => void;
+    selected: boolean;
+    disabled?: boolean;
+    onPress: () => void;
   }) => (
-    <span>
-      {`${props.label}: ${props.value}`}
-      {props.actions.map((action) => (
-        <button key={action.id} type="button" onClick={() => props.onSelect(action.id)}>
-          {`Pick ${action.title}`}
-        </button>
-      ))}
-    </span>
+    <button
+      type="button"
+      role="radio"
+      aria-checked={props.selected}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.label}
+    </button>
   ),
 }));
 vi.mock("../../state/status-sources", () => ({
@@ -173,8 +176,8 @@ async function fill(sheet: Awaited<ReturnType<typeof openSheet>>) {
 it("adds a first source to the only destination and closes for the live list to show it", async () => {
   await using sheet = await openSheet([laptop]);
   harness.save.mockResolvedValue({});
-  expect(sheet.container.textContent).toContain("Runs on: Laptop");
-  expect(sheet.container.textContent).not.toContain("Pick Laptop");
+  expect(sheet.container.querySelector('[aria-label="Runs on"]')?.textContent).toContain("Laptop");
+  expect(sheet.container.querySelector('[role="radio"]')).toBeNull();
   await fill(sheet);
   await sheet.press("HTTP health");
   await sheet.press("Add check");
@@ -195,10 +198,15 @@ it("adds a first source to the only destination and closes for the live list to 
 it("sends to the destination chosen among several and offers sharing only where served", async () => {
   await using sheet = await openSheet([laptop, desktop]);
   harness.save.mockResolvedValue({});
+  expect(sheet.container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
+    "Laptop",
+  );
   expect(sheet.container.textContent).toContain("Share with linked machines");
   await sheet.press("Share with linked machines");
-  await sheet.press("Pick Desktop");
-  expect(sheet.container.textContent).toContain("Runs on: Desktop");
+  await sheet.press("Desktop");
+  expect(sheet.container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
+    "Desktop",
+  );
   expect(sheet.container.textContent).not.toContain("Share with linked machines");
   await fill(sheet);
   await sheet.press("Add check");
@@ -212,7 +220,7 @@ it("refuses with the inputs kept when the destination drops out of the live list
   await using sheet = await openSheet([laptop, desktop]);
   await fill(sheet);
   await sheet.render([desktop]);
-  expect(sheet.container.textContent).toContain("Runs on: Choose an environment");
+  expect(sheet.container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
   expect(sheet.button("Add check").disabled).toBe(true);
   await sheet.press("Add check");
   expect(harness.save).not.toHaveBeenCalled();

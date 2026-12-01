@@ -6,13 +6,11 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 
-import {
-  EnvironmentMachineSymbol,
-  ENVIRONMENT_MACHINE_SYMBOLS,
-} from "../../components/EnvironmentMachineSymbol";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -20,7 +18,6 @@ import { Sheet } from "../../components/ui/Sheet";
 import { readStatusSourceHostReady, upsertStatusSource } from "../../state/status-sources";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { SettingsSelectRow } from "../settings/components/SettingsSelectRow";
 import { StatusSourceField } from "./StatusSourceEditSheet";
 import {
   statusSourceAddDraft,
@@ -125,34 +122,31 @@ export function StatusSourceAddSheet(props: {
         }
       >
         {error ? <Notice tone="danger" icon="exclamationmark.triangle" message={error} /> : null}
-        <SettingsSection>
-          <SettingsSelectRow
-            label="Runs on"
-            value={destination?.label ?? "Choose an environment"}
-            valueIcon={
-              destination ? (
-                <EnvironmentMachineSymbol
-                  kind={destination.machineKind}
-                  size={18}
-                  tintColorClassName="accent-foreground-muted"
-                />
-              ) : undefined
-            }
-            actions={
-              pending || (props.destinations.length < 2 && destination !== null)
-                ? []
-                : props.destinations.map((entry) => ({
-                    id: entry.environmentId,
-                    title: entry.label,
-                    image: ENVIRONMENT_MACHINE_SYMBOLS[entry.machineKind],
-                    state: entry.environmentId === draft.environmentId ? "on" : undefined,
-                  }))
-            }
-            onSelect={(id) => {
-              const entry = props.destinations.find((candidate) => candidate.environmentId === id);
-              if (entry) edit({ environmentId: entry.environmentId });
-            }}
-          />
+        <SettingsSection title="Runs on">
+          {props.destinations.length > 1 ||
+          (destination === null && props.destinations.length > 0) ? (
+            props.destinations.map((entry, index) => (
+              <ListChoiceRow
+                key={entry.environmentId}
+                label={entry.label}
+                leading={
+                  <EnvironmentMachineSymbol
+                    kind={entry.machineKind}
+                    size={18}
+                    tintColorClassName="accent-foreground-muted"
+                  />
+                }
+                selected={entry.environmentId === draft.environmentId}
+                separated={index > 0}
+                disabled={pending}
+                onPress={() => edit({ environmentId: entry.environmentId })}
+              />
+            ))
+          ) : (
+            <Text className="px-4 py-3 text-base text-foreground">
+              {destination?.label ?? "No environments available"}
+            </Text>
+          )}
           {destination?.sharing ? (
             <View className="border-t border-border-subtle">
               <ListToggleRow
