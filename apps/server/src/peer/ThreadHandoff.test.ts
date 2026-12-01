@@ -40,6 +40,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 const now = "2026-11-30T10:00:00.000Z";
@@ -338,7 +339,9 @@ type StopBehavior =
 
 const stopFirstScenario = (
   behavior: StopBehavior,
-  receiver: { readonly checkAnswer: unknown } = { checkAnswer: { accepted: true } },
+  receiver: { readonly checkAnswer: unknown; readonly hold?: boolean } = {
+    checkAnswer: { accepted: true },
+  },
 ) => {
   const commands: OrchestrationV2ServerCommand[] = [];
   const forceStops: Array<{ readonly threadId: ThreadId; readonly runId?: RunId }> = [];
@@ -346,6 +349,8 @@ const stopFirstScenario = (
   const remoteThread = ThreadId.make("arrived");
   const stopRequested = Deferred.makeUnsafe<void>();
   const readAfterStop = Deferred.makeUnsafe<void>();
+  const checkStarted = Deferred.makeUnsafe<void>();
+  const releaseCheck = Deferred.makeUnsafe<void>();
   const layer = layerFor({
     threads: (sink, projections) => ({
       getThreadSnapshot: (id) =>
@@ -359,6 +364,18 @@ const stopFirstScenario = (
         ),
       dispatch: (command) =>
         Effect.gen(function* () {
+          if (command.type === "thread.stop" && command.onlyIfUnchanged !== undefined) {
+            const { projection } = yield* projections
+              .getThreadSnapshot(command.threadId)
+              .pipe(Effect.orDie);
+            // The decider's own check, which runs with the stop in the thread's command order.
+            if (!threadUnchangedSince(projection, command.onlyIfUnchanged)) {
+              return yield* new Orchestrator.OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+              });
+            }
+          }
           commands.push(command);
           if (command.type === "thread.stop") {
             if (behavior === "stop-settles") {
@@ -391,6 +408,10 @@ const stopFirstScenario = (
         if (!check) {
           return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
         }
+        if (receiver.hold === true) {
+          yield* Deferred.succeed(checkStarted, undefined);
+          yield* Deferred.await(releaseCheck);
+        }
         if (isMcpFailure(receiver.checkAnswer)) return yield* receiver.checkAnswer;
         // The peer client decodes the answer with the caller's schema, as here.
         expect(request.success).toBe(ThreadHandoffAcceptance);
@@ -406,7 +427,17 @@ const stopFirstScenario = (
         return accepted as typeof request.success.Type;
       }),
   });
-  return { commands, forceStops, peerActions, remoteThread, stopRequested, readAfterStop, layer };
+  return {
+    commands,
+    forceStops,
+    peerActions,
+    remoteThread,
+    stopRequested,
+    readAfterStop,
+    checkStarted,
+    releaseCheck,
+    layer,
+  };
 };
 
 const receiveThread = (...runs: ReadonlyArray<OrchestrationV2Run["status"]>) =>
@@ -432,7 +463,7 @@ const commandTypes = (commands: ReadonlyArray<OrchestrationV2ServerCommand>) =>
 it.effect("stops a busy thread before handing it off only when asked", () => {
   const scenario = stopFirstScenario("stop-settles");
   return Effect.gen(function* () {
-    const { handoff, request } = yield* receiveThread("running");
+    const { handoff, threadId, request } = yield* receiveThread("running");
 
     const { stopFirst: _, ...withoutStop } = request;
     const refusal = yield* handoff.move(withoutStop).pipe(Effect.flip);
@@ -448,6 +479,9 @@ it.effect("stops a busy thread before handing it off only when asked", () => {
     });
     expect(scenario.peerActions).toEqual(["check", "handoff"]);
     expect(commandTypes(scenario.commands)).toEqual(["thread.stop", "thread.archive"]);
+    expect(scenario.commands[0]).toMatchObject({
+      onlyIfUnchanged: { projectId: project.id, latestRunId: run(threadId, 1, "running").id },
+    });
     expect(scenario.forceStops).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
 });
@@ -499,12 +533,53 @@ it.effect("refuses a thread with a queued follow-up before stopping it", () => {
     const { handoff, request } = yield* receiveThread("running", "queued");
     const refusal = yield* handoff.move(request).pipe(Effect.flip);
     expect(refusal.message).toBe(
-      "Wait for the thread and its background work to finish before continuing it elsewhere.",
+      "Send or remove this thread's queued message first, then try again.",
     );
     expect(scenario.commands).toEqual([]);
     expect(scenario.peerActions).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
 });
+
+it.effect("stops nothing when the thread changes while the destination checks it", () =>
+  Effect.forEach(
+    [
+      {
+        kind: "replacement",
+        message:
+          "The thread changed while the other machine was checking it, so it was not stopped. Try again.",
+      },
+      {
+        kind: "follow-up",
+        message: "Send or remove this thread's queued message first, then try again.",
+      },
+    ],
+    ({ kind, message }) => {
+      const scenario = stopFirstScenario("stop-settles", {
+        checkAnswer: { accepted: true },
+        hold: true,
+      });
+      return Effect.gen(function* () {
+        const { handoff, sink, threadId, request } = yield* receiveThread("running");
+        const moving = yield* handoff.move(request).pipe(Effect.forkChild);
+        yield* Deferred.await(scenario.checkStarted);
+        if (kind === "replacement") {
+          yield* writeRun(sink, run(threadId, 1, "completed"));
+          yield* writeRun(sink, run(threadId, 2, "running"));
+        } else {
+          yield* writeRun(sink, run(threadId, 2, "queued"));
+        }
+        yield* Deferred.succeed(scenario.releaseCheck, undefined);
+
+        const refusal = yield* Fiber.join(moving).pipe(Effect.flip);
+        expect(refusal.message).toBe(message);
+        expect(scenario.commands).toEqual([]);
+        expect(scenario.forceStops).toEqual([]);
+        expect(scenario.peerActions).toEqual(["check"]);
+      }).pipe(Effect.provide(scenario.layer));
+    },
+    { discard: true },
+  ),
+);
 
 it.effect("force stops the turn Stop targeted when Stop does not settle it", () => {
   const scenario = stopFirstScenario("force-stop-settles");

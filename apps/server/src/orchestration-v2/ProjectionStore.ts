@@ -2030,6 +2030,7 @@ export function threadShellFromProjection(
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     workInFlight: threadWorkInFlight(projection),
+    hasQueuedRun: projection.runs.some((run) => run.status === "queued"),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
@@ -2178,6 +2179,7 @@ type ShellThreadState = {
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly workInFlight: boolean;
+  readonly hasQueuedRun: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
@@ -2379,6 +2381,7 @@ function shellFromState(input: {
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     workInFlight: input.state.workInFlight,
+    hasQueuedRun: input.state.hasQueuedRun,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
@@ -8718,6 +8721,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE r.thread_id = t.thread_id
                   -- Every non-terminal status, listed so the lookup seeks instead of scanning.
                   AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+                -- A queued run comes first, so this one value also answers hasQueuedRun.
+                ORDER BY r.status = 'queued' DESC
                 LIMIT 1
               ) AS unfinished_run_status,
               (
@@ -9437,6 +9442,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               row.active_subagent_status === null ? [] : [{ status: row.active_subagent_status }],
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
+          hasQueuedRun: row.unfinished_run_status === "queued",
           activityRunStartedAt:
             row.activity_run_started_at === null
               ? null

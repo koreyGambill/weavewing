@@ -1,4 +1,9 @@
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  type ProjectId,
+  type OrchestrationV2Subagent,
+  type RunId,
+} from "@t3tools/contracts";
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -33,5 +38,47 @@ export function threadWorkInFlight(
     threadHasUnfinishedWork(records) ||
     records.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
     records.providerThreads.some(({ pendingBackgroundTasks }) => !!pendingBackgroundTasks?.length)
+  );
+}
+
+type StartedRuns = ReadonlyArray<{
+  readonly id: RunId;
+  readonly status: string;
+  readonly ordinal: number;
+}>;
+
+/** The latest run that started, or null; a queued run has not started. */
+export function latestStartedRunId(runs: StartedRuns): RunId | null {
+  let latest: StartedRuns[number] | undefined;
+  for (const run of runs) {
+    if (run.status !== "queued" && (latest === undefined || run.ordinal > latest.ordinal)) {
+      latest = run;
+    }
+  }
+  return latest?.id ?? null;
+}
+
+/** What a handoff saw before it asked the other machine; a Stop it sends needs all of it to hold. */
+export interface ThreadStopExpectation {
+  readonly projectId: ProjectId;
+  readonly latestRunId: RunId | null;
+}
+
+export function threadStopExpectation(records: {
+  readonly thread: { readonly projectId: ProjectId };
+  readonly runs: StartedRuns;
+}): ThreadStopExpectation {
+  return { projectId: records.thread.projectId, latestRunId: latestStartedRunId(records.runs) };
+}
+
+/** Same project, nothing queued, and no run started since the expectation was taken. */
+export function threadUnchangedSince(
+  records: Parameters<typeof threadStopExpectation>[0],
+  expected: ThreadStopExpectation,
+): boolean {
+  return (
+    records.thread.projectId === expected.projectId &&
+    !records.runs.some((run) => run.status === "queued") &&
+    latestStartedRunId(records.runs) === expected.latestRunId
   );
 }

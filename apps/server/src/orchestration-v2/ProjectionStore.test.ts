@@ -110,13 +110,15 @@ const traceSqlStatements = () => {
 };
 
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
-/** The handoff status the stored shell and the in-memory shell publish for a thread. */
-const workInFlight = Effect.fnUntraced(function* (threadId: ThreadId) {
+/** A handoff status the stored shell and the in-memory shell publish for a thread. */
+const handoffStatus = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  key: "workInFlight" | "hasQueuedRun",
+) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   return [
-    (yield* store.getThreadShell(threadId))?.workInFlight,
-    ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
-      .workInFlight,
+    (yield* store.getThreadShell(threadId))?.[key],
+    ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))[key],
   ];
 });
 
@@ -1593,6 +1595,7 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       payload: held,
     });
     assert.isFalse(yield* store.canStartQueuedRun(threadId));
+    assert.deepEqual(yield* handoffStatus(threadId, "hasQueuedRun"), [true, true]);
 
     const wake = { ...run, id: RunId.make("held-queue:wake"), ordinal: 2 };
     for (const status of ["running", "queued", "completed"] as const) {
@@ -1604,6 +1607,8 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
         payload: { ...wake, status },
       });
       assert.equal(yield* store.canStartQueuedRun(threadId), status === "queued");
+      // A running turn beside the held one still reports the queue.
+      assert.deepEqual(yield* handoffStatus(threadId, "hasQueuedRun"), [true, true]);
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
   }).pipe(Effect.provide(layerTest)),
@@ -7189,6 +7194,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       for (const lookup of activeRunLookups) {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");
       }
+      // The active-subagent lookup for workInFlight seeks by thread instead of scanning tasks.
+      const subagentLookups = plan.filter((detail) => detail.includes(" subagent "));
+      assert.lengthOf(subagentLookups, 1);
+      assert.match(
+        subagentLookups[0] ?? "",
+        /^SEARCH subagent USING (COVERING )?INDEX .*\(thread_id=\?/,
+      );
       const lastExecutedIndex = plan.findIndex((detail) =>
         detail.includes("orchestration_v2_projection_runs_last_executed_idx"),
       );
@@ -11932,7 +11944,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       ]);
       assert.equal(yield* phase, "running");
       // A watch is the thread's own wait, not work a handoff would stop.
-      assert.deepEqual(yield* workInFlight(threadId), [false, false]);
+      assert.deepEqual(yield* handoffStatus(threadId, "workInFlight"), [false, false]);
 
       yield* syncPullRequests("unwatched", [link]);
       assert.deepEqual((yield* store.getThreadShell(threadId))?.pendingBackgroundTasks, []);
@@ -12041,7 +12053,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         "running",
       );
       // The provider thread holding the monitor is not the thread's active one.
-      assert.deepEqual(yield* workInFlight(threadId), [true, true]);
+      assert.deepEqual(yield* handoffStatus(threadId, "workInFlight"), [true, true]);
 
       yield* store.apply({
         id: EventId.make("event:held-completion:monitor-ended"),
@@ -12053,7 +12065,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload: { ...providerThread, pendingBackgroundTasks: [], updatedAt: releasedAt },
       });
       yield* assertShellIndexCoversShells();
-      assert.deepEqual(yield* workInFlight(threadId), [false, false]);
+      assert.deepEqual(yield* handoffStatus(threadId, "workInFlight"), [false, false]);
       const released = yield* store.getThreadShell(threadId);
       const state =
         released && projectThreadAwarenessV2({ environmentId, project, thread: released });

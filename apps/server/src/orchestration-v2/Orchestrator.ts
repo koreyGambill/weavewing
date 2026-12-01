@@ -231,7 +231,7 @@ import {
   canForkFromBusySource,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
-import { threadHasUnfinishedWork } from "./threadWork.ts";
+import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -15836,6 +15836,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     if (projection.thread.deletedAt !== null) return undefined;
+    // Decided with the stop itself, so nothing can start or queue between the check and it.
+    if (
+      command.onlyIfUnchanged !== undefined &&
+      !threadUnchangedSince(projection, command.onlyIfUnchanged)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The thread changed since this Stop was requested, so nothing was stopped.",
+      });
+    }
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||

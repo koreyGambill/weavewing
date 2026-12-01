@@ -454,9 +454,12 @@ machine first confirms it can take the conversation, so a handoff it would
 refuse stops nothing. Then the thread stops, dismissing any question left
 over from an earlier turn, and uses Force stop on the same turn when Stop does
 not end it within 10 seconds. The thread stays where it is, and the dialog says
-why, when it has queued messages, when a new turn starts during the stop, or
-when it still does not stop. The other machine must run a version with this
-check.
+why, when it changes while the other machine checks it, when a new turn starts
+during the stop, or when it still does not stop. The other machine must run a
+version with this check.
+
+A thread with a queued message cannot move until you send or remove that
+message. The dialog says so and leaves the machines disabled.
 
 The source moves to Archived after the destination saves the conversation.
 Open the archived thread to see where it went, or restore it to continue the

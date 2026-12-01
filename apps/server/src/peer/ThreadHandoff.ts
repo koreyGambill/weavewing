@@ -34,7 +34,11 @@ import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { threadWorkInFlight } from "../orchestration-v2/threadWork.ts";
+import {
+  threadStopExpectation,
+  threadUnchangedSince,
+  threadWorkInFlight,
+} from "../orchestration-v2/threadWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -70,6 +74,12 @@ const stopFailed = () =>
   });
 const superseded = () =>
   refused("A new turn started on this thread, so it was not force stopped. Try again.");
+const queuedWork = () =>
+  refused("Send or remove this thread's queued message first, then try again.");
+const changedDuringCheck = () =>
+  refused(
+    "The thread changed while the other machine was checking it, so it was not stopped. Try again.",
+  );
 const BUSY_MESSAGE =
   "Wait for the thread and its background work to finish before continuing it elsewhere.";
 
@@ -229,15 +239,25 @@ const make = Effect.gen(function* () {
   ) {
     const threadId = projection.thread.id;
     const stopped = ThreadManagement.forceStopTarget(projection);
+    // Taken before the other machine's check; Stop refuses if the thread moved on since.
+    const expected = threadStopExpectation(projection);
     const stopFrom = yield* sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
-    yield* threads
+    const stop = yield* threads
       .dispatch({
         type: "thread.stop",
         commandId: CommandId.make(`thread-handoff-stop:${threadId}:${snapshotSequence}`),
         threadId,
         reason: STOP_REASON,
+        onlyIfUnchanged: expected,
       })
-      .pipe(Effect.mapError(stopFailed));
+      .pipe(Effect.result);
+    if (stop._tag === "Failure") {
+      const { projection: current } = yield* snapshotOf(threadId);
+      if (threadUnchangedSince(current, expected)) return yield* stopFailed();
+      return yield* current.runs.some((run) => run.status === "queued")
+        ? queuedWork()
+        : changedDuringCheck();
+    }
     for (const request of questionsStopLeaves(projection)) {
       // One the user answered meanwhile is gone; the re-check below sees any that remains.
       yield* threads
@@ -313,16 +333,17 @@ const make = Effect.gen(function* () {
         let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
         let projectId: ProjectId | undefined;
         const stoppingMessages = historyMessages(projection.visibleTurnItems);
-        if (
+        const stoppable =
           input.stopFirst === true &&
           projection.thread.deletedAt === null &&
           projection.thread.archivedAt === null &&
           !isChildThread(projection.thread) &&
-          threadWorkInFlight(projection) &&
-          // Stop holds a queued follow-up, which the guard below then refuses.
-          !projection.runs.some((run) => run.status === "queued") &&
-          historyFits(stoppingMessages)
-        ) {
+          threadWorkInFlight(projection);
+        // Stop holds a queued follow-up, and the guard below would then refuse it.
+        if (stoppable && projection.runs.some((run) => run.status === "queued")) {
+          return yield* queuedWork();
+        }
+        if (stoppable && historyFits(stoppingMessages)) {
           // Confirm the destination would take it first, so a refused handoff stops nothing.
           projectId = yield* destinationProject(input, projection.thread.projectId);
           const { conversation, ...receiver } = receiverCall({

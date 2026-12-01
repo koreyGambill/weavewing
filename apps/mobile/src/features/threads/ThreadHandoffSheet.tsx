@@ -70,7 +70,9 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const shell = useThreadShell(thread);
-  const stopFirst = shell?.workInFlight === true;
+  // Both handoffs refuse a queued message, so it is named instead of offering a stop.
+  const queued = shell?.hasQueuedRun === true;
+  const stopFirst = !queued && shell?.workInFlight === true;
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the native dismissal fallback when the sheet unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
@@ -121,7 +123,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               ? result.sourceArchived
                 ? "The source thread is archived."
                 : "The destination has the conversation. The source thread is still open."
-              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </Text>
           {result ? (
             connected ? (
@@ -151,7 +153,7 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
                 <Button
                   key={link.environmentId}
                   label={`${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}`}
-                  disabled={pending !== null}
+                  disabled={pending !== null || queued}
                   loading={pending === link.environmentId}
                   onPress={() => void submit(link.environmentId)}
                   fullWidth

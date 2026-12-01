@@ -79,7 +79,9 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ThreadHandoffResult | null>(null);
   const shell = useThreadShell(thread);
-  const stopFirst = shell?.workInFlight === true;
+  // Both handoffs refuse a queued message, so it is named instead of offering a stop.
+  const queued = shell?.hasQueuedRun === true;
+  const stopFirst = !queued && shell?.workInFlight === true;
   const close = () => appAtomRegistry.set(handoffThreadDialogAtom, null);
   const { presentation: destination } = useEnvironmentPresentation(result?.environmentId ?? null);
   const destinationConnected = destination?.connection.phase === "connected";
@@ -129,7 +131,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
               ? result.sourceArchived
                 ? `The conversation is on ${destinationLabel}. The source thread is archived.`
                 : `The conversation is on ${destinationLabel}. The source thread is still open.`
-              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${stopFirst ? " This thread is still working, so it stops first." : ""}`}
+              : `Choose a linked machine with this project. Continue with your text messages in a fresh session. Files and attachments stay here.${queued ? " This thread has a queued message. Send or remove it first." : stopFirst ? " This thread is still working, so it stops first." : ""}`}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -191,7 +193,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                 <Button
                   key={link.environmentId}
                   variant="outline"
-                  disabled={pending !== null}
+                  disabled={pending !== null || queued}
                   onClick={() => void submit(link.environmentId)}
                 >
                   {pending === link.environmentId
