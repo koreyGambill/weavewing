@@ -52,8 +52,11 @@ function ArtifactBrowser(props: {
   const version = chosen?.version ?? null;
   const read = useAnswerArtifact(props.threadRef, props.artifactId, version ?? undefined);
   const view = artifactVersionView(read, version);
-  const latest =
-    version === null && view.kind === "ready" ? view.version.version : (chosen?.latest ?? null);
+  const lastKnownLatest = chosen?.latest ?? null;
+  const latest = version === null && view.kind === "ready" ? view.version.version : lastKnownLatest;
+  if (version === null && latest !== null && latest !== lastKnownLatest) {
+    setChosen({ version, latest });
+  }
   const nav = artifactVersionNav(version, latest);
   const show = (next: number | null) => {
     if (latest !== null) setChosen({ version: next, latest });
