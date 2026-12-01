@@ -178,7 +178,11 @@ function ThroughputSections({
                   value={`${formatCores(scheduler.data.externalCores)} cores`}
                   note="as Sparkwing measures it"
                 />
-                <Tile label="Waiting" value={String(scheduler.data.waiting)} note="queued runs" />
+                <Tile
+                  label="Waiting"
+                  value={String(scheduler.data.waiting)}
+                  note="jobs waiting for admission"
+                />
               </>
             ) : null}
           </div>

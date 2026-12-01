@@ -4,7 +4,6 @@ import type { ThroughputLandings, ThroughputSummary } from "@t3tools/contracts";
 export const THROUGHPUT_REFRESH_MS = 60_000;
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
-const loadText = (load: number) => (load >= 10 ? load.toFixed(0) : load.toFixed(1));
 
 /** Cores with one decimal below ten, whole above. */
 export function formatCores(cores: number): string {
@@ -40,7 +39,7 @@ export function throughputHeadline(summary: ThroughputSummary): string {
       : load1 > cores * 0.75
         ? "This machine is busy"
         : "This machine has room";
-  const load = `load ${loadText(load1)} on ${cores}`;
+  const load = `load ${load1.toFixed(1)} on ${cores}`;
   const share =
     scheduler.status === "measured" && scheduler.data.outsideShare !== null
       ? `, ${percent(scheduler.data.outsideShare)} of busy CPU outside the scheduler`
