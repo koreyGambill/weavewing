@@ -14,7 +14,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { environmentThreadShells } from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 
 const KIND_LABELS = {
   subagent: "Subagent",
@@ -29,15 +29,22 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const target = route.params;
-  const thread = useAtomValue(
-    environmentThreadShells.threadShellAtom(scopeThreadRef(target.environmentId, target.threadId)),
+  const threadRef = scopeThreadRef(target.environmentId, target.threadId);
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const groups = useAtomValue(environmentThreadDetails.pendingDelegatedTaskGroupsAtom(threadRef));
+  const presentation = presentPendingBackgroundWork(
+    thread?.pendingBackgroundTasks ?? [],
+    undefined,
+    groups,
   );
-  const presentation = presentPendingBackgroundWork(thread?.pendingBackgroundTasks ?? []);
-  const openThread = (threadId: ThreadId) => {
+  const openThread = (item: PendingBackgroundWorkItem, threadId: ThreadId) => {
     void Haptics.selectionAsync();
     // A thread replaces the leaf sheet so workspace back navigation still works.
     navigation.dispatch(
-      StackActions.replace("Thread", { environmentId: target.environmentId, threadId }),
+      StackActions.replace("Thread", {
+        environmentId: item.environmentId ?? target.environmentId,
+        threadId,
+      }),
     );
   };
   const content = (
@@ -53,9 +60,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
           Nothing running in the background.
         </Text>
       ) : (
-        presentation.items.map((item) => (
-          <BackgroundWorkRow key={item.taskId} item={item} onOpen={openThread} />
-        ))
+        <>
+          {presentation.groups.length === 0 ? null : (
+            <Text className="pt-3 pb-1 text-xs text-foreground-muted">{presentation.title}</Text>
+          )}
+          {presentation.items.map((item) => (
+            <BackgroundWorkRow key={item.taskId} item={item} onOpen={openThread} />
+          ))}
+        </>
       )}
     </ScrollView>
   );
@@ -69,7 +81,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
 
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
-  readonly onOpen: (threadId: ThreadId) => void;
+  readonly onOpen: (item: PendingBackgroundWorkItem, threadId: ThreadId) => void;
 }) {
   const { item } = props;
   const childThreadId = item.childThreadId;
@@ -98,7 +110,7 @@ function BackgroundWorkRow(props: {
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={`Open subagent ${item.label}`}
-      onPress={() => props.onOpen(childThreadId)}
+      onPress={() => props.onOpen(item, childThreadId)}
       className="active:opacity-70"
     >
       {row}

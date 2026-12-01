@@ -80,6 +80,7 @@ import {
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
+  type PendingDelegatedTaskGroup,
   presentPendingBackgroundWork,
   presentProviderGoal,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -207,7 +208,11 @@ import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
 } from "./floating-working-control";
-import { connectionFloatingStatus, type FloatingWorkingStatus } from "./floating-working-status";
+import {
+  backgroundWorkFloatingStatus,
+  connectionFloatingStatus,
+  type FloatingWorkingStatus,
+} from "./floating-working-status";
 import {
   derivePendingUserInputMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
@@ -419,6 +424,9 @@ const threadVisitTracker = createThreadVisitTracker({
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
+);
+const NO_DELEGATED_TASK_GROUPS_ATOM = Atom.make<ReadonlyArray<PendingDelegatedTaskGroup>>([]).pipe(
+  Atom.withLabel("mobile-thread-delegated-task-groups:empty"),
 );
 const NO_COMPACTION_QUEUE_ATOM = Atom.make(null);
 const NO_COMPACTION_THREAD_STATUS_ATOM = Atom.make("empty" as const);
@@ -641,6 +649,11 @@ function ThreadDetailBody(
       ? NO_RUN_STOP_ATOM
       : environmentThreadDetails.runStopAtom(props.selectedThreadDetailRef),
   );
+  const pendingDelegatedTaskGroups = useAtomValue(
+    props.selectedThreadDetailRef === null
+      ? NO_DELEGATED_TASK_GROUPS_ATOM
+      : environmentThreadDetails.pendingDelegatedTaskGroupsAtom(props.selectedThreadDetailRef),
+  );
   // A background Stop matters only while that work is still pending.
   const runStop =
     anyRunStop?.background && props.selectedThread.pendingBackgroundTasks.length === 0
@@ -794,6 +807,8 @@ function ThreadDetailBody(
   };
   const pendingBackgroundWork = presentPendingBackgroundWork(
     props.selectedThread.pendingBackgroundTasks,
+    undefined,
+    pendingDelegatedTaskGroups,
   );
   const extensionStatus = props.extensionStatuses?.length
     ? {
@@ -872,28 +887,25 @@ function ThreadDetailBody(
         startedAt: props.activeWorkStartedAt,
       };
     }
-    if (pendingBackgroundWork !== null && contentPresentationKind === "ready") {
-      return {
-        kind: "background",
-        label: pendingBackgroundWork.title,
-        accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
-          .map((item) => item.label)
-          .join(", ")}`,
-        waiting: pendingBackgroundWork.waiting,
-        onPress: () => {
-          Keyboard.dismiss();
-          navigation.navigate("ThreadBackgroundWork", {
-            environmentId: props.environmentId,
-            threadId: props.selectedThread.id,
-          });
-        },
-        action: {
-          label: statusPending ? "Stopping..." : "Stop",
-          accessibilityLabel: "Stop background work",
-          disabled: !props.canOperateThread || statusPending,
-          onPress: () => void runStatusAction("stop"),
-        },
-      };
+    const backgroundStatus = backgroundWorkFloatingStatus({
+      presentation: pendingBackgroundWork,
+      stoppableTaskCount: props.selectedThread.pendingBackgroundTasks.length,
+      onPress: () => {
+        Keyboard.dismiss();
+        navigation.navigate("ThreadBackgroundWork", {
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+        });
+      },
+      stop: {
+        label: statusPending ? "Stopping..." : "Stop",
+        accessibilityLabel: "Stop background work",
+        disabled: !props.canOperateThread || statusPending,
+        onPress: () => void runStatusAction("stop"),
+      },
+    });
+    if (backgroundStatus !== null && contentPresentationKind === "ready") {
+      return backgroundStatus;
     }
     if (contentPresentationKind === "ready" && (lifecycleSnoozed || settled || woke)) {
       const state = lifecycleSnoozed ? "snoozed" : settled ? "settled" : "woke";

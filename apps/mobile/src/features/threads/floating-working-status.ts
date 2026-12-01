@@ -1,4 +1,7 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type {
+  PendingBackgroundWorkPresentation,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 export interface FloatingStatusAction {
@@ -23,7 +26,7 @@ export type FloatingWorkingStatus =
       readonly accessibilityLabel: string;
       readonly waiting: boolean;
       readonly onPress: () => void;
-      readonly action: FloatingStatusAction;
+      readonly action: FloatingStatusAction | null;
     }
   | {
       readonly kind: "lifecycle";
@@ -46,6 +49,30 @@ export type FloatingWorkingStatus =
       readonly label: string;
       readonly onPress: () => void;
     };
+
+/**
+ * The background-work pill, including ended turns still waiting on delegated task groups.
+ * Stop interrupts provider background tasks, so it is offered only while some are pending.
+ */
+export function backgroundWorkFloatingStatus(input: {
+  readonly presentation: PendingBackgroundWorkPresentation | null;
+  readonly stoppableTaskCount: number;
+  readonly onPress: () => void;
+  readonly stop: FloatingStatusAction;
+}): FloatingWorkingStatus | null {
+  const { presentation } = input;
+  if (presentation === null) return null;
+  return {
+    kind: "background",
+    label: presentation.title,
+    accessibilityLabel: `${presentation.title}: ${presentation.items
+      .map((item) => item.label)
+      .join(", ")}`,
+    waiting: presentation.waiting,
+    onPress: input.onPress,
+    action: input.stoppableTaskCount > 0 ? input.stop : null,
+  };
+}
 
 export function connectionFloatingStatus(input: {
   readonly connectionError: string | null;
