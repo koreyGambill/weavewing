@@ -2410,6 +2410,22 @@ describe("ClaudeAdapterV2 resumeThread", () => {
           },
         });
         assert.equal(missing.nativeThreadRef?.nativeId, "native-thread-missing");
+
+        // A session carried from another machine stands in for the history, so it must exist.
+        const importedMissing = yield* Effect.flip(
+          runtime.resumeThread({
+            providerThread: {
+              ...providerThread,
+              nativeThreadRef: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                nativeId: "native-thread-imported",
+                strength: "strong",
+              },
+              nativeMetadata: { importedHistory: true },
+            },
+          }),
+        );
+        assert.equal(importedMissing._tag, "ProviderAdapterResumeThreadError");
       }),
     ).pipe(
       Effect.provide(

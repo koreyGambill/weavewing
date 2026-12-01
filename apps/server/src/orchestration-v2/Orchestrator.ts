@@ -1641,24 +1641,25 @@ export function mergeBackMessageText(input: {
 }
 
 /**
- * Whether the provider thread a turn continues already holds the thread's imported history. An
- * imported native session does: its ref is strong and no context handoff was ever sent to it.
+ * Whether a provider thread already holds the thread's imported history: an imported ACP session,
+ * or a native session that arrived with a handed-off thread. A resume that cannot find the latter
+ * fails, and the turn then recovers with the imported text.
  */
 function holdsImportedHistory(
   providerThread:
-    | Pick<OrchestrationV2ProviderThread, "driver" | "nativeThreadRef" | "handoffIds">
+    | Pick<OrchestrationV2ProviderThread, "driver" | "nativeThreadRef" | "nativeMetadata">
     | undefined,
 ): boolean {
   if (providerThread?.nativeThreadRef == null) return false;
   return (
     providerThread.driver === "acpRegistry" ||
-    (providerThread.nativeThreadRef.strength === "strong" && providerThread.handoffIds.length === 0)
+    providerThread.nativeMetadata?.importedHistory === true
   );
 }
 
 export function shouldPrepareLegacyImportHandoff(input: {
   readonly activeProviderThread?:
-    | Pick<OrchestrationV2ProviderThread, "driver" | "nativeThreadRef" | "handoffIds">
+    | Pick<OrchestrationV2ProviderThread, "driver" | "nativeThreadRef" | "nativeMetadata">
     | undefined;
   readonly hasCompletedRun: boolean;
   readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
@@ -3359,7 +3360,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               );
       const legacyImportRecoveryHandoff =
-        latestCompletedRun === undefined && needsFullContext && legacyImportItems.length > 0
+        latestCompletedRun === undefined &&
+        needsFullContext &&
+        !holdsImportedHistory(queuedProviderThread) &&
+        legacyImportItems.length > 0
           ? yield* contextHandoffService
               .prepareLegacyImport({
                 threadId,
@@ -10541,6 +10545,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (isProviderSwitch || workspaceChanged) &&
       !canResumeAcrossInstances &&
       latestCompletedRun === undefined &&
+      // Switching back to a session that came with the import must not send it the text again.
+      !holdsImportedHistory(ensuredProviderThread) &&
       legacyImportItems.length > 0
         ? yield* contextHandoffService
             .prepareLegacyImport({

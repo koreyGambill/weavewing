@@ -14862,6 +14862,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     detail: `Claude session ${nativeThreadId} has no conversation to resume.`,
                   });
                 }
+                // An imported session stands in for the thread's history, so a missing one must
+                // fail here, where the turn recovers with that history, not start empty.
+                if (
+                  transcript === "missing" &&
+                  threadInput.providerThread.nativeMetadata?.importedHistory === true
+                ) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: `Claude Code has no conversation ${nativeThreadId} to resume.`,
+                  });
+                }
                 // A session imported from the terminal has history but no T3
                 // provider turns; opening it with sessionId fails "already in use".
                 if (transcript === "conversation") {

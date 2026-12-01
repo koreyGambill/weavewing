@@ -1361,6 +1361,12 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   updatedAt: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   itemIdentityVersion: Schema.optional(Schema.Literal(2)),
   forkHeadMessageId: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * The native session arrived from another machine holding the thread's imported history, so
+   * that text is not sent to it again. A resume that cannot find the session fails instead of
+   * starting empty, and the turn recovers with the text.
+   */
+  importedHistory: Schema.optional(Schema.Literal(true)),
   claudeAttachmentBudget: Schema.optional(
     Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
   ),
