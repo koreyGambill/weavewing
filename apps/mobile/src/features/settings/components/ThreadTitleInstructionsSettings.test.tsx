@@ -148,5 +148,9 @@ describe("ThreadTitleInstructionsSettings", () => {
     render("Changed elsewhere.");
     expect(field().value).toBe("Changed elsewhere.");
     expect(button("Save")!.disabled).toBe(true);
+
+    render("Old.");
+    expect(field().value).toBe("Old.");
+    expect(button("Save")!.disabled).toBe(true);
   });
 });

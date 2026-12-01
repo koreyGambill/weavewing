@@ -311,12 +311,13 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(mocks.titleInstructions.trailing).not.toBeNull();
   });
 
-  it("locks thread title instructions without write access or under a managed policy", () => {
+  it("locks thread title instructions without write access", () => {
     mocks.readOnly = new Set(["local"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));
     expect(mocks.titleInstructions.disabled).toBe(true);
+  });
 
-    mocks.readOnly = new Set();
+  it("locks thread title instructions under a managed policy", () => {
     const managed = environment("local", "Local");
     (managed.serverConfig as Record<string, unknown>).managedPolicy = {
       organization: "Example Corp",

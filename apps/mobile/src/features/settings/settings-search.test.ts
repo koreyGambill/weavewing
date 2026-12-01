@@ -67,7 +67,9 @@ describe("filterSettingsSections", () => {
   it.each(["title instructions", "thread titles", "text generation"])(
     "finds Threads for %s",
     (query) => {
-      const threads = [{ title: "Server settings", rows: [{ id: "SettingsThreads", label: "Threads" }] }];
+      const threads = [
+        { title: "Server settings", rows: [{ id: "SettingsThreads", label: "Threads" }] },
+      ];
       expect(filterSettingsSections(threads, query)).toEqual(threads);
     },
   );

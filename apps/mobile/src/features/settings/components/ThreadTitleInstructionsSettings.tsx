@@ -19,7 +19,9 @@ export function ThreadTitleInstructionsSettings(props: {
 }) {
   // `over` is the saved value the draft was typed against; a newer saved value drops the draft.
   const [draft, setDraft] = useState<{ text: string; over: string | null } | null>(null);
-  const activeDraft = draft !== null && draft.over === props.value ? draft.text : null;
+  const draftMatchesValue = draft !== null && draft.over === props.value;
+  if (draft !== null && !draftMatchesValue) setDraft(null);
+  const activeDraft = draftMatchesValue ? draft.text : null;
   const mixed = props.value === null;
   const trimmed = activeDraft?.trim() ?? null;
   const canSave =
@@ -43,6 +45,7 @@ export function ThreadTitleInstructionsSettings(props: {
           }
           editable={!props.disabled}
           multiline
+          textAlignVertical="top"
           autoCapitalize="sentences"
           className="min-h-24 rounded-xl px-3 py-2 text-base text-foreground"
         />
@@ -52,7 +55,6 @@ export function ThreadTitleInstructionsSettings(props: {
               label="Clear"
               accessibilityHint="Remove thread title instructions"
               tone="text"
-              size="compact"
               disabled={props.disabled}
               onPress={() => {
                 setDraft(null);
@@ -64,7 +66,6 @@ export function ThreadTitleInstructionsSettings(props: {
             label="Save"
             accessibilityHint="Save thread title instructions"
             tone="secondary"
-            size="compact"
             disabled={!canSave}
             onPress={() => {
               if (canSave && trimmed !== null) props.onChange({ threadTitleInstructions: trimmed });
