@@ -1,6 +1,6 @@
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { LegendList } from "@legendapp/list/react-native";
 import type { ScopedThreadRef, ThreadInsights } from "@t3tools/contracts";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -58,8 +58,6 @@ export function ThreadInspectSheet(props: {
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const list = useRef<LegendListRef>(null);
-  const pickerScroll = useRef<number | null>(null);
   const [section, setSection] = useState<InspectSection>("loads");
   const [selection, setSelection] = useState<InspectRunSelection>(LATEST_RUN);
   const [choosingRun, setChoosingRun] = useState(false);
@@ -78,14 +76,6 @@ export function ThreadInspectSheet(props: {
     ((answer?.runs.length ?? 0) > 0 || effective.kind !== "latest");
   const showRunChoices = choosingRun && canChooseRun;
   const selectedKey = runSelectionKey(effective);
-  const closeChoices = () => {
-    const scroller = list.current;
-    const offset = pickerScroll.current;
-    if (showRunChoices && scroller && offset !== null && scroller.getState().scroll !== offset) {
-      void scroller.scrollToOffset({ offset, animated: false });
-    }
-    setChoosingRun(false);
-  };
 
   const usage = shown && section === "tokens" ? usageForAnswer(shown) : [];
   const items: InspectItem[] = showRunChoices
@@ -130,7 +120,8 @@ export function ThreadInspectSheet(props: {
   return (
     <Sheet title="Inspect" onClose={props.onClose}>
       <LegendList
-        ref={list}
+        // A fresh scroll view lets iOS apply the adjusted header inset at the top.
+        key={showRunChoices ? "runs" : "activity"}
         renderScrollComponent={NativeScrollView}
         data={items}
         keyExtractor={(item) => item.key}
@@ -148,7 +139,7 @@ export function ThreadInspectSheet(props: {
             <InspectSections
               selected={section}
               onSelect={(next) => {
-                closeChoices();
+                setChoosingRun(false);
                 setSection(next);
               }}
             />
@@ -159,15 +150,7 @@ export function ThreadInspectSheet(props: {
               canChooseRun={canChooseRun}
               refreshing={read.isPending}
               canRefresh={view.kind !== "denied" && view.kind !== "older-server"}
-              onToggleRuns={() => {
-                if (showRunChoices) {
-                  closeChoices();
-                } else {
-                  // Preserve the native header inset when returning from a long list.
-                  pickerScroll.current = list.current?.getState().scroll ?? null;
-                  setChoosingRun(true);
-                }
-              }}
+              onToggleRuns={() => setChoosingRun(!showRunChoices)}
               onRefresh={read.refresh}
             />
             {status}
@@ -201,7 +184,7 @@ export function ThreadInspectSheet(props: {
                 accessibilityLabel={started ? `${item.title}, ${started}` : item.title}
                 className="min-h-11 flex-row items-center gap-2 border-b border-border-subtle px-1 py-2 active:opacity-70"
                 onPress={() => {
-                  closeChoices();
+                  setChoosingRun(false);
                   setSelection(item.selection);
                 }}
               >
