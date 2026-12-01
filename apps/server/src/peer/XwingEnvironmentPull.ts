@@ -12,6 +12,7 @@ import {
   type XwingEnvironmentPullResult,
   XwingEnvironmentId,
   repositoryGroupingKeyOf,
+  repositoryGroupingRemoteOf,
   type XwingEnvironmentSummary,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
@@ -240,7 +241,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const captured = yield* transfer.capture({
           cwd: repository.path,
-          remote: identity.locator.remoteName,
+          remote: repositoryGroupingRemoteOf(identity),
           sourceThreadId: `xwing-pull:${found.id}:${repository.name}`,
         });
         const offered = yield* blobs.offer({
@@ -398,7 +399,7 @@ const make = Effect.gen(function* () {
           projectId: shell.id,
           topLevel: repository.topLevel,
           commonDir: repository.commonDir,
-          remote: identity.locator.remoteName,
+          remote: repositoryGroupingRemoteOf(identity),
         });
       } else if (known !== "ambiguous" && known.commonDir !== repository.commonDir) {
         local.set(key, "ambiguous");

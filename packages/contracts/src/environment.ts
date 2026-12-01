@@ -332,6 +332,14 @@ export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;
 }
 
+/**
+ * The checkout's remote for the repository `repositoryGroupingKeyOf` names, which a clone of it
+ * on another machine has. `origin` describes the remote of that name.
+ */
+export function repositoryGroupingRemoteOf(identity: RepositoryIdentity): string {
+  return identity.origin === undefined ? identity.locator.remoteName : "origin";
+}
+
 export function repositoryGroupingDisplayNameOf(identity: RepositoryIdentity): string | undefined {
   return identity.origin
     ? (identity.origin.displayName ?? identity.origin.canonicalKey)

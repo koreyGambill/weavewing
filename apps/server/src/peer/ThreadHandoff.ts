@@ -26,6 +26,7 @@ import {
   type PeerLink,
   type RepositoryIdentity,
   repositoryGroupingKeyOf,
+  repositoryGroupingRemoteOf,
   type ServerProvider,
   ThreadId,
   TurnItemId,
@@ -731,7 +732,7 @@ const make = Effect.gen(function* () {
         `${link.label} runs an older version that cannot receive files.`,
       );
     }
-    const remote = identity.locator.remoteName;
+    const remote = repositoryGroupingRemoteOf(identity);
     // Committed work that cannot travel is found before anything stops; capture checks again.
     yield* transfer.preflight({ cwd: checkout, remote }).pipe(Effect.mapError(fromCaptureError));
     return {
@@ -1282,7 +1283,7 @@ const make = Effect.gen(function* () {
             : "The destination could not run Git to check its version.",
       };
     }
-    return { repositoryPath, remote: identity.locator.remoteName };
+    return { repositoryPath, remote: repositoryGroupingRemoteOf(identity) };
   });
 
   /**

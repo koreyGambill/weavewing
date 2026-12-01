@@ -27,6 +27,7 @@ import {
   WorktreeMcpFailure,
   type EnvironmentId,
   type PeerLink,
+  type RepositoryIdentity,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -183,6 +184,7 @@ const makeMachines = Effect.gen(function* () {
   });
   return {
     root,
+    originOf: origin,
     laptopRepo,
     boxRepo,
     laptopHome,
@@ -207,25 +209,27 @@ const projectAt = (workspaceRoot: string) => ({
 
 type ProviderHomes = Machines["boxProviders"];
 
+const appIdentity: RepositoryIdentity = {
+  canonicalKey: "example.com/acme/app",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: "https://example.com/acme/app.git",
+  },
+};
+
 const identityMocks = (
   workspaceRoot: string,
   providerHomes: ProviderHomes,
   worktreeProvider: "xwing" | "t3" = "xwing",
+  identity: RepositoryIdentity = appIdentity,
 ) =>
   Layer.mergeAll(
     Layer.mock(ProjectService.ProjectService)({
       getById: () => Effect.succeedSome(projectAt(workspaceRoot)),
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-      resolve: () =>
-        Effect.succeed({
-          canonicalKey: "example.com/acme/app",
-          locator: {
-            source: "git-remote" as const,
-            remoteName: "origin",
-            remoteUrl: "https://example.com/acme/app.git",
-          },
-        }),
+      resolve: () => Effect.succeed(identity),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({ getTranscriptByteFloor: () => Effect.succeed(0) }),
     Layer.mock(ServerSettings.ServerSettingsService)({
@@ -755,6 +759,7 @@ const laptopHandoff = (
     readonly sessionProcess?: SessionProcess;
     /** Uploads after this many fail to connect, as a link that drops mid-handoff would. */
     readonly uploadsBeforeFailure?: number;
+    readonly identity?: RepositoryIdentity;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -796,7 +801,9 @@ const laptopHandoff = (
         Layer.provide(EvidenceTransfer.layer),
         Layer.provide(layerSessionImport(machines.laptopProviders, options.sessionProcess)),
         Layer.provideMerge(layerGit),
-        Layer.provide(identityMocks(machines.laptopRepo, machines.laptopProviders)),
+        Layer.provide(
+          identityMocks(machines.laptopRepo, machines.laptopProviders, "xwing", options.identity),
+        ),
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(PeerLinks.PeerLinks, Context.get(linking, PeerLinks.PeerLinks)),
@@ -1121,6 +1128,54 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           "weavewing/pc/README.md",
         );
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("carries upstream commits a fork's fresh clone lacks when gh marks the upstream", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      // The upstream is ahead of the fork, and the laptop's branch already merged it.
+      const upstream = path.join(machines.root, "upstream.git");
+      const upstreamWork = path.join(machines.root, "upstream-work");
+      yield* git(machines.root, "clone", "--quiet", "--bare", machines.originOf, upstream);
+      yield* git(machines.root, "clone", "--quiet", upstream, upstreamWork);
+      yield* write(path.join(upstreamWork, "upstream.txt"), "only upstream\n");
+      yield* git(upstreamWork, "add", "--all");
+      yield* git(
+        upstreamWork,
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "-m",
+        "upstream only",
+      );
+      yield* git(upstreamWork, "push", "--quiet", "origin", "main");
+      yield* git(machines.laptopRepo, "remote", "add", "upstream", upstream);
+      yield* git(machines.laptopRepo, "fetch", "--quiet", "upstream");
+      yield* git(machines.laptopRepo, "config", "remote.upstream.gh-resolved", "base");
+      yield* git(machines.laptopRepo, "merge", "--quiet", "--no-edit", "upstream/main");
+
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        identity: {
+          canonicalKey: "example.com/upstream/app",
+          locator: { source: "git-remote", remoteName: "upstream", remoteUrl: upstream },
+          origin: { canonicalKey: appIdentity.canonicalKey },
+        },
+      });
+      const tip = yield* git(machines.laptopRepo, "rev-parse", "HEAD");
+
+      yield* laptopSide.move();
+
+      const checkout = launches[0]!.worktreePath;
+      assert.strictEqual(yield* git(checkout, "rev-parse", "HEAD"), tip);
+      assert.strictEqual(yield* read(path.join(checkout, "upstream.txt")), "only upstream\n");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("keeps the source when the checkout fails, and resumes it on the same thread", () =>
