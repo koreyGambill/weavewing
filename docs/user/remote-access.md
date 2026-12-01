@@ -444,9 +444,12 @@ fails with that reason.
 
 Open the thread's menu and choose **Continue on another machine**. Pick a linked
 machine with write access. The destination opens the user and assistant
-messages in a fresh session in its project for the same repository, with that
-project's default provider. Attachments and turn checkpoints stay on the source
-machine.
+messages in a fresh session in its project for the same repository. The thread
+keeps its provider and model when the destination has that provider set up,
+signed in and turned on for the project; otherwise it takes the project's
+default provider, then the machine's. When none of those can run it, the
+handoff is refused with the reason for each. Attachments and turn checkpoints
+stay on the source machine.
 
 When the destination has no project for the repository, it adds one before the
 source stops or sends anything, as long as the link is paired with full access:

@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import {
   CommandId,
   type OrchestrationProjectShell,
@@ -5,6 +7,7 @@ import {
   type Project,
   type ProjectCreatePayload,
   type ProjectUpdatePayload,
+  type ProjectSettingsOverrides,
   type ProjectSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -109,6 +112,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-threads",
       "delete-thread",
       "dispatch-project-command",
+      "write-project-defaults",
     ]),
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(Schema.String),
@@ -393,6 +397,46 @@ export const make = Effect.gen(function* () {
     return Option.isNone(row) ? Option.none() : Option.some(yield* hydrate(row.value));
   });
 
+  /**
+   * Saves a project's defaults as its settings overrides, which every reader resolves once legacy
+   * project fields are folded. Null, or no scripts, returns a default to the machine's.
+   */
+  const writeProjectDefaults = Effect.fn("ProjectService.writeProjectDefaults")(function* (
+    projectId: ProjectId,
+    defaults: Pick<
+      ProjectUpdatePayload,
+      "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull" | "scripts"
+    >,
+  ) {
+    const changes = {
+      defaultModelSelection: defaults.defaultModelSelection,
+      defaultThreadEnvMode: defaults.defaultThreadEnvMode,
+      defaultAutoPull: defaults.autoPull,
+      defaultProjectScripts: defaults.scripts?.length === 0 ? null : defaults.scripts,
+    };
+    yield* serverSettings.getSettings.pipe(
+      Effect.flatMap(({ projectSettingsOverrides }) => {
+        const current = projectSettingsOverrides[projectId] ?? {};
+        const entry: Record<string, unknown> = { ...current };
+        for (const [key, value] of Object.entries(changes)) {
+          if (value === null) delete entry[key];
+          else if (value !== undefined) entry[key] = value;
+        }
+        if (NodeUtil.isDeepStrictEqual(entry, current)) return Effect.void;
+        return serverSettings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]:
+              Object.keys(entry).length === 0 ? null : (entry as ProjectSettingsOverrides),
+          },
+        });
+      }),
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({ operation: "write-project-defaults", projectId, cause }),
+      ),
+    );
+  });
+
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       const workspaceRoot = yield* normalizeWorkspaceRoot({
@@ -409,6 +453,7 @@ export const make = Effect.gen(function* () {
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       });
+      yield* writeProjectDefaults(input.projectId, input);
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
     },
@@ -450,6 +495,7 @@ export const make = Effect.gen(function* () {
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.archived === undefined ? {} : { archived: input.archived }),
       });
+      yield* writeProjectDefaults(input.projectId, input);
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }

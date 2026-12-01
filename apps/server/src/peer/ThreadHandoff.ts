@@ -482,22 +482,37 @@ function sameNativeState(
   );
 }
 
-/** Whether a thread here could run on `provider` in `projectId` with the handoff's runtime mode. */
-function usableHere(
-  provider: ServerProvider,
+/**
+ * Why a thread here could not run on `provider` in `projectId` with the handoff's runtime mode, as
+ * the end of a sentence about it, or null when it could.
+ */
+function unusableHere(
+  provider: ServerProvider | undefined,
   currentSettings: Parameters<typeof resolveProjectProviderInstanceEnabled>[0],
   projectId: ProjectId,
 ) {
-  return (
-    provider.enabled &&
-    provider.installed &&
-    isProviderAvailable(provider) &&
-    provider.auth.status !== "unauthenticated" &&
-    (!provider.supportedRuntimeModes?.length ||
-      provider.supportedRuntimeModes.includes("approval-required")) &&
-    resolveProjectProviderInstanceEnabled(currentSettings, projectId, provider.instanceId)
-  );
+  if (provider === undefined) return "is not set up here";
+  if (!provider.enabled) return "is turned off here";
+  if (!provider.installed) return "is not installed here";
+  if (!isProviderAvailable(provider)) return "is unavailable here";
+  if (provider.auth.status === "unauthenticated") return "is signed out here";
+  if (
+    provider.supportedRuntimeModes?.length &&
+    !provider.supportedRuntimeModes.includes("approval-required")
+  ) {
+    return "cannot ask for approval here";
+  }
+  if (!resolveProjectProviderInstanceEnabled(currentSettings, projectId, provider.instanceId)) {
+    return "is turned off for this project";
+  }
+  return null;
 }
+
+const usableHere = (
+  provider: ServerProvider,
+  currentSettings: Parameters<typeof resolveProjectProviderInstanceEnabled>[0],
+  projectId: ProjectId,
+) => unusableHere(provider, currentSettings, projectId) === null;
 
 /** Why this machine would not take a provider session of this shape, or null when it would. */
 function nativeSessionRefusal(
@@ -699,7 +714,14 @@ const make = Effect.gen(function* () {
       sender: { environmentId: input.here, threadId: input.thread.id, title: input.thread.title },
       conversation: {
         projectId: input.projectId,
-        conversation: { title: input.thread.title, messages: input.messages },
+        conversation: {
+          title: input.thread.title,
+          messages: input.messages,
+          modelSelection: {
+            instanceId: input.thread.modelSelection.instanceId,
+            model: input.thread.modelSelection.model,
+          },
+        },
       },
     }) as const;
 
@@ -1226,22 +1248,45 @@ const make = Effect.gen(function* () {
       return yield* refused("The destination project is unavailable.");
     }
     const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-    const { settings: defaults } = resolveProjectSettings(
-      currentSettings,
-      input.projectId,
-      project.value,
-    );
-    const selection = defaults.defaultModelSelection;
+    const { overrides } = resolveProjectSettings(currentSettings, input.projectId, project.value);
     const providers = yield* registry.getProviders;
-    const provider = providers.find((candidate) => candidate.instanceId === selection?.instanceId);
-    if (
-      selection === null ||
-      provider === undefined ||
-      !usableHere(provider, currentSettings, input.projectId)
-    ) {
-      return yield* refused("Set an available default provider for the destination project.");
+    // The thread keeps its own provider and model; the defaults stand in only when it cannot.
+    const candidates = [
+      {
+        name: "the thread's provider",
+        selection: input.modelSelection,
+        none: "the source did not say which provider the thread used",
+      },
+      {
+        name: "the project's default",
+        selection: overrides.defaultModelSelection,
+        none: "the project has no default",
+      },
+      {
+        name: "this machine's default",
+        selection: currentSettings.defaultModelSelection,
+        none: "this machine has no default",
+      },
+    ];
+    const reasons: string[] = [];
+    for (const { name, selection, none } of candidates) {
+      if (selection == null) {
+        reasons.push(none);
+        continue;
+      }
+      const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+      const reason = unusableHere(provider, currentSettings, input.projectId);
+      if (reason === null) {
+        return {
+          imported: false,
+          selection: { instanceId: selection.instanceId, model: selection.model },
+        } as const;
+      }
+      reasons.push(`${name}, ${provider?.displayName ?? selection.instanceId}, ${reason}`);
     }
-    return { imported: false, selection } as const;
+    return yield* refused(
+      `No provider here can continue this thread: ${reasons.join("; ")}. Set an available default provider for the destination project.`,
+    );
   });
 
   /**
@@ -1445,7 +1490,12 @@ const make = Effect.gen(function* () {
   ) {
     const projectId =
       "repository" in checked ? yield* localProject(checked.repository, origin) : checked.projectId;
-    const input = { title: checked.title, messages: checked.messages, projectId };
+    const input = {
+      title: checked.title,
+      messages: checked.messages,
+      ...(checked.modelSelection === undefined ? {} : { modelSelection: checked.modelSelection }),
+      projectId,
+    };
     // The source learns which project it found or added, and names it from then on.
     const named = "repository" in checked ? { projectId } : {};
     const threadId = yield* incomingThreadId(input, source);

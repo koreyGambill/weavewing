@@ -4499,6 +4499,11 @@ export const ThreadHandoffConversation = Schema.Struct({
       createdAt: IsoDateTime,
     }),
   ).check(Schema.isMaxLength(2_000)),
+  /**
+   * The source thread's provider instance and model, which the destination keeps when that
+   * instance is usable there. Older servers omit it.
+   */
+  modelSelection: Schema.optionalKey(ModelSelection),
 });
 export type ThreadHandoffConversation = typeof ThreadHandoffConversation.Type;
 

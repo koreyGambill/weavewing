@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ServerCommand,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
@@ -25,8 +26,10 @@ import {
   SourceControlProviderKind,
   SourceControlRepositoryError,
   type ServerProvider,
+  type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -138,6 +141,8 @@ const layerFor = (options?: {
   readonly repositories?: Layer.Layer<SourceControlRepositoryService.SourceControlRepositoryService>;
   /** What the destination says it can do; a current server by default. */
   readonly peerCapabilities?: PeerLinks.ResolvedPeerLink["capabilities"];
+  readonly settings?: Partial<ServerSettingsValue>;
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }) =>
   ThreadHandoff.layer.pipe(
     Layer.provide(
@@ -214,17 +219,20 @@ const layerFor = (options?: {
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
             addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
+            ...options?.settings,
           }),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([
-            {
-              instanceId: provider,
-              enabled: true,
-              installed: true,
-              auth: { status: "authenticated" },
-            } as ServerProvider,
-          ]),
+          getProviders: Effect.succeed(
+            options?.providers ?? [
+              {
+                instanceId: provider,
+                enabled: true,
+                installed: true,
+                auth: { status: "authenticated" },
+              } as ServerProvider,
+            ],
+          ),
         }),
       ),
     ),
@@ -263,6 +271,61 @@ it.effect("imports portable dialogue once and fences retries to the sending link
   }).pipe(Effect.provide(layerFor())),
 );
 
+/** Claude as this Mac's registry reports it: installed, signed in, and set to no runtime modes. */
+const claudeHere = (auth: ServerProvider["auth"]): ServerProvider => ({
+  ...buildServerProvider({
+    driver: ProviderDriverKind.make("claudeAgent"),
+    presentation: { displayName: "Claude", showInteractionModeToggle: true },
+    enabled: true,
+    checkedAt: now,
+    models: [],
+    probe: { installed: true, version: "2.1.0", status: "ready", auth },
+  }),
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: ProviderDriverKind.make("claudeAgent"),
+});
+const fromClaude = {
+  ...input,
+  modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" },
+};
+/** Folded settings read project defaults only from overrides, which this project has none of. */
+const noProjectDefault = { projectSettingsFolded: true, defaultModelSelection: null };
+
+it.effect("keeps the source thread's provider and model when the project has no default", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { targetThreadId } = yield* handoff.receive(fromClaude, source, origin, "plan");
+    expect((yield* projections.getThreadShell(targetThreadId))?.modelSelection).toEqual(
+      fromClaude.modelSelection,
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        settings: noProjectDefault,
+        providers: [claudeHere({ status: "authenticated", type: "claude.ai" })],
+      }),
+    ),
+  ),
+);
+
+it.effect("names why each provider it could use is refused", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const failure = yield* handoff.check(fromClaude, source, origin).pipe(Effect.flip);
+    expect(failure.message).toBe(
+      "No provider here can continue this thread: the thread's provider, Claude, is signed out here; the project has no default; this machine has no default. Set an available default provider for the destination project.",
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        settings: noProjectDefault,
+        providers: [claudeHere({ status: "unauthenticated" })],
+      }),
+    ),
+  ),
+);
+
 it.effect("archives only after the linked server accepts the conversation", () => {
   const archives: OrchestrationV2ServerCommand[] = [];
   let reachable = false;
@@ -281,7 +344,11 @@ it.effect("archives only after the linked server accepts the conversation", () =
         expect(request.arguments).toMatchObject({
           projectId: project.id,
           action: "handoff",
-          conversation: { title: source.title, messages: input.messages },
+          conversation: {
+            title: source.title,
+            messages: input.messages,
+            modelSelection: project.defaultModelSelection,
+          },
         });
         expect(archives).toEqual([]);
         if (!reachable)
