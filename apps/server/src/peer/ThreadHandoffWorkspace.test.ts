@@ -21,6 +21,8 @@ import {
   ThreadId,
   TurnItemId,
   WorktreeMcpFailure,
+  type EnvironmentId,
+  type PeerLink,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -30,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
@@ -349,6 +352,8 @@ const serveBox = (
   options: {
     readonly worktreeProvider?: "xwing" | "t3";
     readonly interrupt?: { afterAttach?: number; afterBind: number };
+    /** This machine's own link back to the source, which the notice's pull calls name. */
+    readonly linkedBackTo?: EnvironmentId;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -372,7 +377,14 @@ const serveBox = (
         Layer.provide(identityMocks(machines.boxRepo, worktreeProvider)),
         Layer.provide(
           Layer.mergeAll(
-            Layer.mock(PeerLinks.PeerLinks)({}),
+            Layer.mock(PeerLinks.PeerLinks)({
+              get: (environmentId) =>
+                Effect.succeed(
+                  environmentId === options.linkedBackTo
+                    ? Option.some({ environmentId } as PeerLink)
+                    : Option.none(),
+                ),
+            }),
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
             Layer.succeed(ServerEnvironment.ServerEnvironment, {
               getEnvironmentId: Effect.succeed(descriptor.environmentId),
@@ -658,6 +670,65 @@ const read = (file: string) =>
 const boxThreads = (box: Context.Context<ProjectionStore.ProjectionStoreV2>) =>
   Context.get(box, ProjectionStore.ProjectionStoreV2);
 
+/**
+ * The notice a box writes when the laptop's handoff names `otherEnvironments`, with the box linked
+ * back to `linkedBackTo` when it is set.
+ */
+const noticeFor = Effect.fn("test.noticeFor")(function* (
+  otherEnvironments: ReadonlyArray<string>,
+  linkedBackTo: EnvironmentId | undefined,
+) {
+  const machines = yield* makeMachines;
+  const { box } = yield* serveBox(
+    machines,
+    workspaceCapable,
+    [],
+    linkedBackTo === undefined ? {} : { linkedBackTo },
+  );
+  const transfer = Context.get(box, WorkspaceTransfer.WorkspaceTransfer);
+  const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const captured = yield* transfer.capture({
+    cwd: machines.laptopRepo,
+    remote: "origin",
+    sourceThreadId,
+  });
+  const bytes = yield* fileSystem.readFile(captured.bundlePath);
+  const issued = yield* blobs.issueUpload({
+    sizeBytes: captured.sizeBytes,
+    sha256: captured.sha256,
+    owner: "laptop-session",
+  });
+  yield* blobs.receive({
+    token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
+    contentLength: String(bytes.byteLength),
+    body: Stream.succeed(bytes),
+  });
+  const landed = yield* Context.get(box, ThreadHandoff.ThreadHandoff).receive(
+    {
+      projectId,
+      title: "Ship the handoff",
+      messages: [{ role: "user", text: "Continue", createdAt: now }],
+    },
+    { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+    { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+    "default",
+    {
+      bundle: { blobId: issued.blobId, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
+      tip: captured.tip,
+      branch: "feature",
+      snapshot: captured.snapshot,
+      otherEnvironments,
+    },
+  );
+  const notice = (yield* boxThreads(box).getThreadProjection(
+    landed.targetThreadId,
+  )).visibleTurnItems
+    .map(({ item }) => item)
+    .find((item) => item.type === "system_notice");
+  return notice?.type === "system_notice" ? notice.message : "";
+});
+
 // Real sockets and Git subprocesses, so these run on the wall clock.
 it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
   excludeTestServices: true,
@@ -669,7 +740,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const machines = yield* makeMachines;
         const path = yield* Path.Path;
         const launches: Array<{ branch: string; worktreePath: string }> = [];
-        const { peer, box } = yield* serveBox(machines, workspaceCapable, launches);
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, launches, {
+          linkedBackTo: laptop.environmentId,
+        });
         const dispatched: Array<OrchestrationV2ServerCommand> = [];
         const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched);
         const unpushed = yield* git(machines.laptopRepo, "rev-parse", "HEAD");
@@ -1037,61 +1110,23 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
 
   it.effect("strips control characters from a linked machine's text in the notice", () =>
     Effect.gen(function* () {
-      const machines = yield* makeMachines;
-      const { box } = yield* serveBox(machines, workspaceCapable, []);
-      const transfer = Context.get(box, WorkspaceTransfer.WorkspaceTransfer);
-      const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
-      const fileSystem = yield* FileSystem.FileSystem;
-      const captured = yield* transfer.capture({
-        cwd: machines.laptopRepo,
-        remote: "origin",
-        sourceThreadId,
-      });
-      const bytes = yield* fileSystem.readFile(captured.bundlePath);
-      const issued = yield* blobs.issueUpload({
-        sizeBytes: captured.sizeBytes,
-        sha256: captured.sha256,
-        owner: "laptop-session",
-      });
-      yield* blobs.receive({
-        token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
-        contentLength: String(bytes.byteLength),
-        body: Stream.succeed(bytes),
-      });
-
-      const landed = yield* Context.get(box, ThreadHandoff.ThreadHandoff).receive(
-        {
-          projectId,
-          title: "Ship the handoff",
-          messages: [{ role: "user", text: "Continue", createdAt: now }],
-        },
-        { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
-        { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
-        "default",
-        {
-          bundle: { blobId: issued.blobId, sizeBytes: captured.sizeBytes, sha256: captured.sha256 },
-          tip: captured.tip,
-          branch: "feature",
-          snapshot: captured.snapshot,
-          otherEnvironments: [
-            "2064\u001b]8;;https://example.com\u0007",
-            "x".repeat(500),
-            "20\u202e46\u200b",
-          ],
-        },
+      const message = yield* noticeFor(
+        ["2064\u001b]8;;https://example.com\u0007", "x".repeat(500), "20\u202e46\u200b"],
+        laptop.environmentId,
       );
-
-      const notice = (yield* boxThreads(box).getThreadProjection(
-        landed.targetThreadId,
-      )).visibleTurnItems
-        .map(({ item }) => item)
-        .find((item) => item.type === "system_notice");
-      const message = notice?.type === "system_notice" ? notice.message : "";
       assert.include(message, "2064]8;;https://example.com");
       assert.notMatch(message, /[\u0000-\u0009\u000b-\u001f\u007f]/);
       assert.notInclude(message, "x".repeat(201));
       assert.include(message, "2046");
       // None of these ids is plain enough to quote in a call.
+      assert.notInclude(message, "`t3_xwing_environment_pull {");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("quotes pull calls only from this machine's own link to the source", () =>
+    Effect.gen(function* () {
+      const message = yield* noticeFor(["2064"], undefined);
+      assert.include(message, "environments 2064");
       assert.notInclude(message, "`t3_xwing_environment_pull {");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
