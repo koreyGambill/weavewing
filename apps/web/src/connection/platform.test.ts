@@ -285,9 +285,9 @@ describe("desktop SSH pairing", () => {
 
   it.effect("keeps retrying a server download the host could not reach", () =>
     Effect.gen(function* () {
-      expect(
-        yield* failSetup("curl: (6) Could not resolve host: github.com"),
-      ).toBeInstanceOf(ConnectionTransientError);
+      expect(yield* failSetup("curl: (6) Could not resolve host: github.com")).toBeInstanceOf(
+        ConnectionTransientError,
+      );
     }),
   );
 
