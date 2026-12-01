@@ -34,13 +34,15 @@ vi.mock("react-native", () => ({
   Pressable: ({
     children,
     accessibilityLabel,
+    accessibilityHint,
     onPress,
   }: {
     children?: ReactNode;
     accessibilityLabel?: string;
+    accessibilityHint?: string;
     onPress: () => void;
   }) => (
-    <button aria-label={accessibilityLabel} onClick={onPress}>
+    <button aria-label={accessibilityLabel} aria-description={accessibilityHint} onClick={onPress}>
       {children}
     </button>
   ),
@@ -56,6 +58,7 @@ vi.mock("../../../components/ui/Button", () => ({
 }));
 vi.mock("../../../state/session", () => ({
   useEnvironmentScope: () => mocks.canOperate,
+  readEnvironmentScope: () => mocks.canOperate,
 }));
 vi.mock("../../../state/server", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -70,7 +73,9 @@ vi.mock("../../../state/server", async () => {
         const id = target.input.deliveryId;
         let atom = mocks.detailAtoms.get(id);
         if (!atom) {
-          atom = Atom.make(() => mocks.details.get(id) ?? AsyncResult.initial(true));
+          atom = Atom.make(() => mocks.details.get(id) ?? AsyncResult.initial(true)).pipe(
+            Atom.keepAlive,
+          );
           mocks.detailAtoms.set(id, atom);
         }
         return atom;
@@ -178,6 +183,9 @@ it("lists every outcome for this task and asks the server for outcomes it may no
   expect(text).toContain("headers.x-event did not match");
   expect(text).toContain("queue full");
   expect(text).not.toContain("Duplicate");
+  expect(button("Filtered,").getAttribute("aria-label")).toContain("headers.x-event did not match");
+  expect(button("Ran,").getAttribute("aria-label")).toContain("1 empty placeholder");
+  expect(button("Ran,").getAttribute("aria-description")).toBe("Show details");
 });
 
 it("opens a delivery's details in place and returns to the list", () => {
@@ -228,6 +236,41 @@ it("explains a pending coalesce window that has not started a run", () => {
   );
 });
 
+it("refreshes a cached detail when the list shows that the window dispatched", () => {
+  const pending = delivery("window", { pendingWindow: true });
+  mocks.details.set("window", AsyncResult.success({ delivery: pending }));
+  render();
+  act(() => button("Opened window,").click());
+  expect(container.textContent).toContain("Scheduled run");
+  act(() => button("Back").click());
+
+  const ran = delivery("window", { renderedPrompt: "Review the example." });
+  mocks.list = AsyncResult.success({ deliveries: [ran] });
+  mocks.details.set("window", AsyncResult.success({ delivery: ran }));
+  act(() => button("Refresh").click());
+  act(() => button("Ran,").click());
+  expect(container.textContent).toContain("Prompt sent to the agentReview the example.");
+  expect(container.textContent).not.toContain("Opened window");
+
+  mocks.details.set(
+    "window",
+    AsyncResult.success({ delivery: { ...ran, outcome: "dispatch_failed" } }),
+  );
+  act(() => button("Refresh").click());
+  expect(container.textContent).toContain("Rendered promptReview the example.");
+  expect(container.textContent).not.toContain("Prompt sent to the agent");
+});
+
+it("explains a delivery that produced no prompt or run without saying it was sent", () => {
+  const paused = delivery("paused", { outcome: "disabled" });
+  mocks.list = AsyncResult.success({ deliveries: [paused] });
+  mocks.details.set("paused", AsyncResult.success({ delivery: paused }));
+  render();
+  act(() => button("Task paused,").click());
+  expect(container.textContent).toContain("No run was started for this request.");
+  expect(container.textContent).not.toContain("Prompt sent to the agent");
+});
+
 it("does not show a detail response for a different delivery or task", () => {
   mocks.details.set(
     "ran",
@@ -274,6 +317,13 @@ it("reads nothing without operate access", () => {
   expect(container.textContent).toContain(
     "Viewing deliveries needs permission to operate this environment.",
   );
+});
+
+it("does not read a detail when operate access changes before the row rerenders", () => {
+  render();
+  mocks.canOperate = false;
+  act(() => button("Ran,").click());
+  expect(mocks.detailInputs).toEqual([]);
 });
 
 it("hides loaded details as soon as operate access is lost", () => {

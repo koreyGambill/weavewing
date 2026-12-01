@@ -37,6 +37,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     connected: true,
     canRead: true,
     canOperate: true,
+    selectedProjectKey: null as string | null,
     capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
     config: null as { environment: { capabilities: object; platform: object } } | null,
     thread: null as {
@@ -239,8 +240,13 @@ vi.mock("./settings-environment-filter", () => ({
       { environmentId: "environment", label: "Environment" },
       { environmentId: "target", label: "Target" },
     ],
-    selectedProjectKey: null,
-    projectGroups: [],
+    selectedProjectKey: mocks.selectedProjectKey,
+    projectGroups: [
+      {
+        key: "selected-project",
+        members: [{ project: { environmentId: "environment", id: "project" } }],
+      },
+    ],
   }),
 }));
 vi.mock("../../lib/modelOptions", () => ({
@@ -321,6 +327,7 @@ beforeEach(() => {
   mocks.connected = true;
   mocks.canRead = true;
   mocks.canOperate = true;
+  mocks.selectedProjectKey = null;
   mocks.search.mockReset();
   mocks.archive.mockReset();
   mocks.archivedThreads = [];
@@ -491,6 +498,19 @@ describe("webhook deliveries", () => {
     mocks.canOperate = false;
     renderWebhookTaskList();
     act(() => button("Select Deliveries").click());
+    expect(container.textContent).not.toContain("No requests yet.");
+  });
+
+  it("closes when the webhook task moves outside the selected project", () => {
+    mocks.selectedProjectKey = "selected-project";
+    renderWebhookTaskList();
+    act(() => button("Select Deliveries").click());
+    expect(container.textContent).toContain("No requests yet.");
+    const webhook = deliveredTask();
+    act(() => deliverTask({ ...webhook, projectId: ProjectId.make("moved") }));
+    expect(container.textContent).toContain("No tasks in this project.");
+    expect(container.textContent).not.toContain("No requests yet.");
+    act(() => deliverTask(webhook));
     expect(container.textContent).not.toContain("No requests yet.");
   });
 });

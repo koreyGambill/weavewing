@@ -2387,16 +2387,15 @@ function EnvironmentTasks({
     ? tasks.data?.tasks.find((task) => task.id === historyTaskId)
     : undefined;
   const [deliveriesTaskId, setDeliveriesTaskId] = useState<ScheduledTask["id"] | null>(null);
-  // Closes once the task is deleted or stops being a webhook task.
-  const deliveriesTask = tasks.data?.tasks.find(
+  const visibleTasks = tasks.data?.tasks.filter(
+    (task) => projectIds === null || projectIds.includes(task.projectId),
+  );
+  const deliveriesTask = visibleTasks?.find(
     (task) => task.id === deliveriesTaskId && task.schedule.type === "webhook",
   );
   if (deliveriesTaskId !== null && tasks.isSuccess && deliveriesTask === undefined) {
     setDeliveriesTaskId(null);
   }
-  const visibleTasks = tasks.data?.tasks.filter(
-    (task) => projectIds === null || projectIds.includes(task.projectId),
-  );
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );

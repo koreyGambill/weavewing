@@ -3,9 +3,9 @@ import {
   type EnvironmentId,
   type ScheduledTask,
   type ScheduledTaskWebhookDelivery,
-  type ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskWebhookDeliverySummary,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -14,9 +14,10 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { Sheet } from "../../../components/ui/Sheet";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
-import { useEnvironmentScope } from "../../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../../state/session";
 import { webhookDeliveryLabel, webhookDeliveryLabelClassName } from "../scheduledTaskPresentation";
 
 const deliveryTime = new Intl.DateTimeFormat(undefined, {
@@ -27,6 +28,29 @@ const deliveryTime = new Intl.DateTimeFormat(undefined, {
 function formatDeliveryTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : deliveryTime.format(date);
+}
+
+type SelectedDelivery = Pick<
+  ScheduledTaskWebhookDeliverySummary,
+  "id" | "outcome" | "pendingWindow"
+>;
+
+function detailAtom(
+  environmentId: EnvironmentId,
+  taskId: ScheduledTask["id"],
+  deliveryId: SelectedDelivery["id"],
+) {
+  return serverEnvironment.scheduledTaskWebhookDelivery({
+    environmentId,
+    input: { id: taskId, deliveryId, acceptAnyOutcome: true },
+  });
+}
+
+function statusChanged(current: SelectedDelivery, next: SelectedDelivery): boolean {
+  return (
+    current.outcome !== next.outcome ||
+    (current.pendingWindow === true) !== (next.pendingWindow === true)
+  );
 }
 
 /**
@@ -43,16 +67,27 @@ export function ScheduledTaskWebhookDeliveriesSheet({
   readonly onClose: () => void;
 }) {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const [selectedId, setSelectedId] = useState<ScheduledTaskWebhookDeliveryId | null>(null);
+  const [selected, setSelected] = useState<SelectedDelivery | null>(null);
+  const openDelivery = (summary: SelectedDelivery) => {
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    const atom = detailAtom(environmentId, task.id, summary.id);
+    const result = appAtomRegistry.get(atom);
+    const cached = AsyncResult.getOrElse(result, () => null)?.delivery;
+    // A list refresh can see a dispatch before the detail query's cache expires.
+    if (cached && !result.waiting && statusChanged(cached, summary)) {
+      appAtomRegistry.refresh(atom);
+    }
+    setSelected(summary);
+  };
 
   return (
     <Sheet
       title="Webhook deliveries"
       onClose={onClose}
-      {...(canOperate && selectedId !== null ? { onBack: () => setSelectedId(null) } : {})}
+      {...(canOperate && selected !== null ? { onBack: () => setSelected(null) } : {})}
     >
       <FitSheet
-        key={canOperate ? (selectedId ?? "deliveries") : "unavailable"}
+        key={canOperate ? (selected?.id ?? "deliveries") : "unavailable"}
         header={null}
         contentContainerClassName="gap-3 px-5 pt-4"
       >
@@ -61,14 +96,14 @@ export function ScheduledTaskWebhookDeliveriesSheet({
           <Text className="text-sm text-foreground-muted">
             Viewing deliveries needs permission to operate this environment.
           </Text>
-        ) : selectedId === null ? (
-          <DeliveryList environmentId={environmentId} task={task} onSelect={setSelectedId} />
+        ) : selected === null ? (
+          <DeliveryList environmentId={environmentId} task={task} onSelect={openDelivery} />
         ) : (
           <DeliveryDetail
             environmentId={environmentId}
             task={task}
-            deliveryId={selectedId}
-            onBack={() => setSelectedId(null)}
+            summary={selected}
+            onBack={() => setSelected(null)}
           />
         )}
       </FitSheet>
@@ -83,7 +118,7 @@ function DeliveryList({
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: Pick<ScheduledTask, "id">;
-  readonly onSelect: (id: ScheduledTaskWebhookDeliveryId) => void;
+  readonly onSelect: (summary: SelectedDelivery) => void;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.scheduledTaskWebhookDeliveries({
@@ -125,7 +160,7 @@ function DeliveryRow({
   onSelect,
 }: {
   readonly delivery: ScheduledTaskWebhookDeliverySummary;
-  readonly onSelect: (id: ScheduledTaskWebhookDeliveryId) => void;
+  readonly onSelect: (summary: SelectedDelivery) => void;
 }) {
   const label = webhookDeliveryLabel(delivery);
   const time = formatDeliveryTime(delivery.receivedAt);
@@ -137,8 +172,15 @@ function DeliveryRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${label}, ${delivery.method}, ${time}. Show details`}
-      onPress={() => onSelect(delivery.id)}
+      accessibilityLabel={[label, delivery.method, time, ...notes].join(", ")}
+      accessibilityHint="Show details"
+      onPress={() =>
+        onSelect({
+          id: delivery.id,
+          outcome: delivery.outcome,
+          pendingWindow: delivery.pendingWindow,
+        })
+      }
       className="min-h-11 flex-row items-center gap-2 py-2 active:opacity-60"
     >
       <View className="min-w-0 flex-1 gap-1">
@@ -167,28 +209,35 @@ function DeliveryRow({
 function DeliveryDetail({
   environmentId,
   task,
-  deliveryId,
+  summary,
   onBack,
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: Pick<ScheduledTask, "id">;
-  readonly deliveryId: ScheduledTaskWebhookDeliveryId;
+  readonly summary: SelectedDelivery;
   readonly onBack: () => void;
 }) {
-  const query = useEnvironmentQuery(
-    serverEnvironment.scheduledTaskWebhookDelivery({
-      environmentId,
-      input: { id: task.id, deliveryId, acceptAnyOutcome: true },
-    }),
-  );
+  const query = useEnvironmentQuery(detailAtom(environmentId, task.id, summary.id));
   const loaded = query.data?.delivery;
   // Only show the response for the row that was opened, on the task this sheet belongs to.
   const delivery =
-    loaded !== undefined && loaded.id === deliveryId && loaded.taskId === task.id ? loaded : null;
+    loaded !== undefined && loaded.id === summary.id && loaded.taskId === task.id ? loaded : null;
+  const updatingStatus = query.isPending && delivery !== null && statusChanged(delivery, summary);
 
   return (
     <>
-      <Button label="Back" icon="chevron.left" size="compact" tone="text" onPress={onBack} />
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <Button label="Back" icon="chevron.left" size="compact" tone="text" onPress={onBack} />
+        {delivery !== null && query.error === null ? (
+          <Button
+            label="Refresh"
+            size="compact"
+            tone="text"
+            loading={query.isPending}
+            onPress={query.refresh}
+          />
+        ) : null}
+      </View>
       {query.error ? (
         <View className="items-start gap-3">
           <Text className="text-sm text-danger-foreground">
@@ -196,6 +245,8 @@ function DeliveryDetail({
           </Text>
           <Button label="Try again" loading={query.isPending} onPress={query.refresh} />
         </View>
+      ) : updatingStatus ? (
+        <Text className="text-sm text-foreground-muted">Loading delivery…</Text>
       ) : delivery !== null ? (
         <DeliveryFields delivery={delivery} />
       ) : loaded !== undefined ? (
@@ -238,12 +289,19 @@ function DeliveryFields({ delivery }: { readonly delivery: ScheduledTaskWebhookD
           {delivery.error}
         </Text>
       ) : null}
-      <DeliveryBlock title={delivery.pendingWindow ? "Scheduled run" : "Prompt sent to the agent"}>
-        {delivery.renderedPrompt ??
-          (delivery.pendingWindow
-            ? "Run scheduled when the window closes; no run started yet."
-            : "No run was started for this request.")}
-      </DeliveryBlock>
+      {delivery.pendingWindow ? (
+        <DeliveryBlock title="Scheduled run">
+          {delivery.renderedPrompt ?? "Run scheduled when the window closes; no run started yet."}
+        </DeliveryBlock>
+      ) : delivery.renderedPrompt !== null ? (
+        <DeliveryBlock
+          title={delivery.outcome === "accepted" ? "Prompt sent to the agent" : "Rendered prompt"}
+        >
+          {delivery.renderedPrompt}
+        </DeliveryBlock>
+      ) : (
+        <Text className="text-sm text-foreground-muted">No run was started for this request.</Text>
+      )}
       {delivery.missingFields.length > 0 ? (
         <Text className="text-sm text-foreground-muted">
           Empty placeholders: {delivery.missingFields.join(", ")}
