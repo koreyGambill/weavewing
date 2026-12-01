@@ -81,7 +81,7 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import { listMatchingLinkedProjects } from "./linkedProjects.ts";
+import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
@@ -545,6 +545,10 @@ const make = Effect.gen(function* () {
     here: EnvironmentId,
   ) {
     if (input.projectId !== undefined) return input.projectId;
+    yield* links.resolve(input.destination).pipe(
+      Effect.mapError((error) => refused(error.message)),
+      Effect.flatMap(requireForkAwarePeer),
+    );
     const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
     const repository = Option.isNone(project)
       ? null

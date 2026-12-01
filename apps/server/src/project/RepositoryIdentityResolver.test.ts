@@ -288,43 +288,41 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   );
 
   it.effect.each(["add", "replace"] as const)(
-    "refreshes the upstream after %s before cache expiry",
+    "refreshes the origin after %s before cache expiry",
     (change) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-upstream-test-",
+          prefix: "t3-repository-identity-origin-test-",
         });
 
         yield* git(cwd, ["init"]);
-        yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/t3code.git"]);
         if (change === "replace") {
-          yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/previous.git"]);
+          yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/previous.git"]);
         }
 
         const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const initialIdentity = yield* resolver.resolve(cwd);
-        expect(initialIdentity?.upstream?.canonicalKey).toBe(
+        expect(initialIdentity?.canonicalKey).toBe(
           change === "add" ? undefined : "github.com/t3tools/previous",
         );
 
         yield* git(cwd, [
           "remote",
           change === "add" ? "add" : "set-url",
-          "upstream",
-          "git@github.com:T3Tools/t3code.git",
+          "origin",
+          "git@github.com:julius/t3code.git",
         ]);
         expect(yield* resolver.resolve(cwd)).toEqual(initialIdentity);
         const identity = yield* resolver.resolve(cwd, { refresh: true });
 
         expect(identity?.locator.remoteName).toBe("origin");
         expect(identity?.canonicalKey).toBe("github.com/julius/t3code");
-        expect(identity?.upstream?.canonicalKey).toBe("github.com/t3tools/t3code");
         expect(yield* resolver.resolve(cwd)).toEqual(identity);
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect("identifies a fork by its origin and reports the upstream beside it", () =>
+  it.effect("identifies a fork by its origin, not its upstream", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
@@ -346,11 +344,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         name: "t3code-fork",
       });
       expect(identity?.origin).toBeUndefined();
-      expect(identity?.upstream).toEqual({
-        canonicalKey: "github.com/t3tools/t3code",
-        remoteUrl: "git@github.com:T3Tools/t3code.git",
-        displayName: "T3Tools/t3code",
-      });
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
@@ -372,7 +365,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(identity?.canonicalKey).toBe("github.com/t3tools/t3code");
       expect(identity?.locator.remoteName).toBe("upstream");
       expect(identity?.origin?.canonicalKey).toBe("github.com/julius/t3code-fork");
-      expect(identity?.upstream).toBeUndefined();
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 

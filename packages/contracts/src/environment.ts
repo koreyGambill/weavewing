@@ -225,6 +225,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadHandoffNativeSessions: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   /** Sends an Xwing environment's repository work to a linked machine that pulls it. */
   xwingEnvironmentPull: Schema.optionalKey(Schema.Boolean),
+  /** Names a fork by its own origin (`repositoryGroupingKeyOf`). Another machine matches its
+      projects to this one's repositories only when it is set. */
+  forkAwareRepositoryIdentity: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */
@@ -318,8 +321,6 @@ export const RepositoryIdentity = Schema.Struct({
    * `gh repo set-default` mark chose it, or an older server put `upstream` first.
    */
   origin: Schema.optionalKey(RepositoryOrigin),
-  /** The checkout's `upstream` remote when the identity names another repository. */
-  upstream: Schema.optionalKey(RepositoryOrigin),
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 

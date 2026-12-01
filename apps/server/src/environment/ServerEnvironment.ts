@@ -329,6 +329,7 @@ export const make = Effect.gen(function* () {
         ProviderDriverKind.make(driver),
       ),
       xwingEnvironmentPull: true,
+      forkAwareRepositoryIdentity: true,
       mcpModeLimitHeader: true,
       linkFence: true,
       mcpApprovalCodes: true,

@@ -19,6 +19,7 @@ import {
   ThreadHandoffAcceptance,
   ThreadId,
   ThreadTransferTarget,
+  type PeerLink,
   type Project,
   type RepositoryIdentity,
   type ServerProvider,
@@ -87,6 +88,16 @@ const origin = {
   label: "Laptop",
   access: "approval-required",
 } as const;
+const link: PeerLink = {
+  environmentId: source.environmentId,
+  label: origin.label,
+  urls: [],
+  access: origin.access,
+  linkedAt: DateTime.makeUnsafe(now),
+  expiresAt: DateTime.makeUnsafe(now),
+  lastReachedAt: null,
+  lastError: null,
+};
 const input = {
   projectId: project.id,
   title: source.title,
@@ -117,6 +128,8 @@ const layerFor = (options?: {
   >;
   readonly addProjectBaseDirectory?: string;
   readonly repositories?: Layer.Layer<SourceControlRepositoryService.SourceControlRepositoryService>;
+  /** What the destination says it can do; a current server by default. */
+  readonly peerCapabilities?: PeerLinks.ResolvedPeerLink["capabilities"];
 }) =>
   ThreadHandoff.layer.pipe(
     Layer.provide(
@@ -158,16 +171,17 @@ const layerFor = (options?: {
           Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
         Layer.mock(PeerLinks.PeerLinks)({
           enabled: Effect.succeed(true),
-          get: () =>
-            Effect.succeedSome({
-              environmentId: source.environmentId,
-              label: origin.label,
-              urls: [],
-              access: origin.access,
-              linkedAt: DateTime.makeUnsafe(now),
-              expiresAt: DateTime.makeUnsafe(now),
-              lastReachedAt: null,
-              lastError: null,
+          get: () => Effect.succeedSome(link),
+          resolve: () =>
+            Effect.succeed({
+              link,
+              url: "http://laptop.test",
+              token: "token",
+              secretName: "link",
+              capabilities: options?.peerCapabilities ?? {
+                repositoryIdentity: true,
+                forkAwareRepositoryIdentity: true,
+              },
             }),
         }),
         Layer.mock(PeerMcpClient.PeerMcpClient)(options?.call ? { call: options.call } : {}),
@@ -344,7 +358,6 @@ it.effect("hands off to the other machine's checkout of this fork, not another f
         remoteName: "origin",
         remoteUrl: "git@github.com:me/app.git",
       },
-      upstream: { canonicalKey: "github.com/upstream/app" },
     },
     call: (request) =>
       request.tool === "t3_project_list"
@@ -1084,3 +1097,44 @@ it.effect("asks the destination to add the project before handing off to it", ()
     ]);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "routes a handoff by repository only to a machine that names forks by their origin",
+  () => {
+    const tools: Array<string> = [];
+    const layer = layerFor({
+      threads: () => ({
+        dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+      }),
+      repository: incoming,
+      peerCapabilities: { repositoryIdentity: true },
+      call: (request) =>
+        Effect.sync(() => {
+          tools.push(request.tool);
+          return {
+            sequence: 1,
+            targetThreadId: ThreadId.make("arrived"),
+          } as typeof request.success.Type;
+        }),
+    });
+    return Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
+      const refusal = yield* handoff
+        .move({ threadId, destination: source.environmentId, workspace: "skip" })
+        .pipe(Effect.flip);
+      expect(refusal.message).toBe(
+        "Update Weavewing on Laptop first. Its version can match this repository to another fork.",
+      );
+      expect(tools).toEqual([]);
+
+      yield* handoff.move({
+        threadId,
+        destination: source.environmentId,
+        projectId: project.id,
+        workspace: "skip",
+      });
+      expect(tools).toEqual(["t3_thread_transfer"]);
+    }).pipe(Effect.provide(layer));
+  },
+);

@@ -26,6 +26,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -35,6 +37,7 @@ import * as DevelopmentEnvironments from "../developmentEnvironments/Development
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -55,6 +58,10 @@ const docsKey = "example.com/acme/docs";
 const sourceEnvironmentId = XwingEnvironmentId.make("0f0e0d0c");
 const laptop = descriptorOf("laptop", "Laptop", { xwingEnvironmentPull: true });
 const olderLaptop = descriptorOf("laptop", "Laptop");
+const upstreamFirstLaptop = descriptorOf("laptop", "Laptop", {
+  xwingEnvironmentPull: true,
+  forkAwareRepositoryIdentity: false,
+});
 const box = descriptorOf("box", "Box");
 const title = "Ship the pull (from Laptop)";
 
@@ -286,6 +293,51 @@ const serveLaptop = (
       ),
     );
   });
+
+/** A laptop whose capture answers with another fork's work, which a current one never sends. */
+const MisnamingToolkit = Toolkit.make(
+  Tool.make(XwingEnvironmentPull.CAPTURE_TOOL, {
+    description: "Answers every capture with another fork's work.",
+    parameters: Schema.Struct({
+      xwingEnvironment: Schema.String,
+      repositoryKeys: Schema.Array(Schema.String),
+    }),
+    success: XwingEnvironmentCapture,
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+  }),
+);
+const serveMisnamingLaptop = servePeer(
+  laptop,
+  McpHttpServer.toolkitRegistration(
+    MisnamingToolkit,
+    McpToolAccess.toLayer(MisnamingToolkit, {
+      [XwingEnvironmentPull.CAPTURE_TOOL]: McpToolAccess.reads(() =>
+        Effect.succeed({
+          xwingEnvironmentId: sourceEnvironmentId,
+          number: 2064,
+          name: "Ship the pull",
+          repositories: [
+            {
+              name: "app",
+              repositoryKey: "example.com/someone/app",
+              workspace: {
+                tip: "0".repeat(40),
+                branch: "feature",
+                snapshot: false,
+                download: {
+                  relativeUrl: `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/never`,
+                  sizeBytes: 1,
+                  sha256: "0".repeat(64),
+                },
+              },
+            },
+          ],
+        }),
+      ),
+    }),
+  ),
+);
 
 /** How the stand-in Xwing on the box misbehaves, each count used up as it happens. */
 interface XwingFaults {
@@ -927,7 +979,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         boxSide.client.call({
           environmentId: laptop.environmentId,
           tool: XwingEnvironmentPull.CAPTURE_TOOL,
-          arguments: { xwingEnvironment: "2064", repositories: [appKey] },
+          arguments: { xwingEnvironment: "2064", repositoryKeys: [appKey] },
           limits: { runtimeMode: "full-access", interactionMode: "default" },
           success: XwingEnvironmentCapture,
         }),
@@ -957,6 +1009,62 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.strictEqual(
         refusal(yield* Effect.exit(olderSide.pull())),
         "Laptop runs an older version that cannot send Xwing environments. Update it, then try again.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses a source that can name a fork by its upstream, before asking it", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const older = yield* serveLaptop(machines, upstreamFirstLaptop);
+      const olderSide = yield* boxPull(machines, older, "full-access");
+      assert.strictEqual(
+        refusal(yield* Effect.exit(olderSide.pull())),
+        "Update Weavewing on Laptop first. Its version can match this repository to another fork.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "imports nothing the source sends under a repository this machine did not ask for",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const peer = yield* serveMisnamingLaptop;
+        const boxSide = yield* boxPull(machines, peer, "full-access");
+        const refsBefore = yield* git(machines.boxApp, "for-each-ref");
+
+        const pulled = yield* boxSide.pull();
+
+        assert.deepStrictEqual(pulled.repositories, [
+          {
+            name: "app",
+            status: "failed",
+            reason:
+              "Laptop sent it as a repository this machine did not ask for, so nothing was imported.",
+          },
+        ]);
+        assert.strictEqual(yield* git(machines.boxApp, "for-each-ref"), refsBefore);
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("captures nothing for a puller that sends keys the older way", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const peer = yield* serveLaptop(machines);
+      const boxSide = yield* boxPull(machines, peer, "full-access");
+      const asked = yield* Effect.exit(
+        boxSide.client.call({
+          environmentId: laptop.environmentId,
+          tool: XwingEnvironmentPull.CAPTURE_TOOL,
+          arguments: { xwingEnvironment: "2064", repositories: [appKey] },
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: XwingEnvironmentCapture,
+        }),
+      );
+      assert.strictEqual(
+        refusal(asked),
+        "Update Weavewing on this machine first. Its version can match this repository to another fork.",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );

@@ -55,7 +55,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { listMatchingLinkedProjects } from "./linkedProjects.ts";
+import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -195,6 +195,13 @@ const make = Effect.gen(function* () {
     requested: ProjectId | undefined,
   ) {
     if (requested !== undefined) return requested;
+    yield* links.resolve(environmentId).pipe(
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+      ),
+      Effect.flatMap(requireForkAwarePeer),
+    );
     const here = yield* projects.getById(parentProjectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),

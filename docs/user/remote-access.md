@@ -463,6 +463,12 @@ source stops or sends anything, as long as the link is paired with full access:
 
 Over a link below full access, add the project on the destination first.
 
+A handoff, a delegated task or an Xwing pull finds the other machine's project
+by repository only when that machine names a fork by its own origin. An older
+version can match a fork to its upstream or to another fork, so it is refused
+with "Update Weavewing on <machine> first." Naming the destination project
+still works.
+
 Over a link paired with full access, the thread's work goes with it:
 
 - **The branch.** Commits the source's origin does not have travel over the

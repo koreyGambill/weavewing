@@ -53,6 +53,7 @@ export const descriptorOf = (
   serverVersion: "0.0.0-test",
   capabilities: {
     repositoryIdentity: true,
+    forkAwareRepositoryIdentity: true,
     mcpModeLimitHeader: true,
     linkFence: true,
     ...capabilities,

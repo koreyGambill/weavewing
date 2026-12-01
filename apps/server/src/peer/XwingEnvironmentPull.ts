@@ -37,6 +37,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
+import { requireForkAwarePeer, updateFirst } from "./linkedProjects.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { peerText } from "./ThreadHandoff.ts";
@@ -148,7 +149,7 @@ export class XwingEnvironmentPull extends Context.Service<
     readonly capture: (
       input: {
         readonly xwingEnvironment: string;
-        readonly repositories: ReadonlyArray<string>;
+        readonly repositoryKeys?: ReadonlyArray<string>;
       },
       origin: OrchestrationV2LinkOrigin,
     ) => Effect.Effect<XwingEnvironmentCapture, OrchestratorMcpFailure>;
@@ -220,21 +221,21 @@ const make = Effect.gen(function* () {
     owner: string,
   ) {
     if (!repository.present) {
-      return { name: repository.name, canonicalKey: null, problem: "Its checkout is missing." };
+      return { name: repository.name, repositoryKey: null, problem: "Its checkout is missing." };
     }
     const identity = yield* repositoryIdentities.resolve(repository.path);
-    const canonicalKey = identity === null ? null : repositoryGroupingKeyOf(identity);
-    if (identity === null || canonicalKey === null || !wanted.has(canonicalKey)) {
-      return { name: repository.name, canonicalKey };
+    const repositoryKey = identity === null ? null : repositoryGroupingKeyOf(identity);
+    if (identity === null || repositoryKey === null || !wanted.has(repositoryKey)) {
+      return { name: repository.name, repositoryKey };
     }
-    if (taken.has(canonicalKey)) {
+    if (taken.has(repositoryKey)) {
       return {
         name: repository.name,
-        canonicalKey,
+        repositoryKey,
         problem: "Another repository in this environment is a copy of the same repository.",
       };
     }
-    taken.add(canonicalKey);
+    taken.add(repositoryKey);
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const captured = yield* transfer.capture({
@@ -250,7 +251,7 @@ const make = Effect.gen(function* () {
         });
         return {
           name: repository.name,
-          canonicalKey,
+          repositoryKey,
           workspace: {
             tip: captured.tip,
             branch: captured.branch,
@@ -267,7 +268,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) =>
         Effect.succeed({
           name: repository.name,
-          canonicalKey,
+          repositoryKey,
           problem: messageOf(error, "Its work could not be read."),
         }),
       ),
@@ -283,7 +284,9 @@ const make = Effect.gen(function* () {
         `${here} sends an Xwing environment only over a link paired with full access.`,
       );
     }
-    if (input.repositories.length > MAX_PULL_REPOSITORIES) {
+    // An older puller sends keys that can name a fork by its upstream.
+    if (input.repositoryKeys === undefined) return yield* updateFirst("this machine");
+    if (input.repositoryKeys.length > MAX_PULL_REPOSITORIES) {
       return yield* refused(`A pull asks for at most ${MAX_PULL_REPOSITORIES} repositories.`);
     }
     const environments = yield* xwing
@@ -300,7 +303,7 @@ const make = Effect.gen(function* () {
         `${here} has no active Xwing environment '${input.xwingEnvironment}'. List them with t3_xwing_environment_list and this environmentId.`,
       );
     }
-    const wanted = new Set(input.repositories);
+    const wanted = new Set(input.repositoryKeys);
     const taken = new Set<string>();
     const repositories = yield* Effect.forEach(found.repositories, (repository) =>
       captureRepository(found, repository, wanted, taken, origin.sessionId),
@@ -604,9 +607,9 @@ const make = Effect.gen(function* () {
 
     const identities = new Map<string, Array<string>>();
     for (const repository of captured.repositories) {
-      if (repository.canonicalKey === null) continue;
-      identities.set(repository.canonicalKey, [
-        ...(identities.get(repository.canonicalKey) ?? []),
+      if (repository.repositoryKey === null) continue;
+      identities.set(repository.repositoryKey, [
+        ...(identities.get(repository.repositoryKey) ?? []),
         peerText(repository.name),
       ]);
     }
@@ -632,10 +635,17 @@ const make = Effect.gen(function* () {
     for (const repository of captured.repositories) {
       const name = peerText(repository.name);
       const copies =
-        repository.canonicalKey === null ? [] : (identities.get(repository.canonicalKey) ?? []);
+        repository.repositoryKey === null ? [] : (identities.get(repository.repositoryKey) ?? []);
       const local =
-        repository.canonicalKey === null ? undefined : input.local.get(repository.canonicalKey);
-      if (copies.length > 1) {
+        repository.repositoryKey === null ? undefined : input.local.get(repository.repositoryKey);
+      // Only work in a repository this machine asked for is imported, into that repository.
+      if (repository.workspace !== undefined && local === undefined) {
+        repositories.push({
+          name,
+          status: "failed",
+          reason: `${label} sent it as a repository this machine did not ask for, so nothing was imported.`,
+        });
+      } else if (copies.length > 1) {
         repositories.push({
           name,
           status: "failed",
@@ -661,7 +671,7 @@ const make = Effect.gen(function* () {
         repositories.push({ name, status: "failed", reason: unusable });
       } else {
         const pulled = yield* Effect.scoped(
-          pullRepository(name, repository.canonicalKey!, repository.workspace, local),
+          pullRepository(name, repository.repositoryKey!, repository.workspace, local),
         ).pipe(Effect.result);
         if (pulled._tag === "Success") {
           repositories.push(pulled.success);
@@ -719,11 +729,12 @@ const make = Effect.gen(function* () {
           `${label} runs an older version that cannot send Xwing environments. Update it, then try again.`,
         );
       }
+      yield* requireForkAwarePeer(resolved);
       const local = yield* localRepositories();
       const captured = yield* peer.call({
         environmentId: input.source,
         tool: CAPTURE_TOOL,
-        arguments: { xwingEnvironment: input.xwingEnvironment, repositories: [...local.keys()] },
+        arguments: { xwingEnvironment: input.xwingEnvironment, repositoryKeys: [...local.keys()] },
         limits: { runtimeMode: "full-access", interactionMode: "default" },
         success: XwingEnvironmentCapture,
       });

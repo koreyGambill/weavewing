@@ -108,10 +108,14 @@ const XwingEnvironmentCaptureTool = Tool.make(XwingEnvironmentPull.CAPTURE_TOOL,
     "For linked servers: capture an Xwing environment's repositories for t3_xwing_environment_pull, each as a bundle to download once. Changes no checkout.",
   parameters: Schema.Struct({
     xwingEnvironment: XwingEnvironmentSelector,
-    /** Repository identities the puller has projects for; only these are captured. */
-    repositories: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
-      Schema.isMaxLength(XwingEnvironmentPull.MAX_PULL_REPOSITORIES),
+    /** Grouping keys of the repositories the puller has projects for; only these are captured. */
+    repositoryKeys: Schema.optionalKey(
+      Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
+        Schema.isMaxLength(XwingEnvironmentPull.MAX_PULL_REPOSITORIES),
+      ),
     ),
+    /** What an older puller sends: keys that can name a fork by its upstream, so it is refused. */
+    repositories: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   success: XwingEnvironmentCapture,
 }).annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForLinkedServers);
