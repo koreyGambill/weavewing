@@ -16,6 +16,7 @@ import { SearchField } from "../../../components/ui/SearchField";
 import { Sheet } from "../../../components/ui/Sheet";
 import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { useThreadChecklistRead } from "../../../state/thread-checklist";
 import { useThreadArtifactList, useThreadLinkMarks } from "../../../state/thread-index";
 import { createInboxDismissal } from "../../inbox/inboxDismissal";
 import { ThreadHostRouteFocus } from "../thread-host-route-focus";
@@ -23,19 +24,26 @@ import { useOpenLinkedThread } from "../useOpenLinkedThread";
 import { AnswerArtifact } from "../waiting/AnswerArtifact";
 import { answerArtifactView, type AnswerArtifactView } from "../waiting/answerArtifact.logic";
 import {
+  ALL_LINKS,
   linkDetailsCopyText,
-  linkIndex,
   linksCopyText,
+  threadLinkIndex,
+  ticketReadView,
+  ticketTitleCopyText,
   visibleArtifacts,
+  type LinkChoice,
   type LinkOrder,
   type ThreadLinkRow,
+  type TicketRow,
 } from "./threadIndex.logic";
 
 export type ThreadIndexView = "artifacts" | "links";
 
-// Service choices carry a prefix so a service named like the sentinel stays its own choice.
+// Service choices carry a prefix so a service named like a sentinel stays its own choice.
 const ALL_SERVICES = "all-services";
+const TICKETS = "tickets";
 const serviceChoiceId = (service: string) => `service:${service}`;
+const CHOICE_TITLES = { all: "All services", tickets: "Tickets" } as const;
 const ORDER_TITLES: Record<LinkOrder, string> = {
   newest: "Newest first",
   oldest: "Oldest first",
@@ -218,65 +226,82 @@ function LinkList(props: {
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const read = useThreadLinkMarks(props.threadRef);
+  const ticketRead = useThreadChecklistRead(props.threadRef);
   const view = answerArtifactView(read);
   const [filter, setFilter] = useState("");
-  const [chosenService, setChosenService] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<LinkChoice>(ALL_LINKS);
   const [order, setOrder] = useState<LinkOrder>("newest");
   if (view.kind !== "ready") return <ReadState state={view} noun="links" read={read} />;
-  const {
-    rows: links,
-    services,
-    service,
-  } = linkIndex(view.version, {
-    filter,
-    service: chosenService,
-    order,
-  });
-  // A refresh dropped the chosen service; forget it so its return does not hide links again.
-  if (chosenService !== null && service === null) setChosenService(null);
-  const filtered = filter.trim() !== "" || service !== null;
-  const serviceTitle = service ?? "All services";
-  const chooseService = (id: string) => {
-    if (id === ALL_SERVICES) setChosenService(null);
+  const ticketView = ticketReadView(ticketRead);
+  const { rows: links, tickets, services, choice } = threadLinkIndex(
+    view.version,
+    ticketView.tickets,
+    { filter, choice: chosen, order },
+  );
+  // A refresh dropped the chosen service or every ticket; forget it so its return hides nothing.
+  if (chosen.kind !== "all" && choice.kind === "all") setChosen(ALL_LINKS);
+  const total = view.version.length + ticketView.tickets.length;
+  const shown = links.length + tickets.length;
+  const filtered = filter.trim() !== "" || choice.kind !== "all";
+  const choiceTitle = choice.kind === "service" ? choice.service : CHOICE_TITLES[choice.kind];
+  const choose = (id: string) => {
+    if (id === ALL_SERVICES) setChosen(ALL_LINKS);
+    else if (id === TICKETS) setChosen({ kind: "tickets" });
     else {
       const next = services.find((name) => serviceChoiceId(name) === id);
-      if (next !== undefined) setChosenService(next);
+      if (next !== undefined) setChosen({ kind: "service", service: next });
     }
   };
+  const refresh = () => {
+    read.refresh();
+    ticketRead.refresh();
+  };
+  const captions = links.length > 0 && tickets.length > 0;
   return (
     <>
       <Toolbar
         noun="links"
-        filter={view.version.length > 0 ? filter : null}
+        filter={total > 0 ? filter : null}
         onFilter={setFilter}
-        onRefresh={read.refresh}
+        onRefresh={refresh}
         refreshing={read.isPending}
         pickers={
-          view.version.length > 0 ? (
+          total > 0 ? (
             <>
               <Menu
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel={`Service, ${serviceTitle}`}
+                accessibilityLabel={`Service, ${choiceTitle}`}
                 title="Service"
                 actions={[
                   {
                     id: ALL_SERVICES,
-                    title: "All services",
-                    ...(service === null ? { state: "on" as const } : {}),
+                    title: CHOICE_TITLES.all,
+                    ...(choice.kind === "all" ? { state: "on" as const } : {}),
                   },
+                  ...(ticketView.tickets.length > 0
+                    ? [
+                        {
+                          id: TICKETS,
+                          title: CHOICE_TITLES.tickets,
+                          ...(choice.kind === "tickets" ? { state: "on" as const } : {}),
+                        },
+                      ]
+                    : []),
                   ...services.map((name) => ({
                     id: serviceChoiceId(name),
                     title: name,
-                    ...(name === service ? { state: "on" as const } : {}),
+                    ...(choice.kind === "service" && name === choice.service
+                      ? { state: "on" as const }
+                      : {}),
                   })),
                 ]}
-                onPressAction={({ nativeEvent }) => chooseService(nativeEvent.event)}
+                onPressAction={({ nativeEvent }) => choose(nativeEvent.event)}
               >
                 <ControlPill
                   variant="pill"
                   icon="line.3.horizontal.decrease"
-                  label={serviceTitle}
+                  label={choiceTitle}
                 />
               </Menu>
               <Menu
@@ -304,28 +329,113 @@ function LinkList(props: {
           ) : null
         }
       >
-        {links.length > 0 ? (
+        {shown > 0 ? (
           <Button
             label={filtered ? "Copy shown" : "Copy all"}
             icon="doc.on.doc"
             size="compact"
-            onPress={() => copyTextWithHaptic(linksCopyText(links), { target: "links" })}
+            onPress={() => copyTextWithHaptic(linksCopyText(links, tickets), { target: "links" })}
           />
         ) : null}
       </Toolbar>
+      {ticketView.failure === null ? null : (
+        <Note text={`Could not load checklist tickets. ${ticketView.failure}`} />
+      )}
+      {captions ? <Caption text="Tickets" /> : null}
+      {tickets.map((ticket) => (
+        <TicketLinkRow key={`ticket:${ticket.id}`} ticket={ticket} />
+      ))}
+      {captions ? <Caption text="Links" /> : null}
       {links.map((link) => (
         <LinkRow key={link.url} link={link} onOpenThread={props.onOpenThread} />
       ))}
-      {links.length > 0 ? null : (
+      {shown > 0 ? null : (
         <Note
           text={
-            view.version.length > 0
+            total > 0
               ? "No links match."
-              : "Links from the conversation appear here. Pull requests are under Pull requests."
+              : "Links from the conversation and tickets on the checklist appear here. Pull requests are under Pull requests."
           }
         />
       )}
     </>
+  );
+}
+
+function TicketLinkRow(props: { readonly ticket: TicketRow }) {
+  const { ticket } = props;
+  const copyId = () => copyTextWithHaptic(ticket.id, { target: "ticket ID" });
+  const titleText = ticketTitleCopyText(ticket);
+  const open = async () => {
+    if (ticket.url === null || !ticket.canOpen) copyId();
+    else if (!(await tryOpenExternalUrl(ticket.url, "markdown-link")))
+      Dialog.alert("Couldn't open this ticket", "Copy its link and open it elsewhere.");
+  };
+  const actions: MenuAction[] = [
+    ...(ticket.canOpen ? [{ id: "open", title: "Open ticket", image: "arrow.up.right" }] : []),
+    { id: "copy-id", title: "Copy ticket ID", image: "doc.on.doc" },
+    ...(ticket.url === null ? [] : [{ id: "copy-link", title: "Copy link", image: "doc.on.doc" }]),
+    ...(titleText === null
+      ? []
+      : [{ id: "copy-title", title: "Copy ID and title", image: "doc.on.doc" }]),
+  ];
+  return (
+    <Row
+      menuTitle={ticket.id}
+      actions={actions}
+      onAction={(id) => {
+        if (id === "open") void open();
+        else if (id === "copy-id") copyId();
+        else if (id === "copy-link" && ticket.url !== null)
+          copyTextWithHaptic(ticket.url, { target: "link" });
+        else if (id === "copy-title" && titleText !== null)
+          copyTextWithHaptic(titleText, { target: "ticket" });
+      }}
+    >
+      <Pressable
+        accessibilityRole={ticket.canOpen ? "link" : "button"}
+        accessibilityLabel={
+          ticket.canOpen ? `Open ticket ${ticket.id}` : `Copy ticket ${ticket.id}`
+        }
+        onPress={() => void open()}
+        className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 py-2 active:opacity-60"
+      >
+        <Text
+          className={
+            ticket.canOpen
+              ? "font-t3-medium text-sm text-primary-text"
+              : "font-t3-medium text-sm text-foreground"
+          }
+        >
+          {ticket.id}
+          {ticket.state === null ? null : (
+            <Text className="font-sans text-xs text-foreground-muted"> · {ticket.state}</Text>
+          )}
+        </Text>
+        <Text
+          selectable
+          className={
+            ticket.title === null
+              ? "font-sans text-xs text-foreground-muted"
+              : "font-sans text-xs text-foreground-secondary"
+          }
+        >
+          {ticket.title ?? "Details unavailable"}
+          {ticket.canOpen ? "" : " · Tap to copy"}
+        </Text>
+      </Pressable>
+    </Row>
+  );
+}
+
+function Caption(props: { readonly text: string }) {
+  return (
+    <Text
+      accessibilityRole="header"
+      className="px-1 pt-2 font-t3-medium text-xs text-foreground-muted"
+    >
+      {props.text}
+    </Text>
   );
 }
 

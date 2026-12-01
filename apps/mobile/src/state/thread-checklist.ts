@@ -33,13 +33,13 @@ const readThreadChecklist = createEnvironmentRpcQueryAtomFamily(connectionAtomRu
   idleTtlMs: 0,
 });
 
-const checklistQuery = (ref: ScopedThreadRef) =>
-  pollSettledQuery(
-    readThreadChecklist({
-      environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, all: true },
-    }),
-  );
+const checklistRead = (ref: ScopedThreadRef) =>
+  readThreadChecklist({
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, all: true },
+  });
+
+const checklistQuery = (ref: ScopedThreadRef) => pollSettledQuery(checklistRead(ref));
 
 /** Refetches the open checklist and the thread's workspace, so no reader keeps a stale revision. */
 export function refreshThreadChecklist(registry: AtomRegistry.AtomRegistry, ref: ScopedThreadRef) {
@@ -83,4 +83,12 @@ export function useThreadChecklist(ref: ScopedThreadRef) {
   const checklist: ThreadChecklist | null =
     entry === undefined ? null : { revision: entry.revision, items: entry.items };
   return { read, checklist };
+}
+
+/**
+ * The same checklist read without the open checklist's poll, for a view that refreshes on demand.
+ * It shares the checklist's request, so either one's refresh updates both.
+ */
+export function useThreadChecklistRead(ref: ScopedThreadRef) {
+  return useReadScopedQuery(ref.environmentId, () => checklistRead(ref));
 }

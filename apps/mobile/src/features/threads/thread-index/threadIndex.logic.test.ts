@@ -1,16 +1,24 @@
 import {
+  AuthOrchestrationReadScope,
   CheckpointId,
+  EnvironmentAuthorizationError,
   RunId,
   ThreadId,
+  type ListItem,
   type ThreadArtifactMetadata,
   type ThreadMark,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  ALL_LINKS,
   linkDetailsCopyText,
   linkIndex,
+  linkedTickets,
   linksCopyText,
+  threadLinkIndex,
+  ticketReadView,
+  ticketTitleCopyText,
   visibleArtifacts,
   type LinkOrder,
 } from "./threadIndex.logic";
@@ -238,5 +246,171 @@ describe("linkDetailsCopyText", () => {
       "",
     );
     expect(linkDetailsCopyText(row!)).toBe("2026-01-03 01:30 UTC Tools sample-app://open");
+  });
+});
+
+function item(overrides: Partial<ListItem>): ListItem {
+  return {
+    id: "item-1",
+    text: "Sample item",
+    state: "open",
+    owner: "agent",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    doneAt: null,
+    details: "",
+    parentId: null,
+    links: [],
+    ...overrides,
+  } as ListItem;
+}
+
+const ticketItems = () => [
+  item({
+    id: "item-1",
+    links: [
+      { type: "ticket", target: "ABC-2" },
+      { type: "url", target: "https://example.com/not-a-ticket" },
+    ],
+  }),
+  item({
+    id: "item-2",
+    links: [
+      { type: "ticket", target: "ABC-1" },
+      { type: "ticket", target: "ABC-2" },
+    ],
+    linkStates: [
+      {
+        type: "ticket",
+        target: "ABC-2",
+        state: "open",
+        label: "In progress",
+        title: "Ship the sample feature",
+        url: "https://tracker.example.com/ABC-2",
+      },
+      { type: "ticket", target: "ABC-1", state: "unknown", label: " ", url: "sample-app://ABC-1" },
+    ],
+  }),
+];
+
+describe("linkedTickets", () => {
+  it("lists each ticket once in first-linked order with the details any item carries", () => {
+    expect(linkedTickets(ticketItems())).toEqual([
+      {
+        id: "ABC-2",
+        title: "Ship the sample feature",
+        state: "In progress",
+        url: "https://tracker.example.com/ABC-2",
+        canOpen: true,
+      },
+      { id: "ABC-1", title: null, state: null, url: "sample-app://ABC-1", canOpen: false },
+    ]);
+  });
+
+  it("keeps a ticket without details copy-only", () => {
+    expect(linkedTickets([item({ links: [{ type: "ticket", target: "ABC-9" }] })])).toEqual([
+      { id: "ABC-9", title: null, state: null, url: null, canOpen: false },
+    ]);
+  });
+});
+
+describe("ticketReadView", () => {
+  const read = (overrides: Partial<Parameters<typeof ticketReadView>[0]>) =>
+    ticketReadView({
+      data: [{ items: ticketItems() }],
+      failure: null,
+      error: null,
+      denied: false,
+      ...overrides,
+    });
+
+  it("gives the checklist's tickets", () => {
+    expect(read({}).tickets.map((ticket) => ticket.id)).toEqual(["ABC-2", "ABC-1"]);
+  });
+
+  it("gives no tickets and no failure while loading or on an older server", () => {
+    expect(read({ data: null })).toEqual({ tickets: [], failure: null });
+    const failure = new Error("Unknown request tag: threadWorkspace.listRead");
+    expect(read({ data: null, failure, error: failure.message })).toEqual({
+      tickets: [],
+      failure: null,
+    });
+  });
+
+  it("drops tickets once read access is lost", () => {
+    expect(read({ denied: true })).toEqual({ tickets: [], failure: null });
+    const failure = new EnvironmentAuthorizationError({
+      message: "Missing scope",
+      requiredScope: AuthOrchestrationReadScope,
+    });
+    expect(read({ failure, error: "Missing scope" })).toEqual({ tickets: [], failure: null });
+  });
+
+  it("keeps earlier tickets through a failed refresh and names the failure", () => {
+    const view = read({ failure: new Error("Socket closed"), error: "Socket closed" });
+    expect(view.failure).toBe("Socket closed");
+    expect(view.tickets).toHaveLength(2);
+  });
+});
+
+describe("threadLinkIndex", () => {
+  const tickets = linkedTickets(ticketItems());
+  const marks = [
+    mark({ url: "https://example.com/a", service: "Docs" }),
+    mark({ url: "https://example.com/b", service: "Tickets" }),
+  ];
+  const index = (choice: Parameters<typeof threadLinkIndex>[2]["choice"], filter = "") =>
+    threadLinkIndex(marks, tickets, { filter, choice, order: "newest" });
+
+  it("filters tickets by ID, title, state and URL", () => {
+    expect(index(ALL_LINKS, "abc-1").tickets.map((ticket) => ticket.id)).toEqual(["ABC-1"]);
+    expect(index(ALL_LINKS, "sample feature").tickets.map((ticket) => ticket.id)).toEqual([
+      "ABC-2",
+    ]);
+    expect(index(ALL_LINKS, "progress").tickets).toHaveLength(1);
+    expect(index(ALL_LINKS, "sample-app://").tickets.map((ticket) => ticket.id)).toEqual([
+      "ABC-1",
+    ]);
+  });
+
+  it("shows only tickets under Tickets and none under a link service named Tickets", () => {
+    const onlyTickets = index({ kind: "tickets" });
+    expect(onlyTickets.rows).toEqual([]);
+    expect(onlyTickets.tickets).toHaveLength(2);
+    const service = index({ kind: "service", service: "Tickets" });
+    expect(service.tickets).toEqual([]);
+    expect(service.rows.map((row) => row.url)).toEqual(["https://example.com/b"]);
+  });
+
+  it("falls back to everything when the chosen tickets are gone", () => {
+    const result = threadLinkIndex(marks, [], {
+      filter: "",
+      choice: { kind: "tickets" },
+      order: "newest",
+    });
+    expect(result.choice).toBe(ALL_LINKS);
+    expect(result.rows).toHaveLength(2);
+  });
+});
+
+describe("ticket copy text", () => {
+  const [withDetails, bare] = linkedTickets([
+    ...ticketItems(),
+    item({ links: [{ type: "ticket", target: "ABC-9" }] }),
+  ]).filter((ticket) => ticket.id !== "ABC-1");
+
+  it("copies tickets before links, each on its own line", () => {
+    const rows = linkIndex([mark({ url: "https://example.com/a" })], {
+      filter: "",
+      service: null,
+      order: "newest",
+    }).rows;
+    expect(linksCopyText(rows, [withDetails!, bare!])).toBe(
+      "ABC-2 In progress https://tracker.example.com/ABC-2\nABC-9\nhttps://example.com/a",
+    );
+  });
+
+  it("copies the ID and title only when the tracker gave a title", () => {
+    expect(ticketTitleCopyText(withDetails!)).toBe("ABC-2 Ship the sample feature");
+    expect(ticketTitleCopyText(bare!)).toBeNull();
   });
 });
