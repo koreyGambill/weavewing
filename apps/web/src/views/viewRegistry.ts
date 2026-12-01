@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { Atom } from "effect/reactivity";
 import type { DraftId } from "../composerDraftStore";
 import type { LucideIcon } from "lucide-react";
 import { createElement, type ComponentType, type ReactNode } from "react";
@@ -24,6 +24,7 @@ import { InboxGlobalView, InboxUnreadCount } from "./InboxGlobalView";
 import { StatusAlertCount, StatusView } from "./StatusView";
 import { throughputSummary } from "../state/throughput";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
+import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { EvidenceView } from "../components/evidence/EvidenceView";
@@ -248,7 +249,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.throughput,
     icon: VIEW_ICONS.throughput,
     about:
-      "Whether this server's machine is over its cores and how much of its busy CPU went through Sparkwing, how long admitted jobs wait and run, how often the project's default branch moves, and the health of Sparkwing's controller. A source it cannot read says why.",
+      "This server's load against its cores and Sparkwing's estimate of the CPU outside the scheduler, how long admitted jobs wait and run, how often the project's default branch moves, and the health of Sparkwing's controller. A source it cannot read says why.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
@@ -290,13 +291,7 @@ export function viewDefinition<Id extends RegisteredViewId>(id: Id) {
   return DEFINITIONS[id];
 }
 
-const unavailableViewsAtom = Atom.family((environmentId: EnvironmentId | null) =>
-  Atom.make((get) =>
-    VIEW_DEFINITIONS.filter(
-      (definition) => definition.permission && !get(definition.permission(environmentId)),
-    ).map((definition) => definition.id),
-  ),
-);
+const unavailableViewsAtom = makeUnavailableViewsAtom(VIEW_DEFINITIONS);
 
 /** The views this connection may not use on the environment a global view beside `threadRef` reads. */
 export function useUnavailableViews(

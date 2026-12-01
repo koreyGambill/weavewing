@@ -1,4 +1,4 @@
-import type { ThroughputLandings, ThroughputSummary } from "@t3tools/contracts";
+import type { ThroughputGates, ThroughputLandings, ThroughputSummary } from "@t3tools/contracts";
 
 /** How often an open, visible Throughput view refetches. */
 export const THROUGHPUT_REFRESH_MS = 60_000;
@@ -26,40 +26,79 @@ export function formatDurationMs(ms: number): string {
 }
 
 /**
- * The one sentence at the top: whether the machine is over its cores, and how much of the busy CPU
- * ran outside the scheduler. It never states a number the summary could not measure.
+ * The one sentence at the top. It states only what the data establishes: the one-minute load
+ * against the cores, and Sparkwing's own estimate of the CPU outside admitted jobs when it has one.
  */
 export function throughputHeadline(summary: ThroughputSummary): string {
-  const { machine, scheduler } = summary;
+  const { machine, cpuShare } = summary;
   if (machine.status !== "measured") return `Machine load is not measured: ${machine.detail}`;
   const { load1, cores } = machine.data;
-  const state =
+  const load =
     load1 > cores
-      ? "This machine is over its cores"
-      : load1 > cores * 0.75
-        ? "This machine is busy"
-        : "This machine has room";
-  const load = `load ${load1.toFixed(1)} on ${cores}`;
+      ? `Over its cores: load ${load1.toFixed(1)} on ${cores}`
+      : `Load ${load1.toFixed(1)} on ${cores} cores`;
   const share =
-    scheduler.status === "measured" && scheduler.data.outsideShare !== null
-      ? `, ${percent(scheduler.data.outsideShare)} of busy CPU outside the scheduler`
+    cpuShare.status === "measured"
+      ? `; Sparkwing estimates ${percent(cpuShare.data.share)} of CPU outside the scheduler`
       : "";
-  return `${state}: ${load}${share}.`;
+  return `${load}${share}.`;
 }
 
 /** What the landings count is, in words, including when it can undercount. */
 export function landingsNote(landings: ThroughputLandings): string {
-  const updates = landings.byPush + landings.byFetch;
+  const updates = landings.byPush + landings.byFetch + landings.byOther;
   if (updates === 0) {
-    return `No updates of ${landings.branch} seen by this checkout in 14 days.`;
+    return `No updates of ${landings.branch} recorded by this checkout in 14 days.`;
   }
-  const counted = `Updates of ${landings.branch} seen by this checkout: ${landings.byPush} at push time, ${landings.byFetch} by fetch.`;
+  const other = landings.byOther > 0 ? `, ${landings.byOther} other` : "";
+  const counted = `Updates of ${landings.branch} recorded by this checkout: ${landings.byPush} at push time, ${landings.byFetch} by fetch${other}.`;
   if (landings.byPush === 0) {
     return `${counted} This checkout pushed none of them, so each was seen when it fetched, and one fetch can hold several landings.`;
   }
   return landings.byFetch > 0
     ? `${counted} A fetch can hold several landings, so the count can be low.`
     : counted;
+}
+
+/** Above this share of admitted jobs, long waits are drawn as a warning. */
+const WAITED_ALERT_SHARE = 0.1;
+
+/** Jobs that waited over five minutes, as a count and a share of those that reported a wait. */
+export function waitedOverFiveMinutes(gates: ThroughputGates) {
+  const share = gates.waitSamples > 0 ? gates.waitedOver5Min / gates.waitSamples : null;
+  return {
+    value: String(gates.waitedOver5Min),
+    note: share === null ? "no waits reported" : `${percent(share)} of admitted jobs`,
+    alert: share !== null && share > WAITED_ALERT_SHARE,
+  };
+}
+
+/** Sections cached longer than the longest cache period plus a margin are drawn as stale. */
+export const STALE_AFTER_MS = 2 * 60_000;
+
+/** Whether a section was already old when the server answered. */
+export function isStale(section: { readonly measuredAt: number }, generatedAt: number): boolean {
+  return generatedAt - section.measuredAt > STALE_AFTER_MS;
+}
+
+/**
+ * Whether the view may hold its summary query: only with the grant, a server, and a visible page.
+ * Hiding the page drops the query, which cancels a request in flight.
+ */
+export function throughputQueryEnabled(input: {
+  readonly permitted: boolean;
+  readonly visible: boolean;
+  readonly environmentId: string | null;
+}): boolean {
+  return input.permitted && input.visible && input.environmentId !== null;
+}
+
+/** The shortest time between two refreshes the user asks for. */
+export const MANUAL_REFRESH_MIN_MS = 5_000;
+
+/** Whether a manual refresh may run now, given when the last one ran. */
+export function canRefreshManually(lastAt: number | null, now: number): boolean {
+  return lastAt === null || now - lastAt >= MANUAL_REFRESH_MIN_MS;
 }
 
 /** The gates section's span, honest when the journal read stopped at its cap. */
