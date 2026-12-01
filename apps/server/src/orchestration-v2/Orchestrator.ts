@@ -1640,15 +1640,33 @@ export function mergeBackMessageText(input: {
     : `Brought back ${source}, through its turn ${input.throughOrdinal}.`;
 }
 
+/**
+ * Whether the provider thread a turn continues already holds the thread's imported history. An
+ * imported native session does: its ref is strong and no context handoff was ever sent to it.
+ */
+function holdsImportedHistory(
+  providerThread:
+    | Pick<OrchestrationV2ProviderThread, "driver" | "nativeThreadRef" | "handoffIds">
+    | undefined,
+): boolean {
+  if (providerThread?.nativeThreadRef == null) return false;
+  return (
+    providerThread.driver === "acpRegistry" ||
+    (providerThread.nativeThreadRef.strength === "strong" && providerThread.handoffIds.length === 0)
+  );
+}
+
 export function shouldPrepareLegacyImportHandoff(input: {
-  readonly hasNativeHistory?: boolean;
+  readonly activeProviderThread?:
+    | Pick<OrchestrationV2ProviderThread, "driver" | "nativeThreadRef" | "handoffIds">
+    | undefined;
   readonly hasCompletedRun: boolean;
   readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
   readonly legacyImportItemCount: number;
 }): boolean {
   return (
     input.historyOrigin === "v1_import" &&
-    !input.hasNativeHistory &&
+    !holdsImportedHistory(input.activeProviderThread) &&
     !input.hasCompletedRun &&
     input.legacyImportItemCount > 0
   );
@@ -9744,9 +9762,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nativeThreadId: `pending:${runId}`,
         });
       const legacyImportHandoff = shouldPrepareLegacyImportHandoff({
-        hasNativeHistory:
-          activeProviderThread?.driver === "acpRegistry" &&
-          activeProviderThread.nativeThreadRef !== null,
+        activeProviderThread,
         historyOrigin: projection.thread.historyOrigin,
         hasCompletedRun: latestCompletedRun !== undefined,
         legacyImportItemCount: legacyImportItems.length,
