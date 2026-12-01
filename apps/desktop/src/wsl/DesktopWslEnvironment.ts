@@ -13,6 +13,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { serverStateDirectoryName } from "@t3tools/shared/serverPaths";
+import { CLI_COMMAND_NAME } from "@t3tools/shared/releaseIdentity";
 import { buildRemoteNodeEnvScript } from "@t3tools/ssh/tunnel";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 
@@ -20,6 +21,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import { parseWslDistroList, type WslDistro } from "./wslPathParsing.ts";
 import { APP_BASE_NAME } from "../app/DesktopBranding.ts";
+import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 
 const PROCESS_TERMINATE_GRACE = Duration.seconds(1);
 const LIST_TIMEOUT = Duration.seconds(8);
@@ -258,6 +260,44 @@ const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
+// Writes $HOME/.t3/command/weavewing to run $runtime_root/t3, with the text, mode and ownership
+// check DesktopCliShim uses for the packaged desktop's command; a file without its marker stays.
+const WSL_COMMAND_SHIM_WRITER = [
+  `command_shim="$HOME/.t3/command/${CLI_COMMAND_NAME}"`,
+  String.raw`shell_word() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }`,
+  "write_command_shim() {",
+  `  if [ -e "$command_shim" ] && ! grep -qF -- ${shellQuote(DesktopCliShim.MARKER)} "$command_shim"; then`,
+  "    return 0",
+  "  fi",
+  '  mkdir -p "${command_shim%/*}" || return 1',
+  '  shim_tmp=$(mktemp "$command_shim.tmp.XXXXXX") || return 1',
+  "  if ! {",
+  `    printf '%s\\n' '#!/bin/sh' ${shellQuote(`# ${DesktopCliShim.MARKER}`)}`,
+  `    printf 'export T3CODE_CLI_PATH=%s\\n' "$(shell_word "$command_shim")"`,
+  `    printf 'home=%s\\n' "$(shell_word "$HOME/.t3")"`,
+  `    printf '%s\\n' ${shellQuote('export T3CODE_HOME="${T3CODE_HOME:-$home}"')}`,
+  `    printf 'app=%s\\n' "$(shell_word "$runtime_root/t3")"`,
+  `    printf '%s\\n' ${[
+    'if [ ! -x "$app" ]; then',
+    `  echo "${DesktopCliShim.MOVED}" >&2`,
+    "  exit 127",
+    "fi",
+    'exec "$app" "$@"',
+  ]
+    .map(shellQuote)
+    .join(" ")}`,
+  '  } > "$shim_tmp" || ! chmod 755 "$shim_tmp"; then',
+  '    rm -f "$shim_tmp"',
+  "    return 1",
+  "  fi",
+  '  if cmp -s "$shim_tmp" "$command_shim"; then',
+  '    rm -f "$shim_tmp"',
+  "  else",
+  '    mv -f "$shim_tmp" "$command_shim" || { rm -f "$shim_tmp"; return 1; }',
+  "  fi",
+  "}",
+];
+
 // A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
 export const buildWslRuntimeInstallScript = (
   linuxArchivePath: string | null,
@@ -267,6 +307,13 @@ export const buildWslRuntimeInstallScript = (
 ): string => {
   const stateDirectory = serverStateDirectoryName({ devUrl });
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
+  // Like the packaged desktop's own command, so SSH launches into this home reach the selected
+  // runtime's server without downloading their own version. A dev runtime writes none.
+  const commandShim = devUrl === undefined ? WSL_COMMAND_SHIM_WRITER : [];
+  const selectCommandShim = (indent: string) =>
+    devUrl === undefined
+      ? [`${indent}write_command_shim || printf 'Could not write %s\\n' "$command_shim" >&2`]
+      : [];
   const readyCheck = [
     "set -eu",
     'runtime_parent="$HOME/.t3/wsl-runtime"',
@@ -300,6 +347,7 @@ export const buildWslRuntimeInstallScript = (
     '    mv -f "$ready_marker.tmp" "$ready_marker"',
     "  fi",
     "}",
+    ...commandShim,
     'mkdir -p "$runtime_parent"',
     `runtime_lock="$runtime_parent/.${safeRuntimeId}.install.lock"`,
     "trap 'exit 1' HUP INT TERM",
@@ -307,6 +355,7 @@ export const buildWslRuntimeInstallScript = (
     "flock -x 9",
     "if runtime_is_ready; then",
     `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    ...selectCommandShim("  "),
     `  printf 'runtimeRoot:%s\\n' "$runtime_root"`,
     "  exit 0",
     "fi",
@@ -372,6 +421,7 @@ export const buildWslRuntimeInstallScript = (
     "  exit 1",
     "fi",
     `touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    ...selectCommandShim(""),
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
   ].join("\n");
 };

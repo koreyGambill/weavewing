@@ -153,6 +153,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       runtimeParent: `${work}/home/.t3/wsl-runtime`,
       runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
       serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
+      commandShim: `${work}/home/.t3/command/weavewing`,
       installScript,
       install: (archive?: string, sha?: string) => runShell(installScript(archive, sha)),
     };
@@ -170,9 +171,67 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     );
     expect(dev.status, dev.stderr).toBe(0);
     expect(readField(dev.stdout, "environmentId")).toBe("development-id");
+    expect(runShell(`test -e ${sh(fixture.commandShim)}`).status).not.toBe(0);
     const prod = fixture.install();
     expect(prod.status, prod.stderr).toBe(0);
     expect(readField(prod.stdout, "environmentId")).toBe("production-id");
+  });
+
+  it("points the weavewing command at each runtime it selects", () => {
+    const fixture = createFixture('#!/bin/sh\necho "first $T3CODE_HOME $*"\n');
+    const second = runShell(
+      [
+        "set -eu",
+        `cd ${sh(fixture.work)}`,
+        "mkdir -p second/t3-1.1.1-linux-x64",
+        `printf '%s' ${sh('#!/bin/sh\necho "second $T3CODE_HOME $*"\n')} > second/t3-1.1.1-linux-x64/t3`,
+        "chmod +x second/t3-1.1.1-linux-x64/t3",
+        "tar -czf second.tar.gz -C second t3-1.1.1-linux-x64",
+        `printf 'archiveSha:%s\\n' "$(sha256sum second.tar.gz | cut -d ' ' -f 1)"`,
+      ].join("\n"),
+    );
+    expect(second.status, second.stderr).toBe(0);
+    const secondSha = readField(second.stdout, "archiveSha");
+    const installSecond = () =>
+      runShell(
+        [
+          `HOME=${sh(`${fixture.work}/home`)}`,
+          "export HOME",
+          buildWslRuntimeInstallScript(
+            `${fixture.work}/second.tar.gz`,
+            `sha256-${secondSha}`,
+            secondSha,
+          ),
+        ].join("\n"),
+      );
+    const runCommand = () =>
+      runShell(
+        `env -u T3CODE_HOME ${sh(fixture.commandShim)} __ssh-helper; stat -c %a ${sh(fixture.commandShim)}`,
+      ).stdout;
+    const home = `${fixture.work}/home/.t3`;
+
+    expect(fixture.install().status).toBe(0);
+    expect(runCommand()).toBe(`first ${home} __ssh-helper\n755\n`);
+    expect(installSecond().status).toBe(0);
+    expect(runCommand()).toBe(`second ${home} __ssh-helper\n755\n`);
+    // A warm cache takes the early return, which must still reselect it.
+    expect(fixture.install().status).toBe(0);
+    expect(runCommand()).toBe(`first ${home} __ssh-helper\n755\n`);
+  });
+
+  it("leaves a weavewing command it did not write", () => {
+    const fixture = createFixture();
+    const foreign = '#!/bin/sh\nexec /opt/elsewhere/t3 "$@"\n';
+    expect(
+      runShell(
+        `mkdir -p ${sh(`${fixture.work}/home/.t3/command`)} && printf '%s' ${sh(foreign)} > ${sh(fixture.commandShim)}`,
+      ).status,
+    ).toBe(0);
+
+    const result = fixture.install();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runShell(`cat ${sh(fixture.commandShim)}`).stdout).toBe(foreign);
   });
 
   it("upgrades a digest-only receipt without touching the archive", () => {
