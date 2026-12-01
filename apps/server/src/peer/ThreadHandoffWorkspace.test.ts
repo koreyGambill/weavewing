@@ -845,7 +845,6 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         .find((item) => item.type === "system_notice");
       const message = notice?.type === "system_notice" ? notice.message : "";
       assert.include(message, "2064]8;;https://example.com");
-      // oxlint-disable-next-line no-control-regex -- asserting control characters are gone
       assert.notMatch(message, /[\u0000-\u0009\u000b-\u001f\u007f]/);
       assert.notInclude(message, "x".repeat(201));
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),

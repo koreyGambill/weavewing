@@ -22,7 +22,7 @@ import { WORKSPACE_BUNDLE_MAX_BYTES } from "./WorkspaceTransfer.ts";
 export const HANDOFF_BLOB_ROUTE_PREFIX = "/api/handoff-blobs";
 
 /** The most bytes one link may have issued or staged at once, so repeated checks cannot fill a disk. */
-export const HANDOFF_STAGED_BYTES_PER_LINK = 1024 * 1024 * 1024;
+const HANDOFF_STAGED_BYTES_PER_LINK = 1024 * 1024 * 1024;
 const UPLOAD_URL_TTL_MS = 10 * 60_000;
 // A staged blob waits this long for the handoff that consumes it before the sweep removes it.
 const STAGED_TTL_MS = 60 * 60_000;

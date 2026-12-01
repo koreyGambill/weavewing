@@ -250,7 +250,6 @@ function uncovered(
 
 /** Text a linked machine chose, made safe to show: no control characters, and bounded. */
 const peerText = (text: string) =>
-  // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
   text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, PEER_TEXT_MAX);
 
 const listed = (paths: ReadonlyArray<string>) => {
