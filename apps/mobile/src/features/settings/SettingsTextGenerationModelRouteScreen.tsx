@@ -3,7 +3,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -14,7 +13,6 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
 import { groupByProvider } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentPresentations } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { SettingsRow } from "./components/SettingsRow";
@@ -77,7 +75,7 @@ export function SettingsTextGenerationModelRouteScreen({
   route,
 }: StaticScreenProps<{ readonly targetsKey: string }>) {
   const navigation = useNavigation();
-  const { targets, targetsKey, projectSelected, canWriteSettings } = useScopedSettingsTargets();
+  const { targets, canWriteSettings, readCurrentScope } = useScopedSettingsTargets();
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const writeInFlight = useRef(false);
@@ -93,26 +91,7 @@ export function SettingsTextGenerationModelRouteScreen({
   const save = (pick: TextGenerationModelPick) => {
     if (disabled || writeInFlight.current || !navigation.isFocused()) return;
     const liveCatalog = appAtomRegistry.get(environmentServerConfigsAtom);
-    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
-    const currentTargets = targets.flatMap((target) => {
-      const id = target.environment.environmentId;
-      const presentation = presentations.get(id);
-      if (presentation?.connection.phase !== "connected" || presentation.serverConfig === null) {
-        return [];
-      }
-      const serverConfig = liveCatalog.get(id) ?? presentation.serverConfig;
-      return [
-        {
-          environment: { ...target.environment, serverConfig },
-          projectId: target.projectId,
-          ...resolveProjectSettings(serverConfig.settings, target.projectId),
-        },
-      ];
-    });
-    if (currentTargets.length !== targets.length) {
-      Dialog.alert("Text generation model not saved", "A selected environment disconnected.");
-      return;
-    }
+    const { targets: currentTargets, targetsKey, projectSelected } = readCurrentScope();
     const plan = planTextGenerationModelSave({
       targets: currentTargets,
       catalog: liveCatalog,

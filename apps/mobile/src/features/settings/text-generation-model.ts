@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   isProviderAvailable,
   isProviderTextGenerationCapable,
+  resolveTextGenerationSelectionEnabled,
   type ModelSelection,
   type ServerConfig,
   type ServerSettingsPatch,
@@ -14,6 +15,7 @@ import * as Equal from "effect/Equal";
 import {
   buildModelOptions,
   type ModelOption,
+  serverConfigForCwd,
   withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
 import {
@@ -50,7 +52,10 @@ function textGenerationChoicesFor(
   target: ScopedMobileSettingsTarget,
   catalog: ProviderCatalog,
 ): readonly ModelOption[] {
-  const config = catalog.get(target.environment.environmentId);
+  const config = serverConfigForCwd(
+    catalog.get(target.environment.environmentId),
+    target.workspaceRoot ?? null,
+  );
   if (config === undefined) return [];
   return buildModelOptions(config, null, undefined, target.projectId).filter((option) => {
     const { instanceId, model } = option.selection;
@@ -87,9 +92,20 @@ export function textGenerationModelChoices(
 }
 
 function ownSelection(target: ScopedMobileSettingsTarget): ModelSelection | null {
-  return followsThreadTextGeneration(target.settings)
+  const saved =
+    target.projectId === null
+      ? target.settings
+      : target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId];
+  const selection =
+    saved?.textGenerationModelSelection ?? target.settings.textGenerationModelSelection;
+  return followsThreadTextGeneration({
+    ...target.settings,
+    textGenerationModelSelection: selection,
+    textGenerationFollowsThread:
+      saved?.textGenerationFollowsThread ?? target.settings.textGenerationFollowsThread,
+  }) && followsThreadTextGeneration(target.settings)
     ? null
-    : target.settings.textGenerationModelSelection;
+    : selection;
 }
 
 /** A saved selection no choice lists, named from whatever the first target still knows. */
@@ -99,9 +115,10 @@ function savedSelectionLabel(
   catalog: ProviderCatalog,
 ) {
   const generator = textGeneratorForSelection(target.settings, selection.instanceId);
-  const provider = catalog
-    .get(target.environment.environmentId)
-    ?.providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const provider = serverConfigForCwd(
+    catalog.get(target.environment.environmentId),
+    target.workspaceRoot ?? null,
+  )?.providers.find((candidate) => candidate.instanceId === selection.instanceId);
   const model =
     provider?.models.find((candidate) => candidate.slug === selection.model)?.name ??
     selection.model;
@@ -176,8 +193,35 @@ export function planTextGenerationModelSave(input: {
   }
   const managed = managedSettingReason(targets, ...TEXT_GENERATION_MODEL_KEYS);
   if (managed !== undefined) return { error: managed };
-  let patch: ServerSettingsPatch = SAME_AS_THREAD_PATCH;
-  if (pick.kind === "model") {
+  if (pick.kind === "thread") {
+    // Project resolution drops the default selection when its provider is disabled.
+    // Inheriting a non-default selection would make the follow-thread flag ineffective.
+    if (
+      targets.some((target) => {
+        const settings = target.environment.serverConfig.settings;
+        return (
+          target.projectId !== null &&
+          !Equal.equals(
+            settings.textGenerationModelSelection,
+            DEFAULT_TEXT_GENERATION_MODEL_SELECTION,
+          ) &&
+          !resolveTextGenerationSelectionEnabled(
+            settings,
+            target.projectId,
+            DEFAULT_TEXT_GENERATION_MODEL_SELECTION.instanceId,
+          )
+        );
+      })
+    ) {
+      return {
+        error:
+          "This project cannot follow the thread with its current provider settings. Choose an available model or use the project defaults.",
+      };
+    }
+    return {
+      writes: planMobileScopedSettingsPatch(targets, input.projectSelected, SAME_AS_THREAD_PATCH),
+    };
+  } else {
     const choices = textGenerationModelChoices(targets, input.catalog);
     const choice = choices.find(
       (option) =>
@@ -186,15 +230,17 @@ export function planTextGenerationModelSave(input: {
     if (!choice) {
       return { error: `${pick.option.label} is no longer available on every selected target.` };
     }
-    const state = textGenerationModelState(targets, choices, input.catalog);
-    patch = {
-      textGenerationFollowsThread: false,
-      // Picking the saved model again keeps its reasoning and other options.
-      textGenerationModelSelection:
-        state.kind === "model"
-          ? withStoredThreadModelOptions(choice.selection, state.selection)
-          : choice.selection,
+    return {
+      writes: planMobileScopedSettingsPatch(targets, input.projectSelected, (target) => {
+        const saved = ownSelection(target);
+        return {
+          textGenerationFollowsThread: false,
+          textGenerationModelSelection:
+            saved === null
+              ? choice.selection
+              : withStoredThreadModelOptions(choice.selection, saved),
+        };
+      }),
     };
   }
-  return { writes: planMobileScopedSettingsPatch(targets, input.projectSelected, patch) };
 }

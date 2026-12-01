@@ -114,6 +114,21 @@ const explicit = (selection: ModelSelection): Partial<ServerSettings> => ({
 });
 
 describe("text generation model choices", () => {
+  it("offers the checkout catalog when a provider has workspace-specific models", () => {
+    const workspaceRoot = "/fixture/checkout";
+    const checkoutModel = provider("codex", "codex", ["checkout-model"]).models[0];
+    const target = environment(firstId, [
+      provider("codex", "codex", ["machine-model"], {
+        workspaceSnapshots: [{ cwd: workspaceRoot, models: [checkoutModel] }],
+      }),
+    ]);
+    const scoped = resolveMobileSettingsTargets(
+      [target],
+      [{ environmentId: firstId, id: project, workspaceRoot }],
+    );
+    expect(choicesFor(scoped).map((option) => option.key)).toEqual(["codex:checkout-model"]);
+  });
+
   it("offers only models every selected environment lists on the same instance and driver", () => {
     expect(
       keys([
@@ -208,6 +223,21 @@ describe("text generation model choices", () => {
 });
 
 describe("text generation model state", () => {
+  it("shows a stored project model even when its disabled provider makes it fall back", () => {
+    const value = environment(firstId, standardProviders, {
+      ...explicit({ instanceId: claude, model: "haiku" }),
+      projectSettingsOverrides: {
+        [project]: {
+          ...explicit({ instanceId: codex, model: "gpt-mini" }),
+          providerInstances: { [codex]: { enabled: false } },
+        },
+      },
+    } as Partial<ServerSettings>);
+    expect(textGenerationModelValue(stateFor(targetsFor([value], project)))).toBe(
+      "gpt-mini · Codex (unavailable)",
+    );
+  });
+
   it("reads the server default as Same as the thread", () => {
     const targets = targetsFor([environment(firstId, standardProviders)]);
     const state = stateFor(targets);
@@ -357,6 +387,35 @@ describe("text generation model save", () => {
         { patch: { textGenerationModelSelection: { instanceId: codex, model: "gpt-large" } } },
       ],
     });
+  });
+
+  it("keeps each target's own options when re-picking the same model", () => {
+    const low = {
+      instanceId: codex,
+      model: "gpt-mini",
+      options: [{ id: "reasoningEffort", value: "low" }],
+    };
+    const high = { ...low, options: [{ id: "reasoningEffort", value: "high" }] };
+    const environments = [
+      environment(firstId, standardProviders, explicit(low)),
+      environment(secondId, standardProviders, explicit(high)),
+    ];
+    expect(plan(environments, modelPick(environments, "codex:gpt-mini"))).toMatchObject({
+      writes: [
+        { patch: { textGenerationModelSelection: low } },
+        { patch: { textGenerationModelSelection: high } },
+      ],
+    });
+  });
+
+  it("refuses an ineffective follow-thread reset with a disabled project default provider", () => {
+    const value = environment(firstId, standardProviders, {
+      ...explicit({ instanceId: claude, model: "haiku" }),
+      projectSettingsOverrides: {
+        [project]: { providerInstances: { [codex]: { enabled: false } } },
+      },
+    } as Partial<ServerSettings>);
+    expect(plan([value], { kind: "thread" }, { projectId: project })).toHaveProperty("error");
   });
 
   it("writes a project's override and keeps its unrelated override keys", () => {
