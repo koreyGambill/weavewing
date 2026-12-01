@@ -37,6 +37,8 @@ const SNAPSHOT_IDENTITY = {
 const LONG_GIT_TIMEOUT_MS = 5 * 60_000;
 /** How long asking the remote which heads it still has may take before the whole history goes. */
 const REMOTE_HEADS_TIMEOUT_MS = 60_000;
+/** Locks Git holds while it clones, checks out or writes refs, left behind when it is killed. */
+const CHECKOUT_LOCKS = ["index.lock", "HEAD.lock", "shallow.lock", "packed-refs.lock"];
 const RANGE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const REPORTED_PATHS_MAX = 5;
 // The Git LFS specification caps a pointer file at 1024 bytes.
@@ -206,6 +208,12 @@ export class WorkspaceTransfer extends Context.Service<
     }) => Effect.Effect<void, CaptureFailure>;
     /** Fails unless this machine's Git checks incoming objects, which `import` needs. */
     readonly requireImportableGit: (cwd: string) => Effect.Effect<void, ImportFailure>;
+    /**
+     * Whether `folder` is a finished checkout of its own: its Git work tree's root, at a commit,
+     * with no lock an interrupted clone or checkout leaves behind. A folder inside another
+     * checkout, or one Git cannot read, is not.
+     */
+    readonly isCompleteCheckout: (folder: string) => Effect.Effect<boolean>;
     /**
      * Verifies a received bundle, fetches it with fsck into `refs/t3/handoff-in/<threadId>` only,
      * and names a new branch for a new checkout without touching any existing branch: the
@@ -949,7 +957,29 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const isCompleteCheckout: WorkspaceTransfer["Service"]["isCompleteCheckout"] = Effect.fn(
+    "WorkspaceTransfer.isCompleteCheckout",
+  )(
+    function* (folder) {
+      const located = yield* probe(folder, "checkoutRoot", [
+        "rev-parse",
+        "--show-toplevel",
+        "--absolute-git-dir",
+      ]);
+      const [root, gitDir] = located.stdout.trim().split("\n");
+      if (located.exitCode !== 0 || !root || !gitDir) return false;
+      if ((yield* fileSystem.realPath(root)) !== (yield* fileSystem.realPath(folder))) return false;
+      if ((yield* resolveCommit(folder, "HEAD")) === null) return false;
+      for (const lock of CHECKOUT_LOCKS) {
+        if (yield* fileSystem.exists(path.join(gitDir, lock))) return false;
+      }
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   return WorkspaceTransfer.of({
+    isCompleteCheckout,
     inspectCheckout,
     capture,
     preflight,

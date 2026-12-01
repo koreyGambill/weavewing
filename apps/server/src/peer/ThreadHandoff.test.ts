@@ -57,6 +57,7 @@ import * as ServerConfig from "../config.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
@@ -126,6 +127,8 @@ const layerFor = (options?: {
   readonly repository?: RepositoryIdentity;
   /** This machine's checkouts by folder, for an incoming repository it has no project for. */
   readonly checkouts?: Readonly<Record<string, RepositoryIdentity>>;
+  /** Real Git for the tests that check a folder on disk is a finished checkout. */
+  readonly transfer?: Layer.Layer<WorkspaceTransfer.WorkspaceTransfer>;
   /** Replaces the checkout lookup, as the real resolver does in the clone tests. */
   readonly resolver?: Layer.Layer<RepositoryIdentityResolver.RepositoryIdentityResolver>;
   readonly projects?: Partial<
@@ -192,7 +195,7 @@ const layerFor = (options?: {
         }),
         Layer.mock(PeerMcpClient.PeerMcpClient)(options?.call ? { call: options.call } : {}),
         // Conversation-only handoffs never touch files.
-        Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({}),
+        options?.transfer ?? Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({}),
         Layer.mock(EvidenceTransfer.EvidenceTransfer)({}),
         Layer.mock(HandoffBlobs.HandoffBlobs)({}),
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
@@ -996,7 +999,11 @@ const fakeClones = (
           Effect.orDie,
         ),
     });
-    return { layer, resolver, count: () => count };
+    const transfer = Layer.mock(WorkspaceTransfer.WorkspaceTransfer)({
+      isCompleteCheckout: (folder) =>
+        fs.exists(path.join(folder, ".cloned")).pipe(Effect.orElseSucceed(() => false)),
+    });
+    return { layer, resolver, transfer, count: () => count };
   });
 
 it.effect("registers this machine's checkout of a repository it has no project for", () =>
@@ -1005,7 +1012,7 @@ it.effect("registers this machine's checkout of a repository it has no project f
     const path = yield* Path.Path;
     const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-project-" });
     const checkout = path.join(base, "app");
-    yield* fs.makeDirectory(checkout);
+    yield* commitIn(yield* GitVcsDriver.GitVcsDriver, checkout);
     const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
     yield* Effect.gen(function* () {
       const handoff = yield* ThreadHandoff.ThreadHandoff;
@@ -1031,10 +1038,94 @@ it.effect("registers this machine's checkout of a repository it has no project f
             },
           },
           projects: recordingCreate(created),
+          transfer: layerRealTransfer,
         }),
       ),
     );
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(layerRealGit)),
+);
+
+/** A repository at `cwd` with one commit, as a finished checkout has. */
+const commitIn = (git: GitVcsDriver.GitVcsDriver["Service"], cwd: string) =>
+  Effect.gen(function* () {
+    yield* git.execute({
+      operation: "test.git",
+      cwd: "/",
+      args: ["init", "--quiet", "--initial-branch=main", cwd],
+    });
+    yield* git.execute({
+      operation: "test.git",
+      cwd,
+      args: [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "init",
+      ],
+    });
+  });
+
+const layerRealTransfer = WorkspaceTransfer.layer.pipe(
+  Layer.provide(GitVcsDriver.layer),
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-transfer-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
+
+it.effect("refuses a folder inside a matching checkout, or an interrupted clone, untouched", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    // ~/code is itself a checkout of the repository, so ~/code/app resolves to it.
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-inside-" });
+    yield* commitIn(git, parent);
+    const inside = path.join(parent, "app");
+    yield* fs.makeDirectory(inside);
+    yield* fs.writeFileString(path.join(inside, "notes.txt"), "mine");
+    // A clone killed before its first commit was checked out, and one killed mid checkout.
+    const unborn = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-unborn-" });
+    yield* git.execute({
+      operation: "test.git",
+      cwd: unborn,
+      args: ["init", "--quiet", path.join(unborn, "app")],
+    });
+    const locked = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-locked-" });
+    yield* commitIn(git, path.join(locked, "app"));
+    yield* fs.writeFileString(path.join(locked, "app", ".git", "index.lock"), "");
+
+    for (const base of [parent, unborn, locked]) {
+      const checkout = path.join(base, "app");
+      const before = yield* fs.readDirectory(checkout, { recursive: true });
+      const created: Array<{ readonly title: string; readonly workspaceRoot: string }> = [];
+      const refusal = yield* Effect.gen(function* () {
+        const handoff = yield* ThreadHandoff.ThreadHandoff;
+        return yield* handoff
+          .check(conversationFor(incoming), source, fullAccess)
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            addProjectBaseDirectory: base,
+            checkouts: { [checkout]: incoming },
+            projects: recordingCreate(created),
+            transfer: layerRealTransfer,
+          }),
+        ),
+      );
+      expect(refusal.message).toBe(
+        `${checkout} on the other machine is not a finished checkout of its own, such as a folder inside another checkout or an interrupted clone, so it was left as it is. Finish or move it, then try again.`,
+      );
+      expect(created).toEqual([]);
+      expect(yield* fs.readDirectory(checkout, { recursive: true })).toEqual(before);
+    }
+  }).pipe(Effect.provide(layerRealGit)),
 );
 
 it.effect("refuses a folder that holds something else and leaves it as it is", () =>
@@ -1278,6 +1369,7 @@ it.effect("adds a missing project once when two handoffs need it at the same tim
           projects: { ...projects, listPage: listing },
           resolver: clones.resolver,
           repositories: clones.layer,
+          transfer: clones.transfer,
         }),
       ),
     );
@@ -1315,6 +1407,7 @@ it.effect("publishes only a finished clone, and keeps it when registering it fai
           projects: recordingCreate(created, 1),
           resolver: clones.resolver,
           repositories: clones.layer,
+          transfer: clones.transfer,
         }),
       ),
     );

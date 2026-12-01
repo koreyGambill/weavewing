@@ -1405,6 +1405,12 @@ const make = Effect.gen(function* () {
               `${checkout} on the other machine is not a checkout of ${label}, so it was left as it is. Move it, or add the project there yourself, then try again.`,
             );
           }
+          // The resolver walks up to the Git root, so a folder inside a checkout still matches.
+          if (!(yield* transfer.isCompleteCheckout(checkout))) {
+            return yield* refused(
+              `${checkout} on the other machine is not a finished checkout of its own, such as a folder inside another checkout or an interrupted clone, so it was left as it is. Finish or move it, then try again.`,
+            );
+          }
         } else if (!CLONEABLE_URL.test(url)) {
           return yield* refused(
             `${ADD_PROJECT} It clones only https and ssh addresses, and this repository's origin is neither.`,
