@@ -11,9 +11,6 @@ import {
   TerminalCwdStatError,
   TerminalWorkspaceChangedError,
   WS_METHODS,
-  type Notification,
-  type NotificationStreamEvent,
-  type NotificationUpdateResult,
   type TerminalError,
   type PeerLinkSummary,
   type ScheduledTask,
@@ -69,15 +66,6 @@ export const hidesScheduledTask = (task: ScheduledTask, client: ClientWireCapabi
   (task.schedule.type === "event" && !client.scheduledTaskEventSchedule) ||
   (task.agent?.type === "review" && !client.automations);
 
-// Older clients decode the inbox strictly and have no bookmark to open, so a reminder is withheld.
-const notificationsForClient = (
-  items: ReadonlyArray<Notification>,
-  client: ClientWireCapabilities,
-): ReadonlyArray<Notification> =>
-  client.bookmarkReminderNotifications
-    ? items
-    : items.filter((item) => item.source.kind !== "bookmark");
-
 const scheduledTaskResultForClient = <Result extends { readonly task: ScheduledTask }>(
   result: Result,
   client: ClientWireCapabilities,
@@ -97,17 +85,6 @@ export const responseForClient = {
             hidesScheduledTask(task, client) ? [] : [scheduledTaskForClient(task, client)],
           ),
         },
-  [WS_METHODS.notificationsSubscribe]: (
-    event: NotificationStreamEvent,
-    client: ClientWireCapabilities,
-  ): NotificationStreamEvent => {
-    const items = notificationsForClient(event.items, client);
-    return items === event.items ? event : { ...event, items };
-  },
-  [WS_METHODS.notificationsUpdate]: (
-    result: NotificationUpdateResult,
-    client: ClientWireCapabilities,
-  ): NotificationUpdateResult => ({ items: notificationsForClient(result.items, client) }),
   [WS_METHODS.scheduledTasksUpsert]: scheduledTaskResultForClient,
   [WS_METHODS.scheduledTasksSetEnabled]: scheduledTaskResultForClient,
   [WS_METHODS.scheduledTasksSetThreadEnabled]: scheduledTaskResultForClient,

@@ -46,6 +46,50 @@ const subscribe = Effect.gen(function* () {
   return events;
 });
 
+it.effect("excludes reminder rows from a legacy client's window, counts and read updates", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const { notification: visible } = yield* service.raise(
+      raiseInput(agent("t1"), "Example alert"),
+    );
+    yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key, repeat_count)
+      WITH RECURSIVE fixture(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM fixture WHERE n < 200)
+      SELECT 'notification:reminder-' || n, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z',
+        'critical', 'Example reminder', '{"kind":"bookmark","bookmarkId":"bookmark-1","messageId":"m1"}',
+        'reminder-' || n, 0 FROM fixture`;
+    const legacy = yield* Queue.unbounded<NotificationStreamEvent>();
+    yield* Stream.runForEach(service.subscribe(false), (event) => Queue.offer(legacy, event)).pipe(
+      Effect.forkScoped,
+    );
+    const first = yield* Queue.take(legacy);
+    assert.deepStrictEqual(
+      first.items.map((item) => item.id),
+      [visible.id],
+    );
+    assert.strictEqual(first.unreadCount, 1);
+    assert.strictEqual(first.maxUnreadSeverity, "warning");
+    const hidden = NotificationId.make("notification:reminder-1");
+    assert.deepStrictEqual(
+      yield* service.update({ ids: [hidden], action: { type: "dismiss" } }, false),
+      { items: [] },
+    );
+    assert.deepStrictEqual(yield* service.markAllRead(false), { count: 1 });
+    const updated = yield* Queue.take(legacy);
+    assert.deepStrictEqual(
+      updated.items.map((item) => item.id),
+      [visible.id],
+    );
+    assert.isNotNull(updated.items[0]?.readAt);
+    assert.strictEqual(updated.unreadCount, 0);
+    assert.isNull(updated.maxUnreadSeverity);
+    const current = yield* Queue.take(yield* subscribe);
+    assert.strictEqual(current.unreadCount, 200);
+    assert.strictEqual(current.maxUnreadSeverity, "critical");
+    assert.isTrue(current.items.every((item) => item.readAt === null && item.dismissedAt === null));
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.effect(
   "walks every reverse state, dedupes repeats and keeps pending ones out of the inbox",
   () =>

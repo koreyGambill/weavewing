@@ -2447,18 +2447,11 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.notificationsSubscribe]: () =>
-          notifications
-            .subscribe()
-            .pipe(
-              Stream.map((event) => forClient[WS_METHODS.notificationsSubscribe](event, client)),
-            ),
+          notifications.subscribe(client.bookmarkReminderNotifications),
         [WS_METHODS.notificationsUpdate]: (input) =>
-          notifications
-            .update(input)
-            .pipe(
-              Effect.map((result) => forClient[WS_METHODS.notificationsUpdate](result, client)),
-            ),
-        [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),
+          notifications.update(input, client.bookmarkReminderNotifications),
+        [WS_METHODS.notificationsMarkAllRead]: () =>
+          notifications.markAllRead(client.bookmarkReminderNotifications),
         [WS_METHODS.evidenceList]: (input) => evidence.list(input),
         [WS_METHODS.evidenceGet]: (input) => evidence.get(input),
         [WS_METHODS.evidenceThread]: (input) => evidence.thread(input),

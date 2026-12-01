@@ -81,15 +81,20 @@ export class NotificationService extends Context.Service<
     readonly taskRunFinished: (taskId: ScheduledTaskId) => Effect.Effect<void>;
     readonly update: (
       input: NotificationUpdateInput,
+      includeBookmarkReminders?: boolean,
     ) => Effect.Effect<NotificationUpdateResult, NotificationError>;
-    readonly markAllRead: () => Effect.Effect<NotificationMarkAllReadResult, NotificationError>;
+    readonly markAllRead: (
+      includeBookmarkReminders?: boolean,
+    ) => Effect.Effect<NotificationMarkAllReadResult, NotificationError>;
     /** Keeps historical dismissed review reports up to date. */
     readonly reviseFinding: (input: {
       readonly scheduledTaskId: ScheduledTaskId;
       readonly findingId: string;
       readonly body: string;
     }) => Effect.Effect<void, NotificationError>;
-    readonly subscribe: () => Stream.Stream<NotificationStreamEvent, NotificationError>;
+    readonly subscribe: (
+      includeBookmarkReminders?: boolean,
+    ) => Stream.Stream<NotificationStreamEvent, NotificationError>;
   }
 >()("t3/notifications/NotificationService") {}
 
@@ -144,6 +149,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
+  const legacyChanges = yield* PubSub.unbounded<NotificationStreamEvent>();
   const mutations = yield* Semaphore.make(1);
   // Raise times per thread or task. A restart forgets them, which only loosens the limit once.
   const raises = new Map<string, Array<number>>();
@@ -192,13 +198,23 @@ const make = Effect.gen(function* () {
   const severityRank = sql`(CASE severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END)`;
   const unread = (now: string) =>
     sql`${delivered} AND read_at IS NULL AND dismissed_at IS NULL AND (snoozed_until IS NULL OR julianday(snoozed_until) <= julianday(${now}))`;
+  const includedSources = (includeBookmarkReminders: boolean) =>
+    includeBookmarkReminders
+      ? sql`1 = 1`
+      : sql`CASE WHEN json_valid(source_json) THEN json_extract(source_json, '$.kind') IS NOT 'bookmark' ELSE 1 END`;
+  const recentWindow = (includeBookmarkReminders: boolean) =>
+    sql`SELECT * FROM notifications WHERE ${delivered} AND ${includedSources(includeBookmarkReminders)}
+      ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
 
-  const counts = Effect.fn("NotificationService.counts")(function* () {
+  const counts = Effect.fn("NotificationService.counts")(function* (
+    includeBookmarkReminders: boolean,
+  ) {
     const now = DateTime.formatIso(yield* DateTime.now);
     const rows = yield* sql<{
       severity: NotificationSeverity;
       count: number;
-    }>`SELECT severity, count(*) AS count FROM notifications WHERE ${unread(now)} GROUP BY severity`;
+    }>`SELECT severity, count(*) AS count FROM notifications
+      WHERE ${unread(now)} AND ${includedSources(includeBookmarkReminders)} GROUP BY severity`;
     let maxUnreadSeverity: NotificationSeverity | null = null;
     for (const row of rows) {
       if (
@@ -216,10 +232,18 @@ const make = Effect.gen(function* () {
   const publish = Effect.fn("NotificationService.publish")(function* (
     items: ReadonlyArray<Notification>,
     countsChanged = false,
+    legacyItems = items.filter((item) => item.source.kind !== "bookmark"),
   ) {
     const visible = items.filter((item) => isDelivered(item.verification));
-    if (visible.length === 0 && !countsChanged) return;
-    yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts()), items: visible });
+    const legacyVisible = legacyItems.filter((item) => isDelivered(item.verification));
+    if (visible.length > 0 || countsChanged)
+      yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts(true)), items: visible });
+    if (legacyVisible.length > 0 || countsChanged)
+      yield* PubSub.publish(legacyChanges, {
+        type: "upsert",
+        ...(yield* counts(false)),
+        items: legacyVisible,
+      });
   });
 
   const reserveRaise = Effect.fn("NotificationService.reserveRaise")(function* (
@@ -457,10 +481,10 @@ const make = Effect.gen(function* () {
   );
 
   const update = Effect.fn("NotificationService.update")(
-    function* (input: NotificationUpdateInput) {
+    function* (input: NotificationUpdateInput, includeBookmarkReminders = true) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const ids = sql.in(input.ids);
-      const targets = sql`id IN ${ids} AND ${delivered}`;
+      const targets = sql`id IN ${ids} AND ${delivered} AND ${includedSources(includeBookmarkReminders)}`;
       const action = input.action;
       switch (action.type) {
         case "read":
@@ -494,17 +518,20 @@ const make = Effect.gen(function* () {
   );
 
   const markAllRead = Effect.fn("NotificationService.markAllRead")(
-    function* () {
+    function* (includeBookmarkReminders = true) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const touched = yield* sql<{
         id: string;
-      }>`UPDATE notifications SET read_at = ${now} WHERE ${unread(now)} RETURNING id`;
-      // Only rows a client's snapshot window holds; the counts cover the rest.
-      const items =
-        yield* sql<Row>`SELECT * FROM (SELECT * FROM notifications WHERE ${delivered} ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}) WHERE read_at = ${now}`.pipe(
-          Effect.flatMap(toNotifications),
-        );
-      yield* publish(items, touched.length > 0);
+      }>`UPDATE notifications SET read_at = ${now}
+        WHERE ${unread(now)} AND ${includedSources(includeBookmarkReminders)} RETURNING id`;
+      if (touched.length > 0) {
+        // Each client's window is selected before applying the read timestamp.
+        const readItems = (include: boolean) =>
+          sql<Row>`SELECT * FROM (${recentWindow(include)}) WHERE read_at = ${now}`.pipe(
+            Effect.flatMap(toNotifications),
+          );
+        yield* publish(yield* readItems(true), true, yield* readItems(false));
+      }
       return { count: touched.length };
     },
     (effect) => serialized(effect).pipe(Effect.mapError(failed("mark all read"))),
@@ -526,12 +553,17 @@ const make = Effect.gen(function* () {
     (effect) => serialized(effect).pipe(Effect.mapError(failed("revise"))),
   );
 
-  const snapshot = Effect.fn("NotificationService.snapshot")(function* () {
-    const items =
-      yield* sql<Row>`SELECT * FROM notifications WHERE ${delivered} ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`.pipe(
-        Effect.flatMap(toNotifications),
-      );
-    return { type: "snapshot", ...(yield* counts()), items } satisfies NotificationStreamEvent;
+  const snapshot = Effect.fn("NotificationService.snapshot")(function* (
+    includeBookmarkReminders: boolean,
+  ) {
+    const items = yield* sql<Row>`${recentWindow(includeBookmarkReminders)}`.pipe(
+      Effect.flatMap(toNotifications),
+    );
+    return {
+      type: "snapshot",
+      ...(yield* counts(includeBookmarkReminders)),
+      items,
+    } satisfies NotificationStreamEvent;
   });
 
   return NotificationService.of({
@@ -544,11 +576,15 @@ const make = Effect.gen(function* () {
     update,
     markAllRead,
     reviseFinding,
-    subscribe: () =>
+    subscribe: (includeBookmarkReminders = true) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(changes);
-          const first = yield* snapshot().pipe(Effect.mapError(failed("read")));
+          const subscription = yield* PubSub.subscribe(
+            includeBookmarkReminders ? changes : legacyChanges,
+          );
+          const first = yield* snapshot(includeBookmarkReminders).pipe(
+            Effect.mapError(failed("read")),
+          );
           return Stream.succeed<NotificationStreamEvent>(first).pipe(
             Stream.concat(Stream.fromSubscription(subscription)),
           );
