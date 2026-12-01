@@ -91,13 +91,21 @@ describe("layoutTimeline", () => {
     const layout = layoutTimeline(
       timeline(
         [lane("root", null), lane("orphan", 9), lane("looped", 3), lane("loop", 2)],
-        [run(0, 1000, 10), run(1, 1100, 10), run(7, 1200, 10), { ...run(0, 1300, 10), model: 4 }],
+        [
+          run(0, 1000, 10),
+          run(1, 1100, 10),
+          run(7, 1200, 10),
+          { ...run(0, 1300, 10), model: 4 },
+          run(3, 1400, 10),
+        ],
       ),
       5000,
     );
     expect(layout.lanes.map((entry) => [entry.threadId, entry.indent])).toEqual([
       ["root", 0],
       ["orphan", 0],
+      ["looped", 0],
+      ["loop", 1],
     ]);
     expect(layout.lanes[0]?.runs[0]?.model).toBeNull();
     expect(layout.undrawnRuns).toBe(1);
@@ -120,6 +128,19 @@ describe("layoutTimeline", () => {
     const base = timeline([lane("root", null)], [run(0, 1000, 10)]);
     const layout = layoutTimeline({ ...base, totals: { ...base.totals, runs: 1001 } }, 5000);
     expect(layout.undrawnRuns).toBe(1000);
+  });
+
+  it("enforces the lane cap even when malformed parents are treated as roots", () => {
+    const layout = layoutTimeline(
+      timeline(
+        [lane("root", null), lane("a", 9), lane("b", 9), lane("c", 9)],
+        [run(1, 1000, 10), run(2, 2000, 10), run(3, 3000, 10)],
+      ),
+      5000,
+      2,
+    );
+    expect(layout.lanes.map((entry) => entry.threadId)).toEqual(["root", "c"]);
+    expect(layout.hiddenLanes).toBe(2);
   });
 });
 
@@ -145,5 +166,10 @@ describe("summarizeTimeline", () => {
       runs: 3,
       models: [{ model: "gpt-5", ms: 2800 }],
     });
+  });
+
+  it("clamps the wall total to the latest open run's start", () => {
+    const base = timeline([lane("root", null)], [run(0, 1000, null), run(0, 3500, null)]);
+    expect(summarizeTimeline(base, 3000).wallMs).toBe(2500);
   });
 });

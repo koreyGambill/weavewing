@@ -24,6 +24,7 @@ const harness = vi.hoisted(() => ({
   openThread: vi.fn(),
   readScope: true,
   now: 0,
+  clockOffset: 0,
 }));
 
 vi.mock("@react-navigation/native", () => {
@@ -95,6 +96,9 @@ vi.mock("../useMessageTimeFormatter", () => ({
   useMessageTimeFormatter: () => (iso: string) => iso.slice(11, 16),
 }));
 vi.mock("../../../lib/clock", () => ({ useNowMinuteMs: () => harness.now }));
+vi.mock("@t3tools/client-runtime/clock", () => ({
+  toServerClock: (_environment: string, now: number) => now + harness.clockOffset,
+}));
 vi.mock("../../../state/thread-timeline", () => ({ useThreadTimeline: () => harness.read }));
 vi.mock("../../../state/session", () => ({ readEnvironmentScope: () => harness.readScope }));
 vi.mock("../../../lib/appState", () => ({
@@ -186,6 +190,7 @@ beforeEach(() => {
   harness.openThread.mockClear();
   harness.readScope = true;
   harness.now = START + 12 * MINUTE;
+  harness.clockOffset = 0;
 });
 
 async function render() {
@@ -241,6 +246,16 @@ it("lists a lane's runs newest first with status, timing and model", async () =>
   expect(sheet.runLabels()).toEqual([]);
 });
 
+it("uses the host clock for the time scale and open-run duration", async () => {
+  harness.now = START + 7 * MINUTE;
+  harness.clockOffset = 5 * MINUTE;
+  await using sheet = await render();
+  expect(sheet.find("Time scale from 09:00 to 09:12")).not.toBeNull();
+  expect(sheet.find("Agent 10m 0s")).not.toBeNull();
+  await sheet.press("Fix login, This thread · 2 runs · 1 running");
+  expect(sheet.runLabels()[0]).toContain("running for 2m 0s");
+});
+
 it("expands the only lane by default", async () => {
   harness.read = read({
     data: { ...TWO_LANES, lanes: TWO_LANES.lanes.slice(0, 1), runs: TWO_LANES.runs.slice(0, 1) },
@@ -292,7 +307,8 @@ it("names the next step when the thread has no runs", async () => {
   });
   await using sheet = await render();
   expect(sheet.container.textContent).toContain("No runs yet.");
-  expect(sheet.find("Refresh")).toBeNull();
+  await sheet.press("Refresh");
+  expect(harness.refresh).toHaveBeenCalledOnce();
 });
 
 it("keeps known lanes beside a failed read and retries it", async () => {

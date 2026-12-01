@@ -1,4 +1,5 @@
 import { LegendList } from "@legendapp/list/react-native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationReadScope,
   ThreadId,
@@ -94,7 +95,7 @@ export function ThreadTimelineSheet(props: {
   );
   const read = useThreadTimeline(props.threadRef);
   const view = answerArtifactView(read);
-  const now = useNowMinuteMs();
+  const now = toServerClock(props.threadRef.environmentId, useNowMinuteMs());
   const formatTime = useMessageTimeFormatter();
   // Keyed by thread, because a refreshed answer can renumber its lanes.
   const [laneExpansion, setLaneExpansion] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -145,7 +146,18 @@ export function ThreadTimelineSheet(props: {
     status = <Note text="Loading timeline…" />;
   } else if (!layout) {
     status = (
-      <Note text="No runs yet. Runs of this thread and its delegates appear here once it starts work." />
+      <>
+        <Note text="No runs yet. Runs of this thread and its delegates appear here once it starts work." />
+        <View className="items-start px-1">
+          <Button
+            label="Refresh"
+            size="compact"
+            tone="secondary"
+            loading={read.isPending}
+            onPress={read.refresh}
+          />
+        </View>
+      </>
     );
   }
 
@@ -350,9 +362,9 @@ function BarMark(props: { readonly bar: TimelineBar; readonly relation: ThreadTi
         bar.open && "rounded-r-none border-r-2 border-foreground",
       )}
       style={{
-        left: `${Math.min(bar.left, 99)}%`,
-        width: `${bar.width}%`,
-        minWidth: 2,
+        left: `${bar.left}%`,
+        width: bar.width === 0 ? 1 : `${bar.width}%`,
+        transform: bar.width === 0 ? [{ translateX: -0.5 }] : undefined,
       }}
     />
   );
