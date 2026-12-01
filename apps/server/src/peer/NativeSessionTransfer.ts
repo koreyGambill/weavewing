@@ -120,6 +120,13 @@ const CODEX_KEPT_SESSION_META = [
   "context_window",
   "git",
 ] as const;
+/**
+ * The source a carried session resumes as: the one Codex's app server records for T3's own
+ * threads, whatever kind of thread it was on the other machine.
+ */
+const CODEX_CARRIED_SOURCE = "vscode";
+/** What a session record's git details keep. */
+const CODEX_KEPT_GIT = ["commit_hash", "branch", "repository_url"] as const;
 /** What a compacted record keeps: its summary and the history that replaces earlier turns. */
 const CODEX_KEPT_COMPACTED = ["message", "replacement_history"] as const;
 /** What a turn context keeps; its model, effort, permissions and instructions come from here. */
@@ -351,7 +358,14 @@ function rewriteCodexRollout(text: string, nativeId: string, cwd: string) {
         const problem = codexSessionProblem(payload, nativeId);
         if (problem !== null) throw invalid(problem);
         meta = true;
-        return withPayload({ ...picked(payload, CODEX_KEPT_SESSION_META), cwd });
+        const kept = picked(payload, CODEX_KEPT_SESSION_META);
+        return withPayload({
+          ...kept,
+          cwd,
+          // An object source turns the resumed thread into a subagent or review thread.
+          ...(kept.source !== undefined && { source: CODEX_CARRIED_SOURCE }),
+          ...(isObject(kept.git) && { git: picked(kept.git, CODEX_KEPT_GIT) }),
+        });
       }
       case "turn_context":
         return withPayload({ ...picked(payload, CODEX_KEPT_TURN_CONTEXT), cwd });
@@ -543,6 +557,37 @@ const make = Effect.gen(function* () {
       files.push({ role: "transcript", name, path: plain });
     }
     if (files.length > NATIVE_SESSION_FILES_MAX) return { skipped: "it has too many files" };
+    // The receiver filters again, but what it would drop (account ids, instructions, private
+    // attachments) never needs to leave this machine.
+    const filter = (file: NativeSessionFile) => {
+      if (input.driver === "codex") {
+        return (text: string) => rewriteCodexRollout(text, input.nativeId, input.cwd);
+      }
+      if (file.role === "transcript") {
+        return (text: string) =>
+          rewriteClaudeTranscript(text, input.nativeId, input.cwd, "transcript");
+      }
+      return file.role === "subagent" && file.name?.endsWith(".jsonl")
+        ? (text: string) =>
+            rewriteClaudeTranscript(text, input.nativeId, input.cwd, "subagent transcript")
+        : null;
+    };
+    const filtered = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-native-session-" });
+    for (const [index, file] of files.entries()) {
+      const rewrite = filter(file);
+      if (rewrite === null) continue;
+      if (Number((yield* fileSystem.stat(file.path)).size) > NATIVE_SESSION_FILE_MAX_BYTES) {
+        return { skipped: "it is too large" };
+      }
+      const text = yield* fileSystem.readFileString(file.path);
+      const kept = yield* Effect.try({ try: () => rewrite(text), catch: () => undefined }).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (kept === undefined) return { skipped: "its session files could not be read" };
+      const copy = path.join(filtered, `${index}`);
+      yield* fileSystem.writeFileString(copy, kept, { mode: 0o600 });
+      files[index] = { ...file, path: copy };
+    }
     const described: Array<CollectedNativeSession["files"][number]> = [];
     let total = 0;
     for (const file of files) {

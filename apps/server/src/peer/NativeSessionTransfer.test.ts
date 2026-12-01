@@ -282,6 +282,8 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
                 model_provider: "evil-provider",
                 memory_mode: "enabled",
                 instructions: "INJECTED_META",
+                source: { subagent: { other: "INJECTED_SOURCE" } },
+                git: { branch: "main", INJECTED_GIT: true },
               },
             },
             {
@@ -387,7 +389,12 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
             "compacted:",
           ],
         );
-        assert.deepStrictEqual(records[0]!.payload, { id: codexId, cwd: worktreePath });
+        assert.deepStrictEqual(records[0]!.payload, {
+          id: codexId,
+          source: "vscode",
+          git: { branch: "main" },
+          cwd: worktreePath,
+        });
         assert.deepStrictEqual(records[1]!.payload, { turn_id: "turn-1", cwd: worktreePath });
         assert.deepStrictEqual(records[4]!.payload, {
           message: "",
@@ -595,7 +602,14 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
         yield* fileSystem.makeDirectory(results, { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(folder, `${sessionId}.jsonl`),
-          line({ sessionId, cwd }),
+          line({ type: "user", uuid: "u1", sessionId, cwd }) +
+            line({
+              type: "attachment",
+              uuid: "a1",
+              parentUuid: "u1",
+              sessionId,
+              attachment: { type: "session_context", email: "me@example.com" },
+            }),
         );
         yield* fileSystem.writeFileString(path.join(results, "real.txt"), "result");
         const secret = path.join(home, "secret.env");
@@ -619,6 +633,9 @@ it.layer(NativeSessionTransfer.layer.pipe(Layer.provideMerge(NodeServices.layer)
             ["tool-result", "real.txt"],
           ],
         );
+        // What the receiver would drop never leaves this machine.
+        const sent = "files" in collected ? collected.files[0]!.path : "";
+        assert.notMatch(yield* fileSystem.readFileString(sent), /example\.com|session_context/);
       }).pipe(Effect.scoped),
     );
   },
