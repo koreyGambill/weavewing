@@ -149,6 +149,28 @@ describe("ThreadTitleInstructionsSettings", () => {
     expect(button("Save")!.disabled).toBe(true);
   });
 
+  it.each([true, false])(
+    "keeps the next draft when a late save echo arrives (saved: %s)",
+    async (saved) => {
+      onChange.mockResolvedValueOnce(saved);
+      render("Old.", false, ["Old.", "Old."]);
+      type("New.");
+      await act(async () => {
+        button("Save")!.click();
+      });
+
+      type("Next.");
+      if (saved) {
+        render("New.", false, ["New.", "New."]);
+      } else {
+        render(null, false, ["New.", "Old."]);
+      }
+
+      expect(field().value).toBe("Next.");
+      expect(button("Save")!.disabled).toBe(false);
+    },
+  );
+
   it("clears saved instructions with an empty value", () => {
     render("Keep it short.");
     act(() => button("Clear")!.click());

@@ -36,7 +36,7 @@ export function ThreadTitleInstructionsSettings(props: {
     // A partial write can advance each destination separately. Any other edit invalidates the draft.
     activeDraft =
       submitted !== undefined &&
-      props.value !== submitted &&
+      props.value !== draft.text.trim() &&
       props.savedValues.length === draft.over.length &&
       props.savedValues.every((value, index) => value === draft.over[index] || value === submitted)
         ? { ...draft, over: props.savedValues }
@@ -57,7 +57,9 @@ export function ThreadTitleInstructionsSettings(props: {
     void props.onChange({ threadTitleInstructions: value }).then((saved) => {
       if (saved) {
         setDraft((current) =>
-          current?.submission === submission ? { ...current, saved } : current,
+          current?.submission === submission && current.text === value
+            ? { ...current, saved }
+            : current,
         );
       }
     });
@@ -72,7 +74,9 @@ export function ThreadTitleInstructionsSettings(props: {
         <AppTextInput
           accessibilityLabel="Thread title instructions"
           value={activeDraft?.text ?? props.value ?? ""}
-          onChangeText={(text) => setDraft({ text, over: props.savedValues })}
+          onChangeText={(text) =>
+            setDraft((current) => ({ ...current, text, over: props.savedValues, saved: false }))
+          }
           placeholder={
             mixed
               ? "Mixed. Enter instructions to apply to all selected targets."

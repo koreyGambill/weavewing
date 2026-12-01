@@ -218,13 +218,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId}`)
     .join(",");
-  const [pendingTargets, setPendingTargets] = useState<
-    readonly ScopedMobileSettingsTarget[] | null
-  >(null);
+  const [pendingTargets, setPendingTargets] = useState<{
+    readonly key: string;
+    readonly targets: readonly ScopedMobileSettingsTarget[];
+  } | null>(null);
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
-  const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
+  const displayTargets = pendingTargets?.key === targetsKey ? pendingTargets.targets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
   const uniform = <K extends keyof ServerSettings>(key: K) =>
@@ -254,7 +255,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
     if (writes.length === 0) return Promise.resolve(false);
     writeInFlight.current = true;
-    setPendingTargets(targets);
+    setPendingTargets({ key: targetsKey, targets });
     setPendingWrites((count) => count + 1);
     return writeSettings(targets, writes).finally(() => {
       writeInFlight.current = false;
@@ -281,7 +282,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
     if (writes.length === 0) return;
     writeInFlight.current = true;
-    setPendingTargets(targets);
+    setPendingTargets({ key: targetsKey, targets });
     setPendingWrites((count) => count + 1);
     void writeSettings(targets, writes).finally(() => {
       writeInFlight.current = false;
