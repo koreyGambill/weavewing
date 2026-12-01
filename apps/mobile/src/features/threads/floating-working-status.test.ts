@@ -98,6 +98,14 @@ it("keeps Stop for a provider subagent without a local child or loaded history",
   });
 });
 
+it("keeps Stop for a linked local delegated task without loaded history", () => {
+  const localShellTask = {
+    ...remoteShellTask,
+    childThreadId: ThreadId.make("local-review"),
+  };
+  expect(status([localShellTask], [])).toMatchObject({ action: stop });
+});
+
 it("hides the status once no group or background task is pending", () => {
   expect(status([], [])).toBeNull();
 });
