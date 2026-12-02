@@ -739,7 +739,7 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
-  /** The named items of one thread, in thread order, with the status of each item's run. */
+  /** The named items of one thread, in no particular order, with the status of each item's run. */
   readonly getHandoffSourceItems: (
     threadId: ThreadId,
     itemIds: ReadonlyArray<TurnItemId>,
@@ -5675,13 +5675,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     )(
       function* (threadId, itemIds) {
         const rows = yield* sql<PayloadRow & { readonly run_status: string | null }>`
+          -- CROSS JOIN keeps the requested IDs as the outer loop, so each is a primary-key lookup.
           SELECT item.payload_json, run.status AS run_status
-          FROM orchestration_v2_projection_turn_items AS item
+          FROM json_each(${encodeIdList(itemIds)}) AS wanted
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            ON item.turn_item_id = wanted.value
           LEFT JOIN orchestration_v2_projection_runs AS run
             ON run.thread_id = item.thread_id AND run.run_id = item.run_id
           WHERE item.thread_id = ${threadId}
-            AND item.turn_item_id IN (SELECT value FROM json_each(${encodeIdList(itemIds)}))
-          ORDER BY item.ordinal ASC, item.turn_item_id ASC
         `;
         const items = yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
         const runStatuses = yield* Effect.forEach(rows, (row) =>
