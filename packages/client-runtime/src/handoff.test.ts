@@ -196,13 +196,15 @@ describe("pending context handoff", () => {
     } as unknown as OrchestrationV2ThreadProjection;
 
     // Gemini moved ahead of Claude, so Claude runs last before the next send.
-    expect(resolvePendingHandoff(reordered, { instanceId: gemini, model: "gemini-pro" }, [])).toEqual(
-      {
-        from: [{ instanceId: to, model: "claude-opus" }],
-        to: { instanceId: gemini, model: "gemini-pro" },
-      },
-    );
-    expect(resolvePendingHandoff(reordered, { instanceId: to, model: "claude-opus" }, [])).toBeNull();
+    expect(
+      resolvePendingHandoff(reordered, { instanceId: gemini, model: "gemini-pro" }, []),
+    ).toEqual({
+      from: [{ instanceId: to, model: "claude-opus" }],
+      to: { instanceId: gemini, model: "gemini-pro" },
+    });
+    expect(
+      resolvePendingHandoff(reordered, { instanceId: to, model: "claude-opus" }, []),
+    ).toBeNull();
 
     // A later automatic completion inherits the active provider rather than switching back.
     const withCompletion = {
@@ -276,12 +278,12 @@ describe("pending context handoff", () => {
         { ...monitorWakeOnA, queuePosition: 2 },
       ],
     } as unknown as OrchestrationV2ThreadProjection;
-    expect(resolvePendingHandoff(switchThenMonitor, { instanceId: from, model: "source" }, [])).toEqual(
-      {
-        from: [{ instanceId: to, model: "destination" }],
-        to: { instanceId: from, model: "source" },
-      },
-    );
+    expect(
+      resolvePendingHandoff(switchThenMonitor, { instanceId: from, model: "source" }, []),
+    ).toEqual({
+      from: [{ instanceId: to, model: "destination" }],
+      to: { instanceId: from, model: "source" },
+    });
     expect(
       resolvePendingHandoff(switchThenMonitor, { instanceId: to, model: "destination" }, []),
     ).toBeNull();
@@ -296,12 +298,12 @@ describe("pending context handoff", () => {
         { ...monitorWakeOnA, queuePosition: 1 },
       ],
     } as unknown as OrchestrationV2ThreadProjection;
-    expect(resolvePendingHandoff(monitorThenSwitch, { instanceId: from, model: "source" }, [])).toEqual(
-      {
-        from: [{ instanceId: to, model: "destination" }],
-        to: { instanceId: from, model: "source" },
-      },
-    );
+    expect(
+      resolvePendingHandoff(monitorThenSwitch, { instanceId: from, model: "source" }, []),
+    ).toEqual({
+      from: [{ instanceId: to, model: "destination" }],
+      to: { instanceId: from, model: "source" },
+    });
     expect(
       resolvePendingHandoff(monitorThenSwitch, { instanceId: to, model: "destination" }, []),
     ).toBeNull();
