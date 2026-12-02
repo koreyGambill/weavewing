@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import { responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 
 const MAX_CONNECTIONS = 16;
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
@@ -128,13 +128,21 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             });
           }
           // Scope the AbortController across both the header wait and response body read
-          // so interrupting mid-stream or stopping early on a reply tears down the request.
+          // so interrupting mid-stream or stopping early on a reply aborts the request first,
+          // without waiting for reader.cancel() to settle.
           let finishedCleanly = false;
           const controller = yield* Effect.acquireRelease(
             Effect.sync(() => new AbortController()),
             (abortController) =>
-              finishedCleanly ? Effect.void : Effect.sync(() => abortController.abort()),
+              finishedCleanly || abortController.signal.aborted
+                ? Effect.void
+                : Effect.sync(() => abortController.abort()),
           );
+          const abortRequest = () => {
+            if (!controller.signal.aborted) {
+              controller.abort();
+            }
+          };
           const response = yield* Effect.tryPromise({
             try: () =>
               fetchImplementation(options.endpoint, {
@@ -160,15 +168,14 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
           });
           connection.sessionId = response.headers.get("mcp-session-id") ?? connection.sessionId;
           if (!response.ok) {
-            yield* Effect.promise(
-              () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
-            );
+            abortRequest();
+            yield* discardResponseBody(response);
             return yield* new AcpMcpOverAcpError({
               message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
             });
           }
           let stoppedEarly = false;
-          yield* responsePayloads(response, bridgeError).pipe(
+          yield* responsePayloads(response, bridgeError, { onCancel: abortRequest }).pipe(
             Stream.mapEffect((payload) => {
               connection.protocolVersion = protocolVersionOf(payload) ?? connection.protocolVersion;
               return onPayload(payload).pipe(
@@ -219,9 +226,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             message: `T3 Code MCP endpoint rejected disconnect with HTTP ${response.status}.`,
           });
         }
-        yield* Effect.promise(
-          () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
-        );
+        yield* discardResponseBody(response);
       }).pipe(
         // Restore a session that failed to close, so a retry or dispose can close it.
         Effect.onError(() => Effect.sync(() => connections.set(request.connectionId, connection))),

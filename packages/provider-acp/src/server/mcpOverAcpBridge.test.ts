@@ -398,4 +398,146 @@ describe("AcpMcpOverAcpBridge", () => {
         yield* Effect.promise(() => bodyCancelled.promise);
       }),
   );
+
+  it.effect(
+    "aborts fetch first, unlocks the SSE reader, and returns the reply even when cancel() never resolves",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const events: Array<string> = [];
+        let capturedSignal: AbortSignal | undefined;
+        let capturedStream: ReadableStream<Uint8Array> | undefined;
+        const bridge = yield* makeAcpMcpOverAcpBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          allocateConnectionId: Effect.succeed("connection-hung-cancel-reply"),
+          fetchImplementation: async (_url, init) => {
+            if (!init?.signal) throw new Error("Missing cancellation signal");
+            const request = JSON.parse(String(init.body)) as { id?: unknown; method?: unknown };
+            if (request.method === "initialize") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: request.id,
+                  result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: {} },
+                }),
+                {
+                  headers: {
+                    "content-type": "application/json",
+                    "mcp-session-id": "session-hung-cancel-reply",
+                  },
+                },
+              );
+            }
+            capturedSignal = init.signal;
+            init.signal.addEventListener("abort", () => {
+              events.push("abort");
+            });
+            capturedStream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    `data: ${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { ok: true } })}\n\n`,
+                  ),
+                );
+              },
+              cancel() {
+                events.push("cancel");
+                return new Promise<void>(() => {});
+              },
+            });
+            return new Response(capturedStream, {
+              headers: {
+                "content-type": "text/event-stream",
+                "mcp-session-id": "session-hung-cancel-reply",
+              },
+            });
+          },
+        });
+
+        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        yield* bridge.message({ connectionId, method: "initialize" });
+
+        const result = yield* bridge.message({
+          connectionId,
+          method: "tools/call",
+          params: { name: "tool_search", arguments: { query: "schedule" } },
+        });
+        expect(result).toEqual({ ok: true });
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(capturedStream?.locked).toBe(false);
+        expect(events).toEqual(["abort", "cancel"]);
+      }),
+  );
+
+  it.effect(
+    "aborts fetch first and unlocks the SSE reader on interruption even when cancel() never resolves",
+    () =>
+      Effect.gen(function* () {
+        const headersSent = Promise.withResolvers<void>();
+        const events: Array<string> = [];
+        let capturedSignal: AbortSignal | undefined;
+        let capturedStream: ReadableStream<Uint8Array> | undefined;
+        const bridge = yield* makeAcpMcpOverAcpBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          allocateConnectionId: Effect.succeed("connection-hung-cancel-interrupt"),
+          fetchImplementation: async (_url, init) => {
+            if (!init?.signal) throw new Error("Missing cancellation signal");
+            const request = JSON.parse(String(init.body)) as { id?: unknown; method?: unknown };
+            if (request.method === "initialize") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: request.id,
+                  result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: {} },
+                }),
+                {
+                  headers: {
+                    "content-type": "application/json",
+                    "mcp-session-id": "session-hung-cancel-interrupt",
+                  },
+                },
+              );
+            }
+            capturedSignal = init.signal;
+            init.signal.addEventListener("abort", () => {
+              events.push("abort");
+            });
+            capturedStream = new ReadableStream<Uint8Array>(
+              {
+                pull() {
+                  headersSent.resolve();
+                  return new Promise<void>(() => {});
+                },
+                cancel() {
+                  events.push("cancel");
+                  return new Promise<void>(() => {});
+                },
+              },
+              { highWaterMark: 0 },
+            );
+            return new Response(capturedStream, {
+              headers: {
+                "content-type": "text/event-stream",
+                "mcp-session-id": "session-hung-cancel-interrupt",
+              },
+            });
+          },
+        });
+
+        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        yield* bridge.message({ connectionId, method: "initialize" });
+
+        const fiber = yield* bridge
+          .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => headersSent.promise);
+        yield* Fiber.interrupt(fiber);
+
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(capturedStream?.locked).toBe(false);
+        expect(events).toEqual(["abort", "cancel"]);
+      }),
+  );
 });
