@@ -955,9 +955,10 @@ export type OrchestrationV2ThreadLaunchRequestWorkspaceStrategy =
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
 /**
- * What a provider switch hands the new provider. Absent means `whole`: every item, failing the send
- * when it does not fit. `messages` keeps every message and fills with tool output newest first,
- * `summary` sends an agent-written summary, and `recent` the newest stretch up to `tokens`.
+ * What a provider switch hands the new provider. `whole` sends every item and fails the send when
+ * they do not fit. `messages` keeps every message and fills with tool output newest first, and is
+ * what a send without a choice gets, since its caller may not be there to choose again. `summary`
+ * sends an agent-written summary, and `recent` the newest stretch up to `tokens`.
  */
 export const OrchestrationV2ContextCarry = Schema.Union([
   Schema.Struct({ mode: Schema.Literal("whole") }),
@@ -1012,7 +1013,7 @@ export const OrchestrationV2Run = Schema.Struct({
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
-  /** What this run's provider switch carries; absent means whole. */
+  /** What this run's provider switch carries; absent means messages. */
   contextCarry: Schema.optional(OrchestrationV2ContextCarry),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
@@ -1518,7 +1519,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
-      /** Absent means whole. */
+      /** Set on provider switches only; it applies to the run that delivers the record. */
       carry: Schema.optional(OrchestrationV2ContextCarry),
     }),
   ),

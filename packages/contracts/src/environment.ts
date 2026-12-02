@@ -250,7 +250,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
-  /** Server honors `contextCarry` on sends; older servers ignore it and carry the whole conversation. */
+  /**
+   * Server honors `contextCarry` whole, messages and recent on sends; older servers ignore it and
+   * carry messages first. Summary needs its own capability.
+   */
   contextCarry: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),

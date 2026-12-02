@@ -891,7 +891,7 @@ describe("context carry", () => {
     dispatchMode: { type: "start_immediately" },
   };
 
-  it("decodes each carry on a send, absent meaning whole, and rejects a recent carry without a size", () => {
+  it("decodes each carry on a send, leaves an absent one unset, and rejects a recent carry without a size", () => {
     const carryOf = (payload: object) => {
       const command = decodeDispatchCommand(payload);
       return command.type === "message.dispatch" ? command.contextCarry : "other";

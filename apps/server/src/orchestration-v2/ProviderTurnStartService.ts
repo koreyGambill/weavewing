@@ -14,6 +14,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextHandoffSource,
+  type OrchestrationV2HandoffCarry,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2HistoricalMessage,
@@ -2205,6 +2206,33 @@ export const layer: Layer.Layer<
           ],
         });
       });
+      // The handoff's turn item belongs to the run that created the record, which may be an earlier failed run.
+      const reportHandoffCarry = Effect.fn("ProviderTurnStartService.reportHandoffCarry")(
+        function* (handoff: OrchestrationV2ContextHandoff, carry: OrchestrationV2HandoffCarry) {
+          const item = yield* projectionStore.getTurnItem({
+            threadId: projection.thread.id,
+            itemId: idAllocator.derive.runSignalTurnItem({
+              runId: handoff.targetRunId,
+              signal: `context-handoff:${handoff.id}`,
+            }),
+          });
+          if (item?.type !== "handoff") return;
+          const updatedAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                type: "turn-item.updated",
+                threadId: projection.thread.id,
+                runId: handoff.targetRunId,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: updatedAt,
+                payload: { ...item, carry, updatedAt },
+              },
+            ],
+          });
+        },
+      );
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const promptShape = {
@@ -2230,6 +2258,8 @@ export const layer: Layer.Layer<
               : // History replaces the one-character stand-in.
                 { maxInlineChars: promptCharsLeft + 1 }),
             alreadyDeliveredItemIds: deliveredItemIds,
+            carry: run.contextCarry,
+            reportCarry: reportHandoffCarry,
             ...(session.injectHistory === undefined
               ? {}
               : {

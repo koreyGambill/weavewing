@@ -50,6 +50,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
+  isContextHandoffDoesNotFit,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -2280,7 +2281,8 @@ export const layer: Layer.Layer<
                             }),
                             latestItemOrdinal + 1,
                           ),
-                          failureItemPersisted: false,
+                          // A whole conversation that did not fit is reported on its handoff row.
+                          failureItemPersisted: isContextHandoffDoesNotFit(cause),
                           refreshAfterTurn,
                         }),
                       ),

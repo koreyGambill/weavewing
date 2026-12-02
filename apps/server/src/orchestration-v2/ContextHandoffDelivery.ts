@@ -1,18 +1,25 @@
 import type {
+  OrchestrationV2ContextCarry,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ContextHandoffSource,
+  OrchestrationV2HandoffCarry,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
+import {
+  ContextHandoffBudgetError,
+  ContextHandoffDoesNotFitError,
+} from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
   inlineHistoryBudget,
+  isToolOutputKind,
   renderHistory,
   selectHistory,
+  selectRecentHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
@@ -53,6 +60,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
     readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
+    /**
+     * The sending run's carry. It applies when a pending record is a provider switch's, one that
+     * stores `history.carry`, even when an earlier run created it; otherwise delivery keeps
+     * messages first, as it does for absent choices.
+     */
+    readonly carry?: OrchestrationV2ContextCarry | undefined;
+    /** What a provider switch's record carried, or why it failed, for its handoff turn item. */
+    readonly reportCarry?: (
+      handoff: OrchestrationV2ContextHandoff,
+      carry: OrchestrationV2HandoffCarry,
+    ) => Effect.Effect<void, PersistError>;
   }) {
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
     const pending = input.handoffs.filter(
@@ -136,8 +154,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
         : coverage;
+    const carry: OrchestrationV2ContextCarry =
+      input.carry !== undefined && pending.some((handoff) => handoff.history?.carry !== undefined)
+        ? input.carry
+        : { mode: "messages" };
     const select = (limit: number) => {
-      const selected = selectHistory({
+      const selected = (carry.mode === "recent" ? selectRecentHistory : selectHistory)({
         messages,
         coverage: fullCoverage,
         // Older records count omissions they could not list; listed IDs are counted once.
@@ -153,19 +175,64 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             0,
           ) + priorOmittedIds.size,
         omittedItemIds: [...priorOmittedIds],
-        budget: limit,
+        budget: carry.mode === "recent" ? Math.min(limit, carry.tokens) : limit,
       });
-      return historyCost(selected.messages, selected.context) > limit ? undefined : selected;
+      if (historyCost(selected.messages, selected.context) > limit) return undefined;
+      return carry.mode === "whole" && selected.messages.length < messages.length
+        ? ("does_not_fit" as const)
+        : selected;
     };
-    const fail = Effect.gen(function* () {
-      if (input.deferInline) return { context: "", delivered: Effect.void, unsent: Effect.void };
-      return yield* new ContextHandoffBudgetError();
-    });
-    const persist = (
-      status: "pending" | "injected" | "inline",
-      selected: NonNullable<ReturnType<typeof select>>,
-    ) => {
+    const carriedBy = (index: number, failure?: "does_not_fit") => {
+      const history = histories[index]!;
+      return {
+        mode: carry.mode,
+        ...(carry.mode === "recent" ? { recentTokens: carry.tokens } : {}),
+        coveredItems: history.messages.length + new Set(history.priorOmittedIds).size,
+        ...(failure === undefined ? {} : { failure }),
+      };
+    };
+    const reportEach = (
+      report: (index: number) => OrchestrationV2HandoffCarry,
+    ): Effect.Effect<void, PersistError> =>
+      input.reportCarry === undefined
+        ? Effect.void
+        : Effect.forEach(
+            pending,
+            (handoff, index) =>
+              handoff.history?.carry === undefined
+                ? Effect.void
+                : input.reportCarry!(handoff, report(index)),
+            { discard: true },
+          );
+    const fail = (selected: undefined | "does_not_fit") =>
+      input.deferInline
+        ? Effect.succeed({ context: "", delivered: Effect.void, unsent: Effect.void })
+        : selected === undefined
+          ? Effect.fail(new ContextHandoffBudgetError())
+          : reportEach((index) => carriedBy(index, "does_not_fit")).pipe(
+              Effect.andThen(Effect.fail(new ContextHandoffDoesNotFitError())),
+            );
+    type Selected = Exclude<ReturnType<typeof select>, undefined | "does_not_fit">;
+    const omittedMessagesOf = (selected: Selected, index: number) => {
       const omittedItemIds = new Set(selected.omittedItemIds);
+      return histories[index]!.messages.filter((message) => omittedItemIds.has(message.itemId));
+    };
+    const omittedOf = (selected: Selected, index: number) => [
+      ...new Set(histories[index]!.priorOmittedIds),
+      ...omittedMessagesOf(selected, index).map((message) => message.itemId),
+    ];
+    const reportDelivered = (selected: Selected) => {
+      const estimatedTokens = historyCost(selected.messages, selected.context);
+      return reportEach((index) => ({
+        ...carriedBy(index),
+        omittedItems: omittedOf(selected, index).length,
+        omittedToolItems: omittedMessagesOf(selected, index).filter((message) =>
+          isToolOutputKind(message.kind),
+        ).length,
+        estimatedTokens,
+      }));
+    };
+    const persist = (status: "pending" | "injected" | "inline", selected: Selected) => {
       const selectedItemIds = new Set(selected.messages.map((message) => message.itemId));
       return Effect.forEach(
         pending,
@@ -173,16 +240,16 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           const handoffItemIds = histories[index]!.messages.map((message) => message.itemId);
           return input.persist({
             ...handoff,
+            ...(handoff.history?.carry === undefined
+              ? {}
+              : { history: { ...handoff.history, carry } }),
             ...(nativeThreadId === undefined
               ? {}
               : {
                   delivery: {
                     nativeThreadId,
                     status,
-                    omittedItemIds: [
-                      ...new Set(histories[index]!.priorOmittedIds),
-                      ...handoffItemIds.filter((itemId) => omittedItemIds.has(itemId)),
-                    ],
+                    omittedItemIds: omittedOf(selected, index),
                     // `deliveredItemIds` derives these from the sources a record names.
                     itemIds:
                       handoff.history?.messages === undefined &&
@@ -201,7 +268,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const injecting = inject !== undefined;
     if (injecting) {
       const selected = select(budget);
-      if (selected === undefined) return yield* fail;
+      if (selected === undefined || selected === "does_not_fit") return yield* fail(selected);
       if (
         pending.some(
           (handoff) =>
@@ -214,6 +281,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       yield* persist("pending", selected);
       if (yield* inject({ messages: selected.messages, context: selected.context })) {
         yield* persist("injected", selected);
+        yield* reportDelivered(selected);
         return { context: "", delivered: Effect.void, unsent: Effect.void };
       }
     }
@@ -228,14 +296,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         ? budget
         : Math.min(budget, inlineHistoryBudget(input.maxInlineChars)),
     );
-    if (selected === undefined) {
+    if (selected === undefined || selected === "does_not_fit") {
       if (injecting) yield* unsent;
-      return yield* fail;
+      return yield* fail(selected);
     }
     if (!injecting) yield* persist("pending", selected);
     return {
       context: renderHistory(selected.messages, selected.context),
-      delivered: persist("inline", selected),
+      delivered: persist("inline", selected).pipe(Effect.andThen(reportDelivered(selected))),
       unsent,
     };
   },

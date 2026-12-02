@@ -14,6 +14,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2ContextCarry,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
@@ -1024,6 +1025,290 @@ it.live.each(["inline", "injected", "window", "attachments"] as const)(
       );
     }),
 );
+
+describe("context carry on a provider switch", () => {
+  const carryThreadId = ThreadId.make("thread:context-carry");
+  const answers = Object.fromEntries(
+    [1, 2, 3, 4, 5, 6].map((run) => [run, `ANSWER-${run} ${"a".repeat(9_000)}`]),
+  );
+  // Six requests and answers of about 3k tokens each; a 32k window leaves about 16k for them.
+  const runCarry = Effect.fn("ContextCarryTest.run")(function* (input: {
+    readonly name: string;
+    readonly codexWindow: number;
+    readonly sends: ReadonlyArray<OrchestrationV2ContextCarry | undefined>;
+    readonly queueFirstSwitch?: boolean;
+  }) {
+    const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const backgroundWork = yield* Ref.make(true);
+    const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
+    const lastClaudeStarted = yield* Deferred.make<void>();
+    const releaseLastClaude = yield* Deferred.make<void>();
+    const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+      makeTestAdapter({
+        instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+        driver: CLAUDE_DRIVER,
+        capabilities: ClaudeProviderCapabilitiesV2,
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        responseByRunOrdinal: answers,
+        capturedTurns,
+        backgroundWork,
+        closedSessions,
+        ...(input.queueFirstSwitch === true
+          ? {
+              holdRunOrdinal: 6,
+              holdFirstTurn: lastClaudeStarted,
+              releaseFirstTurn: releaseLastClaude,
+            }
+          : {}),
+      }),
+      makeTestAdapter({
+        instanceId: CODEX_MODEL_SELECTION.instanceId,
+        driver: CODEX_DRIVER,
+        capabilities: CodexProviderCapabilitiesV2,
+        modelSelection: CODEX_MODEL_SELECTION,
+        responseByRunOrdinal: {},
+        capturedTurns,
+        getModelContextWindow: () => input.codexWindow,
+      }),
+    ]);
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const dispatch = (
+        prompt: string,
+        modelSelection: ModelSelection,
+        contextCarry?: OrchestrationV2ContextCarry,
+        queue = false,
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`context-carry:${prompt}`),
+          threadId: carryThreadId,
+          messageId: MessageId.make(`context-carry:${prompt}`),
+          text: prompt,
+          attachments: [],
+          modelSelection,
+          origin: { kind: "user" },
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
+          ...(contextCarry === undefined ? {} : { contextCarry }),
+        });
+      const settle = Effect.gen(function* () {
+        yield* waitForIdle(carryThreadId);
+        yield* worker.drain();
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("context-carry-create"),
+        threadId: carryThreadId,
+        projectId,
+        title: "Context carry",
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      for (const run of [1, 2, 3, 4, 5]) {
+        yield* dispatch(`Request ${run}`, CLAUDE_MODEL_SELECTION);
+        yield* settle;
+      }
+      yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
+      const [firstSwitch, ...laterSwitches] = input.sends;
+      if (input.queueFirstSwitch === true) {
+        yield* Deferred.await(lastClaudeStarted);
+        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch, true);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(carryThreadId)).runs.at(-1)?.contextCarry,
+          firstSwitch,
+        );
+        yield* Deferred.succeed(releaseLastClaude, undefined);
+      } else {
+        yield* settle;
+        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+      }
+      yield* settle;
+      const afterFirst = yield* orchestrator.getThreadProjection(carryThreadId);
+      const codexTurnsAfterFirst = (yield* Ref.get(capturedTurns)).filter(
+        (turn) => turn.driver === CODEX_DRIVER,
+      ).length;
+      const closedAfterFirst = yield* Ref.get(closedSessions);
+      for (const [index, carry] of laterSwitches.entries()) {
+        yield* dispatch(`Switch ${index + 2}`, CODEX_MODEL_SELECTION, carry);
+        yield* settle;
+      }
+      return {
+        afterFirst,
+        codexTurnsAfterFirst,
+        closedAfterFirst,
+        projection: yield* orchestrator.getThreadProjection(carryThreadId),
+        codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
+      };
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          {
+            name: `context-carry-${input.name}`,
+            runtimePolicyOverride: {
+              cwd,
+              approvalPolicy: "never",
+              sandboxPolicy: { type: "readOnly" },
+            },
+          },
+          layerRegistry,
+        ),
+      ),
+    );
+  });
+  const handoffOf = (projection: OrchestrationV2ThreadProjection) => {
+    const [record] = projection.contextHandoffs.filter(
+      (handoff) => handoff.history?.carry !== undefined,
+    );
+    assert.isDefined(record);
+    const item = projection.turnItems.find(
+      (candidate) => candidate.type === "handoff" && candidate.contextHandoffId === record!.id,
+    );
+    assert.equal(item?.type, "handoff");
+    return { record: record!, carry: item?.type === "handoff" ? item.carry : undefined };
+  };
+  // Each run contributes its request and then its answer, oldest first.
+  const historyMarkers = [1, 2, 3, 4, 5, 6].flatMap((run) => [
+    `Request ${run}\n`,
+    `ANSWER-${run} `,
+  ]);
+  const assertCountsMatchDelivery = (projection: OrchestrationV2ThreadProjection) => {
+    const { record, carry } = handoffOf(projection);
+    assert.equal(
+      carry?.coveredItems,
+      record.history?.sources?.reduce((count, source) => count + source.itemIds.length, 0),
+    );
+    assert.equal(carry?.omittedItems, record.delivery?.omittedItemIds?.length);
+    assert.equal(carry?.omittedToolItems, 0);
+    assert.isAbove(carry?.estimatedTokens ?? 0, 0);
+    assert.isUndefined(carry?.failure);
+    const wireItem = projectThreadProjectionForWire(projection).turnItems.find(
+      (item) => item.type === "handoff" && item.contextHandoffId === record.id,
+    );
+    assert.deepEqual(wireItem?.type === "handoff" ? wireItem.carry : undefined, carry);
+    return carry!;
+  };
+
+  it.live(
+    "fails a whole carry that does not fit before the provider starts, and delivers the next choice",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "whole-then-messages",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }, { mode: "messages" }],
+        });
+        const failedRun = result.afterFirst.runs.at(-1)!;
+        assert.equal(failedRun.status, "failed");
+        assert.equal(result.codexTurnsAfterFirst, 0);
+        const failed = handoffOf(result.afterFirst);
+        assert.equal(failed.carry?.mode, "whole");
+        assert.equal(failed.carry?.failure, "does_not_fit");
+        assert.isUndefined(failed.record.delivery);
+        // The handoff row carries the reason, so no generic error row repeats it.
+        assert.isFalse(
+          result.afterFirst.turnItems.some(
+            (item) => item.runId === failedRun.id && item.type === "error",
+          ),
+        );
+        // The previous provider keeps its background work.
+        assert.deepEqual(result.closedAfterFirst, []);
+
+        const retried = result.projection.runs.at(-1)!;
+        assert.equal(retried.status, "completed");
+        assert.equal(retried.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+        const [turn] = result.codexTurns;
+        assert.include(turn?.text, "Context handoff");
+        assert.include(turn?.text, "ANSWER-6 ");
+        assert.include(turn?.text, "Request 1\n");
+        const carry = assertCountsMatchDelivery(result.projection);
+        assert.equal(carry.mode, "messages");
+        assert.isAbove(carry.omittedItems ?? 0, 0);
+        // The retry is not a second switch: it delivers the failed send's record.
+        assert.lengthOf(
+          result.projection.contextHandoffs.filter((handoff) => handoff.history?.carry),
+          1,
+        );
+        assert.deepEqual(handoffOf(result.projection).record.history?.carry, { mode: "messages" });
+      }),
+  );
+
+  it.live.each([
+    { label: "absent", carry: undefined, mode: "messages", window: 32_000 },
+    { label: "messages", carry: { mode: "messages" }, mode: "messages", window: 32_000 },
+    { label: "whole", carry: { mode: "whole" }, mode: "whole", window: 1_000_000 },
+    {
+      label: "recent",
+      carry: { mode: "recent", tokens: 8_000 },
+      mode: "recent",
+      window: 1_000_000,
+    },
+  ] as const)(
+    "delivers a $label carry to the receiving provider",
+    ({ label, carry, mode, window }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({ name: label, codexWindow: window, sends: [carry] });
+        assert.equal(result.projection.runs.at(-1)?.status, "completed");
+        const text = result.codexTurns[0]!.text;
+        const kept = historyMarkers.map((marker) => text.includes(marker));
+        const delivered = assertCountsMatchDelivery(result.projection);
+        assert.equal(delivered.mode, mode);
+        assert.include(text, "ANSWER-6 ");
+        if (mode === "whole") {
+          assert.notInclude(kept, false);
+          assert.equal(delivered.omittedItems, 0);
+        } else if (mode === "recent") {
+          assert.equal(delivered.recentTokens, 8_000);
+          // The newest items form one unbroken stretch, and everything before it is left out.
+          assert.deepEqual(kept, kept.toSorted());
+          assert.include(kept, false);
+          assert.isAtMost(estimateTextTokens(text), 8_000 + 256);
+          assert.include(text, "Selected the newest");
+        } else {
+          // Messages first never fails for size; it keeps the first request and the newest answer.
+          assert.include(text, "Request 1\n");
+          assert.isAbove(delivered.omittedItems ?? 0, 0);
+        }
+      }),
+  );
+
+  it.live("keeps a queued switch's carry until it starts", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "queued-recent",
+        codexWindow: 1_000_000,
+        sends: [{ mode: "recent", tokens: 8_000 }],
+        queueFirstSwitch: true,
+      });
+      assert.equal(result.projection.runs.at(-1)?.status, "completed");
+      const carry = assertCountsMatchDelivery(result.projection);
+      assert.equal(carry.mode, "recent");
+      assert.isAbove(carry.omittedItems ?? 0, 0);
+      assert.notInclude(result.codexTurns[0]!.text, "Request 1\n");
+    }),
+  );
+
+  it.live("rejects a summary carry at the command", () =>
+    Effect.gen(function* () {
+      const error = yield* runCarry({
+        name: "summary",
+        codexWindow: 1_000_000,
+        sends: [{ mode: "summary" }],
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
+      assert.equal(error.commandId, CommandId.make("context-carry:Switch 1"));
+      assert.include(String(error.cause), "summary");
+    }),
+  );
+});
 
 it.live("counts history delivered from a fork's source as occupying the receiving session", () =>
   Effect.gen(function* () {

@@ -145,6 +145,7 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import {
   ContextHandoffServiceV2,
+  handoffItemCarry,
   readForkHistoryItems,
   restoreArchivedRunsForFork,
   readInheritedHandoffItems,
@@ -3347,6 +3348,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     coveredRuns.map((run) => run.id),
                   )),
                 ],
+                carry: queuedRun.contextCarry ?? { mode: "messages" },
                 createdAt: now,
               })
               .pipe(
@@ -3595,6 +3597,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toModel: queuedRun.modelSelection.model,
               strategy: activeHandoff.strategy,
               summary: activeHandoff.summaryText,
+              ...handoffItemCarry(activeHandoff),
             };
       const mergeBackTurnItem: OrchestrationV2TurnItem | null =
         mergeBackHandoff === null || queuedMergeBack === null
@@ -8331,6 +8334,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    if (command.contextCarry?.mode === "summary") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "This server can't carry a summary to another provider yet. Choose another way to carry the conversation.",
+      });
+    }
     // A compacted thread reads every run and turn item, but attempts, nodes, messages and provider
     // turns only for its recent runs and the runs this command names. An idle compaction reads
     // in full: its busy check below looks for a delegated result's message under any old run.
@@ -9434,6 +9445,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
+        ...(command.contextCarry === undefined ? {} : { contextCarry: command.contextCarry }),
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -9883,6 +9895,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
+        ...(command.contextCarry === undefined ? {} : { contextCarry: command.contextCarry }),
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -10540,6 +10553,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? "full_thread_summary"
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
+              // Callers that send no choice cannot be asked again, so they carry messages first.
+              carry: command.contextCarry ?? { mode: "messages" },
               createdAt: now,
             })
             .pipe(
@@ -10682,6 +10697,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
+      ...(command.contextCarry === undefined ? {} : { contextCarry: command.contextCarry }),
     };
     const attempt: OrchestrationV2RunAttempt = {
       id: attemptId,
@@ -10838,6 +10854,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             toModel: modelSelection.model,
             strategy: activeHandoff.strategy,
             summary: activeHandoff.summaryText,
+            ...handoffItemCarry(activeHandoff),
           };
     const nativeForkResolution: OrchestrationV2ContextTransferResolution | null =
       !canResolveForkNatively || providerThread.nativeThreadRef === null

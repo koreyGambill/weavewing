@@ -1,8 +1,10 @@
 import {
   type EnvironmentId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ContextCarry,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextHandoffSource,
+  type OrchestrationV2HandoffCarry,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
@@ -80,6 +82,8 @@ export interface ContextHandoffServiceV2Shape {
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
     readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    /** A provider switch's choice of what to carry; fork handoffs leave it unset. */
+    readonly carry?: OrchestrationV2ContextCarry;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -303,6 +307,24 @@ function historySources(
     else sources.push({ threadId: item.threadId, itemIds: [item.id] });
   }
   return sources;
+}
+
+/** The carry a provider switch's handoff item shows before delivery adds what it left out. */
+export function handoffItemCarry(handoff: OrchestrationV2ContextHandoff): {
+  readonly carry?: OrchestrationV2HandoffCarry;
+} {
+  const carry = handoff.history?.carry;
+  if (carry === undefined) return {};
+  return {
+    carry: {
+      mode: carry.mode,
+      ...(carry.mode === "recent" ? { recentTokens: carry.tokens } : {}),
+      coveredItems: (handoff.history?.sources ?? []).reduce(
+        (count, source) => count + source.itemIds.length,
+        0,
+      ),
+    },
+  };
 }
 
 /** Handoff source items as they read now, in source order, each with its run's current status. */
@@ -612,6 +634,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
       readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly carry?: OrchestrationV2ContextCarry;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -648,7 +671,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         status: "ready",
         summaryMessageId: null,
         summaryText: coverage,
-        history: { sources: historySources(input.items), coverage, omittedItems: 0 },
+        history: {
+          sources: historySources(input.items),
+          coverage,
+          omittedItems: 0,
+          ...(input.carry === undefined ? {} : { carry: input.carry }),
+        },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
