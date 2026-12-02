@@ -564,26 +564,34 @@ describe("handoff delivery", () => {
     readonly storedItems: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly carry?: OrchestrationV2ContextCarry;
     readonly reported?: Array<OrchestrationV2HandoffCarry>;
+    /** The switch covers only these items, and a record without a carry covers the long thread. */
+    readonly switchItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   }) =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const prepared = yield* service.prepareProviderHandoff({
-        threadId,
-        targetRunId: RunId.make("run:target"),
-        transferId: null,
-        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
-        toProviderThreadId: providerThread.id,
-        fromProviderInstanceId: ProviderInstanceId.make("codex"),
-        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
-        coveredRunOrdinals: { from: 1, to: 702 },
-        strategy: "full_thread_summary",
-        items: longThread,
-        ...(input.carry === undefined ? {} : { carry: input.carry }),
-        createdAt: now,
-      });
+      const prepare = (
+        items: ReadonlyArray<OrchestrationV2TurnItem>,
+        carry: OrchestrationV2ContextCarry | undefined,
+      ) =>
+        service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:target"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 702 },
+          strategy: "full_thread_summary",
+          items,
+          ...(carry === undefined ? {} : { carry }),
+          createdAt: now,
+        });
+      const prepared = yield* prepare(input.switchItems ?? longThread, input.carry);
+      const riding = input.switchItems === undefined ? [] : [yield* prepare(longThread, undefined)];
       const target = { ...providerThread, nativeThreadRef: null };
       const delivery = yield* deliverContextHandoffs({
-        handoffs: [prepared],
+        handoffs: [...riding, prepared],
         providerThread: target,
         budget: handoffBudget({
           prompt: "Continue",
@@ -693,13 +701,66 @@ describe("handoff delivery", () => {
         reported,
       }).pipe(Effect.flip);
       assert.instanceOf(error, ContextHandoffDoesNotFitError);
-      assert.deepEqual(reported, [{ mode: "whole", coveredItems: 2106, failure: "does_not_fit" }]);
+      assert.deepInclude(reported[0], {
+        mode: "whole",
+        coveredItems: 2106,
+        failure: "does_not_fit",
+      });
+      assert.isAbove(reported[0]!.omittedItems ?? 0, 0);
       const { context } = yield* deliverLongThread({
         modelContextWindow: 1_000_000,
         storedItems: longThread,
         carry: { mode: "whole" },
       });
       assert.include(context, "Selected 2106 intact items; omitted 0 items.");
+    }),
+  );
+
+  it.effect("stops a whole carry when a covered item can no longer be read", () =>
+    Effect.gen(function* () {
+      const reported: Array<OrchestrationV2HandoffCarry> = [];
+      const error = yield* deliverLongThread({
+        modelContextWindow: 1_000_000,
+        storedItems: longThread.filter((item) => item.id !== "item:5:command"),
+        carry: { mode: "whole" },
+        reported,
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, ContextHandoffDoesNotFitError);
+      assert.deepEqual(reported, [
+        {
+          mode: "whole",
+          coveredItems: 2106,
+          omittedItems: 1,
+          omittedToolItems: 0,
+          failure: "does_not_fit",
+        },
+      ]);
+    }),
+  );
+
+  it.effect("judges a whole carry by the switch's items, not a record delivered beside it", () =>
+    Effect.gen(function* () {
+      const reported: Array<OrchestrationV2HandoffCarry> = [];
+      const switchItems = longThread.slice(-6).filter((item) => item.type !== "command_execution");
+      const { context } = yield* deliverLongThread({
+        modelContextWindow: 128_000,
+        storedItems: longThread,
+        carry: { mode: "whole" },
+        switchItems,
+        reported,
+      });
+      for (const item of switchItems) assert.include(context, `item=${item.id};`);
+      // The record beside it still left items out, but one row reports the switch alone.
+      assert.notInclude(context, "omitted 0 items.");
+      assert.deepEqual(reported, [
+        {
+          mode: "whole",
+          coveredItems: 4,
+          omittedItems: 0,
+          omittedToolItems: 0,
+          estimatedTokens: reported[0]!.estimatedTokens,
+        },
+      ]);
     }),
   );
 

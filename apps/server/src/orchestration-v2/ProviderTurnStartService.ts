@@ -7,6 +7,7 @@ import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { handoffCarryFailed } from "@t3tools/shared/orchestrationV2ThreadError";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
@@ -1302,14 +1303,30 @@ export const layer: Layer.Layer<
           };
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
-          const missedRuns = projection.runs.filter(
+          const unsentRuns = projection.runs.filter(
             (source) =>
               !resumeFellBack &&
               !archivedRunIds?.has(source.id) &&
               source.ordinal < run.ordinal &&
               source.providerThreadId === providerThread.id &&
               (source.status === "failed" || source.status === "interrupted") &&
-              !deliveredAttemptIds.has(source.activeAttemptId),
+              !deliveredAttemptIds.has(source.activeAttemptId) &&
+              // Resume sends this run's own message as the request.
+              source.id !== resumeSource?.id,
+          );
+          // A send whose carry stopped it was never made; Resume sends it, and nothing else does.
+          const failedRunIds = unsentRuns.flatMap((source) =>
+            source.status === "failed" ? [source.id] : [],
+          );
+          const carryStopped =
+            failedRunIds.length === 0
+              ? []
+              : (yield* projectionStore.getThreadRecords(projection.thread.id, ["turnItems"], {
+                  turnItemTypes: ["handoff"],
+                  turnItemRunIds: failedRunIds,
+                })).turnItems;
+          const missedRuns = unsentRuns.filter(
+            (source) => !handoffCarryFailed(source, carryStopped),
           );
           const missedRunIds = new Set(missedRuns.map((source) => source.id));
           return {
@@ -2206,28 +2223,72 @@ export const layer: Layer.Layer<
           ],
         });
       });
-      // The handoff's turn item belongs to the run that created the record, which may be an earlier failed run.
+      // The delivering run reports on its own row. A run that did not create the record gets a
+      // copy of the creating run's row, which keeps what that earlier attempt said.
       const reportHandoffCarry = Effect.fn("ProviderTurnStartService.reportHandoffCarry")(
         function* (handoff: OrchestrationV2ContextHandoff, carry: OrchestrationV2HandoffCarry) {
-          const item = yield* projectionStore.getTurnItem({
-            threadId: projection.thread.id,
-            itemId: idAllocator.derive.runSignalTurnItem({
-              runId: handoff.targetRunId,
+          const rowId = (runId: RunId) =>
+            idAllocator.derive.runSignalTurnItem({
+              runId,
               signal: `context-handoff:${handoff.id}`,
-            }),
-          });
-          if (item?.type !== "handoff") return;
+            });
+          const read = (runId: RunId) =>
+            projectionStore.getTurnItem({ threadId: projection.thread.id, itemId: rowId(runId) });
+          const own = yield* read(run.id);
+          const created = own?.type === "handoff" ? own : yield* read(handoff.targetRunId);
           const updatedAt = yield* DateTime.now;
+          const placement = {
+            id: rowId(run.id),
+            threadId: projection.thread.id,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: runningProviderThread.id,
+            ordinal: run.ordinal * 100 - 1,
+            status: "completed" as const,
+            startedAt: updatedAt,
+            completedAt: updatedAt,
+            carry,
+            updatedAt,
+          };
+          const row: Extract<OrchestrationV2TurnItem, { type: "handoff" }> =
+            own?.type === "handoff"
+              ? { ...own, carry, updatedAt }
+              : created?.type === "handoff"
+                ? { ...created, ...placement }
+                : {
+                    ...placement,
+                    type: "handoff",
+                    title: "Provider handoff",
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    contextHandoffId: handoff.id,
+                    fromProviderThreadIds: handoff.fromProviderThreadIds,
+                    toProviderThreadId: handoff.toProviderThreadId,
+                    fromProviderInstanceIds: Array.from(
+                      new Set(
+                        projection.providerThreads.flatMap((thread) =>
+                          handoff.fromProviderThreadIds.includes(thread.id)
+                            ? [thread.providerInstanceId]
+                            : [],
+                        ),
+                      ),
+                    ),
+                    toProviderInstanceId: run.providerInstanceId,
+                    toModel: run.modelSelection.model,
+                    strategy: handoff.strategy,
+                    summary: handoff.summaryText,
+                  };
           yield* eventSink.write({
             events: [
               {
                 id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
                 type: "turn-item.updated",
                 threadId: projection.thread.id,
-                runId: handoff.targetRunId,
+                runId: run.id,
                 providerInstanceId: run.providerInstanceId,
                 occurredAt: updatedAt,
-                payload: { ...item, carry, updatedAt },
+                payload: row,
               },
             ],
           });

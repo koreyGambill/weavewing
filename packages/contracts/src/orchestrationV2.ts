@@ -1519,7 +1519,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
-      /** Set on provider switches only; it applies to the run that delivers the record. */
+      /** Set on provider switches only; the delivering run's carry replaces it at delivery. */
       carry: Schema.optional(OrchestrationV2ContextCarry),
     }),
   ),
@@ -1973,19 +1973,25 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 /**
- * What a provider handoff carried, for its timeline row; clients never receive the record's history.
- * The item's `running` status marks a summary being generated. Counts after `coveredItems` are set at
- * delivery, and the items delivered are `coveredItems - omittedItems`.
+ * What one run carried for a provider switch, or why that run stopped, on that run's own handoff
+ * row; clients never receive the record's history. A run that delivers a record another run created
+ * gets its own row, and earlier rows keep what their runs said. The item's `running` status marks a
+ * summary being generated. Counts after `coveredItems` are set when the run tries to deliver, and
+ * the items delivered are `coveredItems - omittedItems`.
  */
 export const OrchestrationV2HandoffCarry = Schema.Struct({
   mode: Schema.Literals(["whole", "messages", "summary", "recent"]),
   recentTokens: Schema.optional(PositiveInt),
   coveredItems: NonNegativeInt,
   omittedItems: Schema.optional(NonNegativeInt),
-  /** The tool-output items among `omittedItems`. */
+  /** The tool-output items among `omittedItems`; unreadable items are not classified. */
   omittedToolItems: Schema.optional(NonNegativeInt),
   estimatedTokens: Schema.optional(NonNegativeInt),
-  /** Why the send failed before the provider started, so the client can offer the choices again. */
+  /**
+   * Why this run stopped before its provider started, so the client can offer the choices again.
+   * `does_not_fit` means `whole` would leave out `omittedItems` items. `summary_failed` has no
+   * producer yet; it stays so older clients can read it when summaries arrive.
+   */
   failure: Schema.optional(Schema.Literals(["does_not_fit", "summary_failed"])),
 });
 export type OrchestrationV2HandoffCarry = typeof OrchestrationV2HandoffCarry.Type;

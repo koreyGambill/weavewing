@@ -2995,6 +2995,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun && failedRunId !== undefined && failedRun.id === failedRunId
           ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
           : undefined;
+      // A switch its carry stopped waits for the owner to choose again and Resume it; a queued
+      // send would deliver the waiting handoff in its place.
+      const carryStopped =
+        failedRun !== null &&
+        failedRun.id === failedRunId &&
+        failureClass === undefined &&
+        handoffCarryFailed(
+          failedRun,
+          (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["handoff"],
+            turnItemRunIds: [failedRun.id],
+          })).turnItems,
+        );
       const worktreeMissing =
         worktreeSetupPending(projection) ||
         (endedRunId !== undefined &&
@@ -3019,6 +3032,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         worktreeMissing ||
         instanceDisabledForProject ||
+        carryStopped ||
         (failureClass !== undefined &&
           failureClass !== "validation_error" &&
           failedRun?.providerInstanceId === queuedRun.providerInstanceId)
@@ -3232,9 +3246,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return;
       }
-      const sessionsToDetach = releasableSessions.filter(
-        (session) => !busySessionIds.has(session.id),
-      );
+      // A whole carry can stop the switch before the new provider starts, so the outgoing
+      // session stays as it was; its idle timeout releases it.
+      const sessionsToDetach =
+        switchPlan?.transition.type === "create_with_handoff" &&
+        queuedRun.contextCarry?.mode === "whole"
+          ? []
+          : releasableSessions.filter((session) => !busySessionIds.has(session.id));
       const canResumeAcrossInstances =
         !freshContext &&
         switchPlan?.instanceChanged === true &&
@@ -9756,6 +9774,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
+    // A whole carry can stop the switch before the new provider starts, so the outgoing session
+    // stays as it was; its idle timeout releases it.
+    const keepsOutgoingSession =
+      !freshContext &&
+      providerSwitchPlan?.transition.type === "create_with_handoff" &&
+      command.contextCarry?.mode === "whole";
     for (const detaching of releasableSessions) {
       if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A handoff starts a separate native conversation, so its old session can finish in place.
@@ -9771,7 +9795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.",
         });
       }
-      sessionsToDetach.push(detaching);
+      if (!keepsOutgoingSession) sessionsToDetach.push(detaching);
     }
 
     if (
