@@ -194,10 +194,7 @@ import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodi
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import {
-  isWholeCarryRefusal,
-  userFacingDispatchErrorMessage,
-} from "./orchestration-v2/UserFacingErrors.ts";
+import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -2121,9 +2118,6 @@ export const layerWsRpc = (
                           commandType: command.type,
                           message: detail ?? "Failed to dispatch orchestration V2 command",
                           ...(detail === undefined ? {} : { detail }),
-                          ...(isWholeCarryRefusal(cause) && {
-                            carryRefused: "whole_does_not_fit" as const,
-                          }),
                           cause,
                         });
                       }),

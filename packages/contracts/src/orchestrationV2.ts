@@ -955,10 +955,9 @@ export type OrchestrationV2ThreadLaunchRequestWorkspaceStrategy =
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
 /**
- * What a provider switch hands the new provider. `whole` sends every item and fails the send when
- * they do not fit. `messages` keeps every message and fills with tool output newest first, and is
- * what a send without a choice gets, since its caller may not be there to choose again. `summary`
- * sends an agent-written summary, and `recent` the newest stretch up to `tokens`.
+ * What a provider switch hands the new provider. `whole` sends every item, refuses at send when
+ * certain it cannot fit, and falls back to `messages` at turn start otherwise. `messages` keeps
+ * messages before tool output (the default when omitted); `summary` and `recent` carry those forms.
  */
 export const OrchestrationV2ContextCarry = Schema.Union([
   Schema.Struct({ mode: Schema.Literal("whole") }),
@@ -5187,11 +5186,6 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
      * the transfer again with `workspace: "skip"` moves the conversation alone.
      */
     conversationOnly: Schema.optionalKey(Schema.String),
-    /**
-     * Set when a send was refused because the carry it asked for cannot fit the model it switches
-     * to. Nothing was created, so the client keeps the message to choose another carry.
-     */
-    carryRefused: Schema.optionalKey(Schema.Literal("whole_does_not_fit")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

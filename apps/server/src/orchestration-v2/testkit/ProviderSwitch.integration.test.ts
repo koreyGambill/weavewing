@@ -62,6 +62,7 @@ import {
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { WholeCarryDoesNotFitError } from "../ContextHandoffService.ts";
 import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
@@ -70,7 +71,7 @@ import * as Orchestrator from "../Orchestrator.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
 import { projectThreadProjectionForWire } from "../WireProjection.ts";
-import { isWholeCarryRefusal, userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
+import { userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
@@ -1327,7 +1328,7 @@ describe("context carry on a provider switch", () => {
       const error = result.refusal;
       assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
       assert.equal(error.commandId, CommandId.make("context-carry:Switch 1"));
-      assert.isTrue(isWholeCarryRefusal(error));
+      assert.instanceOf(error.cause, WholeCarryDoesNotFitError);
       assert.match(
         userFacingDispatchErrorMessage(error) ?? "",
         /^The whole conversation \(~\d+k tokens\) doesn't fit this model's ~\d+k of room\. Choose Messages first or Recent, then send again\.$/,

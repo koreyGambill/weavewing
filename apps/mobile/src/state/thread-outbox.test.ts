@@ -1382,7 +1382,6 @@ describe("thread outbox", () => {
       commandType: "message.dispatch",
       message:
         "The whole conversation (~212k tokens) doesn't fit this model's ~150k of room. Choose Messages first or Recent, then send again.",
-      carryRefused: "whole_does_not_fit",
     });
     expect(
       resolveThreadOutboxFailureAction({ stage: "start-turn", error: refusal, interrupted: false }),

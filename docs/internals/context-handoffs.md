@@ -107,8 +107,8 @@ Only Claude's adapter has that window today; for every other provider, whose win
 learns from a session or defaults to 128,000 tokens, dispatch does not check. A switch delivered
 with a merge-back is not checked, because turn start can skip items it repeats. The refusal is an
 `OrchestratorDispatchError` caused by `WholeCarryDoesNotFitError`, which the WebSocket layer sends
-as `OrchestrationV2DispatchCommandError` with `carryRefused: "whole_does_not_fit"` and the error's
-message. A queued send switches at dequeue and is never refused; it falls back instead.
+as `OrchestrationV2DispatchCommandError` with the error's message. A queued send switches at
+dequeue and is never refused; it falls back instead.
 
 The carry and its outcome belong to the run that delivered. That run reports once, totalled over
 its switch records, on its own `handoff` turn item: the item the orchestrator committed when the
