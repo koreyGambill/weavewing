@@ -23,6 +23,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import { threadListRead } from "~/state/threadWorkspace";
 import { openInbox } from "./inbox/openInbox";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
@@ -41,6 +42,7 @@ import {
 import { act, fakeTimers, render } from "../../test/render";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readSelectedThreadRef } from "~/threadContextSidebar";
 import { ThreadReviewsButton } from "./reviews/ThreadReviewsButton";
@@ -90,6 +92,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+let sessionScopesCustomized = false;
+
 async function mountApp(
   threads: ReadonlyArray<FakeThread>,
   width: number,
@@ -108,6 +112,17 @@ async function mountApp(
   stack.use(
     installFakeEnvironment(threads, { messageBookmarks: true, ...(scopes ? { scopes } : {}) }),
   );
+  // Earlier tests share the session cache in appAtomRegistry; refresh it when scopes change.
+  if (scopes !== undefined || sessionScopesCustomized) {
+    sessionScopesCustomized = scopes !== undefined;
+    const sessionAtom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+    if (
+      appAtomRegistry.getNodes().has(sessionAtom) &&
+      appAtomRegistry.get(sessionAtom)._tag !== "Initial"
+    ) {
+      await executeAtomQuery(appAtomRegistry, sessionAtom, { refresh: true });
+    }
+  }
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1038,12 +1053,17 @@ it("puts Alerts first and opens it at full width and as a tile", async () => {
 });
 
 it("opens a restored Throughput panel as Details on a connection without diagnostics", async () => {
-  const thread = threadWithHistory("no-diagnostics", 1);
-  // The panel opens over the chat at load, so this waits for the panel rather than the chat tab.
+  let summaryRequested = false;
+  using _summary = answerRpc(WS_METHODS.throughputSummary, () =>
+    Effect.suspend(() => {
+      summaryRequested = true;
+      return Effect.never;
+    }),
+  );
   const { stack, screen } = await mountApp(
-    [thread],
+    [threadWithHistory("no-diagnostics", 1)],
     1280,
-    `/${ENVIRONMENT_ID}/${thread.id}`,
+    undefined,
     async () => {
       useToolSidebarStore.setState({ open: true, pinned: true, view: "throughput" });
     },
@@ -1051,7 +1071,9 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
   );
   await using _app = stack;
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel).toBeVisible();
-  await expect.element(panel.getByRole("region", { name: "Throughput" })).not.toBeInTheDocument();
+  await expect.element(panel.getByRole("heading", { name: "Details", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("region", { name: "Details" })).toBeVisible();
+  expect(panel.getByRole("region", { name: "Throughput" }).query()).toBeNull();
   expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
+  expect(summaryRequested).toBe(false);
 });
