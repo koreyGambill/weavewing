@@ -124,7 +124,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { providerSwitchWaitPlaceholder } from "@t3tools/client-runtime/state/thread-requests";
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import {
+  resolvePendingHandoff,
+  shouldRevealPendingHandoff,
+  type PendingHandoffRevealState,
+} from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { ContextCarryMenu } from "./chat/ContextCarryMenu";
 import {
@@ -3224,6 +3228,24 @@ export default function ChatView(props: ChatViewProps) {
       .some((id) => id !== "" && !previousIds.has(id));
     if (hasNewMessage && timelineLiveFollowEnabled) scrollToEnd(true);
   }, [routeThreadKey, pendingGuestMessageKey, timelineLiveFollowEnabled, scrollToEnd]);
+  const hasServerProjection = serverProjection !== null;
+  const hasPendingHandoff = pendingHandoff !== null;
+  const previousPendingHandoffRef = useRef<PendingHandoffRevealState>({
+    threadKey: routeThreadKey,
+    ready: hasServerProjection,
+    pending: hasPendingHandoff,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
+  useEffect(() => {
+    const current: PendingHandoffRevealState = {
+      threadKey: routeThreadKey,
+      ready: hasServerProjection,
+      pending: hasPendingHandoff,
+    };
+    const previous = previousPendingHandoffRef.current;
+    previousPendingHandoffRef.current = current;
+    if (shouldRevealPendingHandoff(previous, current)) scrollToEnd(true);
+  }, [routeThreadKey, hasServerProjection, hasPendingHandoff, scrollToEnd]);
   const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview);
   };

@@ -36,7 +36,11 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import {
+  shouldRevealPendingHandoff,
+  type HandoffEndpoints,
+  type PendingHandoffRevealState,
+} from "@t3tools/client-runtime/handoff";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
@@ -1686,6 +1690,35 @@ function ThreadDetailBody(
       freeze.set(false);
     });
   };
+
+  const revealPendingHandoff = useEffectEvent(() => {
+    const scope = threadScope.current.signal;
+    // Commit the pending handoff footer before scrolling so the chooser lands in view.
+    requestAnimationFrame(() => {
+      if (scope.aborted) return;
+      void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
+        if (!scope.aborted) freeze.set(false);
+      });
+    });
+  });
+  const pendingHandoffReady = !props.draftMode && contentPresentationKind === "ready";
+  const hasPendingHandoff = props.pendingHandoff != null;
+  const previousPendingHandoffRef = useRef<PendingHandoffRevealState>({
+    threadKey: selectedThreadKey,
+    ready: pendingHandoffReady,
+    pending: hasPendingHandoff,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
+  useEffect(() => {
+    const current: PendingHandoffRevealState = {
+      threadKey: selectedThreadKey,
+      ready: pendingHandoffReady,
+      pending: hasPendingHandoff,
+    };
+    const previous = previousPendingHandoffRef.current;
+    previousPendingHandoffRef.current = current;
+    if (shouldRevealPendingHandoff(previous, current)) revealPendingHandoff();
+  }, [selectedThreadKey, pendingHandoffReady, hasPendingHandoff]);
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance } = useAppearancePreferences();

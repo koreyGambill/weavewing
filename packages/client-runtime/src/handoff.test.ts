@@ -15,6 +15,7 @@ import {
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
+  shouldRevealPendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
 
@@ -266,6 +267,30 @@ describe("pending context handoff", () => {
     expect(
       resolvePendingHandoff(projection, { instanceId: to, model: "target" }, providers),
     ).toBeNull();
+  });
+
+  it("reveals only when a switch newly becomes pending on the same ready thread", () => {
+    const readyIdle = { threadKey: "thread-a", ready: true, pending: false };
+    const readyPending = { threadKey: "thread-a", ready: true, pending: true };
+    expect(shouldRevealPendingHandoff(readyIdle, readyPending)).toBe(true);
+    // Staying pending while scrolling away or switching models on the target must not yank again.
+    expect(shouldRevealPendingHandoff(readyPending, readyPending)).toBe(false);
+    // Returning to the source does not reveal; switching again reveals once more.
+    expect(shouldRevealPendingHandoff(readyPending, readyIdle)).toBe(false);
+    expect(shouldRevealPendingHandoff(readyIdle, readyPending)).toBe(true);
+    // Thread changes and initial hydration keep their own scroll position.
+    expect(
+      shouldRevealPendingHandoff(readyIdle, { threadKey: "thread-b", ready: true, pending: true }),
+    ).toBe(false);
+    expect(
+      shouldRevealPendingHandoff(
+        { threadKey: "thread-a", ready: false, pending: false },
+        readyPending,
+      ),
+    ).toBe(false);
+    expect(
+      shouldRevealPendingHandoff(readyIdle, { threadKey: "thread-a", ready: false, pending: true }),
+    ).toBe(false);
   });
 });
 

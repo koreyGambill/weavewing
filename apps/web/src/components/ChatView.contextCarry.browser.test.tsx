@@ -49,8 +49,8 @@ const CODEX = ProviderInstanceId.make("codex");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
 /** A finished Codex thread whose provider thread lets it switch providers through a handoff. */
-function codexThread(name: string) {
-  const thread = threadWithHistory(name, 1);
+function codexThread(name: string, turns = 1) {
+  const thread = threadWithHistory(name, turns);
   const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
   const providerThread: OrchestrationV2ProviderThread = {
     id: ProviderThreadId.make(`provider-${name}`),
@@ -63,7 +63,7 @@ function codexThread(name: string) {
     nativeConversationHeadRef: null,
     status: "idle",
     firstRunOrdinal: 1,
-    lastRunOrdinal: 1,
+    lastRunOrdinal: turns,
     handoffIds: [],
     forkedFrom: null,
     pendingBackgroundTasks: [],
@@ -76,7 +76,7 @@ function codexThread(name: string) {
   return { ...thread, providerThreads: [providerThread] };
 }
 
-async function renderThread(threadId: string) {
+async function renderThread(threadId: string, container?: HTMLElement) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -88,6 +88,7 @@ async function renderThread(threadId: string) {
   const app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
+    ...(container === undefined ? {} : { container }),
   });
   return { app, router };
 }
@@ -244,4 +245,79 @@ it("leaves the carry choice out when the server cannot honor it", async () => {
   await expect.element(page.getByText("Answer 0 for thread-carry-unsupported.")).toBeVisible();
   await pickClaude();
   await expect.element(carryControl("Whole conversation")).not.toBeInTheDocument();
+});
+
+it("brings the pending handoff row into view on a scrolled thread without yanking again", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initialSize = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+  await page.viewport(1100, 720);
+
+  const thread = codexThread("thread-carry-scroll", 20);
+  const claudeTwoModels = {
+    ...CLAUDE_PROVIDER,
+    models: [
+      ...CLAUDE_PROVIDER.models,
+      {
+        ...CLAUDE_PROVIDER.models[0]!,
+        slug: "claude-sonnet-4-6",
+        name: "Claude Sonnet 4.6",
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    contextCarry: true,
+    providers: [CODEX_PROVIDER, claudeTwoModels],
+  });
+  const container = document.createElement("div");
+  container.style.cssText = "height: 720px; width: 1100px;";
+  const { app } = await renderThread(thread.id, container);
+  await using _app = app;
+  await expect.element(page.getByText("Answer 19 for thread-carry-scroll.")).toBeVisible();
+
+  const scroller = () => {
+    const node = document.querySelector(".messages-timeline-scroll");
+    if (!(node instanceof HTMLElement)) throw new Error("Timeline scroll container missing");
+    return node;
+  };
+  const scrollUpAwayFromEnd = async () => {
+    const node = scroller();
+    expect(node.scrollHeight).toBeGreaterThan(node.clientHeight + 200);
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true, cancelable: true }));
+    node.scrollTop = 0;
+    node.dispatchEvent(new Event("scroll", { bubbles: false }));
+    await expect.element(page.getByRole("button", { name: /Scroll to end/ })).toBeVisible();
+  };
+  const carryButtonInViewport = () => {
+    const node = scroller();
+    const button = document.querySelector(
+      'button[aria-label="Context to hand off: Whole conversation"]',
+    );
+    if (!(button instanceof HTMLElement)) return false;
+    const viewport = node.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+  };
+
+  await scrollUpAwayFromEnd();
+  await pickClaude();
+  await vi.waitFor(() => {
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+    expect(carryButtonInViewport()).toBe(true);
+  });
+
+  // Scrolling back up while the switch remains pending must not yank the user back down.
+  await scrollUpAwayFromEnd();
+  await page.getByRole("button", { name: /Claude Opus 4\.6/ }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "Sonnet");
+  await page.getByRole("option", { name: /Sonnet 4\.6/ }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("button", { name: /Claude Sonnet 4\.6/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /Scroll to end.*Context handoff pending/ }))
+    .toBeVisible();
+  expect(scroller().scrollTop).toBe(0);
+  expect(carryButtonInViewport()).toBe(false);
 });

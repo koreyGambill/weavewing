@@ -60,6 +60,30 @@ export function resolvePendingHandoff(
   return needsHandoff ? { from: [from], to: selection } : null;
 }
 
+export interface PendingHandoffRevealState {
+  readonly threadKey: string;
+  readonly ready: boolean;
+  readonly pending: boolean;
+}
+
+/**
+ * Whether a newly pending handoff on the same ready thread should scroll into view. Returns false
+ * on thread switches, initial hydration, and while the handoff stays pending so the user is not
+ * yanked back after scrolling away.
+ */
+export function shouldRevealPendingHandoff(
+  previous: PendingHandoffRevealState,
+  current: PendingHandoffRevealState,
+): boolean {
+  return (
+    previous.threadKey === current.threadKey &&
+    previous.ready &&
+    current.ready &&
+    !previous.pending &&
+    current.pending
+  );
+}
+
 export function resolveHandoffEndpoints(
   item: Pick<
     Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
