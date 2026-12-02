@@ -92,9 +92,9 @@ provider thread, and the thread stays on the target provider, so the next send t
 not a switch: it picks the pending record up and delivers it with that send's carry. The old
 provider's session and its background work are untouched, as with any handoff.
 
-The failed run's own message never reached a provider, so Resume sends it again. `handoffCarryFailed`
-in `@t3tools/shared/orchestrationV2ThreadError` marks a failed run whose `handoff` item has a carry
-`failure`. Manual continuation accepts such a run, reading its `handoff` items because the command
+The failed run's own message never reached a provider, so Resume sends it.
+`handoffCarryFailed` in `@t3tools/shared/orchestrationV2ThreadError` marks a failed run whose
+`handoff` item has a carry `failure`. Manual continuation accepts such a run, reading its `handoff` items because the command
 read leaves them out, and clients offer Resume by the same rule in `deriveResumableRunId`. The
 continuation delivers the waiting record with its own carry and sends the stopped run's message and
 attachments once (`unsentManualContinuationSource`).
