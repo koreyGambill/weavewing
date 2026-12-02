@@ -172,7 +172,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
  * Effect types earlier builds wrote and this one no longer runs. Startup cancels their pending and
  * running rows, so a row a stopped process left running cannot block later work on its thread.
  */
-export const RETIRED_EFFECT_TYPES = [
+const RETIRED_EFFECT_TYPES = [
   "development-environment.release-holds",
   "development-environment.register-hold",
 ] as const;
