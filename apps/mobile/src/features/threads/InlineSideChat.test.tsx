@@ -46,7 +46,26 @@ const harness = vi.hoisted(() => ({
     },
   } as unknown as ServerConfig | null,
   draftTextByKey: new Map<string, string>(),
+  draftAttachmentsByKey: new Map<
+    string,
+    ReadonlyArray<{
+      readonly id: string;
+      readonly type: "image" | "file";
+      readonly name: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+    }>
+  >(),
+  draftContextByKey: new Map<
+    string,
+    { readonly version: 1; readonly records: ReadonlyArray<unknown> }
+  >(),
   refreshArmedByKey: new Map<string, boolean>(),
+  clearDraftCalls: [] as Array<{ readonly key: string; readonly options?: unknown }>,
+  scheduleUnusedAttachmentCleanup: vi.fn(),
+  mergeComposerDraftContent: vi.fn(async () => {}),
+  appendComposerDraftAttachments: vi.fn(),
+  enqueueThreadOutboxMessage: vi.fn(async () => {}),
   openLinkedThread: vi.fn(),
   stageThreadContextInDraft: vi.fn(async () => true),
   dialogAlert: vi.fn(),
@@ -139,6 +158,28 @@ vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: harness.dialogAlert }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "test-uuid-1" }));
+vi.mock("../../lib/commandMetadata", () => ({
+  makeQueuedMessageMetadata: () => ({
+    messageId: "msg-queued-1",
+    commandId: "cmd-queued-1",
+    createdAt: "2026-01-01T00:00:10.000Z",
+  }),
+}));
+vi.mock("../../state/thread-outbox", () => ({
+  enqueueThreadOutboxMessage: harness.enqueueThreadOutboxMessage,
+  threadOutboxManager: {
+    queuedMessagesByThreadKeyAtom: { kind: "outbox" },
+  },
+}));
+vi.mock("../../state/composer-attachment-uploads", () => ({
+  composerAttachmentUploadsAtom: { kind: "uploads" },
+  composerAttachmentUploadBlockReason: () => null,
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: () => ({}),
+  },
+}));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: { markdown: string }) => (
     <div data-markdown="true">{props.markdown}</div>
@@ -231,13 +272,19 @@ vi.mock("../../state/use-composer-drafts", () => {
     version += 1;
     for (const listener of listeners) listener();
   };
+  const readDraft = (key: string) => ({
+    text: harness.draftTextByKey.get(key) ?? "",
+    attachments: harness.draftAttachmentsByKey.get(key) ?? [],
+    context: harness.draftContextByKey.get(key),
+    modelSelection: undefined,
+    runtimeMode: undefined,
+  });
   return {
+    composerContextImportsAtom: { kind: "contextImports" },
+    getComposerDraftSnapshot: (key: string) => readDraft(key),
     useComposerDraft: (key: string) => {
       useSyncExternalStore(subscribe, () => version);
-      return {
-        text: harness.draftTextByKey.get(key) ?? "",
-        attachments: [],
-      };
+      return readDraft(key);
     },
     useComposerDraftSettings: (key: string) => {
       useSyncExternalStore(subscribe, () => version);
@@ -255,14 +302,42 @@ vi.mock("../../state/use-composer-drafts", () => {
       harness.refreshArmedByKey.set(key, armed);
       notify();
     },
-    clearComposerDraftContent: (key: string) => {
+    clearComposerDraftContent: (key: string, options?: unknown) => {
+      harness.clearDraftCalls.push({ key, options });
       harness.draftTextByKey.set(key, "");
+      harness.draftAttachmentsByKey.set(key, []);
+      harness.draftContextByKey.delete(key);
       notify();
     },
+    mergeComposerDraftContent: async (
+      key: string,
+      patch: {
+        text?: string;
+        context?: { readonly version: 1; readonly records: ReadonlyArray<unknown> };
+      },
+    ) => {
+      harness.mergeComposerDraftContent(key, patch);
+      const current = harness.draftTextByKey.get(key) ?? "";
+      if (patch.text) {
+        harness.draftTextByKey.set(key, current ? `${patch.text}\n${current}` : patch.text);
+      }
+      if (patch.context) harness.draftContextByKey.set(key, patch.context);
+      notify();
+    },
+    appendComposerDraftAttachments: (key: string, attachments: ReadonlyArray<never>) => {
+      harness.appendComposerDraftAttachments(key, attachments);
+      const current = harness.draftAttachmentsByKey.get(key) ?? [];
+      harness.draftAttachmentsByKey.set(key, [...current, ...attachments]);
+      notify();
+    },
+    scheduleUnusedComposerAttachmentCleanup: harness.scheduleUnusedAttachmentCleanup,
     stageThreadContextInDraft: harness.stageThreadContextInDraft,
   };
 });
 
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { InlineSideChatGroup } from "./InlineSideChat";
 
 const ENV_ID = EnvironmentId.make("env-1");
@@ -454,7 +529,14 @@ beforeEach(() => {
   harness.pendingRequestsById.clear();
   harness.approvalCardsById.clear();
   harness.draftTextByKey.clear();
+  harness.draftAttachmentsByKey.clear();
+  harness.draftContextByKey.clear();
   harness.refreshArmedByKey.clear();
+  harness.clearDraftCalls = [];
+  harness.scheduleUnusedAttachmentCleanup.mockReset();
+  harness.mergeComposerDraftContent.mockReset();
+  harness.appendComposerDraftAttachments.mockReset();
+  harness.enqueueThreadOutboxMessage.mockReset().mockResolvedValue(undefined);
   harness.serverConfig = {
     environment: { capabilities: { sideChatContextRefresh: true } },
   } as unknown as ServerConfig;
@@ -632,14 +714,12 @@ describe("InlineSideChat", () => {
     view.type("Reply in side chat Debug branch", "Check the latest diff");
     await view.click(view.byAriaLabel("Send reply in Debug branch"));
 
-    expect(harness.startTurn).toHaveBeenCalledWith(
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         environmentId: ENV_ID,
-        input: expect.objectContaining({
-          threadId: ThreadId.make("side-1"),
-          refreshSideChatContext: true,
-          message: expect.objectContaining({ text: "Check the latest diff" }),
-        }),
+        threadId: ThreadId.make("side-1"),
+        refreshSideChatContext: true,
+        text: "Check the latest diff",
       }),
     );
   });
@@ -724,11 +804,87 @@ describe("InlineSideChat", () => {
     expect(view.byAriaLabel("Get newest context")).toBeNull();
     view.type("Reply in side chat Legacy server branch", "Plain reply");
     await view.click(view.byAriaLabel("Send reply in Legacy server branch"));
-    expect(harness.startTurn).toHaveBeenCalledWith(
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledWith(
+      expect.not.objectContaining({ refreshSideChatContext: true }),
+    );
+  });
+
+  it("preserves staged draft attachments and context when sending inline and defers attachment cleanup", async () => {
+    const child = makeShell("side-1", { title: "Shared draft branch" });
+    const draftKey = scopedThreadKey(ENV_ID, child.id);
+    const photo = {
+      id: "att-1",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 1024,
+    };
+    const context = {
+      version: 1 as const,
+      records: [
+        threadContextRecord(scopeThreadRef(ENV_ID, ThreadId.make("nested-1")), "Nested branch"),
+      ],
+    };
+    harness.draftTextByKey.set(draftKey, "Look at this photo");
+    harness.draftAttachmentsByKey.set(draftKey, [photo]);
+    harness.draftContextByKey.set(draftKey, context);
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Shared draft branch"));
+    await view.click(view.byAriaLabel("Send reply in Shared draft branch"));
+
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         environmentId: ENV_ID,
-        input: expect.not.objectContaining({ refreshSideChatContext: true }),
+        threadId: ThreadId.make("side-1"),
+        text: "Look at this photo",
+        attachments: [photo],
+        context,
       }),
     );
+    expect(harness.clearDraftCalls).toEqual([
+      { key: draftKey, options: { deferAttachmentCleanup: true } },
+    ]);
+    expect(harness.scheduleUnusedAttachmentCleanup).toHaveBeenCalledWith([photo]);
+  });
+
+  it("keeps newer draft edits made while an inline send is in flight", async () => {
+    const child = makeShell("side-1", { title: "Slow send branch" });
+    const draftKey = scopedThreadKey(ENV_ID, child.id);
+    harness.draftTextByKey.set(draftKey, "First message");
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    let finishSend: () => void = () => {};
+    harness.enqueueThreadOutboxMessage.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishSend = resolve)),
+    );
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Slow send branch"));
+
+    // Start the send; the draft clears synchronously so follow-up typing belongs to the next draft.
+    await view.click(view.byAriaLabel("Send reply in Slow send branch"));
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledTimes(1);
+    expect(harness.draftTextByKey.get(draftKey)).toBe("");
+
+    // Collapse, reopen, and type a new draft while the first send is still pending.
+    const toggle = view.byAriaLabelIncludes("Toggle side chat Slow send branch");
+    await view.click(toggle);
+    await view.click(toggle);
+    view.type("Reply in side chat Slow send branch", "Second follow-up");
+
+    await act(async () => finishSend());
+    expect(harness.draftTextByKey.get(draftKey)).toBe("Second follow-up");
   });
 });

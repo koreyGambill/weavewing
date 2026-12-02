@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
@@ -22,8 +21,10 @@ import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-wor
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
+  CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type RuntimeRequestId,
   type ScopedThreadRef,
@@ -40,6 +41,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
+import { composerContextSendBlockReason } from "../../lib/composerContext";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   buildThreadFeed,
@@ -47,10 +50,16 @@ import {
   type PendingUserInput,
   type ThreadFeedEntry,
 } from "../../lib/threadActivity";
-import { uuidv4 } from "../../lib/uuid";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentUploadsAtom,
+} from "../../state/composer-attachment-uploads";
 import { useEnvironmentServerConfig, useSideChats } from "../../state/entities";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
+import { threadSubmissionAtom } from "../../state/thread-submission";
 import {
   environmentThreadDetails,
   threadEnvironment,
@@ -58,7 +67,12 @@ import {
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  appendComposerDraftAttachments,
   clearComposerDraftContent,
+  composerContextImportsAtom,
+  getComposerDraftSnapshot,
+  mergeComposerDraftContent,
+  scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setSideChatRefreshArmed,
   stageThreadContextInDraft,
@@ -248,7 +262,6 @@ function InlineSideChatConversation(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useEnvironmentServerConfig(environmentId);
 
-  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
@@ -423,16 +436,46 @@ function InlineSideChatConversation(props: {
     return result;
   };
 
-  const handleSendReply = async () => {
-    const trimmed = draft.text.trim();
+  const handleSendReply = () => {
     if (
       sending ||
-      trimmed.length === 0 ||
       threadState.status === "deleted" ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
+    if (appAtomRegistry.get(threadSubmissionAtom(childThreadKey))?.kind === "rewind") return;
+    if (appAtomRegistry.get(composerContextImportsAtom)[childThreadKey]) return;
+
+    const snapshot = getComposerDraftSnapshot(childThreadKey);
+    const trimmed = snapshot.text.trim();
+    const attachments = snapshot.attachments;
+    const context = snapshot.context;
+    if (
+      composerAttachmentUploadBlockReason({
+        environmentId,
+        attachments,
+        connected: true,
+        serverConfig,
+        states: appAtomRegistry.get(composerAttachmentUploadsAtom),
+      }) !== null
+    ) {
+      return;
+    }
+    if (trimmed.length === 0 && attachments.length === 0) return;
+    if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      Dialog.alert(
+        "Too many attachments",
+        `Remove attachments until there are at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}.`,
+      );
+      return;
+    }
+    const contextBlockReason = composerContextSendBlockReason(context);
+    if (contextBlockReason) {
+      Dialog.alert("Too much context", contextBlockReason);
+      return;
+    }
+
     const refreshSideChatContext = !trimmed.startsWith("/") && sideChatRefreshArmed;
     if (refreshSideChatContext && serverConfig !== null && !supportsSideChatRefresh) {
       Dialog.alert(
@@ -441,36 +484,45 @@ function InlineSideChatConversation(props: {
       );
       return;
     }
+
+    const metadata = makeQueuedMessageMetadata();
     setSending(true);
     setReplyError(null);
-    const result = await startTurn({
+    const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId,
-      input: {
-        threadId: child.id,
-        message: {
-          messageId: MessageId.make(uuidv4()),
-          origin: { kind: "user" },
-          role: "user",
-          text: trimmed,
-          attachments: [],
-        },
-        modelSelection: draftSettings.modelSelection ?? child.modelSelection,
-        titleSeed: deriveThreadTitleSeed({ text: trimmed, attachments: [] }),
-        runtimeMode: draftSettings.runtimeMode ?? child.runtimeMode,
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-        ...(working ? { dispatchMode: refreshSideChatContext ? "queue" : "auto" } : {}),
-        ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
-        createdAt: new Date().toISOString(),
-      },
+      threadId: child.id,
+      messageId: MessageId.make(metadata.messageId),
+      commandId: CommandId.make(metadata.commandId),
+      text: trimmed,
+      attachments,
+      ...(context === undefined ? {} : { context }),
+      modelSelection:
+        snapshot.modelSelection ?? draftSettings.modelSelection ?? child.modelSelection,
+      runtimeMode: snapshot.runtimeMode ?? draftSettings.runtimeMode ?? child.runtimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...(working ? { dispatchMode: refreshSideChatContext ? "queue" : "auto" } : {}),
+      ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
+      createdAt: metadata.createdAt,
     });
-    setSending(false);
-    if (result._tag === "Success") {
-      clearComposerDraftContent(childThreadKey);
-      if (refreshSideChatContext) setSideChatRefreshArmed(childThreadKey, false);
-    } else if (!isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setReplyError(failure instanceof Error ? failure.message : "Could not send reply.");
-    }
+    clearComposerDraftContent(childThreadKey, { deferAttachmentCleanup: true });
+    if (refreshSideChatContext) setSideChatRefreshArmed(childThreadKey, false);
+    void enqueuePromise.then(
+      () => {
+        setSending(false);
+        scheduleUnusedComposerAttachmentCleanup(attachments);
+      },
+      (error: unknown) => {
+        setSending(false);
+        void mergeComposerDraftContent(childThreadKey, {
+          text: trimmed,
+          context,
+          attachments: [],
+        });
+        appendComposerDraftAttachments(childThreadKey, attachments, { restore: true });
+        if (refreshSideChatContext) setSideChatRefreshArmed(childThreadKey, true);
+        setReplyError(error instanceof Error ? error.message : "Could not send reply.");
+      },
+    );
   };
 
   const detailError = Option.getOrNull(threadState.error);
@@ -478,6 +530,9 @@ function InlineSideChatConversation(props: {
     canOperate &&
     (child.latestUserMessageAt !== null || child.lineage.contextArchive !== undefined);
   const trimmedDraft = draft.text.trim();
+  const stagedAttachmentCount = draft.attachments.length;
+  const stagedContextCount = draft.context?.records.length ?? 0;
+  const canSendDraft = trimmedDraft.length > 0 || stagedAttachmentCount > 0;
 
   return (
     <View className="mt-1 gap-2.5 pb-1 pl-1">
@@ -698,6 +753,21 @@ function InlineSideChatConversation(props: {
 
       {threadState.status === "deleted" ? null : canOperate ? (
         <View className="gap-2 pt-1">
+          {stagedAttachmentCount > 0 || stagedContextCount > 0 ? (
+            <Text className="font-sans text-xs text-foreground-muted">
+              {[
+                stagedAttachmentCount > 0
+                  ? `${stagedAttachmentCount} attachment${stagedAttachmentCount === 1 ? "" : "s"}`
+                  : null,
+                stagedContextCount > 0
+                  ? `${stagedContextCount} context item${stagedContextCount === 1 ? "" : "s"}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}{" "}
+              staged in draft
+            </Text>
+          ) : null}
           <TextInput
             accessibilityLabel={`Reply in side chat ${child.title}`}
             placeholder="Reply in side chat…"
@@ -751,8 +821,8 @@ function InlineSideChatConversation(props: {
               tone="primary"
               size="compact"
               loading={sending}
-              disabled={trimmedDraft.length === 0 || sending}
-              onPress={() => void handleSendReply()}
+              disabled={!canSendDraft || sending}
+              onPress={() => handleSendReply()}
             />
           </View>
           {replyError !== null ? (
