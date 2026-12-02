@@ -1665,6 +1665,17 @@ export function updateComposerDraftSettings(
   });
 }
 
+/** Lets the thread's access level show again once the server answered this pick. */
+export function releaseComposerDraftRuntimeMode(draftKey: string, runtimeMode: RuntimeMode): void {
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    // A newer pick is still waiting for its own reply.
+    if (existing?.runtimeMode !== runtimeMode) return current;
+    const { runtimeMode: _runtimeMode, ...draft } = existing;
+    return withComposerDraft(current, draftKey, draft);
+  });
+}
+
 /** Lets the thread's model show again once the server accepted this exact pick. */
 export function releaseComposerDraftModelSelection(
   draftKey: string,
