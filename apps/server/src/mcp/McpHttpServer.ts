@@ -1472,7 +1472,18 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+        server.tools.map(({ tool }) => ({
+          name: tool.name,
+          description: tool.description ?? "",
+          schemaBytes: Buffer.byteLength(
+            JSON.stringify({
+              name: tool.name,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+            }),
+            "utf8",
+          ),
+        })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),

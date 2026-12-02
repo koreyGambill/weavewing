@@ -657,18 +657,32 @@ it.effect(
           expect(afterNames).toContain(target);
         }
 
-        // Verify every T3 tool an eager client sees is reachable either directly or via tool_search.
+        // Verify every T3 tool an eager client sees is reachable either directly or via tool_search,
+        // and that searching the entire catalog in one session stays within Antigravity's budget.
+        const listedSchemaBytes = (
+          tools: ReadonlyArray<{ name: string; description?: string; inputSchema?: unknown }>,
+        ) =>
+          Buffer.byteLength(
+            JSON.stringify(
+              tools.map(({ name, description, inputSchema }) => ({
+                name,
+                description,
+                inputSchema,
+              })),
+            ),
+            "utf8",
+          );
         registerScope("deferred-all", "antigravity");
         const deferredAll = yield* rpcSession("deferred-all", {
           [MCP_TOOL_EXPOSURE_HEADER]: "deferred",
         });
-        const listedAll = new Set(
-          ((yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? []).map(
-            (tool) => tool.name,
-          ),
-        );
+        const initialAllTools =
+          (yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? [];
+        const listedAll = new Set(initialAllTools.map((tool) => tool.name));
+        let firstOptionalTool: string | undefined;
         for (const toolName of eagerNames) {
           if (listedAll.has(toolName)) continue;
+          firstOptionalTool ??= toolName;
           const searched = yield* deferredAll.call("tools/call", {
             name: McpToolExposure.TOOL_SEARCH,
             arguments: { query: toolName },
@@ -682,14 +696,38 @@ it.effect(
             returned?.some((entry) => entry.name === toolName),
             `tool_search did not find ${toolName}`,
           ).toBe(true);
+          const listedAfter = (yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? [];
+          expect(
+            listedAfter.some((tool) => tool.name === toolName),
+            `${toolName} missing from tools/list immediately after tool_search`,
+          ).toBe(true);
+          expect(
+            listedSchemaBytes(listedAfter),
+            `accumulated tools/list payload exceeded budget after searching ${toolName}`,
+          ).toBeLessThan(48_000);
         }
-        const finalListed = new Set(
-          ((yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? []).map(
-            (tool) => tool.name,
-          ),
-        );
-        for (const toolName of eagerNames) {
-          expect(finalListed.has(toolName), `${toolName} missing after tool_search`).toBe(true);
+        const finalListedTools =
+          (yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? [];
+        const finalListed = new Set(finalListedTools.map((tool) => tool.name));
+        expect(finalListedTools.length).toBeLessThan(eagerNames.length);
+        for (const directName of [
+          "delegate_task",
+          "orchestrator_capabilities",
+          "task_status",
+          McpToolExposure.TOOL_SEARCH,
+        ]) {
+          expect(finalListed.has(directName), `${directName} evicted from tools/list`).toBe(true);
+        }
+        // Searching an evicted tool reloads it while staying bounded.
+        if (firstOptionalTool !== undefined && !finalListed.has(firstOptionalTool)) {
+          yield* deferredAll.call("tools/call", {
+            name: McpToolExposure.TOOL_SEARCH,
+            arguments: { query: firstOptionalTool },
+          });
+          const reloadedTools =
+            (yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? [];
+          expect(reloadedTools.some((tool) => tool.name === firstOptionalTool)).toBe(true);
+          expect(listedSchemaBytes(reloadedTools)).toBeLessThan(48_000);
         }
 
         // Verify the stdio bridge and MCP-over-ACP bridge also expose deferred tools & list_changed

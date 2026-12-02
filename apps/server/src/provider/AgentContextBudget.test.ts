@@ -210,13 +210,6 @@ it.effect("agent context matches the committed budget", () =>
 it.effect("deferred MCP tool sets stay within Antigravity's eager schema budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
-    const exposure = McpToolExposure.make(
-      () =>
-        mcp.tools
-          .filter(seenByAgents)
-          .map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
-      () => Effect.void,
-    );
     const serializedByName = new Map(
       mcp.tools.filter(seenByAgents).map(({ tool }) => [
         tool.name,
@@ -228,6 +221,15 @@ it.effect("deferred MCP tool sets stay within Antigravity's eager schema budget"
           }),
         ),
       ]),
+    );
+    const exposure = McpToolExposure.make(
+      () =>
+        mcp.tools.filter(seenByAgents).map(({ tool }) => ({
+          name: tool.name,
+          description: tool.description ?? "",
+          schemaBytes: serializedByName.get(tool.name) ?? 0,
+        })),
+      () => Effect.void,
     );
     const directBytes = [...serializedByName.entries()]
       .filter(([name]) => exposure.isListed("budget-probe", name))
@@ -242,6 +244,36 @@ it.effect("deferred MCP tool sets stay within Antigravity's eager schema budget"
     const worstCaseBatchBytes =
       directBytes + largestDeferred.slice(0, 10).reduce((total, bytes) => total + bytes, 0);
     expect(worstCaseBatchBytes).toBeLessThan(48_000);
+
+    // Repeated searches in one session must bound accumulated listed schemas below the cap.
+    const accumulatedSession = "accumulated-budget-probe";
+    let peakListedBytes = directBytes;
+    const searchedOptionalTools: Array<string> = [];
+    for (const [name] of serializedByName) {
+      if (exposure.isListed(accumulatedSession, name)) continue;
+      searchedOptionalTools.push(name);
+      yield* exposure.search(accumulatedSession, name);
+      expect(exposure.isListed(accumulatedSession, name), `${name} listed after search`).toBe(true);
+      const listedBytes = [...serializedByName.entries()]
+        .filter(([toolName]) => exposure.isListed(accumulatedSession, toolName))
+        .reduce((total, [, bytes]) => total + bytes, 0);
+      peakListedBytes = Math.max(peakListedBytes, listedBytes);
+      expect(listedBytes, `accumulated listed bytes after searching ${name}`).toBeLessThan(48_000);
+    }
+    expect(peakListedBytes).toBeLessThan(48_000);
+    // Direct tools stay listed even after evicting older optional tools.
+    for (const directName of [
+      "delegate_task",
+      "orchestrator_capabilities",
+      "task_status",
+      McpToolExposure.TOOL_SEARCH,
+    ]) {
+      expect(exposure.isListed(accumulatedSession, directName)).toBe(true);
+    }
+    // Earlier optional tools were evicted to keep the session bounded.
+    expect(searchedOptionalTools.some((name) => !exposure.isListed(accumulatedSession, name))).toBe(
+      true,
+    );
   }).pipe(
     Effect.provide(
       Layer.mergeAll(McpHttpServer.layerTools, McpHttpServer.layerToolSearch).pipe(
