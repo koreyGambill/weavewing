@@ -128,6 +128,27 @@ describe("project scratch identity", () => {
       expect(legacy.isScratch).toBe(true);
       expect(isScratchProject(legacy, "/new/code")).toBe(true);
 
+      // A named folder at scratchWorkspaceRoot (e.g. ~/code) stays a normal project.
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        projects: [
+          { ...v2Project, id: ProjectId.make("code"), title: "code", workspaceRoot: "/new/code" },
+          {
+            ...v2Project,
+            id: ProjectId.make("scratch"),
+            title: "No project",
+            workspaceRoot: "/old/.t3/scratch",
+          },
+        ],
+      });
+      registry.set(configAtom(environmentId), {
+        scratchWorkspaceRoot: "/new/code",
+        legacyScratchWorkspaceRoot: "/old/.t3/scratch",
+      });
+      const loadedProjects = registry.get(projects.projectsAtom);
+      expect(loadedProjects[0]?.isScratch).toBeUndefined();
+      expect(loadedProjects[1]?.isScratch).toBe(true);
+
       registry.set(configAtom(environmentId), null);
       expect(registry.get(projects.projectsAtom).every((project) => !project.isScratch)).toBe(true);
     } finally {

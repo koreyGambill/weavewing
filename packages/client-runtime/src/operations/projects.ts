@@ -89,11 +89,17 @@ export function scratchProjectLabel(
     : project.title;
 }
 
-/** A default-folder project's folder: the configured label for the current default, else its path. */
+/** A default-folder project's folder: "No project" for legacy scratch, the configured label for the current default, else its path. */
 export function scratchProjectFolderLabel(
   project: { readonly workspaceRoot: string },
   serverConfig: Parameters<typeof scratchWorkspaceLabel>[0],
 ): string {
+  if (
+    serverConfig?.legacyScratchWorkspaceRoot !== undefined &&
+    project.workspaceRoot === serverConfig.legacyScratchWorkspaceRoot
+  ) {
+    return SCRATCH_PROJECT_DEFAULT_TITLE;
+  }
   return project.workspaceRoot === serverConfig?.scratchWorkspaceRoot
     ? (scratchWorkspaceLabel(serverConfig) ?? project.workspaceRoot)
     : project.workspaceRoot;

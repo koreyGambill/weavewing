@@ -1,3 +1,4 @@
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import {
   isExplicitRelativePath,
   isUncPath,
@@ -8,6 +9,8 @@ import {
 } from "@t3tools/shared/path";
 
 export { normalizeProjectPathForComparison };
+
+const SCRATCH_DEFAULT_TITLE = "No project";
 
 export const isWindowsPlatform = (platform: string): boolean => {
   return /^win(dows)?/i.test(platform);
@@ -147,15 +150,148 @@ export function scratchThreadFolder(
     : null;
 }
 
-export function isScratchProject(
-  project: { readonly workspaceRoot: string; readonly isScratch?: boolean },
-  scratchWorkspaceRoot: string | null | undefined,
-): boolean {
+export type ScratchProjectServerConfig = Partial<
+  Pick<ServerConfig, "scratchWorkspaceRoot" | "legacyScratchWorkspaceRoot">
+>;
+
+export type EnvironmentHomeServerConfig = Partial<
+  Pick<
+    ServerConfig,
+    | "homeDirectory"
+    | "scratchWorkspaceRoot"
+    | "legacyScratchWorkspaceRoot"
+    | "keybindingsConfigPath"
+  >
+> & {
+  readonly settings?: { readonly scratchStartDirectory?: string | undefined } | undefined;
+};
+
+function isUnrenamedScratchTitleProject(project: {
+  readonly title?: string | null | undefined;
+  readonly hasCustomTitle?: boolean | undefined;
+  readonly repositoryIdentity?: unknown | null | undefined;
+}): boolean {
   return (
-    project.isScratch === true ||
-    (scratchWorkspaceRoot != null &&
-      findProjectByPath([project], scratchWorkspaceRoot) !== undefined)
+    project.title === SCRATCH_DEFAULT_TITLE &&
+    project.hasCustomTitle !== true &&
+    project.repositoryIdentity == null
   );
+}
+
+/**
+ * Only the managed legacy scratch root (`~/.t3/scratch`) and unrenamed "No project" projects are
+ * scratch. Named folders such as `~/code` stay normal projects even when configured as the
+ * default start directory.
+ */
+export function isScratchProject(
+  project: {
+    readonly workspaceRoot: string;
+    readonly title?: string | null | undefined;
+    readonly hasCustomTitle?: boolean | undefined;
+    readonly repositoryIdentity?: unknown | null | undefined;
+    readonly isScratch?: boolean | undefined;
+  },
+  scratchConfigOrRoot?: ScratchProjectServerConfig | string | null,
+): boolean {
+  if (project.isScratch === true) return true;
+  if (scratchConfigOrRoot == null) return false;
+  if (typeof scratchConfigOrRoot === "string") {
+    return (
+      findProjectByPath([project], scratchConfigOrRoot) !== undefined &&
+      (project.title === undefined || isUnrenamedScratchTitleProject(project))
+    );
+  }
+  if (
+    scratchConfigOrRoot.legacyScratchWorkspaceRoot !== undefined &&
+    findProjectByPath([project], scratchConfigOrRoot.legacyScratchWorkspaceRoot) !== undefined
+  ) {
+    return true;
+  }
+  if (
+    scratchConfigOrRoot.scratchWorkspaceRoot !== undefined &&
+    findProjectByPath([project], scratchConfigOrRoot.scratchWorkspaceRoot) !== undefined
+  ) {
+    return (
+      scratchConfigOrRoot.legacyScratchWorkspaceRoot === undefined ||
+      isUnrenamedScratchTitleProject(project)
+    );
+  }
+  return false;
+}
+
+function toPosixTrimmedPath(value: string): string {
+  return normalizeProjectPathForComparison(value).replaceAll("\\", "/").replace(/\/+$/, "");
+}
+
+/**
+ * Returns the environment's explicitly reported OS home directory, or null when absent (e.g. older
+ * servers). Never infers home from `--base-dir`, scratch, or keybindings paths because a relocated
+ * data directory would otherwise misclassify unrelated folders as home-relative.
+ */
+export function deriveEnvironmentHomeDirectory(
+  config: EnvironmentHomeServerConfig | null | undefined,
+): string | null {
+  const homeDirectory = config?.homeDirectory?.trim();
+  return homeDirectory && homeDirectory.length > 0 ? homeDirectory : null;
+}
+
+/**
+ * Returns a case-folded, forward-slash relative path for folders inside the environment's known
+ * home directory, or null when the home directory is unknown or the folder is outside home so
+ * unmatched paths stay per machine.
+ */
+export function deriveHomeRelativeProjectPath(
+  workspaceRoot: string,
+  homeDirectory?: string | null,
+): string | null {
+  if (!homeDirectory || homeDirectory.trim().length === 0) return null;
+  const normalizedWorkspace = toPosixTrimmedPath(workspaceRoot);
+  const normalizedHome = toPosixTrimmedPath(homeDirectory);
+  if (normalizedWorkspace.length === 0 || normalizedHome.length === 0) return null;
+  const workspaceLower = normalizedWorkspace.toLowerCase();
+  const homeLower = normalizedHome.toLowerCase();
+  if (workspaceLower === homeLower) return "";
+  if (!workspaceLower.startsWith(`${homeLower}/`)) return null;
+  return workspaceLower.slice(homeLower.length + 1);
+}
+
+export function isAbsoluteProjectPath(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.startsWith("/") || trimmed.startsWith("\\") || isWindowsAbsolutePath(trimmed);
+}
+
+/**
+ * Normalizes a favicon path inside `sourceWorkspaceRoot` to a portable POSIX relative path.
+ * External absolute paths are kept only for `sourceEnvironmentId` and omitted for other machines.
+ */
+export function resolveFaviconPathForMember(input: {
+  readonly faviconPath: string | null;
+  readonly sourceEnvironmentId: EnvironmentId;
+  readonly sourceWorkspaceRoot: string;
+  readonly targetEnvironmentId: EnvironmentId;
+}): { readonly include: true; readonly faviconPath: string | null } | { readonly include: false } {
+  if (input.faviconPath === null) {
+    return { include: true, faviconPath: null };
+  }
+  const trimmed = input.faviconPath.trim();
+  if (!isAbsoluteProjectPath(trimmed)) {
+    return { include: true, faviconPath: trimmed.replaceAll("\\", "/") };
+  }
+  const normalizedRoot = toPosixTrimmedPath(input.sourceWorkspaceRoot);
+  const normalizedFavicon = toPosixTrimmedPath(trimmed);
+  if (
+    normalizedRoot.length > 0 &&
+    normalizedFavicon.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)
+  ) {
+    const relative = normalizedFavicon.slice(normalizedRoot.length + 1);
+    if (relative.length > 0) {
+      return { include: true, faviconPath: relative };
+    }
+  }
+  if (input.targetEnvironmentId === input.sourceEnvironmentId) {
+    return { include: true, faviconPath: trimmed };
+  }
+  return { include: false };
 }
 
 export function inferProjectTitleFromPath(value: string): string {

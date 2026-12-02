@@ -68,10 +68,7 @@ export function createEnvironmentProjectAtoms(input: {
       const config = input.serverConfigValueAtom
         ? get(input.serverConfigValueAtom(ref.environmentId))
         : null;
-      const scratch =
-        source !== null &&
-        (isScratchProject(source, config?.scratchWorkspaceRoot) ||
-          isScratchProject(source, config?.legacyScratchWorkspaceRoot));
+      const scratch = source !== null && isScratchProject(source, config);
       if (source === previousSource && scratch === previousIsScratch) {
         return previousValue;
       }
