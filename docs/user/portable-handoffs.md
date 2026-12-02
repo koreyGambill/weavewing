@@ -44,20 +44,24 @@ and activity such as command outcomes, in their original order with their full t
 assistant role. That includes partial work from failed or interrupted turns. Your new request stays
 separate and is never shortened to make history fit.
 
-When you switch providers or move a chat to another folder or machine, you choose how much of the
-conversation goes with it:
+When you switch providers, the **Context handoff pending** row above the composer lets you choose
+how much of the conversation goes with your next message:
 
-- **Whole conversation** sends everything. If it does not fit the receiving model's context window,
-  the message is not sent to the new provider: the handoff row says it did not fit, and you choose
-  again and send your message again.
+- **Whole conversation**, the default, sends everything. If it does not fit the receiving model's
+  context window, your message is not sent to the new provider. The handoff row says it did not
+  fit, and the pending row returns. Choose **Messages first** or **Recent** there, then press
+  **Resume** with an empty composer: the stopped message and its attachments go to the new provider
+  once. Sending a new message instead hands off the conversation with that message, and the stopped
+  one stays unsent.
 - **Messages first** keeps the latest request and answer and the original request, then recent
   requests, answers and plans, and only then activity, as much as fits. It always sends.
 - **Recent** sends the newest part of the conversation up to the size you pick, with nothing missing
   inside it, and leaves out everything older.
 
 Messages sent by agents, scheduled tasks and delegated tasks, and messages from apps that do not
-offer the choice, carry messages first. Forks, merge backs and rewind summaries also carry messages
-first. The handoff row shows what was carried and what was left out.
+offer the choice, carry messages first. So do moves to another folder or machine that keep the same
+provider, forks, merge backs and rewind summaries. The handoff row shows what was carried and what
+was left out.
 
 When a handoff leaves items out, it says how many and, when space allows, lists up to 20 of their
 IDs, so the agent can read them back with Weavewing's thread-reading tool, including the remainder
