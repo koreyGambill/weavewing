@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
 import * as NodeHttps from "node:https";
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -28,6 +29,7 @@ import {
 } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -973,12 +975,22 @@ it.effect(
             access: "auto",
           });
 
-        const knownContext = yield* layerLinkingEnvironment(
+        // Every start of this environment shares one state folder, as a restarted server does.
+        const state = yield* ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3-peer-link-tailnet-",
+        }).pipe(Layer.build, Effect.provide(NodeServices.layer));
+        const sharedState = Layer.succeed(
+          ServerConfig.ServerConfig,
+          Context.get(state, ServerConfig.ServerConfig),
+        );
+        const start = layerLinkingEnvironment(
           laptop,
           undefined,
           undefined,
           tailscale,
+          sharedState,
         ).pipe(Layer.build);
+        const knownContext = yield* start;
         const known = Context.get(knownContext, PeerLinks.PeerLinks);
         // Another VPN's node in the same range is not encrypted by Tailscale.
         const otherVpn = yield* linkVia(known, ["http://100.64.0.9:3773"]).pipe(Effect.flip);
@@ -991,24 +1003,26 @@ it.effect(
         // Both links read Tailscale once between them.
         expect(yield* Ref.get(peersRead)).toBe(1);
 
-        // A Tailscale that cannot be read (WSL interop stalls under load) keeps the last
-        // listing for a while instead of dropping every tailnet address.
+        // A server that starts while Tailscale cannot be read (WSL interop stalls under load)
+        // uses the listing saved by the last successful read.
+        const relink = (links: PeerLinks.PeerLinks["Service"]) =>
+          b.auth.issuePairingCredential().pipe(
+            Effect.flatMap(({ credential }) =>
+              links.link({
+                url: b.url,
+                alternateUrls: ["http://100.101.102.103:3773"],
+                pairingCode: credential,
+                access: "auto",
+              }),
+            ),
+          );
+        const restarted = () =>
+          start.pipe(Effect.map((context) => Context.get(context, PeerLinks.PeerLinks)));
         yield* Ref.set(unreadable, true);
         yield* TestClock.adjust("1 minute");
-        const relink = (alternateUrls: ReadonlyArray<string>) =>
-          b.auth
-            .issuePairingCredential()
-            .pipe(
-              Effect.flatMap(({ credential }) =>
-                known.link({ url: b.url, alternateUrls, pairingCode: credential, access: "auto" }),
-              ),
-            );
-        expect(yield* relink(["http://100.101.102.103:3773"])).toMatchObject({
+        expect(yield* relink(yield* restarted())).toMatchObject({
           urls: [new URL(b.url).origin, "http://100.101.102.103:3773"],
         });
-        yield* TestClock.adjust("2 hours");
-        const expired = yield* relink(["http://100.101.102.103:3773"]).pipe(Effect.flip);
-        expect(expired.message).toContain("plain http");
         yield* Ref.set(unreadable, false);
 
         // Once Tailscale is down, another network may route that address:
@@ -1019,7 +1033,11 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         const dropped = yield* known.resolve(box.environmentId).pipe(Effect.flip);
         expect(dropped.message).toContain("Tailscale no longer lists");
-        expect(yield* Ref.get(peersRead)).toBe(4);
+        expect(yield* Ref.get(peersRead)).toBe(3);
+        // A stopped Tailscale replaces the saved listing, so a later failed read confirms none.
+        yield* Ref.set(unreadable, true);
+        const afterStop = yield* relink(yield* restarted()).pipe(Effect.flip);
+        expect(afterStop.message).toContain("plain http");
 
         // Without Tailscale here, no 100.x address is known to be on a tailnet.
         const absent = yield* makeA(laptop);
@@ -1028,6 +1046,17 @@ it.effect(
         );
         expect(unconfirmed.message).toContain("plain http");
         expect((yield* linkedSessions(b)).length).toBe(1);
+
+        // A saved listing stands in for up to 30 days, and confirms nothing after that.
+        yield* Ref.set(running, true);
+        yield* Ref.set(unreadable, false);
+        yield* relink(yield* restarted());
+        yield* Ref.set(unreadable, true);
+        yield* TestClock.adjust("29 days");
+        yield* relink(yield* restarted());
+        yield* TestClock.adjust("2 days");
+        const expired = yield* relink(yield* restarted()).pipe(Effect.flip);
+        expect(expired.message).toContain("plain http");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
