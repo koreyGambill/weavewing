@@ -218,7 +218,11 @@ function ThroughputSections({
               <Tile
                 label="Waiting"
                 value={String(scheduler.data.waiting)}
-                note="jobs waiting for admission"
+                note={
+                  scheduler.data.waiting === 1
+                    ? "job waiting for admission"
+                    : "jobs waiting for admission"
+                }
               />
             </>
           ) : null}
@@ -584,7 +588,7 @@ function ColumnChart({
           {last}
         </text>
       </svg>
-      <p aria-hidden className="h-4 text-muted-foreground text-xs tabular-nums">
+      <p aria-hidden className="min-h-4 text-muted-foreground text-xs tabular-nums">
         {hovered === null
           ? `Most in one hour: ${peak}. Point at a column, or open the table, to read it.`
           : `${periodLabel(hovered)}: ${hovered.count === null ? "not measured" : `${hovered.count} ${unit}`}`}
