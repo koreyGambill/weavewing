@@ -159,12 +159,12 @@ export const CONTEXT_CARRY_CHOICES = [
   {
     mode: "whole",
     label: "Whole conversation",
-    detail: "Saved messages and command output. Stops if any is left out.",
+    detail: "Every saved message and command result. Stops if anything is left out.",
   },
   {
     mode: "messages",
     label: "Messages first",
-    detail: "First and latest requests, then newer messages, then output.",
+    detail: "Messages before command output, as much as fits.",
   },
   {
     mode: "recent",
