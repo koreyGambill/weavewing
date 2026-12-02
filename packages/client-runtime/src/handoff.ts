@@ -11,6 +11,7 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
+import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
@@ -135,4 +136,61 @@ function resolveEffort(
     getProviderOptionCurrentValue(descriptor, selection);
   if (typeof value !== "string") return undefined;
   return { value, label: descriptor.options.find((option) => option.id === value)?.label ?? value };
+}
+
+/** The `recent` carry sizes clients offer, smallest first. */
+export const RECENT_CARRY_TOKEN_PRESETS = [32_000, 64_000, 128_000, 256_000, 512_000] as const;
+
+/**
+ * The parts of a handoff row's carry line, which clients join with " · ". Null for an item without
+ * `carry`, from an older server or record, so the row renders as it did before.
+ *
+ * @example
+ * describeHandoffCarry(item)?.join(" · "); // "Last 32k tokens · 58 of 214 items · left out 156 older items"
+ */
+export function describeHandoffCarry(
+  item: Pick<Extract<OrchestrationV2TurnItem, { type: "handoff" }>, "status" | "carry">,
+): ReadonlyArray<string> | null {
+  const carry = item.carry;
+  if (carry === undefined) return null;
+  if (carry.failure === "does_not_fit") {
+    return ["Did not fit", "choose Messages first, Summary or Recent"];
+  }
+  if (carry.failure === "summary_failed") return ["Summary failed", "choose again"];
+  const covered = countOf(carry.coveredItems, "item");
+  const tokens =
+    carry.estimatedTokens === undefined
+      ? []
+      : [`~${formatContextWindowTokens(carry.estimatedTokens)} tokens`];
+  if (carry.mode === "whole") return ["Whole conversation", covered, ...tokens];
+  if (carry.mode === "summary") {
+    return item.status === "running"
+      ? [`Summarizing ${covered}…`]
+      : [`Summary of ${covered}`, ...tokens];
+  }
+  const label =
+    carry.mode === "messages"
+      ? "Messages first"
+      : carry.recentTokens === undefined
+        ? "Recent conversation"
+        : `Last ${formatContextWindowTokens(carry.recentTokens)} tokens`;
+  if (carry.omittedItems === undefined) return [label, covered];
+  const delivered = `${carry.coveredItems - carry.omittedItems} of ${covered}`;
+  if (carry.mode === "recent") {
+    return carry.omittedItems === 0
+      ? [label, delivered]
+      : [label, delivered, `left out ${countOf(carry.omittedItems, "older item")}`];
+  }
+  const toolItems = carry.omittedToolItems ?? 0;
+  const otherItems = carry.omittedItems - toolItems;
+  return [
+    label,
+    delivered,
+    ...(toolItems > 0 ? [`left out ${countOf(toolItems, "tool result")}`] : []),
+    ...(otherItems > 0 ? [`left out ${countOf(otherItems, "message")}`] : []),
+  ];
+}
+
+function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }

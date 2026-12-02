@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  describeHandoffCarry,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
@@ -268,5 +269,64 @@ describe("model switch change", () => {
         [],
       ),
     ).toBeNull();
+  });
+});
+
+describe("handoff carry line shared by web and mobile", () => {
+  const covered = { coveredItems: 214 };
+  it.each([
+    ["an item from an older server", "completed", undefined, null],
+    [
+      "a delivered whole conversation",
+      "completed",
+      { mode: "whole", ...covered, omittedItems: 0, estimatedTokens: 61_000 },
+      "Whole conversation · 214 items · ~61k tokens",
+    ],
+    ["a whole conversation before delivery", "completed", { mode: "whole", ...covered }, "Whole conversation · 214 items"],
+    [
+      "messages first with tool results left out",
+      "completed",
+      { mode: "messages", ...covered, omittedItems: 34, omittedToolItems: 34 },
+      "Messages first · 180 of 214 items · left out 34 tool results",
+    ],
+    [
+      "messages first that also left out messages",
+      "completed",
+      { mode: "messages", ...covered, omittedItems: 40, omittedToolItems: 39 },
+      "Messages first · 174 of 214 items · left out 39 tool results · left out 1 message",
+    ],
+    [
+      "the most recent tokens",
+      "completed",
+      { mode: "recent", recentTokens: 32_000, ...covered, omittedItems: 156, omittedToolItems: 90 },
+      "Last 32k tokens · 58 of 214 items · left out 156 older items",
+    ],
+    [
+      "recent tokens that fit everything",
+      "completed",
+      { mode: "recent", recentTokens: 512_000, ...covered, omittedItems: 0 },
+      "Last 512k tokens · 214 of 214 items",
+    ],
+    ["a summary being written", "running", { mode: "summary", ...covered }, "Summarizing 214 items…"],
+    [
+      "a delivered summary",
+      "completed",
+      { mode: "summary", ...covered, omittedItems: 0, estimatedTokens: 1_200 },
+      "Summary of 214 items · ~1.2k tokens",
+    ],
+    [
+      "a whole conversation that did not fit",
+      "failed",
+      { mode: "whole", ...covered, failure: "does_not_fit" },
+      "Did not fit · choose Messages first, Summary or Recent",
+    ],
+    [
+      "a summary that failed",
+      "failed",
+      { mode: "summary", ...covered, failure: "summary_failed" },
+      "Summary failed · choose again",
+    ],
+  ] as const)("describes %s", (_state, status, carry, expected) => {
+    expect(describeHandoffCarry({ status, carry })?.join(" · ") ?? null).toBe(expected);
   });
 });

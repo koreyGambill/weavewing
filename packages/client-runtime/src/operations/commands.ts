@@ -15,6 +15,7 @@ import {
   type ModelSelection,
   type NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2ContextCarry,
   type OrchestrationV2CreationSource,
   type OrchestrationV2ForkHistoryPolicy,
   type OrchestrationV2MergeBackScope,
@@ -213,6 +214,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
+  /** What a provider switch carries; sent only when not whole and the server can honor it. */
+  readonly contextCarry?: OrchestrationV2ContextCarry;
   /** Include a server snapshot from the side-chat tree on this send only. */
   readonly refreshSideChatContext?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
@@ -788,8 +791,14 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       detail: "Send from an existing chat to include its newest context.",
     });
   }
-  if (input.expectedEnvironmentId !== undefined || input.refreshSideChatContext) {
-    const config = yield* getInitialServerConfig();
+  const requestedCarry = input.contextCarry?.mode === "whole" ? undefined : input.contextCarry;
+  const config =
+    input.expectedEnvironmentId !== undefined ||
+    input.refreshSideChatContext ||
+    requestedCarry !== undefined
+      ? yield* getInitialServerConfig()
+      : undefined;
+  if (config !== undefined) {
     if (
       input.expectedEnvironmentId !== undefined &&
       config.environment.environmentId !== input.expectedEnvironmentId
@@ -809,6 +818,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       });
     }
   }
+  // An absent field means whole, which is also what servers without the capability carry.
+  const contextCarry =
+    config?.environment.capabilities.contextCarry === true ? requestedCarry : undefined;
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,
@@ -909,6 +921,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(contextCarry === undefined ? {} : { contextCarry }),
         ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
         dispatchMode: { type: "start_immediately" },
       },
@@ -941,6 +954,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
+      ...(contextCarry === undefined ? {} : { contextCarry }),
       ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       dispatchMode,

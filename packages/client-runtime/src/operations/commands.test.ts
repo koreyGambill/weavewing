@@ -15,6 +15,7 @@ import {
   TurnItemId,
   WS_METHODS,
   type OrchestrationV2Command,
+  type OrchestrationV2ContextCarry,
   type OrchestrationV2ThreadLaunchInput,
   XwingEnvironmentId,
   type OrchestrationV2ThreadProjection,
@@ -76,6 +77,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projection?: OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
   readonly advertiseThreadStop?: boolean;
+  readonly advertiseContextCarry?: boolean;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -126,6 +128,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           repositoryIdentity: true,
           sideChatContextRefresh: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
+          ...(input.advertiseContextCarry === true ? { contextCarry: true } : {}),
         },
       },
     } as never),
@@ -262,6 +265,41 @@ describe("V2 environment commands", () => {
       expect(commands).toMatchObject([
         { commandId: "offline-command", messageId: "offline-message" },
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("sends a context carry only when it is not whole and the server honors it", () =>
+    Effect.gen(function* () {
+      const send = Effect.fn(function* (
+        advertiseContextCarry: boolean,
+        contextCarry: OrchestrationV2ContextCarry,
+        dispatchMode?: "start",
+      ) {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [], advertiseContextCarry });
+        yield* startThreadTurn({
+          commandId: CommandId.make("carry-command"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("carry-message"),
+            origin: { kind: "user" as const },
+            role: "user" as const,
+            text: "Continue on the other provider",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          contextCarry,
+          ...(dispatchMode === undefined ? {} : { dispatchMode }),
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        const [command] = commands;
+        return command?.type === "message.dispatch" ? command.contextCarry : "not dispatched";
+      });
+      const recent = { mode: "recent", tokens: 32_000 } as const;
+      expect(yield* send(true, recent)).toEqual(recent);
+      expect(yield* send(true, { mode: "summary" }, "start")).toEqual({ mode: "summary" });
+      expect(yield* send(true, { mode: "whole" })).toBeUndefined();
+      expect(yield* send(false, recent)).toBeUndefined();
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
