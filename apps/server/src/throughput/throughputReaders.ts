@@ -174,16 +174,33 @@ export interface Journal {
   readonly skipped: number;
 }
 
-/** Why a journal read is not trusted. */
-export type JournalGap = "output-truncated" | "no-page" | "malformed";
+/** Why a journal read is not trusted or cannot establish coverage. */
+export type JournalGap =
+  | "output-truncated"
+  | "no-page"
+  | "no-records"
+  | "malformed"
+  | "skipped-records";
+
+const SKIPPED_JOURNAL_STDERR = /Skipped\s+(\d+)\s+unreadable journal records\./;
 
 /**
  * Parses `sparkwing daemon events --kind grant,release -o json`. Its last line must be the page
- * record, so an empty but complete answer is a real quiet day while a blank or cut-off one is not.
- * A grant or release without its lease or time is skipped and counted.
+ * record, and stderr must not report unreadable records Sparkwing discarded before emitting JSON.
+ * An empty page cannot distinguish a quiet day from an empty Sparkwing home or missing journal,
+ * so zero records reads as `no-records`. A grant or release without its lease or time is skipped
+ * and counted.
  */
-export function parseJournal(stdout: string, outputTruncated: boolean): Journal | JournalGap {
+export function parseJournal(
+  stdout: string,
+  outputTruncated: boolean,
+  stderr = "",
+  stderrTruncated = false,
+): Journal | JournalGap {
   if (outputTruncated) return "output-truncated";
+  if (stderrTruncated) return "skipped-records";
+  const stderrSkipped = SKIPPED_JOURNAL_STDERR.exec(stderr);
+  if (stderrSkipped !== null && Number(stderrSkipped[1]) > 0) return "skipped-records";
   const lines = stdout.split("\n").filter((line) => line.trim() !== "");
   const page = Option.getOrNull(decodeJournalPage(lines.at(-1) ?? ""));
   if (page === null) return "no-page";
@@ -215,6 +232,7 @@ export function parseJournal(stdout: string, outputTruncated: boolean): Journal 
     });
   }
   if (skipped > 0 && skipped / (records.length + skipped) > MAX_SKIPPED_SHARE) return "malformed";
+  if (records.length === 0) return "no-records";
   return { records: records.toSorted((a, b) => a.at - b.at), truncated: page.truncated, skipped };
 }
 

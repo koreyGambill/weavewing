@@ -287,15 +287,37 @@ const make = Effect.gen(function* () {
     );
     const now = yield* Clock.currentTimeMillis;
     const journal =
-      output.code === 0 ? parseJournal(output.stdout, output.stdoutTruncated) : "failed";
+      output.code === 0
+        ? parseJournal(output.stdout, output.stdoutTruncated, output.stderr, output.stderrTruncated)
+        : "failed";
     if (typeof journal === "string") {
-      const detail = {
-        failed: "Sparkwing could not read its journal.",
-        "output-truncated": "The journal was larger than one read may take.",
-        "no-page": "The journal's answer was empty or cut off.",
-        malformed: "Too many of the journal's records were unusable.",
-      }[journal];
-      const gap = notMeasured(SOURCE.gates, now, journal, detail);
+      let reason: string = journal;
+      let detail: string;
+      if (journal === "no-records") {
+        const wingdDir = path.join(sparkwingHome, "wingd");
+        const present = yield* Effect.forEach(
+          ["events.jsonl", "events.jsonl.1", "events.jsonl.2"],
+          (name) =>
+            fileSystem.exists(path.join(wingdDir, name)).pipe(Effect.orElseSucceed(() => false)),
+        );
+        if (!present.some(Boolean)) {
+          reason = "no-journal";
+          detail = "Sparkwing has no admission journal on this machine.";
+        } else {
+          detail =
+            "Sparkwing's admission journal holds no grant or release records in the last 24 hours, so its coverage is unknown.";
+        }
+      } else {
+        detail = {
+          failed: "Sparkwing could not read its journal.",
+          "output-truncated": "The journal was larger than one read may take.",
+          "no-page": "The journal's answer was empty or cut off.",
+          malformed: "Too many of the journal's records were unusable.",
+          "skipped-records":
+            "Sparkwing skipped unreadable records in its admission journal, so its counts are incomplete.",
+        }[journal];
+      }
+      const gap = notMeasured(SOURCE.gates, now, reason, detail);
       return { gates: gap, dispatch: gap };
     }
     const dispatch = summarizeDispatch(journal, { now, windowMs: DISPATCH_WINDOW_MS });

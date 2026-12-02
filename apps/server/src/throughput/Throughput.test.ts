@@ -22,7 +22,15 @@ const NOW = Date.parse("2026-11-30T18:30:00Z");
 const PROJECT_ID = ProjectId.make("project-throughput");
 const OTHER_PROJECT_ID = ProjectId.make("project-other");
 
-type Reply = { readonly stdout: string; readonly code?: number } | "missing" | "hang";
+type Reply =
+  | {
+      readonly stdout: string;
+      readonly stderr?: string;
+      readonly stderrTruncated?: boolean;
+      readonly code?: number;
+    }
+  | "missing"
+  | "hang";
 
 interface Fixture {
   readonly status?: Reply;
@@ -130,11 +138,11 @@ function withThroughput<A, E>(
         }
         return Effect.succeed({
           stdout: reply.stdout,
-          stderr: "",
+          stderr: reply.stderr ?? "",
           code: ChildProcessSpawner.ExitCode(reply.code ?? 0),
           timedOut: false,
           stdoutTruncated: false,
-          stderrTruncated: false,
+          stderrTruncated: reply.stderrTruncated ?? false,
           stdoutInvalidUtf8: false,
           stderrInvalidUtf8: false,
         });
@@ -395,6 +403,48 @@ describe("Throughput", () => {
           expect(summary.controllerLatency15m).toMatchObject({ reason: "unreadable" });
         }),
     ),
+  );
+
+  it.effect(
+    "reads an empty Sparkwing home and a journal with skipped unreadable records as not measured",
+    () =>
+      Effect.gen(function* () {
+        yield* withThroughput(
+          { events: { stdout: JSON.stringify({ kind: "page", truncated: false }) } },
+          (service) =>
+            Effect.gen(function* () {
+              const summary = yield* summarize(service);
+              expect(summary.gates).toMatchObject({
+                status: "not-measured",
+                reason: "no-journal",
+              });
+              expect(summary.dispatch).toMatchObject({
+                status: "not-measured",
+                reason: "no-journal",
+              });
+            }),
+        );
+        yield* withThroughput(
+          {
+            events: {
+              stdout: EVENTS.stdout,
+              stderr: "Skipped 3 unreadable journal records.\n",
+            },
+          },
+          (service) =>
+            Effect.gen(function* () {
+              const summary = yield* summarize(service);
+              expect(summary.gates).toMatchObject({
+                status: "not-measured",
+                reason: "skipped-records",
+              });
+              expect(summary.dispatch).toMatchObject({
+                status: "not-measured",
+                reason: "skipped-records",
+              });
+            }),
+        );
+      }),
   );
 
   it.effect("answers without a reader that runs past its timeout", () =>

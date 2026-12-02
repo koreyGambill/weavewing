@@ -220,7 +220,19 @@ describe("the admission journal", () => {
     expect(
       parseJournal(JSON.stringify({ ts: iso(NOW), kind: "grant", note: '"kind":"page"' }), false),
     ).toBe("no-page");
-    expect(summarizeGates(read(journal([])), { now: NOW, windowMs: 24 * HOUR }).admitted).toBe(0);
+    // An empty page cannot distinguish a quiet day from an empty Sparkwing home or missing journal.
+    expect(parseJournal(journal([]), false)).toBe("no-records");
+  });
+
+  it("treats Sparkwing's skipped-record stderr warning as not measured", () => {
+    expect(
+      parseJournal(
+        journal([grant(5, "a", 1_000), release(4, "a")]),
+        false,
+        "Skipped 2 unreadable journal records.\n",
+      ),
+    ).toBe("skipped-records");
+    expect(parseJournal(journal([grant(5, "a", 1_000)]), false, "", true)).toBe("skipped-records");
   });
 
   it("skips and counts unusable records, and distrusts a journal with too many", () => {
