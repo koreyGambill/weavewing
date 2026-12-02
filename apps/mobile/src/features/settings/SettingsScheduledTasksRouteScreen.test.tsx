@@ -748,7 +748,10 @@ describe("event trigger creation", () => {
     startNewTask({ eventTriggers: true, automationTriggerProjects: true });
     act(() => button("Event").click());
     act(() => lastButton("Select Moved project").click());
-    expect(container.textContent).toContain("2 projects");
+    expect(
+      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.event
+        ?.projectIds,
+    ).toEqual(["project", "moved"]);
     mocks.capabilities = { eventTriggers: true };
     await act(async () => button("Create task").click());
     expect(mocks.upsert).not.toHaveBeenCalled();
