@@ -195,6 +195,31 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
   });
 
+  it("keeps what was said ahead of newer tool output when both cannot fit", () => {
+    const output = (id: string): OrchestrationV2HistoricalMessage => ({
+      ...message(id, "assistant", `Command: bench\nExit code: 0\n${"o".repeat(900)}`),
+      kind: "command_execution",
+    });
+    const selected = selectHistory({
+      messages: [
+        message("ask", "user", "Find the slow path."),
+        message(
+          "decision",
+          "assistant",
+          `Decision: the controller owns retries. ${"d".repeat(1_000)}`,
+        ),
+        output("output:one"),
+        output("output:two"),
+      ],
+      coverage: "thread:handoff runs 1-4",
+      budget: 3_900,
+    });
+    assert.deepEqual(
+      selected.messages.map((item) => item.itemId),
+      ["ask", "decision", "output:two"],
+    );
+  });
+
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
@@ -597,6 +622,7 @@ describe("handoff delivery", () => {
       const many = Array.from({ length: 100 }, (_, index) => ({
         ...handoff,
         id: ContextHandoffId.make(`handoff:retry:${index}`),
+        coveredRunOrdinals: { from: index + 1, to: index + 1 },
       }));
       let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
       const result = yield* deliverContextHandoffs({
@@ -676,6 +702,30 @@ describe("handoff delivery", () => {
       assert.notInclude(serialized, "Preserve every line");
       assert.equal(serialized.split("Partial work").length - 1, 1);
       assert.include(serialized, "Latest result");
+    }),
+  );
+
+  it.effect("names the covered runs once when a pending handoff repeats an undelivered one", () =>
+    Effect.gen(function* () {
+      const covering = (id: string, to: number): OrchestrationV2ContextHandoff => ({
+        ...handoff,
+        id: ContextHandoffId.make(id),
+        coveredRunOrdinals: { from: 1, to },
+        history: {
+          ...handoff.history!,
+          coverage: `Provider context handoff. Thread: thread:handoff. Covered app runs: 1-${to}.`,
+        },
+      });
+      const result = yield* deliverContextHandoffs({
+        handoffs: [covering("handoff:earlier", 215), covering("handoff:restart", 216)],
+        providerThread: { ...providerThread, nativeThreadRef: null },
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.equal(result.context.split("Context handoff (").length - 1, 1);
+      assert.include(result.context, "Covered app runs: 1-216.");
+      assert.notInclude(result.context, "Covered app runs: 1-215.");
     }),
   );
 

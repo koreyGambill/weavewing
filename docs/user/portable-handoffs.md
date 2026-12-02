@@ -39,10 +39,11 @@ generation is unavailable, edit the excerpt or write the handoff yourself.
 
 ## What a portable handoff carries
 
-Short conversations transfer intact. For longer conversations, Weavewing favors recent requests and
-answers, the original request, and relevant activity such as command outcomes. Selected messages
-keep their full text, order, and user or assistant role, including partial work from failed or
-interrupted turns. Your new request stays separate and is never shortened to make history fit.
+Short conversations transfer intact. For longer conversations, Weavewing keeps the latest request and
+answer and the original request, then recent requests, answers and plans, and only then activity
+such as command outcomes. Selected messages keep their full text, order, and user or assistant role,
+including partial work from failed or interrupted turns. Your new request stays separate and is never
+shortened to make history fit.
 
 Codex receives historical messages directly when its installed version supports that operation.
 Other providers receive the same selection as attributed conversation context. A handoff does not

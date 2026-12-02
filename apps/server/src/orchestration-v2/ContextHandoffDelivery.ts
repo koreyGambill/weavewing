@@ -39,7 +39,24 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     if (pending.length === 0 || (input.deferInline && input.inject === undefined))
       return { context: "", delivered: Effect.void, unsent: Effect.void };
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
+    // A restart mid-run prepares a handoff that repeats the runs of one still undelivered.
+    const coverageSource = (handoff: OrchestrationV2ContextHandoff) =>
+      handoff.history?.coverage.split(" Covered app runs:")[0] ?? handoff.threadId;
+    const covers = (wide: OrchestrationV2ContextHandoff, narrow: OrchestrationV2ContextHandoff) =>
+      wide.strategy === narrow.strategy &&
+      coverageSource(wide) === coverageSource(narrow) &&
+      wide.coveredRunOrdinals.from <= narrow.coveredRunOrdinals.from &&
+      wide.coveredRunOrdinals.to >= narrow.coveredRunOrdinals.to;
     let coverage = pending
+      .filter(
+        (handoff, index) =>
+          !pending.some(
+            (other, otherIndex) =>
+              otherIndex !== index &&
+              covers(other, handoff) &&
+              (!covers(handoff, other) || otherIndex > index),
+          ),
+      )
       .map(
         (handoff) =>
           `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${

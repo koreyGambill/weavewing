@@ -248,6 +248,12 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
+const CONVERSATION_KINDS = new Set([
+  "user_message",
+  "assistant_message",
+  "proposed_plan",
+  "handoff",
+]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -291,9 +297,12 @@ export function selectHistory(input: {
     remaining -= cost;
   };
   tryAdd(messages.findLastIndex((message) => message.role === "user"));
-  tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.role === "user"));
-  for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+  // What was asked, answered and decided outranks tool output, which the receiver can read back by item ID.
+  for (const conversation of [true, false])
+    for (let index = messages.length - 1; index >= 0; index--)
+      if (CONVERSATION_KINDS.has(messages[index]!.kind) === conversation) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
