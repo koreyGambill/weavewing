@@ -19,6 +19,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  describeHandoffCarry,
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
@@ -70,7 +71,11 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { subagentResumedSince, subagentStatusVisual } from "./V2LifecycleRow.logic";
+import {
+  handoffCarryCounts,
+  subagentResumedSince,
+  subagentStatusVisual,
+} from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { WeavewingMark } from "../WeavewingMark";
 
@@ -99,7 +104,8 @@ export function V2LifecycleRow(props: {
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
-        failed={item.status === "failed"}
+        failed={item.status === "failed" || item.carry?.failure !== undefined}
+        caption={handoffCarryLine(item)}
       />
     );
   }
@@ -612,6 +618,7 @@ function EnvironmentHandoffRow({
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly failed: boolean;
+  readonly caption: ReactNode;
 }) {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -653,6 +660,8 @@ export function HandoffRow(props: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly pending?: boolean;
   readonly failed?: boolean;
+  readonly control?: ReactNode;
+  readonly caption?: ReactNode;
 }) {
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
@@ -664,6 +673,8 @@ export function HandoffRow(props: {
       icon={ArrowRightLeftIcon}
       showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}
+      control={props.control}
+      caption={props.caption}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
           {fromEndpoints.map((endpoint, index) => (
@@ -690,6 +701,35 @@ export function HandoffRow(props: {
         </span>
       }
     />
+  );
+}
+
+/** What a handoff carried, with its exact counts on hover; null for items without a carry. */
+function handoffCarryLine(item: Extract<OrchestrationV2TurnItem, { type: "handoff" }>) {
+  const parts = describeHandoffCarry(item);
+  const carry = item.carry;
+  if (parts === null || carry === undefined) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            className={cn(
+              "rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              carry.failure === undefined && "opacity-70",
+            )}
+          />
+        }
+      >
+        {parts.join(" · ")}
+      </TooltipTrigger>
+      <TooltipPopup side="bottom">
+        {handoffCarryCounts(carry).map((line) => (
+          <div key={line}>{line}</div>
+        ))}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 

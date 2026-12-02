@@ -1,4 +1,8 @@
-import type { OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2HandoffCarry,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 const ACTIVE_SUBAGENT_STATUSES = new Set<OrchestrationV2Subagent["status"]>([
@@ -46,4 +50,25 @@ export function subagentStatusVisual(
     if (child?.hasPendingApprovals) return { dotClass: "bg-info", label: "Approval requested" };
   }
   return STATUS_VISUALS[status];
+}
+
+/** The exact numbers behind a handoff row's rounded carry line, one per tooltip line. */
+export function handoffCarryCounts(carry: OrchestrationV2HandoffCarry): ReadonlyArray<string> {
+  const count = (value: number) => value.toLocaleString("en-US");
+  const lines = [`${count(carry.coveredItems)} items in the conversation`];
+  if (carry.omittedItems !== undefined) {
+    lines.push(
+      `${count(carry.coveredItems - carry.omittedItems)} handed off, ${count(carry.omittedItems)} left out`,
+    );
+    if ((carry.omittedToolItems ?? 0) > 0) {
+      lines.push(`${count(carry.omittedToolItems ?? 0)} of those left out are tool results`);
+    }
+  }
+  if (carry.recentTokens !== undefined) {
+    lines.push(`Limit of ${count(carry.recentTokens)} recent tokens`);
+  }
+  if (carry.estimatedTokens !== undefined) {
+    lines.push(`About ${count(carry.estimatedTokens)} tokens handed off`);
+  }
+  return lines;
 }
