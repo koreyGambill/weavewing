@@ -72,7 +72,12 @@ describe("draftedAnswersForComposer", () => {
         open("Q3", draft(["pg"], 3), {
           sentInMessageId: "m1" as ThreadQuestion["sentInMessageId"],
         }),
+        // The agent withdrew Q4, which stays answerable; the user dismissed Q5.
         open("Q4", draft(["pg"], 3), { state: "withdrawn" }),
+        open("Q5", draft(["pg"], 3), {
+          state: "withdrawn",
+          userChangedAt: "2026-09-04T12:05:00.000Z",
+        }),
       ],
       5,
     );
@@ -84,6 +89,7 @@ describe("draftedAnswersForComposer", () => {
     ).toEqual([
       ["Q1", "SQLite"],
       ["Q2", "typed"],
+      ["Q4", "Postgres"],
     ]);
     // An older save result loses to the workspace the panel already shows.
     expect(
