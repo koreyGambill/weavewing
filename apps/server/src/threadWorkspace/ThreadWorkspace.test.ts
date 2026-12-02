@@ -1059,6 +1059,50 @@ it.effect("adopts carried records once, recognizes a repeat, and keeps anything 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("refuses carried tasks whose refs repeat or pass the task counter", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const task = (id: string, ref: string) => ({
+      id,
+      text: `Task ${id}`,
+      state: "open" as const,
+      owner: "you" as const,
+      createdAt: "2026-12-01T10:00:00.000Z",
+      doneAt: null,
+      details: "",
+      parentId: null,
+      links: [],
+      ref,
+    });
+    const carried = (items: ReadonlyArray<ReturnType<typeof task>>, lastTaskRef: number) => ({
+      questions: [],
+      items,
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+      lastTaskRef,
+    });
+    const refusal = (items: ReadonlyArray<ReturnType<typeof task>>, lastTaskRef: number) =>
+      h.service.adopt({ threadId, records: carried(items, lastTaskRef) }).pipe(
+        Effect.flip,
+        Effect.map((error) => error.message),
+      );
+    expect(yield* refusal([task("a", "T2"), task("b", "T2")], 2)).toBe(
+      "Task refs must be unique and numbered T1, T2, ...",
+    );
+    expect(yield* refusal([task("a", "T02")], 2)).toBe(
+      "Task refs must be unique and numbered T1, T2, ...",
+    );
+    expect(yield* refusal([task("a", "T3")], 2)).toBe(
+      "The task counter must count every task ref.",
+    );
+    expect(yield* refusal([task("T1", "T1")], 1)).toBe("Item IDs must not read as task refs.");
+    expect(yield* h.service.adopt({ threadId, records: carried([task("a", "T2")], 2) })).toBe(
+      "adopted",
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("asks a task with the task answers ahead of the agent's own", () =>
   Effect.gen(function* () {
     const h = yield* harness();

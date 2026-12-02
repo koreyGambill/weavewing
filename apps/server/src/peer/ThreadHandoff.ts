@@ -1185,13 +1185,18 @@ const make = Effect.gen(function* () {
     const note = yield* notes
       .get({ threadId: thread.id })
       .pipe(Effect.mapError(unreadable("notes")));
+    const lastTaskRef = Math.max(
+      workspace.lastTaskRef ?? 0,
+      ...workspace.items.map((item) => Number(/^T(\d+)$/.exec(item.ref ?? "")?.[1] ?? 0)),
+    );
     const records = withoutMessageRefs({
       questions: workspace.questions,
       checklist: {
         items: workspace.items,
         summaryNotes: workspace.summaryNotes,
         childPreamble: workspace.childPreamble,
-        ...(workspace.lastTaskRef !== undefined && { lastTaskRef: workspace.lastTaskRef }),
+        // Older workspaces numbered tasks without keeping the counter.
+        ...(lastTaskRef > 0 && { lastTaskRef }),
       },
       artifacts: workspace.artifacts,
       notes: note.text,

@@ -329,7 +329,8 @@ export type CarriedRecords = Pick<
 /**
  * Why carried records cannot be stored as this machine would have written them, or null when
  * they can: questions numbered Q1, Q2, ... in order, so the next ask's id follows every one, with
- * choices that fit; a well-formed list; and artifacts whose versions count up from 1.
+ * choices that fit; a well-formed list whose task refs the next task's ref follows; and artifacts
+ * whose versions count up from 1.
  */
 export function carriedRecordsProblem(records: CarriedRecords): string | null {
   for (const [index, question] of records.questions.entries()) {
@@ -342,6 +343,14 @@ export function carriedRecordsProblem(records: CarriedRecords): string | null {
   }
   const listProblem = listStructureProblem(records);
   if (listProblem !== null) return listProblem;
+  // Task refs name tasks as ids do, so each is canonical, unique and below the next one given.
+  const refs = records.items.flatMap((item) => (item.ref === undefined ? [] : [item.ref]));
+  if (refs.some((ref) => !/^T[1-9]\d*$/.test(ref)) || new Set(refs).size !== refs.length)
+    return "Task refs must be unique and numbered T1, T2, ...";
+  if (records.items.some((item) => /^T\d+$/.test(item.id)))
+    return "Item IDs must not read as task refs.";
+  if (refs.some((ref) => Number(ref.slice(1)) > (records.lastTaskRef ?? 0)))
+    return "The task counter must count every task ref.";
   if (new Set(records.artifacts.map((artifact) => artifact.id)).size !== records.artifacts.length)
     return "Artifact IDs must be unique.";
   for (const artifact of records.artifacts) {
