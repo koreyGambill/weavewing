@@ -270,6 +270,9 @@ export function QueuedRunsControl({
                 replaceComposerContextReferences(item.text, (reference) => reference.label),
               ).trim();
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const sendNowHint = item.switchesProvider
+            ? "Starts on its new provider when the current run ends"
+            : `${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`;
           return (
             <li
               key={item.key}
@@ -300,6 +303,7 @@ export function QueuedRunsControl({
                           disabled={item.runId === null || busyRunId !== null}
                           // Focusable, so the tooltip's reason reaches keyboard and screen readers.
                           aria-disabled={item.switchesProvider || undefined}
+                          aria-description={sendNowHint}
                           onClick={() => {
                             if (item.runId !== null) {
                               void sendQueuedMessage(item.runId);
@@ -310,11 +314,7 @@ export function QueuedRunsControl({
                           Send now
                         </Button>
                       </TooltipTrigger>
-                      <TooltipPopup>
-                        {item.switchesProvider
-                          ? "Starts on its new provider when the current run ends"
-                          : `${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
-                      </TooltipPopup>
+                      <TooltipPopup>{sendNowHint}</TooltipPopup>
                     </Tooltip>
                   </>
                 ) : null}

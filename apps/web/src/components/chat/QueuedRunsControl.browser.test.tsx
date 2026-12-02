@@ -197,6 +197,10 @@ it("keeps a queued message for another provider out of the running turn", async 
 
   const sendNow = page.getByRole("button", { name: "Send now", exact: true });
   await expect.element(sendNow).toHaveAttribute("aria-disabled", "true");
+  // The reason is the button's own description, so assistive technology reads it with the button.
+  await expect
+    .element(sendNow)
+    .toHaveAccessibleDescription("Starts on its new provider when the current run ends");
   await userEvent.click(page.getByText("Continue on Claude", { exact: true }));
   await userEvent.tab();
   await expect.element(sendNow).toHaveFocus();
