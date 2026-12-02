@@ -3,6 +3,7 @@ import type {
   PendingThreadRequests,
   ThreadApprovalCards,
 } from "@t3tools/client-runtime/state/thread-requests";
+import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -18,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { act, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -38,6 +40,17 @@ const harness = vi.hoisted(() => ({
   >(),
   pendingRequestsById: new Map<string, PendingThreadRequests>(),
   approvalCardsById: new Map<string, ThreadApprovalCards>(),
+  queueWorkflowById: new Map<string, ThreadQueueWorkflowState | null>(),
+  outboxByThreadKey: {} as Record<
+    string,
+    ReadonlyArray<{
+      readonly messageId: MessageId;
+      readonly text: string;
+      readonly attachments: ReadonlyArray<{ readonly name: string }>;
+      readonly refreshSideChatContext?: boolean;
+    }>
+  >,
+  followUpBehavior: "steer" as "steer" | "queue",
   serverConfig: {
     environment: {
       capabilities: {
@@ -201,15 +214,32 @@ vi.mock("../../state/entities", () => ({
   useSideChats: (ref: { threadId: ThreadId }) => harness.sideChatsByParent.get(ref.threadId) ?? [],
   useEnvironmentServerConfig: () => harness.serverConfig,
 }));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: { kind: "preferences" },
+}));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: { kind: string; threadId: string }) => {
+  useAtomValue: (atom: { kind: string; threadId?: string }) => {
     if (atom.kind === "pendingRequests") {
-      return harness.pendingRequestsById.get(atom.threadId) ?? { approvals: [], userInputs: [] };
+      return (
+        harness.pendingRequestsById.get(atom.threadId ?? "") ?? { approvals: [], userInputs: [] }
+      );
     }
     if (atom.kind === "approvalCards") {
       return (
-        harness.approvalCardsById.get(atom.threadId) ?? { statuses: new Map(), discussing: null }
+        harness.approvalCardsById.get(atom.threadId ?? "") ?? {
+          statuses: new Map(),
+          discussing: null,
+        }
       );
+    }
+    if (atom.kind === "queueWorkflow") {
+      return harness.queueWorkflowById.get(atom.threadId ?? "") ?? null;
+    }
+    if (atom.kind === "outbox") {
+      return harness.outboxByThreadKey;
+    }
+    if (atom.kind === "preferences") {
+      return AsyncResult.success({ followUpBehavior: harness.followUpBehavior });
     }
     return null;
   },
@@ -229,6 +259,10 @@ vi.mock("../../state/threads", () => ({
     }),
     approvalCardsAtom: (ref: { threadId: ThreadId }) => ({
       kind: "approvalCards",
+      threadId: ref.threadId,
+    }),
+    queueWorkflowAtom: (ref: { threadId: ThreadId }) => ({
+      kind: "queueWorkflow",
       threadId: ref.threadId,
     }),
   },
@@ -538,6 +572,9 @@ beforeEach(() => {
   harness.threadStateById.clear();
   harness.pendingRequestsById.clear();
   harness.approvalCardsById.clear();
+  harness.queueWorkflowById.clear();
+  harness.outboxByThreadKey = {};
+  harness.followUpBehavior = "steer";
   harness.draftTextByKey.clear();
   harness.draftAttachmentsByKey.clear();
   harness.draftContextByKey.clear();
@@ -939,5 +976,82 @@ describe("InlineSideChat", () => {
 
     expect(view.text()).toContain("diagram.png");
     expect(view.text()).toContain("Nested on diagram");
+  });
+
+  it("respects the Queue follow-up preference when sending inline to a running steer-capable side chat", async () => {
+    harness.followUpBehavior = "queue";
+    const child = makeShell("side-1", { title: "Steer-capable branch", working: true });
+    harness.queueWorkflowById.set("side-1", {
+      activeRun: { id: RunId.make("run-active"), status: "running" } as never,
+      queuedRuns: [],
+      isHeld: false,
+      canPromoteToSteer: true,
+      promoteSkipsCompaction: false,
+      canSendNow: true,
+    });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Steer-capable branch"));
+    view.type("Reply in side chat Steer-capable branch", "Queue this follow-up");
+    await view.click(view.byAriaLabel("Send reply in Steer-capable branch"));
+
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: ThreadId.make("side-1"),
+        text: "Queue this follow-up",
+        dispatchMode: "queue",
+      }),
+    );
+  });
+
+  it("shows server-queued and local outbox replies inline in the side chat flow", async () => {
+    const child = makeShell("side-1", { title: "Queued branch", working: true });
+    const draftKey = scopedThreadKey(ENV_ID, child.id);
+    harness.queueWorkflowById.set("side-1", {
+      activeRun: { id: RunId.make("run-active"), status: "waiting" } as never,
+      queuedRuns: [
+        {
+          run: { id: RunId.make("run-queued-1"), status: "queued" } as never,
+          text: "Server queued refresh reply",
+          attachments: [],
+          messageId: MessageId.make("msg-srv-queued"),
+          bringsBack: false,
+          switchesProvider: false,
+        },
+      ],
+      isHeld: false,
+      canPromoteToSteer: false,
+      promoteSkipsCompaction: false,
+      canSendNow: true,
+    });
+    harness.outboxByThreadKey = {
+      [draftKey]: [
+        {
+          messageId: MessageId.make("msg-local-queued"),
+          text: "Outbox pending reply",
+          attachments: [],
+          refreshSideChatContext: true,
+        },
+      ],
+    };
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Queued branch"));
+
+    expect(view.text()).toContain("Queued");
+    expect(view.text()).toContain("Server queued refresh reply");
+    expect(view.text()).toContain("Outbox pending reply");
   });
 });

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
@@ -11,7 +12,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import {
   seedUserInputDraftAnswers,
   type ApprovalResponder,
@@ -33,6 +37,7 @@ import {
 } from "@t3tools/contracts";
 import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -44,6 +49,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
+import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../../lib/followUpBehavior";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   buildThreadFeed,
@@ -58,8 +64,9 @@ import {
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
 import { useEnvironmentServerConfig, useSideChats } from "../../state/entities";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
+import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";
 import { threadSubmissionAtom } from "../../state/thread-submission";
 import {
   environmentThreadDetails,
@@ -284,6 +291,12 @@ function InlineSideChatConversation(props: {
   const detail = Option.getOrNull(threadState.data);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(childRef));
   const approvalCards = useAtomValue(environmentThreadDetails.approvalCardsAtom(childRef));
+  const queueWorkflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(childRef));
+  const outboxByThreadKey = useAtomValue(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
+    : DEFAULT_FOLLOW_UP_BEHAVIOR;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useEnvironmentServerConfig(environmentId);
 
@@ -334,12 +347,38 @@ function InlineSideChatConversation(props: {
   );
 
   const activeRun = detail === null ? null : resolveActiveThreadRun(detail);
+  const activeThreadBusy =
+    threadRuntimeIsActive(child.runtime ?? null) ||
+    activeRun !== null ||
+    queueWorkflow?.activeRun != null;
+  const canSteerActiveTurn = queueWorkflow?.canPromoteToSteer === true;
   const working =
     resolveThreadListV2GlyphWorking(child, resolveThreadListV2Status(child)) ||
     (activeRun !== null &&
       (activeRun.status === "preparing" ||
         activeRun.status === "starting" ||
         activeRun.status === "running"));
+  const serverQueuedRuns = queueWorkflow?.queuedRuns ?? [];
+  const serverQueuedMessageIds = new Set(serverQueuedRuns.map((entry) => entry.messageId));
+  const localQueuedMessages = (outboxByThreadKey[childThreadKey] ?? []).filter(
+    (entry) => !serverQueuedMessageIds.has(entry.messageId),
+  );
+  const queuedItems = [
+    ...serverQueuedRuns.map((entry) => ({
+      id: `server:${entry.run.id}`,
+      statusLabel: queueWorkflow?.isHeld ? "Paused" : "Queued",
+      text: entry.text.trim(),
+      attachmentCount: entry.attachments.length,
+      refreshContext: entry.context?.sideChatRefresh !== undefined,
+    })),
+    ...localQueuedMessages.map((entry) => ({
+      id: `outbox:${entry.messageId}`,
+      statusLabel: "Queued",
+      text: entry.text.trim(),
+      attachmentCount: entry.attachments.length,
+      refreshContext: entry.refreshSideChatContext === true,
+    })),
+  ];
   const interruptibleRunId =
     activeRun !== null &&
     (activeRun.status === "preparing" ||
@@ -510,6 +549,23 @@ function InlineSideChatConversation(props: {
       return;
     }
 
+    const followUpAction = resolveComposerDispatchMode({
+      running: activeThreadBusy && canSteerActiveTurn,
+      alternateModifier: false,
+      activeTurnDefault: followUpBehavior,
+    });
+    const setupRunning = [activeRun?.status, child.runtime?.status].some(
+      (status) => status === "preparing" || status === "starting",
+    );
+    const followUpDispatchMode =
+      setupRunning || (refreshSideChatContext && activeThreadBusy)
+        ? "queue"
+        : followUpAction === "auto"
+          ? null
+          : followUpAction === "queue"
+            ? "queue"
+            : "auto";
+
     const metadata = makeQueuedMessageMetadata();
     setSending(true);
     setReplyError(null);
@@ -525,7 +581,7 @@ function InlineSideChatConversation(props: {
         snapshot.modelSelection ?? draftSettings.modelSelection ?? child.modelSelection,
       runtimeMode: snapshot.runtimeMode ?? draftSettings.runtimeMode ?? child.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      ...(working ? { dispatchMode: refreshSideChatContext ? "queue" : "auto" } : {}),
+      ...(followUpDispatchMode === null ? {} : { dispatchMode: followUpDispatchMode }),
       ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       createdAt: metadata.createdAt,
     });
@@ -646,6 +702,7 @@ function InlineSideChatConversation(props: {
           ) : null}
 
           {feedEntries.length === 0 &&
+          queuedItems.length === 0 &&
           !working &&
           displayedApprovals.length === 0 &&
           pendingUserInputs.length === 0 ? (
@@ -737,6 +794,33 @@ function InlineSideChatConversation(props: {
             }
             return null;
           })}
+
+          {queuedItems.length > 0 ? (
+            <View className="gap-1.5 pt-1">
+              {queuedItems.map((item) => (
+                <View
+                  key={item.id}
+                  className="max-w-[90%] self-end gap-1 rounded-2xl border border-border bg-subtle px-3 py-2"
+                >
+                  <View className="flex-row items-center gap-1.5">
+                    <Text className="font-t3-bold text-3xs uppercase tracking-[0.8px] text-foreground-secondary">
+                      {item.statusLabel}
+                    </Text>
+                    {item.refreshContext ? (
+                      <Text className="font-sans text-3xs text-primary-text">· Newest context</Text>
+                    ) : null}
+                  </View>
+                  {item.text.length > 0 ? (
+                    <Text className="font-sans text-sm text-foreground">{item.text}</Text>
+                  ) : item.attachmentCount > 0 ? (
+                    <Text className="font-sans text-xs text-foreground-muted">
+                      {item.attachmentCount} attachment{item.attachmentCount === 1 ? "" : "s"}
+                    </Text>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
 
           {working ? (
             <View className="flex-row items-center gap-2 py-0.5">
