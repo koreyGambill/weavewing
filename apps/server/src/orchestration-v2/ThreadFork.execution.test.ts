@@ -22,11 +22,14 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -487,6 +490,7 @@ it.effect.each([
     };
     const claude = adapter("claudeAgent");
     const target = execution === "portable_context" ? adapter("codex") : claude;
+    const databaseLayer = SqlitePersistence.layerMemory;
     return Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -581,19 +585,38 @@ it.effect.each([
               contextHandoffId: null,
             },
           },
-          // Reasoning is never handed off, so a portable handoff carries no history.
           {
-            id: EventId.make("fork-compact-reasoning-item"),
+            id: EventId.make("fork-compact-user-item"),
             type: "turn-item.updated",
             threadId: sourceThreadId,
             runId: sourceRunId,
             occurredAt: now,
             payload: {
               ...item,
-              id: TurnItemId.make("fork-compact-reasoning-item"),
+              id: TurnItemId.make("fork-compact-user-item"),
               ordinal: 1,
-              type: "reasoning",
-              text: "Private reasoning",
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              inputIntent: "turn_start",
+              messageId: userMessageId,
+              text: "Source request",
+              attachments: [],
+            },
+          },
+          {
+            id: EventId.make("fork-compact-assistant-item"),
+            type: "turn-item.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              ...item,
+              id: TurnItemId.make("fork-compact-assistant-item"),
+              ordinal: 2,
+              type: "assistant_message",
+              messageId: MessageId.make("fork-compact-assistant-message"),
+              text: "Source answer",
               streaming: false,
             },
           },
@@ -621,12 +644,21 @@ it.effect.each([
         createdBy: "user",
         creationSource: "web",
       });
+      // The handoff names these items, but none of them can be read back for delivery.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${sourceThreadId}`;
       yield* worker.drain();
 
       const projection = yield* orchestrator.getThreadProjection(targetThreadId);
       if (execution === "portable_context") {
         assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
-        assert.deepEqual(projection.contextHandoffs[0]?.history?.sources, []);
+        assert.deepEqual(
+          projection.contextHandoffs[0]?.history?.sources?.flatMap((source) => source.itemIds),
+          [
+            TurnItemId.make("fork-compact-user-item"),
+            TurnItemId.make("fork-compact-assistant-item"),
+          ],
+        );
       } else {
         assert.isEmpty(projection.contextHandoffs);
       }
@@ -639,11 +671,16 @@ it.effect.each([
       assert.deepEqual(opened, rejected ? [] : [target.instanceId]);
     }).pipe(
       Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: `fork-compact-${execution}` },
-          ProviderAdapterRegistry.layerFromAdapters(
-            target === claude ? [claude] : [claude, target],
+        Layer.merge(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: `fork-compact-${execution}` },
+            ProviderAdapterRegistry.layerFromAdapters(
+              target === claude ? [claude] : [claude, target],
+            ),
+            // Turn start must wait until the source items are gone.
+            { databaseLayer, runEffectWorker: false },
           ),
+          databaseLayer,
         ),
       ),
     );

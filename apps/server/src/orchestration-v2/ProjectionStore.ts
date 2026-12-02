@@ -436,27 +436,6 @@ export interface ProjectionRecordFilter {
   };
 }
 
-// A fork inherits its source's history before it has messages of its own,
-// unless its portable handoff carries none of that history.
-const inheritsForkConversation = ({
-  thread,
-  contextTransfers,
-  contextHandoffs,
-}: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers" | "contextHandoffs">) => {
-  if (thread.forkedFrom?.type !== "run") return false;
-  const resolution = contextTransfers.find(
-    (transfer) => transfer.type === "fork" && transfer.targetThreadId === thread.id,
-  )?.resolution;
-  return (
-    resolution?.strategy !== "portable_context" ||
-    contextHandoffs.some(
-      (handoff) =>
-        handoff.id === resolution.contextHandoffId &&
-        (handoff.history?.messages ?? handoff.history?.sources ?? []).length > 0,
-    )
-  );
-};
-
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
   "thread" | "updatedAt" | "visibleTurnItems"
@@ -5493,6 +5472,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const javascriptTrimWhitespace =
       " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
+    // A fork inherits its source's history before it has messages of its own, unless its portable
+    // handoff names none of that history that can still be read.
+    const inheritsForkConversation = Effect.fn("ProjectionStore.inheritsForkConversation")(
+      function* ({
+        thread,
+        contextTransfers,
+        contextHandoffs,
+      }: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers" | "contextHandoffs">) {
+        if (thread.forkedFrom?.type !== "run") return false;
+        const resolution = contextTransfers.find(
+          (transfer) => transfer.type === "fork" && transfer.targetThreadId === thread.id,
+        )?.resolution;
+        if (resolution?.strategy !== "portable_context") return true;
+        const history = contextHandoffs.find(
+          (handoff) => handoff.id === resolution.contextHandoffId,
+        )?.history;
+        if (history?.messages !== undefined) return history.messages.length > 0;
+        for (const source of history?.sources ?? []) {
+          const [row] = yield* sql<{ readonly present: number }>`
+            SELECT EXISTS(
+              SELECT 1 FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${source.threadId}
+                AND turn_item_id IN (SELECT value FROM json_each(${encodeIdList(source.itemIds)}))
+            ) AS present
+          `;
+          if (row?.present === 1) return true;
+        }
+        return false;
+      },
+    );
+
     const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (threadId, runId) =>
       sql
         .withTransaction(
@@ -5603,7 +5613,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 previousUserMessageAt === null ? null : DateTime.makeUnsafe(previousUserMessageAt),
               hasConversation:
                 conversation[0]?.present === 1 ||
-                inheritsForkConversation({ thread, contextTransfers, contextHandoffs }),
+                (yield* inheritsForkConversation({ thread, contextTransfers, contextHandoffs })),
               thread,
               runs,
               attempts,
