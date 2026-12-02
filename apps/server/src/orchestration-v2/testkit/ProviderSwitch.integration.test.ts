@@ -3030,7 +3030,7 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live.each(["steer", "auto"] as const)(
-    "queues a %s send that picks another provider until the running command's turn ends",
+    "queues a %s send that picks another provider and keeps it off the running command's turn",
     (deliveryIntent) =>
       Effect.gen(function* () {
         const key = `switch-during-run-${deliveryIntent}`;
@@ -3140,6 +3140,34 @@ describe("orchestration v2 provider switching", () => {
             "running",
           );
           assert.equal(waiting.thread.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+          // Send now would steer it into the running turn, which only a restart could take.
+          const sentNow = yield* orchestrator
+            .dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make(`command:${key}:send-now`),
+              threadId: switchThreadId,
+              queuedRunId: waiting.runs[1]!.id,
+              targetRunId: waiting.runs[0]!.id,
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(sentNow, Orchestrator.OrchestratorDispatchError);
+          yield* worker.drain();
+          const afterSendNow = yield* orchestrator.getThreadProjection(switchThreadId);
+          assert.deepEqual(
+            afterSendNow.runs.map((run) => [run.providerInstanceId, run.status]),
+            [
+              [CODEX_MODEL_SELECTION.instanceId, "running"],
+              [CLAUDE_MODEL_SELECTION.instanceId, "queued"],
+            ],
+          );
+          assert.lengthOf(
+            afterSendNow.attempts.filter((attempt) => attempt.runId === waiting.runs[0]!.id),
+            1,
+          );
+          assert.equal(
+            afterSendNow.turnItems.find((item) => item.id === commandItemId)?.status,
+            "running",
+          );
           yield* Deferred.succeed(release, undefined);
           yield* worker.drain();
           yield* waitForIdle(switchThreadId);
