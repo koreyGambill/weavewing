@@ -624,11 +624,13 @@ export function useComposerSend(input: ComposerSendInput) {
             runtimeMode,
             interactionMode: DEFAULT_INTERACTION_MODE,
             dispatchMode: "queue",
+            ...(contextCarry === undefined ? {} : { contextCarry }),
             createdAt: new Date().toISOString(),
           },
         },
         composerDraftTarget,
       );
+      if (contextCarry !== undefined) setComposerContextCarry(composerDraftTarget, null);
       return;
     }
     if (
