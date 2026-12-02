@@ -195,12 +195,8 @@ export function contextCarryLabel(carry: OrchestrationV2ContextCarry | undefined
 }
 
 /**
- * The carry a send names while a provider switch is pending: the chosen one, else the whole
- * conversation. Whole goes on the wire because servers carry messages first for a send without a
- * carry. Undefined when no switch is pending or the server cannot honor a carry.
- *
- * @example
- * contextCarryForSend({ pending: true, chosen: undefined, capabilities }); // { mode: "whole" }
+ * The carry a pending switch's send names, else undefined. With no choice it names whole, because
+ * servers carry messages first for a send without a carry.
  */
 export function contextCarryForSend(input: {
   readonly pending: boolean;
