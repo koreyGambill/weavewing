@@ -299,8 +299,6 @@ export const XwingRestoreResult = Schema.Struct({
   environmentId: XwingEnvironmentId,
   outcome: Schema.Literals(["restored", "alreadyActive"]),
   rootPath: Schema.String,
-  /** The environment is active again, but reinstalling its dependencies failed. */
-  installFailed: Schema.optional(Schema.Boolean),
 });
 export type XwingRestoreResult = typeof XwingRestoreResult.Type;
 

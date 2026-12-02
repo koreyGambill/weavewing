@@ -361,40 +361,6 @@ fi
   );
 
   it.effect.skipIf(windowsHost)(
-    "restores with dependencies and reports a failed install while the environment is active",
-    () =>
-      Effect.gen(function* () {
-        const entry = (status: string) =>
-          `{"kind":"environment","id":"${ID}","status":"${status}","path":"${ROOT}"}\n`;
-        const installFailure = { out: `${ROOT}\n`, err: "pnpm install: token=hunter2\n", code: 1 };
-        const partial = yield* withFakeXwing([
-          { out: entry("archived") },
-          installFailure,
-          { out: entry("active") },
-        ]);
-        const failed = yield* withFakeXwing([
-          { out: entry("archived") },
-          { err: "error: restore: disk full\n", code: 1 },
-          { out: entry("archived") },
-        ]);
-
-        const restored = yield* partial.service.restore({ id: ID });
-        expect(yield* partial.argv(2)).toEqual(["env", "restore", "--session", ID, "--install"]);
-        expect(restored).toEqual({
-          environmentId: ID,
-          outcome: "restored",
-          rootPath: ROOT,
-          installFailed: true,
-        });
-        expect(JSON.stringify(restored)).not.toContain("hunter2");
-        expect(yield* Effect.flip(failed.service.restore({ id: ID }))).toMatchObject({
-          operation: "restore",
-          category: "failed",
-        });
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
     "treats an unreadable hold list as a failure, not as no holds",
     () =>
       Effect.gen(function* () {

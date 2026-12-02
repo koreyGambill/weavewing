@@ -42,7 +42,6 @@ import { Input } from "../ui/input";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { toastManager } from "../ui/toast";
 import { APP_BASE_NAME } from "~/branding";
 
 /** A branch name suggested from an environment name; Xwing's own default can be invalid. */
@@ -727,15 +726,7 @@ export function RestoreControl({
             input: { xwingEnvironmentId },
           });
           setPending(false);
-          if (result._tag !== "Success") return;
-          if (result.value.installFailed) {
-            toastManager.add({
-              type: "warning",
-              title: "Environment restored without its dependencies",
-              description: "Reinstalling them failed. Run the project's install command in it.",
-            });
-          }
-          onRestored();
+          if (result._tag === "Success") onRestored();
         }}
       >
         {pending ? "Restoring…" : "Restore environment"}

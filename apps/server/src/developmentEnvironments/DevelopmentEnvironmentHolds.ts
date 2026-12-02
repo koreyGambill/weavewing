@@ -4,20 +4,18 @@ import {
   type OrchestrationV2DomainEvent,
   XwingEnvironmentId,
   type XwingListedHold,
-  type XwingOperationError,
-  type XwingRestoreResult,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- hold keys are pure digests cleanup recomputes.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -54,6 +52,14 @@ const holdLabel = (title: string) =>
 export const RECONCILE_DEBOUNCE = Duration.seconds(2);
 /** How often reconcile runs without a change, so a failed Xwing call heals. */
 export const RECONCILE_INTERVAL = Duration.minutes(5);
+/** How long `follow` waits before retrying after the given number of passes Xwing failed. */
+export const reconcileRetryDelay = (failures: number) =>
+  Duration.millis(
+    Math.min(
+      Duration.toMillis(RECONCILE_INTERVAL),
+      Duration.toMillis(RECONCILE_DEBOUNCE) * 2 ** failures,
+    ),
+  );
 
 // Changes that can start or end a thread's claim on an environment.
 const changesHolds = (event: OrchestrationV2DomainEvent) => {
@@ -80,7 +86,7 @@ export interface DevelopmentEnvironmentHoldBinding {
 }
 
 /**
- * Owns this server's Xwing holds and serializes binding, cleanup and restore per environment.
+ * Owns this server's Xwing holds and serializes binding and cleanup per environment.
  * `reconcile` makes Xwing's holds match the threads that should hold an environment; `retain`
  * holds a new binding at once, before the next reconcile runs.
  */
@@ -113,26 +119,32 @@ export class DevelopmentEnvironmentHolds extends Context.Service<
     /**
      * Runs reconcile until interrupted: once at once, again shortly after an event or request
      * that can change holds, and every `RECONCILE_INTERVAL` otherwise. One pass runs at a time.
+     * While Xwing cannot be read, passes retry after `reconcileRetryDelay` instead.
      */
     readonly follow: <E>(
       events: Stream.Stream<OrchestrationV2DomainEvent, E>,
     ) => Effect.Effect<never>;
-    /**
-     * Restores an archived environment with its dependencies. Concurrent callers for one
-     * environment share a single restore, and a restore that succeeds requests a reconcile.
-     */
-    readonly restore: (
-      xwingEnvironmentId: XwingEnvironmentId,
-    ) => Effect.Effect<XwingRestoreResult, XwingOperationError>;
-    /** Waits for a restore of the environment that is in progress, if any. */
-    readonly awaitRestore: (xwingEnvironmentId: string) => Effect.Effect<void>;
   }
 >()("t3/developmentEnvironments/DevelopmentEnvironmentHolds") {}
 
 const decodeXwingEnvironmentId = Schema.decodeUnknownOption(XwingEnvironmentId);
 
-const sameKeys = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.length === b.length && a.every((key) => b.includes(key));
+const sameKeys = (a: ReadonlySet<string>, b: ReadonlyArray<string>) =>
+  a.size === b.length && b.every((key) => a.has(key));
+
+const groupBy = <A, B>(
+  items: ReadonlyArray<A>,
+  key: (item: A) => string,
+  value: (item: A) => B,
+) => {
+  const groups = new Map<string, Array<B>>();
+  for (const item of items) {
+    const group = groups.get(key(item));
+    if (group === undefined) groups.set(key(item), [value(item)]);
+    else group.push(value(item));
+  }
+  return groups;
+};
 
 const make = Effect.gen(function* () {
   const operations = yield* XwingOperations.XwingOperations;
@@ -141,7 +153,6 @@ const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironmentIdentity;
   const locks = yield* KeyedLock.make<string>();
   const requests = yield* Queue.sliding<void>(1);
-  const restores = new Map<string, Deferred.Deferred<XwingRestoreResult, XwingOperationError>>();
   const owner = Effect.map(identity.getEnvironmentId, holdOwner);
 
   // Callers hold the environment's lock.
@@ -191,25 +202,30 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Callers hold the environment's lock. Reads what should hold it again, since a release or a
-  // binding may have committed after the pass read it.
+  // Callers hold the environment's lock. A restore and a binding may have committed since the pass
+  // read Xwing, so the environment's status, holds and threads are read again here.
   const reconcileEnvironment = Effect.fnUntraced(function* (
     id: XwingEnvironmentId,
-    active: boolean,
+    catalogActive: boolean,
     listed: ReadonlyArray<XwingListedHold>,
   ) {
     const ownHolds = yield* owner;
+    const fresh = yield* Effect.result(operations.listHolds({ id, owner: ownHolds }));
+    // Xwing cannot list the holds of an environment it no longer has; those holds only go.
+    if (Result.isFailure(fresh) && catalogActive) return yield* fresh.failure;
+    let held = Result.isSuccess(fresh) ? fresh.success : listed;
+    const active =
+      held.length > 0 ? held.every((hold) => hold.environmentStatus === "active") : catalogActive;
     const bindings = active
       ? yield* projections.listDevelopmentEnvironmentHoldBindings({ xwingEnvironmentId: id })
       : [];
-    let held = active ? yield* operations.listHolds({ id, owner: ownHolds }) : listed;
     let wanted = new Set(bindings.map((binding) => holdKey(binding.threadId)));
     // Registering before releasing keeps a thread whose launch key gives way to its own key held.
     for (const binding of bindings) {
       if (held.some((hold) => hold.key === holdKey(binding.threadId))) continue;
       const { registered } = yield* register(binding);
       if (registered.hold.environmentStatus !== "active") {
-        // Archived after the catalog was read; holding the archive would keep it forever.
+        // Archived after the holds were read; holding the archive would keep it forever.
         wanted = new Set();
         held = yield* operations.listHolds({ id, owner: ownHolds });
         break;
@@ -221,27 +237,31 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const reconcile = Effect.gen(function* () {
+  // False when Xwing could not be read, so `follow` backs off. A failure in one environment is
+  // logged and retried by the next pass without delaying changes elsewhere.
+  const reconcilePass = Effect.gen(function* () {
     const ownHolds = yield* owner;
     const desired = yield* projections.listDevelopmentEnvironmentHoldBindings();
     const statuses = new Map<string, string>(
       (yield* catalog.list()).map((environment) => [environment.id, environment.status]),
     );
     const actual = yield* operations.listHolds({ owner: ownHolds });
-    const ids = new Set([
-      ...desired.map((binding) => binding.xwingEnvironmentId),
-      ...actual.map((hold) => hold.environmentId as string),
-    ]);
-    for (const raw of ids) {
+    const wantedBy = groupBy(
+      desired,
+      (binding) => binding.xwingEnvironmentId,
+      (binding) => holdKey(binding.threadId),
+    );
+    const listedBy = groupBy(
+      actual,
+      (hold) => hold.environmentId,
+      (hold) => hold,
+    );
+    for (const raw of new Set([...wantedBy.keys(), ...listedBy.keys()])) {
       const id = decodeXwingEnvironmentId(raw);
       if (Option.isNone(id)) continue;
       const active = statuses.get(raw) === "active";
-      const listed = actual.filter((hold) => hold.environmentId === raw);
-      const wanted = active
-        ? desired
-            .filter((binding) => binding.xwingEnvironmentId === raw)
-            .map((binding) => holdKey(binding.threadId))
-        : [];
+      const listed = listedBy.get(raw) ?? [];
+      const wanted = new Set(active ? (wantedBy.get(raw) ?? []) : []);
       if (
         sameKeys(
           wanted,
@@ -259,12 +279,17 @@ const make = Effect.gen(function* () {
         });
       }
     }
+    return true;
   }).pipe(
     Effect.catch((cause) =>
-      Effect.logWarning("Development environment holds were not reconciled", cause),
+      Effect.logWarning("Development environment holds were not reconciled", cause).pipe(
+        Effect.as(false),
+      ),
     ),
     Effect.withSpan("DevelopmentEnvironmentHolds.reconcile"),
   );
+
+  const reconcile = Effect.asVoid(reconcilePass);
 
   const requestReconcile = Queue.offer(requests, undefined).pipe(Effect.asVoid);
 
@@ -279,38 +304,21 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkChild,
     );
+    let failures = 0;
     return yield* Effect.forever(
-      reconcile.pipe(
-        Effect.andThen(
-          Queue.take(requests).pipe(
-            Effect.andThen(Effect.sleep(RECONCILE_DEBOUNCE)),
-            Effect.timeoutOrElse({ duration: RECONCILE_INTERVAL, orElse: () => Effect.void }),
-          ),
-        ),
-        Effect.andThen(Queue.clear(requests)),
-      ),
+      Effect.gen(function* () {
+        failures = (yield* reconcilePass) ? 0 : failures + 1;
+        // While Xwing fails, a change does not start another pass before the retry.
+        yield* failures > 0
+          ? Effect.sleep(reconcileRetryDelay(failures))
+          : Queue.take(requests).pipe(
+              Effect.andThen(Effect.sleep(RECONCILE_DEBOUNCE)),
+              Effect.timeoutOrElse({ duration: RECONCILE_INTERVAL, orElse: () => Effect.void }),
+            );
+        yield* Queue.clear(requests);
+      }),
     );
   });
-
-  const restore: DevelopmentEnvironmentHolds["Service"]["restore"] = (id) =>
-    Effect.suspend(() => {
-      const running = restores.get(id);
-      if (running !== undefined) return Deferred.await(running);
-      const done = Deferred.makeUnsafe<XwingRestoreResult, XwingOperationError>();
-      restores.set(id, done);
-      return locks.withLock(id, operations.restore({ id })).pipe(
-        Effect.tap(() => requestReconcile),
-        Effect.onExit((exit) =>
-          Effect.sync(() => restores.delete(id)).pipe(Effect.andThen(Deferred.done(done, exit))),
-        ),
-      );
-    });
-
-  const awaitRestore: DevelopmentEnvironmentHolds["Service"]["awaitRestore"] = (id) =>
-    Effect.suspend(() => {
-      const running = restores.get(id);
-      return running === undefined ? Effect.void : Effect.ignore(Deferred.await(running));
-    });
 
   return DevelopmentEnvironmentHolds.of({
     owner,
@@ -319,8 +327,6 @@ const make = Effect.gen(function* () {
     reconcile,
     requestReconcile,
     follow,
-    restore,
-    awaitRestore,
   });
 });
 

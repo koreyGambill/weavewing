@@ -88,6 +88,7 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
      * Brings back a bound thread's missing checkout through Xwing: restores an archived
      * environment, and re-adds the repository on `branch` when an active one lacks its checkout.
      * Succeeds only when the checkout is back at `checkoutPath`; never moves the thread.
+     * `restored` says the environment was archived, so its dependencies need setting up again.
      */
     readonly recover: (input: {
       readonly xwingEnvironmentId: string;
@@ -95,12 +96,10 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
       readonly workspaceRoot: string;
       readonly checkoutPath: string;
       readonly branch: string | null;
-    }) => Effect.Effect<void, DevelopmentEnvironmentCheckoutRecoveryError>;
-    /**
-     * Whether a `recover` restored the environment without reinstalling its dependencies since
-     * the last call, so the next turn there can tell the user once.
-     */
-    readonly takeInstallFailure: (xwingEnvironmentId: string) => Effect.Effect<boolean>;
+    }) => Effect.Effect<
+      { readonly restored: boolean },
+      DevelopmentEnvironmentCheckoutRecoveryError
+    >;
   }
 >()("t3/developmentEnvironments/DevelopmentEnvironmentCheckouts") {}
 
@@ -144,7 +143,6 @@ const makeXwing = Effect.gen(function* () {
   const xwing = yield* XwingEnvironments.XwingEnvironments;
   const operations = yield* XwingOperations.XwingOperations;
   const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
-  const installFailures = new Set<string>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { canonical, repositoryOf } = yield* makeGitCheckoutLookup;
@@ -317,17 +315,14 @@ const makeXwing = Effect.gen(function* () {
         );
     const id = decodeXwingEnvironmentId(input.xwingEnvironmentId);
     if (Option.isNone(id)) return yield* refused("environment-missing");
-    // An environment can turn active while its restore still reinstalls dependencies.
-    yield* holds.awaitRestore(id.value);
     const environment = (yield* xwing.list().pipe(Effect.catch(refusedFrom("not-restored")))).find(
       (entry) => entry.id === id.value,
     );
     if (environment === undefined) return yield* refused("environment-missing");
-    if (environment.status === "archived") {
-      const restored = yield* holds
-        .restore(id.value)
-        .pipe(Effect.catch(refusedFrom("not-restored")));
-      if (restored.installFailed) installFailures.add(id.value);
+    const restored = environment.status === "archived";
+    if (restored) {
+      yield* operations.restore({ id: id.value }).pipe(Effect.catch(refusedFrom("not-restored")));
+      yield* holds.requestReconcile;
     }
     const target = { xwingEnvironmentId: id.value, workspaceRoot: input.workspaceRoot };
     const { branch } = input;
@@ -347,19 +342,10 @@ const makeXwing = Effect.gen(function* () {
     if (path.resolve(recovered.checkoutPath) !== path.resolve(input.checkoutPath)) {
       return yield* refused("checkout-moved");
     }
+    return { restored };
   });
 
-  const takeInstallFailure: DevelopmentEnvironmentCheckouts["Service"]["takeInstallFailure"] = (
-    xwingEnvironmentId,
-  ) => Effect.sync(() => installFailures.delete(xwingEnvironmentId));
-
-  return DevelopmentEnvironmentCheckouts.of({
-    resolve,
-    list,
-    listAll,
-    recover,
-    takeInstallFailure,
-  });
+  return DevelopmentEnvironmentCheckouts.of({ resolve, list, listAll, recover });
 });
 
 /** Resolves checkouts through this machine's Xwing CLI. */

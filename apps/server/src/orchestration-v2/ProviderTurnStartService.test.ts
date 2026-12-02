@@ -92,6 +92,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as Discovery from "../developmentEnvironments/DevelopmentEnvironmentDiscovery.ts";
 import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedFolders from "../project/ManagedProjectFolders.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
@@ -126,6 +127,7 @@ function startWithMissingWorktree(
   xwingEnvironmentId?: string,
   worktreeProvider: "t3" | "xwing" | "off" = "t3",
   recover?: DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts["Service"]["recover"],
+  runSetupScript?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"],
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_projection_failure");
   const runId = RunId.make("run_provider_turn_start_projection_failure");
@@ -262,6 +264,11 @@ function startWithMissingWorktree(
           : Layer.mock(DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts)({
               recover,
             }),
+        runSetupScript === undefined
+          ? Layer.empty
+          : Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+              runForThread: runSetupScript,
+            }),
       ),
     ),
   );
@@ -381,7 +388,7 @@ it.each([
     const worktreePath = "/tmp/xwing/envs/3/provider-turn-start-project";
     const recover = vi.fn(() =>
       recovered
-        ? Effect.void
+        ? Effect.succeed({ restored: false })
         : Effect.fail(
             new DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckoutRecoveryError({
               xwingEnvironmentId: "0123abcd",
@@ -415,6 +422,47 @@ it.each([
         "Its branch 'feature/restore' remains in the project repository; the thread was not moved",
       );
     }
+  },
+);
+
+it.each([
+  { exitCode: 0, failure: "ProjectionStoreReadError" },
+  { exitCode: 1, failure: "ProjectSetupScriptExitedError" },
+] as const)(
+  "runs the project's setup script before the turn when recovery restored an archived environment (exit $exitCode)",
+  async ({ exitCode, failure: tag }) => {
+    const worktreePath = "/tmp/xwing/envs/3/provider-turn-start-project";
+    const order: Array<string> = [];
+    const runSetupScript = vi.fn((input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput) =>
+      Effect.succeed({
+        status: "started" as const,
+        scriptId: "setup",
+        scriptName: "Setup",
+        scriptCommand: "pnpm install",
+        terminalId: "setup-setup",
+        cwd: input.worktreePath,
+        async: false,
+        completion: Effect.sync(() => {
+          order.push("setup");
+          return { exitCode, durationMs: 1 };
+        }),
+      }),
+    );
+    const harness = startWithMissingWorktree(
+      worktreePath,
+      undefined,
+      "0123abcd",
+      "xwing",
+      () => Effect.succeed({ restored: true }),
+      runSetupScript,
+    );
+    const failure = await harness.start;
+    expect(runSetupScript).toHaveBeenCalledWith(
+      expect.objectContaining({ worktreePath, observeCompletion: {} }),
+    );
+    // The turn waited for the script: a success goes on to the next read, a failure stops it.
+    expect(order).toEqual(["setup"]);
+    expect(failure.cause).toMatchObject({ _tag: tag });
   },
 );
 

@@ -15,7 +15,6 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -177,8 +176,8 @@ const makeXwing = Effect.gen(function* () {
     ]),
     holds: [] as Array<{ readonly id: string; readonly owner: string; readonly key: string }>,
     failRegisters: 0,
-    restores: 0,
-    restoreGate: undefined as Deferred.Deferred<void> | undefined,
+    failCatalog: 0,
+    afterListingAll: Effect.void as Effect.Effect<void>,
   };
   const listed = (hold: (typeof state.holds)[number]) => ({
     environmentId: XwingEnvironmentId.make(hold.id),
@@ -197,7 +196,19 @@ const makeXwing = Effect.gen(function* () {
         }),
         Layer.mock(XwingEnvironments.XwingEnvironments)({
           list: () =>
-            Effect.sync(() => [...state.statuses].map(([id, status]) => ({ id, status })) as never),
+            Effect.suspend(() => {
+              if (state.failCatalog > 0) {
+                state.failCatalog -= 1;
+                return Queue.offer(calls, "catalog failed").pipe(
+                  Effect.andThen(
+                    Effect.fail(new XwingUnavailableError({ command: "xwing", cause: "ENOENT" })),
+                  ),
+                ) as never;
+              }
+              return Effect.succeed(
+                [...state.statuses].map(([id, status]) => ({ id, status })) as never,
+              );
+            }),
         }),
         Layer.mock(XwingOperations.XwingOperations)({
           listHolds: ({ id, owner }) =>
@@ -207,7 +218,7 @@ const makeXwing = Effect.gen(function* () {
                   (hold) => (id ?? hold.id) === hold.id && (owner ?? hold.owner) === hold.owner,
                 )
                 .map(listed),
-            ),
+            ).pipe(Effect.tap(() => (id === undefined ? state.afterListingAll : Effect.void))),
           registerHold: (input) =>
             Effect.suspend(() => {
               if (state.failRegisters > 0) {
@@ -237,13 +248,6 @@ const makeXwing = Effect.gen(function* () {
                   held.id !== input.id || held.owner !== input.owner || held.key !== input.key,
               );
               return Queue.offer(calls, `release ${input.key}`).pipe(Effect.as({} as never));
-            }),
-          restore: ({ id }) =>
-            Effect.gen(function* () {
-              state.restores += 1;
-              if (state.restoreGate !== undefined) yield* Deferred.await(state.restoreGate);
-              state.statuses.set(id, "active");
-              return { environmentId: id, outcome: "restored" as const, rootPath: `/xwing/${id}` };
             }),
         }),
       ),
@@ -433,7 +437,7 @@ it.effect.each(["completes", "is cancelled"] as const)(
 );
 
 it.effect(
-  "follow reconciles at start, shortly after a change and on an interval, and after a restore",
+  "follow reconciles at start, shortly after a change, on an interval and on request, and backs off while Xwing fails",
   () =>
     Effect.gen(function* () {
       const xwing = yield* makeXwing;
@@ -469,44 +473,61 @@ it.effect(
         yield* TestClock.adjust(DevelopmentEnvironmentHolds.RECONCILE_INTERVAL);
         assert.equal(yield* next, `register ${DevelopmentEnvironmentHolds.holdKey(thread)}`);
 
-        // Restoring the archived environment brings back the hold its thread should have.
-        yield* holds.restore(C);
+        // A restore requests a pass, which brings back the hold its thread should have.
+        xwing.state.statuses.set(C, "active");
+        yield* holds.requestReconcile;
         yield* TestClock.adjust(DevelopmentEnvironmentHolds.RECONCILE_DEBOUNCE);
         assert.equal(yield* next, `register ${DevelopmentEnvironmentHolds.holdKey(parked)}`);
         assert.deepEqual(heldBy(xwing.state, owner, { thread, parked }), [
           `${A} thread`,
           `${C} parked`,
         ]);
+
+        // While Xwing cannot be read, changes wait for the next retry instead of starting passes.
+        xwing.state.failCatalog = 2;
+        yield* settle(thread, "follow-outage");
+        yield* TestClock.adjust(DevelopmentEnvironmentHolds.RECONCILE_DEBOUNCE);
+        assert.equal(yield* next, "catalog failed");
+        yield* settle(parked, "follow-outage-parked");
+        yield* TestClock.adjust(DevelopmentEnvironmentHolds.RECONCILE_DEBOUNCE);
+        assert.equal(yield* Queue.size(xwing.calls), 0);
+        yield* TestClock.adjust(DevelopmentEnvironmentHolds.RECONCILE_DEBOUNCE);
+        assert.equal(yield* next, "catalog failed");
+        yield* TestClock.adjust(DevelopmentEnvironmentHolds.reconcileRetryDelay(2));
+        assert.deepEqual(
+          [yield* next, yield* next].sort(),
+          [
+            `release ${DevelopmentEnvironmentHolds.holdKey(parked)}`,
+            `release ${DevelopmentEnvironmentHolds.holdKey(thread)}`,
+          ].sort(),
+        );
         yield* Fiber.interrupt(follow);
       }).pipe(Effect.provide(xwing.layer));
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("callers share one in-flight restore, and a waiter returns only after it ends", () =>
-  Effect.gen(function* () {
-    const xwing = yield* makeXwing;
-    xwing.state.statuses.set(C, "archived");
-    const gate = yield* Deferred.make<void>();
-    xwing.state.restoreGate = gate;
-    yield* Effect.gen(function* () {
-      const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
-      const order: Array<string> = [];
-      const first = yield* holds.restore(C).pipe(Effect.forkChild({ startImmediately: true }));
-      const second = yield* holds.restore(C).pipe(Effect.forkChild({ startImmediately: true }));
-      const waiter = yield* holds
-        .awaitRestore(C)
-        .pipe(
-          Effect.andThen(Effect.sync(() => order.push("waiter"))),
-          Effect.forkChild({ startImmediately: true }),
-        );
-      order.push("restore ends");
-      yield* Deferred.succeed(gate, undefined);
-      const results = [yield* Fiber.join(first), yield* Fiber.join(second)];
-      yield* Fiber.join(waiter);
+it.effect(
+  "reconcile keeps a hold a binding committed after the pass saw the environment archived",
+  () =>
+    Effect.gen(function* () {
+      const xwing = yield* makeXwing;
+      xwing.state.statuses.set(C, "archived");
+      yield* Effect.gen(function* () {
+        const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
+        const owner = yield* holds.owner;
+        const thread = yield* boundThread("recheck", C);
+        xwing.state.holds.push({ id: C, owner, key: DevelopmentEnvironmentHolds.holdKey(thread) });
+        // After the pass reads Xwing, the environment is restored and the thread binds again.
+        xwing.state.afterListingAll = Effect.suspend(() => {
+          xwing.state.afterListingAll = Effect.void;
+          xwing.state.statuses.set(C, "active");
+          return holds
+            .retain({ xwingEnvironmentId: C, threadId: thread, title: "recheck" }, Effect.void)
+            .pipe(Effect.orDie);
+        });
 
-      assert.equal(xwing.state.restores, 1);
-      assert.deepEqual(results[0], results[1]);
-      assert.deepEqual(order, ["restore ends", "waiter"]);
-    }).pipe(Effect.provide(xwing.layer));
-  }).pipe(Effect.provide(layer)),
+        yield* holds.reconcile;
+        assert.deepEqual(heldBy(xwing.state, owner, { thread }), [`${C} thread`]);
+      }).pipe(Effect.provide(xwing.layer));
+    }).pipe(Effect.provide(layer)),
 );

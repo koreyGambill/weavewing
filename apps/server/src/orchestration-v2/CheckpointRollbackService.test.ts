@@ -364,6 +364,7 @@ it.effect.each([
                     yield* fileSystem
                       .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
                       .pipe(Effect.orDie);
+                    return { restored: false };
                   }),
               }),
         ),

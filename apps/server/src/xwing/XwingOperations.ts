@@ -781,15 +781,13 @@ export const make = Effect.fn("XwingOperations.make")(function* (command = "xwin
         outcome: "alreadyActive",
         rootPath: entry.value.path,
       } satisfies XwingRestoreResult;
-    // Restore prints a path rather than JSON, so the catalog says whether it worked. A failed
-    // install still exits nonzero after the environment is back.
-    const output = yield* run("restore", ["env", "restore", "--session", id, "--install"], {
+    // Restore prints a path rather than JSON; verify the catalog after it succeeds.
+    const output = yield* run("restore", ["env", "restore", "--session", id], {
       unbounded: true,
       environmentId: id,
     });
+    if (output.code !== 0) return yield* failure("restore", output, { environmentId: id });
     const restored = yield* catalogEntry("restore", id);
-    if (output.code !== 0 && (Option.isNone(restored) || restored.value.status !== "active"))
-      return yield* failure("restore", output, { environmentId: id });
     if (Option.isNone(restored) || restored.value.status !== "active")
       return yield* new XwingOperationFailedError({
         operation: "restore",
@@ -798,17 +796,10 @@ export const make = Effect.fn("XwingOperations.make")(function* (command = "xwin
         exitCode: 0,
         cause: new Error("restored environment is not active"),
       });
-    if (output.code !== 0) {
-      yield* Effect.logWarning("Xwing restored an environment but could not reinstall it", {
-        environmentId: id,
-        cause: stderrTail(output),
-      });
-    }
     return {
       environmentId: id,
       outcome: "restored",
       rootPath: restored.value.path,
-      ...(output.code === 0 ? {} : { installFailed: true }),
     } satisfies XwingRestoreResult;
   });
 

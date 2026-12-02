@@ -9,10 +9,10 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
-import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import {
   refuseUnlessT3Worktrees,
@@ -73,8 +73,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   const checkouts = yield* Effect.serviceOption(
     DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
   );
-  const holds = yield* Effect.serviceOption(
-    DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds,
+  const setupScripts = yield* Effect.serviceOption(
+    ProjectSetupScriptRunner.ProjectSetupScriptRunner,
   );
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
@@ -194,11 +194,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       environment: NonNullable<WorktreeThread["developmentEnvironment"]>,
     ) {
       if (Option.isNone(checkouts)) return;
-      if (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) {
-        // A restore puts the checkout back before it reinstalls the dependencies.
-        if (Option.isSome(holds)) yield* holds.value.awaitRestore(environment.xwingEnvironmentId);
-        return;
-      }
+      if (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) return;
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -209,13 +205,28 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         worktreePath,
         xwingEnvironmentId: environment.xwingEnvironmentId,
       });
-      yield* checkouts.value.recover({
+      const { restored } = yield* checkouts.value.recover({
         xwingEnvironmentId: environment.xwingEnvironmentId,
         repositorySource: environment.repositorySource,
         workspaceRoot: project.workspaceRoot,
         checkoutPath: worktreePath,
         branch: thread.branch,
       });
+      // Archiving drops dependencies. Callers hold the checkout's workspace lease, so other turns
+      // there wait for the setup script as they wait for a launch's.
+      if (restored && Option.isSome(setupScripts)) {
+        yield* ProjectSetupScriptRunner.runSetupAndWait(setupScripts.value, {
+          threadId: thread.id,
+          projectId: project.id,
+          projectCwd: project.workspaceRoot,
+          worktreePath,
+          project: {
+            id: project.id,
+            workspaceRoot: project.workspaceRoot,
+            scripts: project.scripts,
+          },
+        });
+      }
     },
   );
 
@@ -263,6 +274,8 @@ export class ThreadWorktreeRestore extends Context.Service<
       | WorktreeRecreateNoBaseError
       | WorktreeProviderDisabledError
       | DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckoutRecoveryError
+      | ProjectSetupScriptRunner.ProjectSetupScriptRunnerError
+      | ProjectSetupScriptRunner.ProjectSetupScriptExitedError
     >;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
