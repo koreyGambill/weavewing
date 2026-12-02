@@ -6,7 +6,9 @@ import {
   AuthAccessWriteScope,
   type AuthClientSession,
   type AuthEnvironmentScope,
+  type AuthPairingLink,
   AuthSessionId,
+  AuthStandardClientScopes,
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -54,7 +56,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 vi.mock("@t3tools/client-runtime/rpc", () => ({ subscribeDynamic: mocks.subscribe }));
 vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: Atom.runtime(Layer.empty) }));
 vi.mock("../../state/auth", () => ({
-  authEnvironment: { accessChanges: () => oldAccess, revokeClient: {} },
+  authEnvironment: { accessChanges: () => oldAccess, revokeClient: {}, revokePairingLink: {} },
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => sessionState },
@@ -206,23 +208,45 @@ const desktop: AuthClientSession = {
 };
 const clientsSnapshot = (
   clientSessions: ReadonlyArray<AuthClientSession>,
+  pairingLinks: ReadonlyArray<AuthPairingLink> = [],
 ): AuthAccessStreamEvent => ({
   version: 1,
   revision: 1,
   type: "snapshot",
-  payload: { pairingLinks: [], clientSessions },
+  payload: { pairingLinks, clientSessions },
 });
+const LINK_EXPIRES_MS = Date.parse("2100-01-01T00:00:00.000Z");
+const fullLink: AuthPairingLink = {
+  id: "fixture-link-full",
+  scopes: [],
+  permissions: [...AuthStandardClientScopes],
+  subject: "fixture-link-subject",
+  label: "Fixture invite 192.0.2.20",
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(LINK_EXPIRES_MS),
+};
+const connectLink: AuthPairingLink = {
+  ...fullLink,
+  id: "fixture-link-connect",
+  connectDeviceRequest: { verificationCode: "ABCD-EFGH" },
+};
+const expiredLink: AuthPairingLink = {
+  ...fullLink,
+  id: "fixture-link-expired",
+  expiresAt: DateTime.makeUnsafe(1),
+};
 const grant = (...permissions: AuthEnvironmentScope[]) =>
   AsyncResult.success<SessionGrant>({ authenticated: true, permissions });
 const revalidating = (...permissions: AuthEnvironmentScope[]) =>
   AsyncResult.success<SessionGrant>({ authenticated: true, permissions }, { waiting: true });
 
-async function renderClients() {
+async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.revoke.mockReset();
   mocks.confirm.mockReset();
   mocks.alert.mockReset();
   mocks.focused = true;
+  mocks.subscribe.mockClear();
   // Each transport replays its own snapshot, then whatever the test pushes.
   const later = new Map<RpcSession, PromiseWithResolvers<AuthAccessStreamEvent>>();
   mocks.subscribe.mockImplementation(
@@ -233,7 +257,7 @@ async function renderClients() {
       return Stream.unwrap(
         makeInput(transport).pipe(
           Effect.as(
-            Stream.succeed(clientsSnapshot([phone, desktop])).pipe(
+            Stream.succeed(clientsSnapshot([phone, desktop], pairingLinks)).pipe(
               Stream.concat(Stream.fromEffect(Effect.promise(() => next.promise))),
               Stream.concat(Stream.never),
             ),
@@ -267,18 +291,24 @@ async function renderClients() {
   await vi.waitFor(() => expect(container.textContent).toContain("Safari on macOS"));
   const revokeButton = () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Revoke Safari on macOS"]');
-  const requestRevoke = async (): Promise<ConfirmRequest> => {
-    await act(() => revokeButton()?.click());
+  const linkRevokeButtons = () =>
+    container.querySelectorAll<HTMLButtonElement>('button[aria-label$="pairing link"]');
+  const confirmAfter = async (press: () => void): Promise<ConfirmRequest> => {
+    await act(press);
     const request = mocks.confirm.mock.lastCall?.[0];
     if (request === undefined) throw new Error("No confirmation was shown.");
     return request;
   };
+  const requestRevoke = () => confirmAfter(() => revokeButton()?.click());
+  const requestLinkRevoke = () => confirmAfter(() => linkRevokeButtons()[0]?.click());
   return {
     registry,
     container,
     connect,
     revokeButton,
     requestRevoke,
+    linkRevokeButtons,
+    requestLinkRevoke,
     push: (event: AuthAccessStreamEvent) => later.get(current)?.resolve(event),
     [Symbol.asyncDispose]: async () => {
       await act(() => root.unmount());
@@ -433,4 +463,66 @@ it("reports a failed revoke with neutral copy", async () => {
     ),
   );
   expect(view.revokeButton()?.disabled).toBe(false);
+});
+
+it("reads clients and unused links through one access subscription, leaving Connect requests to their prompt", async () => {
+  await using view = await renderClients([connectLink, expiredLink, fullLink]);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+  expect(view.container.textContent).toContain("Full access");
+  expect(view.linkRevokeButtons()).toHaveLength(1);
+  expect(view.container.textContent).not.toContain("Fixture invite");
+  expect(view.container.textContent).not.toContain("fixture-link");
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  expect(view.linkRevokeButtons()).toHaveLength(0);
+  expect(view.container.textContent).toContain("Full access");
+});
+
+it("revokes the exact unused link once per confirmation without naming its label", async () => {
+  await using view = await renderClients([fullLink]);
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestLinkRevoke();
+  expect(request.title).toBe("Revoke this pairing link?");
+  expect(request.message).toContain("Fixture host");
+  expect(request.message).not.toContain("Fixture invite");
+  expect(request.message).not.toContain("192.0.2.20");
+
+  await act(() => {
+    request.onConfirm();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { id: fullLink.id },
+  });
+});
+
+it("sends no link revoke once the link turns into a Connect request", async () => {
+  await using view = await renderClients([fullLink]);
+  const request = await view.requestLinkRevoke();
+  await act(() =>
+    view.push({
+      version: 1,
+      revision: 2,
+      type: "pairingLinkUpserted",
+      payload: { ...connectLink, id: fullLink.id },
+    }),
+  );
+  await vi.waitFor(() => expect(view.linkRevokeButtons()).toHaveLength(0));
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends no link revoke once the link expired or the manage grant is gone", async () => {
+  await using view = await renderClients([fullLink]);
+  const lost = await view.requestLinkRevoke();
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  await act(() => lost.onConfirm());
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
+  const expired = await view.requestLinkRevoke();
+  using _now = vi.spyOn(Date, "now").mockReturnValue(LINK_EXPIRES_MS);
+  await act(() => expired.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
 });

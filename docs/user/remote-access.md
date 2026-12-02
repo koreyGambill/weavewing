@@ -669,9 +669,11 @@ this machine confirms what arrived.
 **Settings → Environments** lists who comes in to each server, the pairing
 links it has handed out, and what it reaches elsewhere. With full access to a
 server, remove a device or link there, or revoke an unused pairing link to
-prevent new pairings. On mobile, open an environment, choose **Show clients** under
-**Clients with access**, and tap **Revoke** on another client; it must pair again to
-reconnect. **Devices** lists your phones, browsers and outside agents
+prevent new pairings. On mobile, open an environment, choose **Show clients and
+links** under **Clients with access**, and tap **Revoke** on another client; it must
+pair again to reconnect. **Unused pairing links** below it shows each link's
+permissions and age, and **Revoke** there stops new pairings with that link. A
+T3 Connect device waiting for approval stays in its approval prompt. **Devices** lists your phones, browsers and outside agents
 with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
 `weavewing auth --help`.

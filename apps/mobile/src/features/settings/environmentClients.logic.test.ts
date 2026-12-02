@@ -1,7 +1,9 @@
 import {
   AuthAccessStreamError,
   type AuthClientSession,
+  type AuthPairingLink,
   AuthSessionId,
+  AuthStandardClientScopes,
   EnvironmentAuthorizationError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -10,7 +12,13 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { clientSessionExpiry, environmentClientsView } from "./environmentClients.logic";
+import {
+  clientSessionExpiry,
+  environmentClientsView,
+  environmentPairingLinkRows,
+  msUntilNextPairingLinkExpiry,
+  pairingLinksExpiredThrough,
+} from "./environmentClients.logic";
 
 const NOW_MS = 1_780_315_200_000;
 const DAY_MS = 86_400_000;
@@ -135,5 +143,55 @@ describe("clientSessionExpiry", () => {
     { expiresIn: 0, label: "Expired", nextChangeInMs: null },
   ])("reports the next display boundary for $label", ({ expiresIn, label, nextChangeInMs }) => {
     expect(clientSessionExpiry(NOW_MS + expiresIn, NOW_MS)).toEqual({ label, nextChangeInMs });
+  });
+});
+
+function link(overrides: Partial<AuthPairingLink> = {}): AuthPairingLink {
+  return {
+    id: "link-fixture",
+    scopes: [],
+    permissions: [...AuthStandardClientScopes],
+    subject: "subject-fixture",
+    label: "Fixture invite",
+    createdAt: DateTime.makeUnsafe(NOW_MS - 60_000),
+    expiresAt: DateTime.makeUnsafe(NOW_MS + 600_000),
+    ...overrides,
+  };
+}
+
+describe("environmentPairingLinkRows", () => {
+  it("lists unused links newest first with a grant summary, leaving Connect requests out", () => {
+    const rows = environmentPairingLinkRows(
+      [
+        link({ id: "older", createdAt: DateTime.makeUnsafe(NOW_MS - 120_000) }),
+        link({
+          id: "view",
+          permissions: ["orchestration:read", "filesystem:read", "terminal:read"],
+        }),
+        link({ id: "custom", permissions: ["orchestration:read", "access:write"] }),
+        link({ id: "connect", connectDeviceRequest: { verificationCode: "ABCD-EFGH" } }),
+        link({ id: "expired", expiresAt: DateTime.makeUnsafe(NOW_MS) }),
+      ],
+      NOW_MS,
+    );
+    expect(rows.map((row) => [row.key, row.access])).toEqual([
+      ["view", "View only"],
+      ["custom", "Custom access"],
+      ["older", "Full access"],
+    ]);
+  });
+
+  it("changes its expiry cutoff only when a link expires", () => {
+    const links = [
+      link({ id: "soon", expiresAt: DateTime.makeUnsafe(NOW_MS + 1_000) }),
+      link({ id: "later", expiresAt: DateTime.makeUnsafe(NOW_MS + 5_000) }),
+    ];
+    expect(pairingLinksExpiredThrough(links, NOW_MS)).toBe(0);
+    expect(msUntilNextPairingLinkExpiry(links, NOW_MS)).toBe(1_000);
+    const cutoff = pairingLinksExpiredThrough(links, NOW_MS + 2_000);
+    expect(cutoff).toBe(NOW_MS + 1_000);
+    expect(pairingLinksExpiredThrough(links, NOW_MS + 4_000)).toBe(cutoff);
+    expect(environmentPairingLinkRows(links, cutoff).map((row) => row.key)).toEqual(["later"]);
+    expect(msUntilNextPairingLinkExpiry(links, NOW_MS + 5_000)).toBeNull();
   });
 });

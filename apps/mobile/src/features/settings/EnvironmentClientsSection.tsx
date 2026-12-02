@@ -7,8 +7,15 @@ import {
   type EnvironmentId,
   sessionGrantsScope,
 } from "@t3tools/contracts";
-import { Atom, type AsyncResult } from "effect/reactivity";
-import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -22,7 +29,7 @@ import { authEnvironment } from "../../state/auth";
 import {
   connectedTransport,
   environmentClientsConnectionAtom,
-  useEnvironmentClientSessions,
+  useEnvironmentAccess,
 } from "../../state/environment-clients";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -31,11 +38,16 @@ import { SettingsSection } from "./components/SettingsSection";
 import {
   CLIENT_ROW_LIMIT,
   type EnvironmentClientRow,
+  type EnvironmentPairingLinkRow,
   clientSessionExpiry,
   environmentClientsView,
+  environmentPairingLinkRows,
+  isUnusedPairingLink,
+  msUntilNextPairingLinkExpiry,
+  pairingLinksExpiredThrough,
 } from "./environmentClients.logic";
 
-/** Who holds a session on this environment, read while the section is open. */
+/** Who holds a session on this environment and its unused pairing links, read while open. */
 export function EnvironmentClientsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -43,22 +55,27 @@ export function EnvironmentClientsSection(props: {
 }) {
   const [open, setOpen] = useState(false);
   const focused = useIsFocused();
+  const toggle = (
+    <SettingsActionRow
+      icon="person.2"
+      label={open ? "Hide clients and links" : "Show clients and links"}
+      onPress={() => setOpen((value) => !value)}
+    />
+  );
+  if (open && focused && props.connected) {
+    return (
+      <EnvironmentAccess
+        environmentId={props.environmentId}
+        environmentLabel={props.environmentLabel}
+        toggle={toggle}
+      />
+    );
+  }
   return (
     <SettingsSection title="Clients with access">
-      <SettingsActionRow
-        icon="person.2"
-        label={open ? "Hide clients" : "Show clients"}
-        onPress={() => setOpen((value) => !value)}
-      />
+      {toggle}
       {open && focused ? (
-        props.connected ? (
-          <EnvironmentClients
-            environmentId={props.environmentId}
-            environmentLabel={props.environmentLabel}
-          />
-        ) : (
-          <Note text="Connect this environment to see its clients." />
-        )
+        <Note text="Connect this environment to see its clients and pairing links." />
       ) : null}
     </SettingsSection>
   );
@@ -82,26 +99,73 @@ function clientStatus(row: EnvironmentClientRow): string {
 const pendingClientRevoke = Atom.family((_environmentId: EnvironmentId) =>
   Atom.make<string | null>(null),
 );
+const pendingPairingLinkRevoke = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<string | null>(null),
+);
 
-function EnvironmentClients(props: {
+type EnvironmentAccessRead = ReturnType<typeof useEnvironmentAccess>;
+
+interface AccessListProps {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly access: EnvironmentAccessRead;
+  readonly canRevoke: boolean;
+}
+
+/** One access read shared by both lists while the section is open. */
+function EnvironmentAccess(props: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly toggle: ReactNode;
 }) {
-  const { environmentId } = props;
-  const [showAll, setShowAll] = useState(false);
+  const access = useEnvironmentAccess(props.environmentId);
+  const canRevoke = useAtomValue(
+    environmentSession.sessionStateAtom(props.environmentId),
+    grantsAccessWrite,
+  );
+  const listProps = {
+    environmentId: props.environmentId,
+    environmentLabel: props.environmentLabel,
+    access,
+    canRevoke,
+  };
+  return (
+    <>
+      <SettingsSection title="Clients with access">
+        {props.toggle}
+        <EnvironmentClients {...listProps} />
+      </SettingsSection>
+      {access.result._tag === "Success" ? (
+        <SettingsSection title="Unused pairing links">
+          <EnvironmentPairingLinks {...listProps} />
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+}
+
+interface RevokeRequest<A> {
+  readonly title: string;
+  readonly message: string;
+  /** The exact live target, or undefined when it may no longer be revoked from here. */
+  readonly target: () => string | undefined;
+  readonly send: (target: string) => Promise<A>;
+  /** Runs only while this confirmation's list is still on the route that sent it. */
+  readonly settled: (outcome: A) => void;
+}
+
+/**
+ * A native confirmation that sends at most once, only while it is the list's latest one, and
+ * only on the focused screen and transport that loaded the list. `pending` holds the running
+ * target per environment, so it outlives a remount of the list.
+ */
+function useRevokeConfirmation(
+  environmentId: EnvironmentId,
+  transport: EnvironmentAccessRead["transport"],
+  pending: Atom.Writable<string | null>,
+) {
   const registry = useContext(RegistryContext);
   const navigation = useNavigation();
-  const { atom, transport, result, refresh } = useEnvironmentClientSessions(environmentId);
-  const view = environmentClientsView(result);
-  const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
-  const canRevoke = useAtomValue(sessionStateAtom, grantsAccessWrite);
-  // Failures stay off the console because the cause can carry request details.
-  const revokeClient = useAtomCommand(authEnvironment.revokeClient, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const pending = pendingClientRevoke(environmentId);
-  const revoking = useAtomValue(pending);
   // Each confirmation gets a number; only the latest one shown may send.
   const confirmation = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native confirmation can outlive this list; unmounting retires it so its button sends nothing
@@ -111,18 +175,18 @@ function EnvironmentClients(props: {
     },
     [],
   );
+  const isOnListRoute = () =>
+    navigation.isFocused() &&
+    transport !== null &&
+    connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) ===
+      transport;
 
-  const requestRevoke = (row: EnvironmentClientRow) => {
+  return <A,>(request: RevokeRequest<A>) => {
     if (registry.get(pending) !== null) return;
     const presented = ++confirmation.current;
-    const isOnListRoute = () =>
-      navigation.isFocused() &&
-      transport !== null &&
-      connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) ===
-        transport;
     Dialog.confirm({
-      title: `Revoke ${row.label}?`,
-      message: `${row.label} (${clientStatus(row)}) loses access to ${props.environmentLabel} and must pair again to reconnect.`,
+      title: request.title,
+      message: request.message,
       confirmText: "Revoke",
       destructive: true,
       onCancel: () => {
@@ -131,31 +195,62 @@ function EnvironmentClients(props: {
       onConfirm: () => {
         if (presented !== confirmation.current || registry.get(pending) !== null) return;
         confirmation.current += 1;
-        if (!isOnListRoute() || !grantsAccessWrite(registry.get(sessionStateAtom))) return;
-        const latest = registry.get(atom);
-        const target =
-          latest._tag === "Success"
-            ? latest.value.find((session) => session.sessionId === row.key && !session.current)
-            : undefined;
+        if (!isOnListRoute()) return;
+        const target = request.target();
         if (target === undefined) return;
         // Keep the claim while the request runs, even if the list closes.
         const release = registry.mount(pending);
-        registry.set(pending, target.sessionId);
-        void revokeClient({ environmentId, input: { sessionId: target.sessionId } }).then(
-          (outcome) => {
-            registry.set(pending, null);
-            release();
-            if (confirmation.current !== presented + 1 || !isOnListRoute()) return;
-            if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
-              Dialog.alert("Could not revoke access", "Check the client list and try again.");
-            } else if (outcome._tag === "Success" && !outcome.value.revoked) {
-              refresh();
-            }
-          },
-        );
+        registry.set(pending, target);
+        void request.send(target).then((outcome) => {
+          registry.set(pending, null);
+          release();
+          if (confirmation.current !== presented + 1 || !isOnListRoute()) return;
+          request.settled(outcome);
+        });
       },
     });
   };
+}
+
+function EnvironmentClients(props: AccessListProps) {
+  const { environmentId, access } = props;
+  const [showAll, setShowAll] = useState(false);
+  const registry = useContext(RegistryContext);
+  const view = environmentClientsView(
+    AsyncResult.map(access.result, (snapshot) => snapshot.clientSessions),
+  );
+  const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+  // Failures stay off the console because the cause can carry request details.
+  const revokeClient = useAtomCommand(authEnvironment.revokeClient, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const pending = pendingClientRevoke(environmentId);
+  const revoking = useAtomValue(pending);
+  const confirmRevoke = useRevokeConfirmation(environmentId, access.transport, pending);
+
+  const requestRevoke = (row: EnvironmentClientRow) =>
+    confirmRevoke({
+      title: `Revoke ${row.label}?`,
+      message: `${row.label} (${clientStatus(row)}) loses access to ${props.environmentLabel} and must pair again to reconnect.`,
+      target: () => {
+        if (!grantsAccessWrite(registry.get(sessionStateAtom))) return undefined;
+        const latest = registry.get(access.atom);
+        return latest._tag === "Success"
+          ? latest.value.clientSessions.find(
+              (session) => session.sessionId === row.key && !session.current,
+            )?.sessionId
+          : undefined;
+      },
+      send: (sessionId) => revokeClient({ environmentId, input: { sessionId } }),
+      settled: (outcome) => {
+        if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+          Dialog.alert("Could not revoke access", "Check the client list and try again.");
+        } else if (outcome._tag === "Success" && !outcome.value.revoked) {
+          access.refresh();
+        }
+      },
+    });
 
   switch (view.kind) {
     case "denied":
@@ -170,7 +265,7 @@ function EnvironmentClients(props: {
           <View className="px-4 py-3">
             <Text className="text-sm text-danger-foreground">Could not load clients.</Text>
           </View>
-          <SettingsActionRow icon="arrow.clockwise" label="Try again" onPress={refresh} />
+          <SettingsActionRow icon="arrow.clockwise" label="Try again" onPress={access.refresh} />
         </>
       );
     case "list": {
@@ -183,7 +278,7 @@ function EnvironmentClients(props: {
               row={row}
               revoking={revoking === row.key}
               busy={revoking !== null}
-              onRevoke={canRevoke && !row.current ? () => requestRevoke(row) : undefined}
+              onRevoke={props.canRevoke && !row.current ? () => requestRevoke(row) : undefined}
             />
           ))}
           {shown.length < view.rows.length ? (
@@ -199,12 +294,103 @@ function EnvironmentClients(props: {
   }
 }
 
+function EnvironmentPairingLinks(props: AccessListProps) {
+  const { environmentId, access } = props;
+  const registry = useContext(RegistryContext);
+  const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+  const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const pending = pendingPairingLinkRevoke(environmentId);
+  const revoking = useAtomValue(pending);
+  const confirmRevoke = useRevokeConfirmation(environmentId, access.transport, pending);
+  const links = access.result._tag === "Success" ? access.result.value.pairingLinks : [];
+
+  // The server may not announce an expiry, so the list drops a link when its time passes.
+  const subscribe = (onChange: () => void) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const delayMs = msUntilNextPairingLinkExpiry(links, Date.now());
+      if (delayMs === null) return;
+      timer = setTimeout(
+        () => {
+          onChange();
+          schedule();
+        },
+        Math.min(delayMs + 1, 2_147_483_647),
+      );
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  };
+  const getExpiredThrough = () => pairingLinksExpiredThrough(links, Date.now());
+  const expiredThrough = useSyncExternalStore(subscribe, getExpiredThrough, getExpiredThrough);
+  const rows = environmentPairingLinkRows(links, expiredThrough);
+
+  const requestRevoke = (row: EnvironmentPairingLinkRow) =>
+    confirmRevoke({
+      title: "Revoke this pairing link?",
+      message: `This ${row.access.toLowerCase()} link to ${props.environmentLabel} was created ${relativeTime(row.createdAt)} ago. Nobody can pair with it after you revoke it; devices that already paired keep their access.`,
+      target: () => {
+        if (!grantsAccessWrite(registry.get(sessionStateAtom))) return undefined;
+        const latest = registry.get(access.atom);
+        const link =
+          latest._tag === "Success"
+            ? latest.value.pairingLinks.find((candidate) => candidate.id === row.key)
+            : undefined;
+        return link !== undefined && isUnusedPairingLink(link, Date.now()) ? link.id : undefined;
+      },
+      send: (id) => revokePairingLink({ environmentId, input: { id } }),
+      settled: (outcome) => {
+        if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+          Dialog.alert("Could not revoke the pairing link", "Check the list and try again.");
+        } else if (outcome._tag === "Success" && !outcome.value.revoked) {
+          access.refresh();
+        }
+      },
+    });
+
+  if (rows.length === 0) return <Note text="No unused pairing links." />;
+  return (
+    <>
+      {rows.map((row) => (
+        <PairingLinkRow
+          key={row.key}
+          row={row}
+          revoking={revoking === row.key}
+          busy={revoking !== null}
+          onRevoke={props.canRevoke ? () => requestRevoke(row) : undefined}
+        />
+      ))}
+    </>
+  );
+}
+
 function Note({ text }: { readonly text: string }) {
   return (
     <View className="px-4 py-3">
       <Text className="text-sm text-foreground-muted">{text}</Text>
     </View>
   );
+}
+
+function RevokeButton(props: {
+  readonly accessibilityLabel: string;
+  readonly revoking: boolean;
+  readonly busy: boolean;
+  readonly onRevoke: (() => void) | undefined;
+}) {
+  return props.onRevoke ? (
+    <Button
+      label="Revoke"
+      accessibilityLabel={props.accessibilityLabel}
+      tone="text"
+      loading={props.revoking}
+      disabled={props.busy}
+      onPress={props.onRevoke}
+    />
+  ) : null;
 }
 
 function ClientRow(props: {
@@ -233,24 +419,46 @@ function ClientRow(props: {
               Last connected <RelativeTime timestamp={row.lastConnectedAt} /> ago
             </>
           )}
-          <ClientExpiry expiresAtMs={row.expiresAtMs} />
+          <ExpiryLabel expiresAtMs={row.expiresAtMs} />
         </Text>
       </View>
-      {props.onRevoke ? (
-        <Button
-          label="Revoke"
-          accessibilityLabel={`Revoke ${row.label}`}
-          tone="text"
-          loading={props.revoking}
-          disabled={props.busy}
-          onPress={props.onRevoke}
-        />
-      ) : null}
+      <RevokeButton
+        accessibilityLabel={`Revoke ${row.label}`}
+        revoking={props.revoking}
+        busy={props.busy}
+        onRevoke={props.onRevoke}
+      />
     </View>
   );
 }
 
-function ClientExpiry({ expiresAtMs }: { readonly expiresAtMs: number }) {
+function PairingLinkRow(props: {
+  readonly row: EnvironmentPairingLinkRow;
+  readonly revoking: boolean;
+  readonly busy: boolean;
+  readonly onRevoke: (() => void) | undefined;
+}) {
+  const { row } = props;
+  return (
+    <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+      <View accessible className="min-w-0 flex-1 gap-1">
+        <Text className="text-base text-foreground">{row.access}</Text>
+        <Text className="text-sm text-foreground-muted">
+          Created <RelativeTime timestamp={row.createdAt} /> ago
+          <ExpiryLabel expiresAtMs={row.expiresAtMs} />
+        </Text>
+      </View>
+      <RevokeButton
+        accessibilityLabel={`Revoke ${row.access} pairing link`}
+        revoking={props.revoking}
+        busy={props.busy}
+        onRevoke={props.onRevoke}
+      />
+    </View>
+  );
+}
+
+function ExpiryLabel({ expiresAtMs }: { readonly expiresAtMs: number }) {
   const subscribe = (onChange: () => void) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
