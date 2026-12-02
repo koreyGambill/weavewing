@@ -27,11 +27,13 @@ a delta and a wider recovery handoff deliver once, in the wider record's order. 
 charges one token per three UTF-8 bytes. The native-context estimate counts accepted native input as
 text and delivered history as rendered, reading it through its sources wherever it is stored.
 
-An adapter whose protocol limits one prompt's length sets `maxPromptChars`. It bounds inline history
-only, to the room the rest of the prompt leaves, because injected history travels in its own request:
-Codex's `turn/start` accepts 1,048,576 characters, and `thread/inject_items` has no limit Weavewing
-knows of. The Codex adapter appends attachment path lines after the server assembles the prompt, so
-the bound excludes those lines.
+An adapter whose protocol limits one prompt's length sets `promptCharsLeft`, which renders the
+measured prompt as the adapter will send it, attachment path lines included, and returns the room
+left. It bounds inline history only, because injected history travels in its own request: Codex's
+`turn/start` accepts 1,048,576 characters, and `thread/inject_items` has no limit Weavewing knows of.
+The resume preflight measures the prompt without related-chat excerpts, which are read with a cutoff
+taken after the session loads, so excerpts that leave no room fail the turn instead of starting a
+fresh session.
 
 A delivery records the IDs it omitted. A record that names `sources` derives the IDs it delivered as
 its sources less those omissions, so the covered IDs are stored once; older records keep

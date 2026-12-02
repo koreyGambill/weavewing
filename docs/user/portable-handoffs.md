@@ -72,6 +72,10 @@ not need to compact manually. If the request and attachments leave too little ro
 conversation, shorten the request or select a larger-context model. Weavewing never shortens your
 request to make it fit.
 
+Weavewing reads newest context from related chats only after it has chosen the target conversation.
+When those excerpts are what leave no room, the request fails instead of moving to a fresh
+conversation. Compact the target conversation or select a larger-context model, then send it again.
+
 Recovery leaves running background work intact. Let it finish or stop it before retrying the handoff.
 
 Weavewing uses available capacity information for your selected model and options, together with
@@ -88,6 +92,6 @@ Images reserve an estimated 8,192 tokens each, independent of their file size; o
 reserve 4,096 each for their references. Existing context is estimated from saved activity when
 usage telemetry is unavailable. Known smaller windows still constrain the handoff. Codex accepts at
 most 1,048,576 characters in one request. When Codex receives history inside the request rather than
-directly, Weavewing keeps the request it assembles under that length; Codex then adds a line of a few
-hundred characters for each attachment. Image resolution, dense text such as hashes, custom models,
+directly, Weavewing keeps the whole request, including the lines that name your attachments, under
+that length. Image resolution, dense text such as hashes, custom models,
 and hidden native context can differ, so the provider may still reject an input.
