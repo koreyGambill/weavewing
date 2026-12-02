@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  EnvironmentId,
   ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
@@ -77,6 +78,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly enabled?: boolean;
     /** Share the CLI sign-in in the fixture home's ~/.gemini instead of a private profile. */
     readonly shared?: boolean;
+    readonly extraEnvironment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -165,6 +167,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     credentialKeys: ReadonlyArray<string>;
     geminiApiKey: string | undefined;
     tempDirectory: string | undefined;
+    threadId: string | undefined;
+    mcpEndpoint: string | undefined;
+    mcpAuthorization: string | undefined;
+    mcpNode: string | undefined;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
@@ -223,6 +229,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         geminiApiKey: env("GEMINI_API_KEY"),
         tempDirectory:
           environment.ANTIGRAVITY_HARNESS_PATH === undefined ? undefined : env("TMPDIR"),
+        threadId: env("T3CODE_THREAD_ID"),
+        mcpEndpoint: env("T3_ACP_MCP_ENDPOINT"),
+        mcpAuthorization: env("T3_ACP_MCP_AUTHORIZATION"),
+        mcpNode: env("T3_ACP_MCP_NODE"),
         handle,
       });
       return handle;
@@ -250,6 +260,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
       { name: "ANTIGRAVITY_HARNESS_PATH", value: "/must-not-be-used" },
       { name: "BROWSER", value: "must-not-run" },
+      ...(options.extraEnvironment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
     Effect.provide(layerInstallation),
@@ -726,6 +737,74 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(yield* fs.exists(directories.runtimeTemp)).toBe(false);
         expect(yield* fs.exists(legacyRoot)).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "forwards per-thread MCP fallback environment variables and defers HTTP MCP tools",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          extraEnvironment: [{ name: "T3_ACP_MCP_HTTP", value: "1" }],
+        });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadId = ThreadId.make("antigravity-thread-env");
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("environment-antigravity-env"),
+          threadId,
+          providerSessionId: "mcp-session-antigravity-env",
+          providerInstanceId: h.instance.instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer antigravity-thread-token",
+          browserToolsAvailable: false,
+        });
+
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          cwd: h.profileDirectory,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-antigravity-env"),
+              modelSelection,
+              runtimePolicy,
+            });
+            const opened = yield* session.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            });
+            expect(opened.nativeThreadRef?.nativeId).toBeTruthy();
+
+            const launch = h.launches.at(-1);
+            expect(launch?.threadId).toBe(threadId);
+            expect(launch?.mcpEndpoint).toBe("http://127.0.0.1:43123/mcp");
+            expect(launch?.mcpAuthorization).toBe("Bearer antigravity-thread-token");
+            expect(launch?.mcpNode).toBeTruthy();
+
+            const requests = yield* h.readRequests;
+            const sessionNew = requests.findLast((request) => request.method === "session/new");
+            expect(sessionNew?.params?.mcpServers).toEqual([
+              {
+                type: "http",
+                name: "t3-code",
+                url: "http://127.0.0.1:43123/mcp",
+                headers: [
+                  { name: "Authorization", value: "Bearer antigravity-thread-token" },
+                  { name: "t3-tool-exposure", value: "deferred" },
+                ],
+              },
+            ]);
+          }),
+        );
+        const launch = h.launches.at(-1);
+        expect(launch).toBeDefined();
+        yield* launch!.handle.exitCode.pipe(Effect.ignore);
+        expect(yield* launch!.handle.isRunning).toBe(false);
       }),
   );
 });

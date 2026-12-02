@@ -262,8 +262,9 @@ export const AntigravityDriver: ProviderDriver<
       Scope.Scope
     > {
       const { executable, profile, runtimeTempDirectory } = yield* prepareLaunch();
+      const { processEnvironment: runtimeEnvironment, ...runtimeInput } = input;
       const runtime = yield* makeAntigravityAcpRuntime({
-        ...input,
+        ...runtimeInput,
         runtimeVersion: executable.version,
         // Google sign-in is stored by `agy acp --login`; only credential methods authenticate here.
         ...(usesBrowser ? {} : { authenticateWith: auth.authMethod }),
@@ -271,8 +272,11 @@ export const AntigravityDriver: ProviderDriver<
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
-          cwd: input.cwd,
-          baseEnv: processEnvironment,
+          cwd: runtimeInput.cwd,
+          baseEnv:
+            runtimeEnvironment === undefined
+              ? processEnvironment
+              : { ...processEnvironment, ...runtimeEnvironment },
           auth,
           runtimeTempDirectory,
         }),

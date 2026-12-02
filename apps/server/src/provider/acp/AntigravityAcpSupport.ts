@@ -50,6 +50,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
    * `agy acp --login` instead, because authenticating here would open a browser on the host.
    */
   readonly authenticateWith?: AntigravityAuthMethod;
+  /** Per-thread variables (`T3CODE_THREAD_ID`, `T3_ACP_MCP_*`) merged into the spawned process env. */
+  readonly processEnvironment?: NodeJS.ProcessEnv;
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
@@ -135,9 +137,10 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const { processEnvironment: _processEnvironment, ...runtimeInput } = input;
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
-      ...input,
+      ...runtimeInput,
       ...(input.authenticateWith === undefined
         ? {}
         : { authMethodId: input.authenticateWith, authenticateEagerly: true }),
