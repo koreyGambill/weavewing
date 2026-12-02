@@ -4,6 +4,7 @@ import { View } from "react-native";
 
 import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import { cn } from "../../../lib/cn";
 import { SettingsSection } from "./SettingsSection";
 
 type TitleDraft = {
@@ -16,6 +17,7 @@ type TitleDraft = {
 /**
  * Multiline instructions saved with an explicit Save. `value` is null when the selected targets
  * disagree. Remount with a scope key so a draft never moves to another environment or project.
+ * `children` are other text generation rows, shown above the instructions.
  */
 export function ThreadTitleInstructionsSettings(props: {
   readonly value: string | null;
@@ -24,6 +26,7 @@ export function ThreadTitleInstructionsSettings(props: {
   readonly footer?: string;
   readonly trailing?: ReactNode;
   readonly onChange: (patch: ServerSettingsPatch) => Promise<boolean>;
+  readonly children?: ReactNode;
 }) {
   const [draft, setDraft] = useState<TitleDraft | null>(null);
   let activeDraft = draft;
@@ -66,7 +69,8 @@ export function ThreadTitleInstructionsSettings(props: {
   };
   return (
     <SettingsSection title="Text generation" trailing={props.trailing} footer={props.footer}>
-      <View className="gap-2 px-4 py-3">
+      {props.children}
+      <View className={cn("gap-2 px-4 py-3", props.children && "border-t border-border-subtle")}>
         <Text className="text-base text-foreground">Thread title instructions</Text>
         <Text className="text-sm text-foreground-muted">
           Appended to the prompt for new and regenerated thread titles.

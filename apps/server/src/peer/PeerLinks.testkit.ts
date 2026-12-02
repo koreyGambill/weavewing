@@ -191,6 +191,8 @@ const tailscaleAbsent = TailscaleClient.TailscaleClient.of({
   peers: Effect.fail(new TailscaleClient.TailscaleUnavailableError({ cause: "absent" })),
 });
 
+const freshServerState = ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-here-" });
+
 /**
  * The environment that links: its own database and secret store, reaching
  * peers over plain HTTP, without Tailscale unless given one. Provide it to
@@ -204,6 +206,8 @@ export const layerLinkingEnvironment = <E = never>(
     E | Layer.Error<typeof Sqlite.layerMemory>
   > = Sqlite.layerMemory,
   tailscale: TailscaleClient.TailscaleClient["Service"] = tailscaleAbsent,
+  /** Server state shared by more than one start of this environment; a fresh folder by default. */
+  config = freshServerState,
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
@@ -218,7 +222,7 @@ export const layerLinkingEnvironment = <E = never>(
         getDescriptor: Effect.succeed(descriptor),
       }),
     ),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-here-" })),
+    Layer.provide(config),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.fresh,
   );

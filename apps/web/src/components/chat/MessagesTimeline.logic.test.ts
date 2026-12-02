@@ -1154,15 +1154,15 @@ describe("deriveMessagesTimelineRows", () => {
   // T: assistant text, W: completed tool, R: reasoning, E: empty assistant message, H: HTML render.
   // Entry i starts at second i + 1; messages stream for one second.
   it.each([
-    ["TWTWT", "T0 fold(turn-1)=4s T2 fold(:part:W3)=2s T4", "T0 T2"],
-    ["WTWT", "fold(turn-1)=3s T1 fold(:part:W2)=2s T3", "T1"],
-    ["TW", "T0 fold(turn-1)=3s", ""],
-    ["TH", "T0 H1", ""],
-    ["TTWT", "T0 T1 fold(turn-1)=5s T3", "T0 T1"],
-    ["TT", "T0 T1", "T0"],
-    ["TRT", "T0 fold(turn-1)=4s T2", "T0"],
-    ["WEWT", "fold(turn-1)=5s T3", ""],
-  ])("folds only the work between text parts in %s", (pattern, expected, whileWorking) => {
+    ["TWTWT", "fold(turn-1)=6s T4"],
+    ["WTWT", "fold(turn-1)=5s T3"],
+    ["TW", "T0 fold(turn-1)=3s"],
+    ["TH", "T0 H1"],
+    ["TTWT", "fold(turn-1)=5s T3"],
+    ["TT", "fold(turn-1)=3s T1"],
+    ["TRT", "fold(turn-1)=4s T2"],
+    ["WEWT", "fold(turn-1)=5s T3"],
+  ])("folds everything but the last text part of a settled turn in %s", (pattern, expected) => {
     const runId = RunId.make("turn-1");
     const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
     const timelineEntries: TimelineEntry[] = [...pattern].map((kind, index): TimelineEntry => {
@@ -1226,12 +1226,6 @@ describe("deriveMessagesTimelineRows", () => {
         ? `fold(${row.runId.replace("turn-1", "").replace(/^$/, "turn-1")})=${row.label.replace("Worked for ", "")}`
         : row.id;
     expect(rows.map(describeRow).join(" ")).toBe(expected);
-    expect(
-      rows
-        .filter((row) => row.kind === "message" && row.whileWorking === true)
-        .map((row) => row.id)
-        .join(" "),
-    ).toBe(whileWorking);
     // Folds tile the turn, so their durations add up to the whole turn.
     const totalSeconds = rows
       .filter((row) => row.kind === "turn-fold")
@@ -1248,15 +1242,18 @@ describe("deriveMessagesTimelineRows", () => {
       });
       expect(opened.filter((row) => row.kind === "turn-fold" && row.expanded)).toHaveLength(1);
       const foldRunIds = timelineTurnFoldRunIdsByEntryId(input);
+      const lastText = timelineEntries.findLast(
+        (entry) => entry.kind === "message" && entry.message.text !== "",
+      );
       for (const entry of timelineEntries) {
         if (entry.kind === "message" && entry.message.text !== "") {
-          expect(foldRunIds.has(entry.id)).toBe(false);
+          expect(foldRunIds.has(entry.id)).toBe(entry !== lastText);
         }
       }
     }
   });
 
-  it("keeps the first assistant message visible and folds the settled work before the answer", () => {
+  it("folds the first assistant message and settled work before the answer", () => {
     const timelineEntries = [
       {
         id: "user-entry",
@@ -1331,7 +1328,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(foldRow?.label).toBe("Worked for 22s");
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
-      "assistant-first-entry",
       "turn-fold:turn-1",
       "assistant-final-entry",
     ]);
@@ -1347,8 +1343,8 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(expandedRows.map((row) => row.id)).toEqual([
       "user-entry",
-      "assistant-first-entry",
       "turn-fold:turn-1",
+      "assistant-first-entry",
       "work-entry-1",
       "assistant-final-entry",
     ]);
@@ -2592,9 +2588,8 @@ describe("deriveMessagesTimelineRows", () => {
         row.kind === "message" ? `${row.message.role}:${row.message.id}` : row.kind,
       );
 
-    expect(rows([message("new-prompt", "user", 20, "run-1")]).slice(0, 5)).toEqual([
+    expect(rows([message("new-prompt", "user", 20, "run-1")]).slice(0, 4)).toEqual([
       "user:imported-prompt",
-      "assistant:imported-update",
       "turn-fold",
       "assistant:imported-answer",
       "user:new-prompt",
@@ -3027,7 +3022,7 @@ describe("deriveMessagesTimelineRows", () => {
 });
 
 describe("v2 run and attempt history", () => {
-  it("keeps settled-turn commentary visible and folds its work behind a Worked-for row", () => {
+  it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [
       {
         id: "user-entry",
@@ -3125,7 +3120,6 @@ describe("v2 run and attempt history", () => {
     expect(foldRow?.label).toBe("Worked for 22s");
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
-      "assistant-thought-entry",
       "turn-fold:turn-1",
       "thread-created-entry",
       "assistant-final-entry",
@@ -3141,8 +3135,8 @@ describe("v2 run and attempt history", () => {
 
     expect(expandedRows.map((row) => row.id)).toEqual([
       "user-entry",
-      "assistant-thought-entry",
       "turn-fold:turn-1",
+      "assistant-thought-entry",
       "work-toggle:work-entry-1",
       "thread-created-entry",
       "assistant-final-entry",
@@ -3232,8 +3226,8 @@ describe("v2 run and attempt history", () => {
     const turn = [user, step, passed, failed, final];
     expect(rows(turn, "hideSuccessful")).toEqual([
       "user",
-      "step",
       "turn-fold:turn-1",
+      "step",
       "failed",
       "final",
     ]);
@@ -3633,19 +3627,12 @@ describe("v2 run and attempt history", () => {
             expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
             if (phase !== undefined && runStatus === "completed") {
               const nativeRows = rowsFor(completedSecond, runStatus, visibility, phase, true);
-              // Every text part of a turn stays out of its fold; zen keeps only final replies.
-              expect(nativeRows.some((row) => row.id === "old-reply-entry")).toBe(
-                visibility === "showAll" || retained,
-              );
-              expect(nativeRows.some((row) => row.id === "status-entry")).toBe(
-                visibility === "showAll",
-              );
+              expect(nativeRows.some((row) => row.id === "old-reply-entry")).toBe(retained);
+              expect(nativeRows.some((row) => row.id === "status-entry")).toBe(false);
             }
             if (runStatus === "completed") {
-              // A retained reply leaves its attempt unfolded, so the attempt's text shows with it.
-              expect(rows.some((row) => row.id === "status-entry")).toBe(
-                visibility === "showAll" && retained,
-              );
+              // Commentary folds with the turn's work even when its attempt keeps a reply.
+              expect(rows.some((row) => row.id === "status-entry")).toBe(false);
             }
           }
         }
@@ -4551,7 +4538,6 @@ describe("linked timeline resources", () => {
     ];
     const collapsed = deriveMessagesTimelineRows({ ...common, timelineEntries });
     expect(collapsed.map((row) => row.id)).toEqual([
-      "intro",
       "turn-fold:resource-run",
       "final",
       "summary:created",
@@ -4566,8 +4552,8 @@ describe("linked timeline resources", () => {
       expandedRunIds: new Set([runId]),
     });
     expect(expanded.map((row) => row.id)).toEqual([
-      "intro",
       "turn-fold:resource-run",
+      "intro",
       "read",
       "created",
       "final",
@@ -4609,7 +4595,7 @@ describe("linked timeline resources", () => {
       }).map((row) => row.id);
     expect(rowIds([runId])).not.toContain("created");
     expect(rowIds([segmentKey])).toEqual([
-      "intro",
+      "turn-fold:resource-run",
       "steer",
       `turn-fold:${segmentKey}`,
       "read",
@@ -5372,8 +5358,6 @@ describe("subagent continued by a later turn", () => {
       "answer-1",
       "prompt-2",
       `turn-fold:${run2}`,
-      "answer-2",
-      `turn-fold:${run2}:part:send-message`,
       "closing-2",
     ]);
   });

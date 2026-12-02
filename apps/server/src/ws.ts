@@ -2135,9 +2135,6 @@ export const layerWsRpc = (
           nativeChildWork.getNativeChildWork(input),
         [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
           threadManagement.getTurnItem(input).pipe(
-            Effect.map((result) =>
-              forClient[ORCHESTRATION_V2_WS_METHODS.getTurnItem](result, client),
-            ),
             Effect.mapError(
               (cause) =>
                 new OrchestrationV2GetThreadProjectionError({
@@ -2254,14 +2251,12 @@ export const layerWsRpc = (
                   rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
                 })
                 .pipe(
-                  Effect.map((snapshot) =>
-                    forClient[ORCHESTRATION_V2_WS_METHODS.getThreadProjection](
+                  Effect.map(
+                    (snapshot) =>
                       buildBoundedThreadProjection({
                         projection: projectThreadProjectionForWire(snapshot.projection),
                         snapshotSequence: snapshot.snapshotSequence,
                       }).projection,
-                      client,
-                    ),
                   ),
                   Effect.mapError(
                     (cause) =>
@@ -2441,15 +2436,9 @@ export const layerWsRpc = (
               Effect.andThen(subscribeOrchestrationV2Thread(input)),
             ),
           );
-          return (
-            input.acceptTrackedAnswers
-              ? threadWorkspace.withTrackedAnswers(input.threadId, stream)
-              : stream
-          ).pipe(
-            Stream.map((item) =>
-              forClient[ORCHESTRATION_V2_WS_METHODS.subscribeThread](item, client),
-            ),
-          );
+          return input.acceptTrackedAnswers
+            ? threadWorkspace.withTrackedAnswers(input.threadId, stream)
+            : stream;
         },
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(

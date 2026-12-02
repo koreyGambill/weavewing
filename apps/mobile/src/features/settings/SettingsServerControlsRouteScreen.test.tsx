@@ -127,6 +127,9 @@ vi.mock("./components/SettingsSwitchRow", () => ({
   ),
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+vi.mock("./SettingsTextGenerationModelRouteScreen", () => ({
+  TextGenerationModelRow: () => null,
+}));
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
     mocks.branchNaming.onChange = props.onChange;
@@ -198,6 +201,25 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
+  it("writes incoming message summaries at environment scope only", async () => {
+    const summariesSwitch = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')).find(
+        (button) => button.textContent === "Summarize incoming messages",
+      );
+
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(summariesSwitch()?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => summariesSwitch()?.click());
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { incomingCardSummaries: true } },
+    });
+
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen key="project" />));
+    expect(summariesSwitch()?.disabled).toBe(true);
+  });
+
   it("sends a draft saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);
@@ -287,6 +309,33 @@ describe("SettingsServerControlsRouteScreen", () => {
       ...local.serverConfig.settings,
       projectSettingsOverrides: {
         project: { defaultAutoPull: true, threadTitleInstructions: "Project rule." },
+      },
+    } as typeof local.serverConfig.settings;
+    mocks.targets = [local];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const useDefaults = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Use defaults",
+    )!;
+    act(() => useDefaults.click());
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { projectSettingsOverrides: { project: { defaultAutoPull: true } } } },
+    });
+  });
+
+  it("removes a project's text generation model with Use defaults", () => {
+    mocks.projectSelected = true;
+    const local = environment("local", "Local");
+    local.serverConfig.settings = {
+      ...local.serverConfig.settings,
+      projectSettingsOverrides: {
+        project: {
+          defaultAutoPull: true,
+          textGenerationFollowsThread: false,
+          textGenerationModelSelection: { instanceId: "claudeAgent", model: "haiku" },
+        },
       },
     } as typeof local.serverConfig.settings;
     mocks.targets = [local];

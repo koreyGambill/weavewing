@@ -1242,7 +1242,7 @@ function deriveTurnFolds(input: {
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
     for (const [index, entry] of group.entries.entries()) {
-      if (entry.id === group.terminalEntry?.id || timelineEntryIsTextPart(entry)) {
+      if (entry.id === group.terminalEntry?.id) {
         continue;
       }
       const isCompaction = timelineEntryIsCompaction(entry);
@@ -1322,11 +1322,11 @@ function deriveTurnFolds(input: {
       }),
     ];
     for (const [segmentIndex, segment] of segments.entries()) {
-      // Text parts stay visible, so each run of work between two of them folds on its own.
+      // Answers stay visible, so each run of work between two of them folds on its own.
       const parts: Array<Array<TimelineEntry>> = [];
       let part: Array<TimelineEntry> = [];
       for (const entry of segment.entries) {
-        if (timelineEntryIsTextPart(entry)) {
+        if (timelineEntryIsTextPart(entry) && !hiddenEntryIds.has(entry.id)) {
           if (part.length > 0) parts.push(part);
           part = [];
         } else {

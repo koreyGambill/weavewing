@@ -1,8 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,9 +13,21 @@ import {
   type SetStateAction,
 } from "react";
 
-import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import {
+  projectEnvironmentPresentation,
+  useEnvironments,
+  type EnvironmentPresentation,
+} from "../../state/environments";
 import { useProjects } from "../../state/entities";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
+  resolveMobileProjectGroupingSettings,
+  useMobileProjectGroupingSettings,
+} from "../../state/project-grouping";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { environmentPresentations } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
 import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
 
 export type SettingsTarget = EnvironmentPresentation & {
@@ -79,14 +93,15 @@ export function SettingsEnvironmentFilterProvider(props: {
 }) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId> | null>(null);
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
-  // Written only by selectProject, so it can keep a key that the close reset below cleared.
-  // Its one reader, a project removal that finishes after Settings closed, then clears an
-  // already empty selection, which is harmless.
   const currentProjectKey = useRef<string | null>(null);
   if (!props.open && (selectedIds !== null || selectedProjectKey !== null)) {
     setSelectedIds(null);
     setSelectedProjectKey(null);
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the selection read by native handlers when Settings closes
+  useLayoutEffect(() => {
+    if (!props.open) currentProjectKey.current = null;
+  }, [props.open]);
   const selectProject = (projectKey: string | null) => {
     currentProjectKey.current = projectKey;
     setSelectedProjectKey(projectKey);
@@ -143,6 +158,25 @@ export function useSettingsEnvironmentFilter() {
       selectedProjectKey,
       selectProject,
       getSelectedProjectKey,
+      readCurrentFilter: () => {
+        const currentEnvironments = [
+          ...appAtomRegistry.get(environmentPresentations.presentationsAtom),
+        ].map(([id, presentation]) => projectEnvironmentPresentation(id, presentation));
+        const preference = appAtomRegistry.get(mobilePreferencesAtom);
+        const currentGrouping = AsyncResult.isSuccess(preference)
+          ? resolveMobileProjectGroupingSettings(preference.value)
+          : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
+        return {
+          selectedTargets: connectedSettingsTargets(currentEnvironments).filter(
+            (target) => selectedIds === null || selectedIds.has(target.environmentId),
+          ),
+          projectGroups: settingsProjectGroups(
+            appAtomRegistry.get(environmentProjects.projectsAtom),
+            currentGrouping.sidebarProjectGroupingMode,
+          ),
+          selectedProjectKey: getSelectedProjectKey(),
+        };
+      },
       selectAll: () => setSelectedIds(null),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
