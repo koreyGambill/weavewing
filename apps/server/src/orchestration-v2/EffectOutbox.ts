@@ -168,6 +168,15 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "evidence-prompt.deliver",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
+/**
+ * Effect types earlier builds wrote and this one no longer runs. Startup cancels their pending and
+ * running rows, so a row a stopped process left running cannot block later work on its thread.
+ */
+export const RETIRED_EFFECT_TYPES = [
+  "development-environment.release-holds",
+  "development-environment.register-hold",
+] as const;
+
 export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-model-selection",
   "provider-session.apply-thread-title",
@@ -552,6 +561,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
           RETURNING effect_id
         `;
+        const retiredRows = yield* sql<{ readonly effect_id: string }>`
+          UPDATE orchestration_v2_effect_outbox
+          SET
+            status = 'cancelled',
+            lease_owner = NULL,
+            completed_at = ${now},
+            updated_at = ${now},
+            last_error = 'Cancelled because this server build no longer runs this effect.'
+          WHERE status IN ('pending', 'running')
+            AND effect_type IN ${sql.in(RETIRED_EFFECT_TYPES)}
+          RETURNING effect_id
+        `;
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET
@@ -565,7 +586,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           RETURNING effect_id
         `;
         if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
-        return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
+        return {
+          requeued: requeuedRows.length,
+          cancelled: cancelledRows.length + retiredRows.length,
+        };
       }).pipe(
         Effect.mapError(
           (cause) => new EffectOutboxError({ operation: "reconcile-process-loss", cause }),

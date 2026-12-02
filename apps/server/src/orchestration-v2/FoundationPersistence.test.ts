@@ -2986,6 +2986,58 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("cancels retired effects a stopped server left pending or running at startup", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const commandId = CommandId.make("command:foundation-retired");
+      const threadId = ThreadId.make("thread:foundation-retired");
+      for (const [suffix, type, status] of [
+        ["a", "development-environment.release-holds", "running"],
+        ["b", "development-environment.register-hold", "pending"],
+      ] as const) {
+        yield* sql`
+          INSERT INTO orchestration_v2_effect_outbox (
+            effect_id, command_id, thread_id, effect_type, payload_json, status, lease_owner,
+            available_at, created_at, updated_at
+          )
+          VALUES (
+            ${`effect:foundation-retired:${suffix}`}, ${commandId}, ${threadId}, ${type},
+            ${JSON.stringify({ type, xwingEnvironmentId: "c0ffee0123456789" })}, ${status},
+            ${status === "running" ? "stopped-worker" : null}, ${nowIso}, ${nowIso}, ${nowIso}
+          )
+        `;
+      }
+      yield* outbox.enqueue([
+        {
+          id: "effect:foundation-retired:c",
+          commandId,
+          threadId,
+          request: { type: "terminal.cleanup" },
+        },
+      ]);
+
+      assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { cancelled: 2, requeued: 0 });
+      const claimed = yield* outbox.claimNext({ workerId: "restarted-worker" });
+
+      assert.equal(Option.getOrUndefined(claimed)?.id, "effect:foundation-retired:c");
+      const rows = yield* sql<{ readonly effect_id: string; readonly status: string }>`
+        SELECT effect_id, status FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${threadId}
+        ORDER BY effect_id
+      `;
+      assert.deepEqual(
+        rows.map((row) => [row.effect_id, row.status]),
+        [
+          ["effect:foundation-retired:a", "cancelled"],
+          ["effect:foundation-retired:b", "cancelled"],
+          ["effect:foundation-retired:c", "running"],
+        ],
+      );
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("fails an effect this build cannot decode and claims the thread's next effect", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
