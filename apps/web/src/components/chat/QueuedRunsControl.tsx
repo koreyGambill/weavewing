@@ -297,9 +297,9 @@ export function QueuedRunsControl({
                         <Button
                           size="xs"
                           variant="ghost-muted"
-                          disabled={
-                            item.runId === null || busyRunId !== null || item.switchesProvider
-                          }
+                          disabled={item.runId === null || busyRunId !== null}
+                          // Focusable, so the tooltip's reason reaches keyboard and screen readers.
+                          aria-disabled={item.switchesProvider || undefined}
                           onClick={() => {
                             if (item.runId !== null) {
                               void sendQueuedMessage(item.runId);

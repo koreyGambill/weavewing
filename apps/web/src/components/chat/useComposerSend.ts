@@ -38,7 +38,9 @@ import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
+  sendWaitsForProviderSwitch,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   parseCodexFeedbackCommand,
   submitCodexFeedback,
@@ -100,7 +102,7 @@ import {
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -113,10 +115,7 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import {
-  type ComposerDispatchMode,
-  sendWaitsForProviderSwitch,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -1206,18 +1205,25 @@ export function useComposerSend(input: ComposerSendInput) {
     // drafts leave them alone. After navigating away during an upload, the shown approvals
     // are another thread's, so this send leaves them alone too.
     const approvalsToDecline =
-      currentRouteThreadKeyRef.current === routeThreadKey &&
-      // A send for another provider queues behind the run, so the run keeps its approvals.
-      !sendWaitsForProviderSwitch({
-        activeProviderInstanceId: activeThread.providerInstanceId,
-        selection: ctxSelectedModelSelection,
-        dispatchMode: turnDispatchMode,
-      })
+      currentRouteThreadKeyRef.current === routeThreadKey
         ? pendingApprovalsRef.current.filter((approval) =>
             sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
           )
         : [];
-    if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
+    // A send for another provider queues behind the run, so it answers none of its approvals.
+    const waitsForProviderSwitch = sendWaitsForProviderSwitch({
+      activeRun: resolveActiveThreadRun(
+        appAtomRegistry.get(
+          environmentThreadDetails.quietThreadAtom({ environmentId, threadId: threadIdForSend }),
+        )?.projection ?? { runs: [] },
+      ),
+      selection: ctxSelectedModelSelection,
+      dispatchMode: turnDispatchMode,
+    });
+    if (
+      !waitsForProviderSwitch &&
+      (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined)
+    ) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
       const attachmentIdsAtSend = composerAttachmentsSnapshot.map((attachment) => attachment.id);

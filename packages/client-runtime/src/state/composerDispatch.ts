@@ -49,21 +49,3 @@ export function alternateComposerDispatchAction(
     ...(activeTurnDefault === undefined ? {} : { activeTurnDefault }),
   }) as ActiveTurnComposerAction;
 }
-
-/**
- * Whether a send waits for the active run because it picks another provider. A steered or
- * automatic send to another provider queues behind the run and leaves the running turn and
- * its approvals alone; only an explicit restart interrupts the run to switch.
- */
-export function sendWaitsForProviderSwitch(input: {
-  readonly activeProviderInstanceId: string | null | undefined;
-  readonly selection: { readonly instanceId: string } | null | undefined;
-  readonly dispatchMode?: ComposerDispatchMode | undefined;
-}): boolean {
-  return (
-    input.dispatchMode !== "restart" &&
-    input.activeProviderInstanceId != null &&
-    input.selection != null &&
-    input.selection.instanceId !== input.activeProviderInstanceId
-  );
-}

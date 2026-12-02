@@ -5,8 +5,8 @@ import {
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 
-import { sendWaitsForProviderSwitch } from "./composerDispatch.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -288,10 +288,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
           transfer.targetRunId === run.id &&
           transfer.status === "pending",
       ),
-      switchesProvider: sendWaitsForProviderSwitch({
-        activeProviderInstanceId: activeRun?.providerInstanceId,
-        selection: run.modelSelection,
-      }),
+      switchesProvider: sendWaitsForProviderSwitch({ activeRun, selection: run.modelSelection }),
     };
   });
 

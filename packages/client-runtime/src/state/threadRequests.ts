@@ -19,12 +19,31 @@ import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";
+import type { ComposerDispatchMode } from "./composerDispatch.ts";
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
   feedback?: string,
 ) => Promise<AtomCommandResult<unknown, unknown> | undefined>;
+
+/**
+ * Whether a send waits for the active run because it picks another provider. Such a send queues
+ * behind the run, so it must not steer the run or answer any of its approvals, as a decline or
+ * as feedback. Only an explicit restart switches provider now.
+ */
+export function sendWaitsForProviderSwitch(input: {
+  readonly activeRun: { readonly providerInstanceId: string } | null | undefined;
+  readonly selection: { readonly instanceId: string } | null | undefined;
+  readonly dispatchMode?: ComposerDispatchMode | undefined;
+}): boolean {
+  return (
+    input.dispatchMode !== "restart" &&
+    input.activeRun != null &&
+    input.selection != null &&
+    input.selection.instanceId !== input.activeRun.providerInstanceId
+  );
+}
 
 /** Feedback belongs to the displayed request, which may be a native child's tool call. */
 export async function sendApprovalFeedback(

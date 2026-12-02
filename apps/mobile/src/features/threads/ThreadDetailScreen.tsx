@@ -71,9 +71,11 @@ import {
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
+  sendWaitsForProviderSwitch,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -92,10 +94,7 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import {
-  type ActiveTurnComposerAction,
-  sendWaitsForProviderSwitch,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -1539,8 +1538,24 @@ function ThreadDetailBody(
     // Runs only once the send path has validated the draft and is about to deliver it, so an
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
     const approvalsToDecline = props.activePendingApprovals;
+    // A send for another provider queues behind the run, so it answers none of its approvals.
+    const detail =
+      props.selectedThreadDetailRef === null
+        ? undefined
+        : appAtomRegistry.get(
+            environmentThreadDetails.quietThreadAtom(props.selectedThreadDetailRef),
+          )?.projection;
+    const waitsForProviderSwitch = sendWaitsForProviderSwitch({
+      activeRun: detail === undefined ? null : resolveActiveThreadRun(detail),
+      selection:
+        getComposerDraftSnapshot(targetThreadKey).modelSelection ??
+        props.selectedThread.modelSelection,
+      dispatchMode: followUp,
+    });
     const declineBeforeDispatch =
-      approvalsToDecline.length > 0 && props.activePendingUserInput === null
+      approvalsToDecline.length > 0 &&
+      props.activePendingUserInput === null &&
+      !waitsForProviderSwitch
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
@@ -1557,17 +1572,6 @@ function ThreadDetailBody(
                 ? ("responded" as const)
                 : false;
             }
-            // A send for another provider waits for the run, so the run keeps its approvals.
-            if (
-              sendWaitsForProviderSwitch({
-                activeProviderInstanceId: props.selectedThread.providerInstanceId,
-                selection:
-                  getComposerDraftSnapshot(targetThreadKey).modelSelection ??
-                  props.selectedThread.modelSelection,
-                dispatchMode: followUp,
-              })
-            )
-              return true;
             return (
               props.respondingApprovalId === null &&
               (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&

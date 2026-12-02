@@ -29,6 +29,7 @@ import {
   pruneResolvedUserInputDrafts,
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
+  sendWaitsForProviderSwitch,
   userInputDraftKey,
   type ApprovalResponder,
   type ThreadRequestsResolved,
@@ -130,6 +131,29 @@ describe("declining approvals before sending", () => {
     expect(
       await sendApprovalFeedback({ ...approval, supportsFeedback: true }, "Safer please.", respond),
     ).toBe(false);
+  });
+});
+
+describe("sending for another provider while a run is active", () => {
+  const activeRun = { providerInstanceId: "codex" };
+  const claude = { instanceId: "claude" };
+
+  it("waits for the run, answering no approval, unless the send restarts it", () => {
+    expect(sendWaitsForProviderSwitch({ activeRun, selection: claude })).toBe(true);
+    expect(
+      sendWaitsForProviderSwitch({ activeRun, selection: claude, dispatchMode: "steer" }),
+    ).toBe(true);
+    expect(
+      sendWaitsForProviderSwitch({ activeRun, selection: claude, dispatchMode: "restart" }),
+    ).toBe(false);
+  });
+
+  it("answers approvals as usual for the same provider or with no active run", () => {
+    expect(sendWaitsForProviderSwitch({ activeRun, selection: { instanceId: "codex" } })).toBe(
+      false,
+    );
+    expect(sendWaitsForProviderSwitch({ activeRun: null, selection: claude })).toBe(false);
+    expect(sendWaitsForProviderSwitch({ activeRun, selection: undefined })).toBe(false);
   });
 });
 

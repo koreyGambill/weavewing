@@ -195,7 +195,14 @@ it("keeps a queued message for another provider out of the running turn", async 
   const ref = createRef<QueuedRunsControlHandle>();
   await using _screen = await renderQueue({ ref, steerShortcutLabel: "Mod+Enter" });
 
-  await expect.element(page.getByRole("button", { name: "Send now", exact: true })).toBeDisabled();
+  const sendNow = page.getByRole("button", { name: "Send now", exact: true });
+  await expect.element(sendNow).toHaveAttribute("aria-disabled", "true");
+  await userEvent.click(page.getByText("Continue on Claude", { exact: true }));
+  await userEvent.tab();
+  await expect.element(sendNow).toHaveFocus();
+  await expect
+    .element(page.getByText("Starts on its new provider when the current run ends"))
+    .toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(false);
 });
 
