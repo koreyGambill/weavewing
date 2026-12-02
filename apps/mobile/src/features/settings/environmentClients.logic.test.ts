@@ -19,7 +19,9 @@ import {
   environmentPairingLinkRows,
   canSignOutOtherClients,
   msUntilNextPairingLinkExpiry,
+  pairingCodeChoices,
   pairingLinksExpiredThrough,
+  samePairingCodeChoice,
 } from "./environmentClients.logic";
 
 const NOW_MS = 1_780_315_200_000;
@@ -250,5 +252,45 @@ describe("environmentPairingLinkRows", () => {
     expect(pairingLinksExpiredThrough(links, NOW_MS + 4_000)).toBe(cutoff);
     expect(environmentPairingLinkRows(links, cutoff).map((row) => row.key)).toEqual(["later"]);
     expect(msUntilNextPairingLinkExpiry(links, NOW_MS + 5_000)).toBeNull();
+  });
+});
+
+describe("pairingCodeChoices", () => {
+  it("never expands legacy parent scopes into delegatable view scopes", () => {
+    const legacy = AsyncResult.success({
+      authenticated: true,
+      scopes: ["orchestration:read" as const, "access:write" as const],
+    });
+    expect(pairingCodeChoices(legacy).map((choice) => choice.scopes)).toEqual([
+      ["orchestration:read"],
+    ]);
+  });
+
+  it("offers nothing to a signed-out or revalidating session", () => {
+    const permissions = [...AuthStandardClientScopes];
+    expect(pairingCodeChoices(AsyncResult.success({ authenticated: false, permissions }))).toEqual(
+      [],
+    );
+    const revalidating = AsyncResult.success(
+      { authenticated: true, permissions },
+      { waiting: true },
+    );
+    expect(pairingCodeChoices(revalidating)).toEqual([]);
+    expect(pairingCodeChoices(AsyncResult.initial())).toEqual([]);
+  });
+
+  it("treats a choice whose scopes changed as a different choice", () => {
+    const [full] = pairingCodeChoices(
+      AsyncResult.success({ authenticated: true, permissions: [...AuthStandardClientScopes] }),
+    );
+    const [partial] = pairingCodeChoices(
+      AsyncResult.success({
+        authenticated: true,
+        permissions: ["access:write", "orchestration:read"],
+      }),
+    );
+    expect(full && partial && samePairingCodeChoice(partial, full)).toBe(false);
+    expect(full && samePairingCodeChoice(full, full)).toBe(true);
+    expect(full && samePairingCodeChoice(undefined, full)).toBe(false);
   });
 });

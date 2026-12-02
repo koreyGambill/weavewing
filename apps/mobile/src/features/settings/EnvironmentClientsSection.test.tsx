@@ -6,12 +6,17 @@ import {
   type AuthAccessStreamEvent,
   AuthAccessWriteScope,
   type AuthClientSession,
+  AuthDiagnosticsReadScope,
   type AuthEnvironmentScope,
   type AuthPairingLink,
   AuthSessionId,
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  AuthTerminalReadScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -42,9 +47,15 @@ type ConfirmRequest = {
   onCancel?(): void;
   onConfirm(): void;
 };
+const serverConfig = Atom.make<{ readonly managedPolicy?: ManagedPolicySummary } | null>(null).pipe(
+  Atom.keepAlive,
+);
 const mocks = vi.hoisted(() => ({
+  createCommand: {},
   subscribe: vi.fn(),
   revoke: vi.fn(),
+  create: vi.fn(),
+  copy: vi.fn(),
   confirm: vi.fn<(request: ConfirmRequest) => void>(),
   alert: vi.fn(),
   focused: true,
@@ -63,17 +74,35 @@ vi.mock("../../state/auth", () => ({
     revokeClient: {},
     revokeOtherClients: {},
     revokePairingLink: {},
+    createPairingCredential: mocks.createCommand,
   },
 }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { configValueAtom: () => serverConfig },
+}));
+vi.mock("expo-clipboard", () => ({ setStringAsync: mocks.copy }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => sessionState },
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.revoke }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) =>
+    command === mocks.createCommand ? mocks.create : mocks.revoke,
+}));
 vi.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: (props: { accessibilityLabel: string; disabled?: boolean; onPress: () => void }) => (
-    <button aria-label={props.accessibilityLabel} disabled={props.disabled} onClick={props.onPress}>
-      Revoke
+  Button: (props: {
+    label: string;
+    accessibilityLabel?: string;
+    disabled?: boolean;
+    loading?: boolean;
+    onPress: () => void;
+  }) => (
+    <button
+      aria-label={props.accessibilityLabel ?? props.label}
+      disabled={props.disabled || props.loading}
+      onClick={props.onPress}
+    >
+      {props.label}
     </button>
   ),
 }));
@@ -94,8 +123,31 @@ vi.mock("../../components/ui/ListActionRow", () => ({
     loading?: boolean;
     onPress: () => void;
   }) => (
-    <button disabled={props.disabled || props.loading} onClick={props.onPress}>
+    <button
+      aria-label={props.label}
+      disabled={props.disabled || props.loading}
+      onClick={props.onPress}
+    >
       {props.label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: (props: {
+    label: string;
+    description?: string;
+    selected: boolean;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button
+      role="radio"
+      aria-label={props.label}
+      aria-checked={props.selected}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.label} {props.description}
     </button>
   ),
 }));
@@ -257,6 +309,8 @@ const revalidating = (...permissions: AuthEnvironmentScope[]) =>
 async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.revoke.mockReset();
+  mocks.create.mockReset();
+  mocks.copy.mockReset();
   mocks.confirm.mockReset();
   mocks.alert.mockReset();
   mocks.focused = true;
@@ -289,6 +343,7 @@ async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) 
     registry.set(connection, AsyncResult.success([{ phase: "connected" }, Option.some(transport)]));
   };
   connect(current);
+  registry.set(serverConfig, null);
   registry.set(sessionState, grant(AuthAccessReadScope, AuthAccessWriteScope));
   await act(() =>
     root.render(
@@ -320,6 +375,14 @@ async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) 
       (button) => button.textContent === "Sign out everyone else…",
     ) ?? null;
   const requestSignOut = () => confirmAfter(() => signOutButton()?.click());
+  const button = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const press = (label: string) => act(() => button(label)?.click());
+  const choices = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].map((choice) => ({
+      label: choice.getAttribute("aria-label"),
+      checked: choice.getAttribute("aria-checked") === "true",
+    }));
   return {
     registry,
     container,
@@ -331,6 +394,9 @@ async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) 
     requestRevoke,
     linkRevokeButtons,
     requestLinkRevoke,
+    button,
+    press,
+    choices,
     push: (event: AuthAccessStreamEvent) => later.get(current)?.resolve(event),
     [Symbol.asyncDispose]: async () => {
       await act(() => root.unmount());
@@ -664,4 +730,264 @@ it("reports a failed sign-out with neutral copy", async () => {
     ),
   );
   expect(view.signOutButton()?.disabled).toBe(false);
+});
+
+const CODE = "FIXTURE-CODE-7Q2M";
+const issuedLink = { ...fullLink, id: "fixture-issued" };
+const issuedCode = (id = "fixture-issued", expiresAtMs = LINK_EXPIRES_MS) =>
+  AsyncResult.success({
+    id,
+    credential: CODE,
+    expiresAt: DateTime.makeUnsafe(expiresAtMs),
+  });
+
+async function issueCode(view: Awaited<ReturnType<typeof renderClients>>) {
+  await view.press("Create pairing code");
+  await view.press("Create code");
+  await vi.waitFor(() => expect(view.button("Copy pairing code")).not.toBeNull());
+}
+
+it("offers no pairing code without a settled manage grant, view access or remote clients", async () => {
+  await using view = await renderClients();
+  expect(view.button("Create pairing code")).toBeNull();
+
+  await act(() =>
+    view.registry.set(sessionState, grant(AuthAccessWriteScope, AuthFilesystemReadScope)),
+  );
+  expect(view.button("Create pairing code")).toBeNull();
+
+  await act(() => view.registry.set(sessionState, grant(AuthOrchestrationReadScope)));
+  expect(view.button("Create pairing code")).toBeNull();
+
+  await act(() =>
+    view.registry.set(sessionState, revalidating(AuthAccessWriteScope, AuthOrchestrationReadScope)),
+  );
+  expect(view.button("Create pairing code")).toBeNull();
+
+  await act(() =>
+    view.registry.set(sessionState, grant(AuthAccessWriteScope, AuthOrchestrationReadScope)),
+  );
+  expect(view.button("Create pairing code")).not.toBeNull();
+
+  await act(() =>
+    view.registry.set(serverConfig, {
+      managedPolicy: {
+        organization: "Fixture Org",
+        lockedSettings: [],
+        limits: { clients: ["desktop"] },
+      },
+    }),
+  );
+  expect(view.button("Create pairing code")).toBeNull();
+});
+
+it("defaults to View only and sends exactly the view scopes this grant can delegate", async () => {
+  await using view = await renderClients();
+  await act(() =>
+    view.registry.set(
+      sessionState,
+      grant(AuthAccessWriteScope, AuthOrchestrationReadScope, AuthTerminalReadScope),
+    ),
+  );
+  mocks.create.mockResolvedValue(issuedCode());
+  await view.press("Create pairing code");
+  expect(view.choices()).toEqual([{ label: "View only", checked: true }]);
+  expect(view.container.textContent).toContain("Read threads and terminal output");
+  expect(view.container.textContent).not.toContain("files");
+
+  await view.press("Create code");
+  expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { scopes: [AuthOrchestrationReadScope, AuthTerminalReadScope] },
+  });
+});
+
+it("offers Full access only when every standard scope can be delegated, and sends them all", async () => {
+  await using view = await renderClients();
+  const missingOne = AuthStandardClientScopes.filter((scope) => scope !== AuthTerminalReadScope);
+  await act(() => view.registry.set(sessionState, grant(...missingOne)));
+  await view.press("Create pairing code");
+  expect(view.choices().map((choice) => choice.label)).toEqual(["View only"]);
+
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  expect(view.choices()).toEqual([
+    { label: "View only", checked: true },
+    { label: "Full access", checked: false },
+  ]);
+  mocks.create.mockResolvedValue(issuedCode());
+  await view.press("Full access");
+  await view.press("Create code");
+  expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { scopes: [...AuthStandardClientScopes] },
+  });
+});
+
+it("sends View only as the full view set when the grant holds it", async () => {
+  await using view = await renderClients();
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(issuedCode());
+  await issueCode(view);
+  expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: {
+      scopes: [
+        AuthOrchestrationReadScope,
+        AuthFilesystemReadScope,
+        AuthDiagnosticsReadScope,
+        AuthTerminalReadScope,
+      ],
+    },
+  });
+});
+
+it("sends nothing once the screen loses focus before Create code", async () => {
+  await using view = await renderClients();
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  await view.press("Create pairing code");
+  mocks.focused = false;
+  await view.press("Create code");
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("sends one request at a time, even across a remount of the section", async () => {
+  await using view = await renderClients();
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  const pending = Promise.withResolvers<ReturnType<typeof issuedCode>>();
+  mocks.create.mockReturnValueOnce(pending.promise).mockResolvedValue(issuedCode());
+  await view.press("Create pairing code");
+  await act(() => {
+    view.button("Create code")?.click();
+    view.button("Create code")?.click();
+  });
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+
+  const toggleList = () => view.container.querySelector("button")?.click();
+  await act(toggleList);
+  await act(toggleList);
+  await vi.waitFor(() => expect(view.button("Create pairing code")).not.toBeNull());
+  await view.press("Create pairing code");
+  expect(view.button("Create code")?.disabled).toBe(true);
+  await view.press("Create code");
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+
+  // The first reply belongs to the unmounted view, so it shows nothing here.
+  await act(() => pending.resolve(issuedCode()));
+  expect(view.container.textContent).not.toContain("pairing code ready");
+  expect(view.button("Create code")?.disabled).toBe(false);
+});
+
+it("ignores a reply that arrives after Cancel or after the route changed", async () => {
+  await using view = await renderClients();
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  const canceled = Promise.withResolvers<ReturnType<typeof issuedCode>>();
+  mocks.create.mockReturnValueOnce(canceled.promise);
+  await view.press("Create pairing code");
+  await view.press("Create code");
+  await view.press("Cancel");
+  await act(() => canceled.resolve(issuedCode()));
+  expect(view.container.textContent).not.toContain("pairing code ready");
+
+  const moved = Promise.withResolvers<ReturnType<typeof issuedCode>>();
+  mocks.create.mockReturnValueOnce(moved.promise);
+  await view.press("Create pairing code");
+  await view.press("Create code");
+  await act(() => view.connect({} as RpcSession));
+  await act(() => moved.resolve(issuedCode()));
+  await vi.waitFor(() => expect(view.button("Create pairing code")).not.toBeNull());
+  expect(view.container.textContent).not.toContain("pairing code ready");
+});
+
+it("reports a failed issue with neutral copy", async () => {
+  await using view = await renderClients();
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("private detail"))));
+  await view.press("Create pairing code");
+  await view.press("Create code");
+  await vi.waitFor(() =>
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Could not create a pairing code",
+      "Check the list and try again.",
+    ),
+  );
+});
+
+it("never shows the code, copies it on request and drops it on Done", async () => {
+  await using view = await renderClients([issuedLink]);
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(issuedCode());
+  await issueCode(view);
+  expect(view.container.textContent).toContain("View only pairing code ready");
+  expect(view.container.textContent).toContain("open Add environment");
+  expect(view.container.textContent).toContain("Fixture host");
+  expect(view.container.innerHTML).not.toContain(CODE);
+
+  mocks.copy.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error(CODE));
+  await view.press("Copy pairing code");
+  expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(CODE);
+  await vi.waitFor(() => expect(view.container.textContent).toContain("Copied"));
+  await view.press("Copy pairing code");
+  await vi.waitFor(() => expect(view.container.textContent).toContain("Could not copy the code"));
+  expect(view.container.innerHTML).not.toContain(CODE);
+
+  await view.press("Done");
+  expect(view.container.textContent).not.toContain("pairing code ready");
+  expect(view.button("Create pairing code")).not.toBeNull();
+});
+
+it("drops the code when the grant changes", async () => {
+  await using view = await renderClients([issuedLink]);
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(issuedCode());
+  await issueCode(view);
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  expect(view.container.textContent).not.toContain("pairing code ready");
+});
+
+it("drops the code once its listed link is removed", async () => {
+  await using view = await renderClients([fullLink]);
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(issuedCode(fullLink.id));
+  await issueCode(view);
+  await act(() =>
+    view.push({
+      version: 1,
+      revision: 2,
+      type: "pairingLinkRemoved",
+      payload: { id: fullLink.id },
+    }),
+  );
+  await vi.waitFor(() => expect(view.container.textContent).not.toContain("pairing code ready"));
+});
+
+it("does not copy an issued code before the access stream confirms its link", async () => {
+  await using view = await renderClients();
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(issuedCode());
+  await view.press("Create pairing code");
+  await view.press("Create code");
+  await view.press("Copy pairing code");
+  expect(mocks.copy).not.toHaveBeenCalled();
+
+  await act(() =>
+    view.push({
+      version: 1,
+      revision: 2,
+      type: "pairingLinkUpserted",
+      payload: issuedLink,
+    }),
+  );
+  await vi.waitFor(() => expect(view.button("Copy pairing code")?.disabled).toBe(false));
+});
+
+it("refuses to copy after expiry even before the next render", async () => {
+  await using view = await renderClients([issuedLink]);
+  await act(() => view.registry.set(sessionState, grant(...AuthStandardClientScopes)));
+  mocks.create.mockResolvedValue(issuedCode());
+  mocks.copy.mockResolvedValue(true);
+  await issueCode(view);
+  using _now = vi.spyOn(Date, "now").mockReturnValue(LINK_EXPIRES_MS);
+  await view.press("Copy pairing code");
+  expect(mocks.copy).not.toHaveBeenCalled();
+  expect(view.container.textContent).not.toContain("pairing code ready");
 });

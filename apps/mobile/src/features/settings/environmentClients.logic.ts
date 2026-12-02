@@ -1,12 +1,17 @@
 import {
   type AuthAccessSnapshot,
+  AuthAccessWriteScope,
   type AuthClientMetadataDeviceType,
   type AuthClientSession,
+  AuthDiagnosticsReadScope,
+  AuthFilesystemReadScope,
   AuthGrantScope,
   AuthOrchestrationReadScope,
   type AuthPairingLink,
   AuthStandardClientScopes,
+  AuthTerminalReadScope,
   EnvironmentAuthorizationError,
+  type SessionGrantInput,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -209,4 +214,79 @@ export function msUntilNextPairingLinkExpiry(
     if (remainingMs > 0 && (next === null || remainingMs < next)) next = remainingMs;
   }
   return next;
+}
+
+export interface PairingCodeChoice {
+  readonly access: "View only" | "Full access";
+  readonly description: string;
+  /** Sent as the code's exact scopes. */
+  readonly scopes: ReadonlyArray<AuthGrantScope>;
+}
+
+const VIEW_ONLY_READS = [
+  [AuthOrchestrationReadScope, "threads"],
+  [AuthFilesystemReadScope, "files"],
+  [AuthDiagnosticsReadScope, "diagnostics"],
+  [AuthTerminalReadScope, "terminal output"],
+] as const;
+
+/**
+ * The codes a settled session may issue, View only first. A code may carry only scopes the
+ * session holds itself, so View only keeps the view set's delegatable part and needs
+ * orchestration:read to be useful, and Full access needs every standard scope.
+ */
+export function pairingCodeChoices(
+  grant: AsyncResult.AsyncResult<SessionGrantInput, unknown>,
+): ReadonlyArray<PairingCodeChoice> {
+  // A revalidating answer may still be the previous route's, so only a settled one counts.
+  if (grant._tag !== "Success" || grant.waiting) return [];
+  const session = grant.value;
+  if (!session.authenticated || !sessionGrantsScope(session, AuthAccessWriteScope)) return [];
+  // The server checks delegation against its own grant, which never expands legacy parents.
+  const held = session.permissions ?? session.scopes ?? [];
+  if (!held.includes(AuthOrchestrationReadScope)) return [];
+  const viewReads = VIEW_ONLY_READS.filter(([scope]) => held.includes(scope));
+  const choices: Array<PairingCodeChoice> = [
+    {
+      access: "View only",
+      description: `Read ${joinWords(viewReads.map(([, label]) => label))}`,
+      scopes: viewReads.map(([scope]) => scope),
+    },
+  ];
+  if (AuthStandardClientScopes.every((scope) => held.includes(scope))) {
+    choices.push({
+      access: "Full access",
+      description: "Everything, including running agents and managing access",
+      scopes: [...AuthStandardClientScopes],
+    });
+  }
+  return choices;
+}
+
+function joinWords(words: ReadonlyArray<string>): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** The same choice offered with the same scopes, so a changed grant sends nothing. */
+export function samePairingCodeChoice(
+  left: PairingCodeChoice | undefined,
+  right: PairingCodeChoice,
+): boolean {
+  return (
+    left !== undefined &&
+    left.access === right.access &&
+    left.scopes.length === right.scopes.length &&
+    left.scopes.every((scope, index) => right.scopes[index] === scope)
+  );
+}
+
+/** A host-clock expiry as this device's local date and time. */
+export function localPairingExpiry(expiresAtMs: number, clockOffsetMs: number): string {
+  return new Date(expiresAtMs - clockOffsetMs).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }

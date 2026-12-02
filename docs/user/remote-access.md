@@ -678,7 +678,15 @@ devices. Pending Connect requests from other devices are canceled. While **Requi
 device can sign straight back in. Ordinary unused pairing links keep working.
 The **Unused pairing links** list shows each link's permissions and age, and
 **Revoke** there stops new pairings with that link. Manage new T3 Connect requests
-in the approval prompt. **Devices** lists your phones, browsers and outside agents
+in the approval prompt.
+**Create pairing code** there issues one code from your phone, **View only** by
+default, or **Full access** when your own connection holds every permission it
+grants. The app never shows the code: tap **Copy code** and pass it on. The other
+device enters it in **Add environment** together with an address of that
+environment it can reach. The phone forgets the code when you tap **Done** or
+leave the screen, when your connection or its permissions change, or when the
+code expires or is used. A forgotten code still works until then, and it stays
+in the list, where **Revoke** cancels it. **Devices** lists your phones, browsers and outside agents
 with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
 `weavewing auth --help`.

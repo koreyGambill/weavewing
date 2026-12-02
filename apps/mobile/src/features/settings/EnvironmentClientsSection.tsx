@@ -36,6 +36,7 @@ import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { connectionTone } from "../connection/connectionTone";
 import { SettingsSection } from "./components/SettingsSection";
+import { PairingCodeIssuer } from "./PairingCodeIssuer";
 import {
   CLIENT_ROW_LIMIT,
   type EnvironmentClientRow,
@@ -46,6 +47,7 @@ import {
   canSignOutOtherClients,
   isUnusedPairingLink,
   msUntilNextPairingLinkExpiry,
+  localPairingExpiry,
   pairingLinksExpiredThrough,
 } from "./environmentClients.logic";
 
@@ -165,6 +167,19 @@ interface RevokeRequest<Target extends string, A> {
   readonly settled: (outcome: A) => void;
 }
 
+/** Whether the screen is focused and still connected on the transport that loaded the list. */
+function useIsOnListRoute(
+  environmentId: EnvironmentId,
+  transport: EnvironmentAccessRead["transport"],
+) {
+  const registry = useContext(RegistryContext);
+  const navigation = useNavigation();
+  return () =>
+    navigation.isFocused() &&
+    transport !== null &&
+    connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) === transport;
+}
+
 /**
  * A native confirmation that sends at most once, only while it is the list's latest one, and
  * only on the focused screen and transport that loaded the list. `pending` holds the running
@@ -176,7 +191,6 @@ function useRevokeConfirmation(
   pending: Atom.Writable<string | null>,
 ) {
   const registry = useContext(RegistryContext);
-  const navigation = useNavigation();
   // Each confirmation gets a number; only the latest one shown may send.
   const confirmation = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native confirmation can outlive this list; unmounting retires it so its button sends nothing
@@ -186,10 +200,7 @@ function useRevokeConfirmation(
     },
     [],
   );
-  const isOnListRoute = () =>
-    navigation.isFocused() &&
-    transport !== null &&
-    connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) === transport;
+  const isOnListRoute = useIsOnListRoute(environmentId, transport);
 
   return <Target extends string, A>(request: RevokeRequest<Target, A>) => {
     if (registry.get(pending) !== null) return;
@@ -362,6 +373,7 @@ function EnvironmentPairingLinks(props: AccessListProps) {
     reportFailure: false,
     reportDefect: false,
   });
+  const isOnListRoute = useIsOnListRoute(environmentId, access.transport);
   const pending = pendingPairingLinkRevoke(environmentId);
   const revoking = useAtomValue(pending);
   const confirmRevoke = useRevokeConfirmation(environmentId, access.transport, pending);
@@ -413,9 +425,16 @@ function EnvironmentPairingLinks(props: AccessListProps) {
       },
     });
 
-  if (rows.length === 0) return <Note text="No unused pairing links." />;
   return (
     <>
+      <PairingCodeIssuer
+        key={environmentId}
+        environmentId={environmentId}
+        environmentLabel={props.environmentLabel}
+        access={access}
+        isOnListRoute={isOnListRoute}
+      />
+      {rows.length === 0 ? <Note text="No unused pairing links." /> : null}
       {rows.map((row) => (
         <PairingLinkRow
           key={row.key}
@@ -504,12 +523,7 @@ function PairingLinkRow(props: {
 }) {
   const { row } = props;
   const createdAt = new Date(Date.parse(row.createdAt) - props.clockOffsetMs).toISOString();
-  const expiresAt = new Date(row.expiresAtMs - props.clockOffsetMs).toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const expiresAt = localPairingExpiry(row.expiresAtMs, props.clockOffsetMs);
   return (
     <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
       <View accessible className="min-w-0 flex-1 gap-1">
