@@ -1,4 +1,4 @@
-import { AuthSettingsWriteScope, type AuthSessionState } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,6 +11,7 @@ import {
   usagePriceAccess,
   usagePriceDraft,
   usagePriceEditBlock,
+  usagePriceEnvironmentId,
   type UsagePriceDraft,
   type UsagePriceEnvironment,
 } from "./usagePriceOverrides";
@@ -37,6 +38,15 @@ const ready: UsagePriceEnvironment = {
 function draft(values: Partial<UsagePriceDraft>): UsagePriceDraft {
   return { ...usagePriceDraft("new-model"), ...values };
 }
+
+it("keeps the draft on its original host when that host disappears", () => {
+  const original = EnvironmentId.make("studio");
+  const remaining = EnvironmentId.make("office");
+  expect(usagePriceEnvironmentId([remaining], original, { environmentId: original })).toBe(
+    original,
+  );
+  expect(usagePriceEnvironmentId([remaining], original, null)).toBe(remaining);
+});
 
 describe("parseUsagePriceDraft", () => {
   it("keeps zero and leaves blank cache rates to the input rate", () => {
@@ -250,7 +260,7 @@ describe("planUsagePriceSave", () => {
         draft: draft({ ...prices, model: "claude-sonnet" }),
         base: null,
       }),
-    ).toEqual({ error: "claude-sonnet already has a price. Edit it from the list.", stale: true });
+    ).toEqual({ error: "claude-sonnet already has a price. Edit it from the list." });
   });
 
   it("refuses an edit whose price changed or was removed since the form opened", () => {
@@ -261,14 +271,14 @@ describe("planUsagePriceSave", () => {
         draft: usagePriceDraft("claude-sonnet", sonnet),
         base: opened,
       }),
-    ).toMatchObject({ stale: true, error: expect.stringMatching(/changed on Studio/) });
+    ).toMatchObject({ error: expect.stringMatching(/changed on Studio/) });
     expect(
       planUsagePriceSave({
         environment: ready,
         draft: usagePriceDraft("gone", sonnet),
         base: { model: "gone", price: sonnet },
       }),
-    ).toMatchObject({ stale: true, error: expect.stringMatching(/was removed on Studio/) });
+    ).toMatchObject({ error: expect.stringMatching(/was removed on Studio/) });
   });
 
   it("rechecks connection, permission, capability and managed locks before writing", () => {
@@ -314,7 +324,7 @@ describe("planUsagePriceRemoval", () => {
         model: "claude-sonnet",
         price: { ...sonnet, inputCostPerMillionTokens: 1 },
       }),
-    ).toMatchObject({ stale: true });
+    ).toMatchObject({ error: expect.stringMatching(/changed on Studio/) });
   });
 
   it("refuses removal when the environment cannot be edited", () => {

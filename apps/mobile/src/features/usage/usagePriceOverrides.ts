@@ -4,6 +4,7 @@ import {
   AuthSettingsWriteScope,
   UsageModelPriceOverride,
   type AuthSessionState,
+  type EnvironmentId,
   type ManagedPolicySummary,
   type ServerConfig,
   type ServerSettings,
@@ -118,7 +119,10 @@ export function readUsagePriceEnvironment(
 }
 
 /** Why prices cannot be edited on the environment right now, or null when they can. */
-export function usagePriceEditBlock(environment: UsagePriceEnvironment): string | null {
+export function usagePriceEditBlock(
+  environment: UsagePriceEnvironment,
+  model?: string,
+): string | null {
   if (!environment.connected)
     return `${environment.label} is disconnected. Reconnect to edit prices.`;
   if (environment.settings === null) return `Loading prices from ${environment.label}…`;
@@ -130,7 +134,17 @@ export function usagePriceEditBlock(environment: UsagePriceEnvironment): string 
   if (environment.policy?.lockedSettings.includes("usagePriceOverrides")) {
     return `Managed by ${environment.policy.organization}.`;
   }
-  return null;
+  return model === undefined ? null : managedModelBlock(environment, model);
+}
+
+export function usagePriceEnvironmentId(
+  available: readonly EnvironmentId[],
+  chosen: EnvironmentId | null,
+  editor: { readonly environmentId: EnvironmentId } | null,
+): EnvironmentId | null {
+  if (editor !== null) return editor.environmentId;
+  if (chosen !== null && available.includes(chosen)) return chosen;
+  return available.length === 1 ? available[0]! : null;
 }
 
 function managedModelBlock(environment: UsagePriceEnvironment, model: string) {
@@ -152,9 +166,7 @@ export function sameUsagePrice(
   return USAGE_PRICE_FIELDS.every((field) => left[field.key] === right[field.key]);
 }
 
-type UsagePricePlan =
-  | { readonly patch: ServerSettingsPatch | null }
-  | { readonly error: string; readonly stale?: true };
+type UsagePricePlan = { readonly patch: ServerSettingsPatch | null } | { readonly error: string };
 
 /**
  * Plans a keyed write of one model's price against the environment's current state, so every
@@ -185,7 +197,7 @@ export function planUsagePriceSave(input: {
   const current = own(environment.settings?.usagePriceOverrides, model);
   if (base === null) {
     if (current !== undefined) {
-      return { error: `${model} already has a price. Edit it from the list.`, stale: true };
+      return { error: `${model} already has a price. Edit it from the list.` };
     }
   } else {
     if (!sameUsagePrice(current, base.price)) {
@@ -193,8 +205,7 @@ export function planUsagePriceSave(input: {
         error:
           current === undefined
             ? `${model}'s price was removed on ${environment.label} since you opened it.`
-            : `${model}'s price changed on ${environment.label} since you opened it. Review the latest price and save again.`,
-        stale: true,
+            : `${model}'s price changed on ${environment.label}. Reopen it from the list to review the current price.`,
       };
     }
     if (sameUsagePrice(price, base.price)) return { patch: null };
@@ -209,14 +220,13 @@ export function planUsagePriceRemoval(input: {
   readonly price: UsageModelPriceOverride;
 }): UsagePricePlan {
   const { environment, model } = input;
-  const blocked = usagePriceEditBlock(environment) ?? managedModelBlock(environment, model);
+  const blocked = usagePriceEditBlock(environment, model);
   if (blocked !== null) return { error: blocked };
   const current = own(environment.settings?.usagePriceOverrides, model);
   if (current === undefined) return { patch: null };
   if (!sameUsagePrice(current, input.price)) {
     return {
       error: `${model}'s price changed on ${environment.label}. Review the latest price before removing it.`,
-      stale: true,
     };
   }
   return { patch: { usagePriceOverrides: { [model]: null } } };

@@ -35,6 +35,7 @@ import {
   readUsagePriceEnvironment,
   usagePriceDraft,
   usagePriceEditBlock,
+  usagePriceEnvironmentId,
   USAGE_PRICE_FIELDS,
   type UsagePriceDraft,
 } from "./usagePriceOverrides";
@@ -54,17 +55,23 @@ const NO_SESSION_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>()).pipe(
 );
 
 interface Editor {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
   /** The model's price when the form opened; null while adding a new price. */
   readonly base: { readonly model: string; readonly price: UsageModelPriceOverride } | null;
   readonly draft: UsagePriceDraft;
 }
 
 function editorFor(
+  environmentId: EnvironmentId,
+  environmentLabel: string,
   model: string,
   prices: Readonly<Record<string, UsageModelPriceOverride>> | undefined,
 ): Editor {
   const price = prices && Object.hasOwn(prices, model) ? prices[model] : undefined;
   return {
+    environmentId,
+    environmentLabel,
     base: price === undefined ? null : { model, price },
     draft: usagePriceDraft(model, price),
   };
@@ -76,32 +83,33 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const environmentIds = [...presentations.keys()];
   const requestedId = route.params?.environmentId;
+  const initialModel = route.params?.model?.trim();
   const [chosenId, setChosenId] = useState<EnvironmentId | null>(() =>
-    requestedId && presentations.has(EnvironmentId.make(requestedId))
-      ? EnvironmentId.make(requestedId)
-      : null,
+    requestedId ? EnvironmentId.make(requestedId) : null,
   );
-  // A lone environment needs no choice; a chosen one that disappears falls back to choosing.
-  const environmentId =
-    chosenId !== null && presentations.has(chosenId)
-      ? chosenId
-      : environmentIds.length === 1
-        ? environmentIds[0]!
-        : null;
-  const presentation = environmentId === null ? null : presentations.get(environmentId)!;
+  const initialId = chosenId ?? usagePriceEnvironmentId(environmentIds, null, null);
+  const [editor, setEditor] = useState<Editor | null>(() => {
+    if (!initialModel || initialId === null) return null;
+    const host = presentations.get(initialId);
+    return editorFor(
+      initialId,
+      host?.entry.target.label ?? "Selected environment",
+      initialModel,
+      host?.serverConfig?.settings.usagePriceOverrides,
+    );
+  });
+  const [prefill, setPrefill] = useState(initialId === null ? initialModel : undefined);
+  const environmentId = usagePriceEnvironmentId(environmentIds, chosenId, editor);
+  const presentation = environmentId === null ? undefined : presentations.get(environmentId);
   const session = useAtomValue(
     environmentId === null ? NO_SESSION_ATOM : environmentSession.sessionStateAtom(environmentId),
   );
   const environment =
-    presentation === null ? null : readUsagePriceEnvironment(presentation, session);
+    presentation === undefined ? null : readUsagePriceEnvironment(presentation, session);
   const blocked = environment === null ? null : usagePriceEditBlock(environment);
   const prices = environment?.settings?.usagePriceOverrides;
   const aliases = environment?.settings?.usageModelAliases;
 
-  const initialModel = route.params?.model?.trim();
-  const [editor, setEditor] = useState<Editor | null>(() =>
-    initialModel ? editorFor(initialModel, prices) : null,
-  );
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
@@ -116,8 +124,7 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
   };
 
   /** The environment as it is now, not as it was when this render ran. */
-  function currentEnvironment() {
-    if (environmentId === null) return null;
+  function currentEnvironment(environmentId: EnvironmentId) {
     const latest = registry.get(environmentPresentations.presentationsAtom).get(environmentId);
     if (latest === undefined) return null;
     return readUsagePriceEnvironment(
@@ -126,8 +133,8 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
     );
   }
 
-  async function write(patch: ServerSettingsPatch) {
-    if (environmentId === null || pendingRef.current) return false;
+  async function write(environmentId: EnvironmentId, patch: ServerSettingsPatch) {
+    if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -144,7 +151,8 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
 
   function save() {
     if (editor === null || pendingRef.current) return;
-    const current = currentEnvironment();
+    const { environmentId } = editor;
+    const current = currentEnvironment(environmentId);
     if (current === null) {
       setError("This environment is no longer available.");
       return;
@@ -155,26 +163,14 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
       base: editor.base,
     });
     if ("error" in plan) {
-      // Saving again after a stale refusal is a deliberate overwrite of the price now shown.
-      if (plan.stale) {
-        const model = editor.base?.model ?? editor.draft.model.trim();
-        const latest = editorFor(model, current.settings?.usagePriceOverrides);
-        setEditor({ base: latest.base, draft: editor.draft });
-        setError(
-          latest.base === null
-            ? plan.error
-            : `${plan.error} Now: ${describeUsagePrice(latest.base.price)}.`,
-        );
-      } else {
-        setError(plan.error);
-      }
+      setError(plan.error);
       return;
     }
     if (plan.patch === null) {
       openEditor(null);
       return;
     }
-    void write(plan.patch).then((saved) => {
+    void write(environmentId, plan.patch).then((saved) => {
       if (saved) openEditor(null);
     });
   }
@@ -182,13 +178,14 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
   function remove() {
     if (!editor?.base || pendingRef.current) return;
     const { model, price } = editor.base;
+    const { environmentId } = editor;
     Dialog.confirm({
       title: `Remove ${model}'s price?`,
       message: "Usage goes back to the built-in rate for this model, if it has one.",
       confirmText: "Remove",
       destructive: true,
       onConfirm: () => {
-        const current = currentEnvironment();
+        const current = currentEnvironment(environmentId);
         if (current === null) {
           setError("This environment is no longer available.");
           return;
@@ -202,17 +199,26 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
           openEditor(null);
           return;
         }
-        void write(plan.patch).then((saved) => {
+        void write(environmentId, plan.patch).then((saved) => {
           if (saved) openEditor(null);
         });
       },
     });
   }
 
-  const customModels = Object.keys(prices ?? {}).sort();
-  const mappedModels = Object.keys(aliases ?? {})
-    .filter((model) => !customModels.includes(model))
+  const mappedModels = Object.keys(aliases ?? {}).sort();
+  const customModels = Object.keys(prices ?? {})
+    .filter((model) => !aliases || !Object.hasOwn(aliases, model))
     .sort();
+  const editedModel = editor?.base?.model ?? editor?.draft.model.trim() ?? "";
+  const mapping = aliases && Object.hasOwn(aliases, editedModel) ? aliases[editedModel] : undefined;
+  const formBlock =
+    environment === null
+      ? "This environment is no longer available."
+      : (usagePriceEditBlock(environment, editedModel) ??
+        (mapping === undefined
+          ? null
+          : `Uses ${mapping}'s price. Change the mapping on web or desktop.`));
 
   return (
     <SettingsScreen title="Model prices">
@@ -226,12 +232,12 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {environmentIds.length === 0 ? (
+        {environmentIds.length === 0 && editor === null ? (
           <Text className="py-16 text-center text-base text-foreground-muted">
             Connect an environment to set model prices.
           </Text>
         ) : null}
-        {environmentIds.length > 1 && (editor === null || environment === null) ? (
+        {environmentIds.length > 1 && editor === null ? (
           <SettingsSection title="Environment">
             {environmentIds.map((id, index) => (
               <ListChoiceRow
@@ -241,19 +247,44 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
                 separated={index > 0}
                 onPress={() => {
                   setChosenId(id);
-                  setError(null);
+                  if (prefill) {
+                    const host = presentations.get(id)!;
+                    openEditor(
+                      editorFor(
+                        id,
+                        host.entry.target.label,
+                        prefill,
+                        host.serverConfig?.settings.usagePriceOverrides,
+                      ),
+                    );
+                    setPrefill(undefined);
+                  } else {
+                    setError(null);
+                  }
                 }}
               />
             ))}
           </SettingsSection>
         ) : null}
-        {environment === null ? (
+        {editor !== null ? (
+          <PriceForm
+            editor={editor}
+            blocked={formBlock}
+            modelDisabled={environment === null || blocked !== null}
+            error={error}
+            pending={pending}
+            onChange={(draft) => setEditor({ ...editor, draft })}
+            onCancel={() => openEditor(null)}
+            onSave={save}
+            onRemove={remove}
+          />
+        ) : environment === null || environmentId === null ? (
           environmentIds.length > 1 ? (
             <Text className="text-base text-foreground-muted">
               Choose the environment whose prices you want to change.
             </Text>
           ) : null
-        ) : editor === null ? (
+        ) : (
           <SettingsSection
             title={`Prices on ${environment.label}`}
             footer="Dollars per million tokens. A custom price replaces the built-in rate for that model in Usage."
@@ -269,20 +300,32 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
                   {blocked}
                 </Text>
               ) : null,
-              ...customModels.map((model) => (
-                <ListActionRow
-                  key={`price:${model}`}
-                  label={model}
-                  description={describeUsagePrice(prices![model]!)}
-                  disabled={blocked !== null}
-                  onPress={() => openEditor(editorFor(model, prices))}
-                />
-              )),
+              ...customModels.map((model) => {
+                const reason = usagePriceEditBlock(environment, model);
+                const rate = describeUsagePrice(prices![model]!);
+                return (
+                  <ListActionRow
+                    key={`price:${model}`}
+                    label={model}
+                    description={
+                      reason === null || reason === blocked ? rate : `${rate}. ${reason}`
+                    }
+                    disabled={reason !== null}
+                    onPress={() =>
+                      openEditor(editorFor(environmentId, environment.label, model, prices))
+                    }
+                  />
+                );
+              }),
               ...mappedModels.map((model) => (
                 <View key={`mapped:${model}`} accessible>
                   <ListRowLayout
                     label={model}
-                    description={`Uses ${aliases![model]}'s price. Change mappings on web or desktop.`}
+                    description={
+                      prices && Object.hasOwn(prices, model)
+                        ? `Uses ${aliases![model]}'s price. Stored override is unused: ${describeUsagePrice(prices[model]!)}.`
+                        : `Uses ${aliases![model]}'s price. Change mappings on web or desktop.`
+                    }
                   />
                 </View>
               )),
@@ -298,22 +341,13 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
                 icon="plus"
                 label="Add a model price"
                 disabled={blocked !== null}
-                onPress={() => openEditor(editorFor("", undefined))}
+                onPress={() => {
+                  openEditor(editorFor(environmentId, environment.label, prefill ?? "", prices));
+                  setPrefill(undefined);
+                }}
               />,
             ])}
           </SettingsSection>
-        ) : (
-          <PriceForm
-            environmentLabel={environment.label}
-            editor={editor}
-            blocked={blocked}
-            error={error}
-            pending={pending}
-            onChange={(draft) => setEditor({ ...editor, draft })}
-            onCancel={() => openEditor(null)}
-            onSave={save}
-            onRemove={remove}
-          />
         )}
       </ScrollView>
     </SettingsScreen>
@@ -321,9 +355,9 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
 }
 
 function PriceForm(props: {
-  readonly environmentLabel: string;
   readonly editor: Editor;
   readonly blocked: string | null;
+  readonly modelDisabled: boolean;
   readonly error: string | null;
   readonly pending: boolean;
   readonly onChange: (draft: UsagePriceDraft) => void;
@@ -335,8 +369,8 @@ function PriceForm(props: {
   const disabled = pending || props.blocked !== null;
   const title =
     editor.base === null
-      ? `New price on ${props.environmentLabel}`
-      : `${editor.base.model} on ${props.environmentLabel}`;
+      ? `New price on ${editor.environmentLabel}`
+      : `${editor.base.model} on ${editor.environmentLabel}`;
   return (
     <SettingsSection title={title} footer="Dollars per million tokens. 0 means free.">
       {separated([
@@ -356,7 +390,7 @@ function PriceForm(props: {
             label="Model ID"
             placeholder="As shown under By model"
             value={editor.draft.model}
-            disabled={disabled}
+            disabled={pending || props.modelDisabled}
             onChange={(model) => props.onChange({ ...editor.draft, model })}
           />
         ) : null,
