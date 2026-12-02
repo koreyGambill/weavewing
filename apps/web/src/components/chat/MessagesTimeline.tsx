@@ -144,6 +144,10 @@ import {
   scrollQuestionReferenceIntoRow,
   useQuestionReferenceReveal,
 } from "./questionReferenceReveal";
+import {
+  type TimelineHistorySearchRequest,
+  useTimelineHistorySearch,
+} from "./useTimelineHistorySearch";
 import { orderBookmarks } from "../reviews/bookmarks.logic";
 import { useMessageBookmarksSupported, useThreadFollowUpList } from "../reviews/FollowUps";
 import {
@@ -262,7 +266,7 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly onLoadEarlier: (throughEntryId?: string) => void;
+  readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
 }
 
 interface MessagesTimelineProps {
@@ -617,7 +621,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         historyControls?.hasMoreHistory &&
         !historyControls.loading
       ) {
-        historyControls.onLoadEarlier();
+        void historyControls.onLoadEarlier();
       }
     }
     setArchiveDisclosures({
@@ -1013,38 +1017,44 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .then(afterScroll);
     return true;
   };
-  useQuestionReveal(routeThreadKey, rows.length, (target) => {
+  const searchHistory = useTimelineHistorySearch({
+    key: routeThreadKey,
+    rows,
+    history: inFlow ? undefined : historyControls,
+    reveal: revealRow,
+  });
+  const revealOrSearch = (request: TimelineHistorySearchRequest<MessagesTimelineRow>) => {
+    const index = request.locate(rows);
+    return index >= 0 ? revealRow(index, request.afterScroll) : searchHistory(request);
+  };
+  useQuestionReveal(routeThreadKey, rows.length, (target, notFound) => {
     const answer = parseAnswerReveal(target);
-    if (answer?.kind === "answer")
-      return revealRow(
-        rows.findIndex(
-          (row) =>
-            row.kind === "thread-answer" &&
-            row.answerRef.id === answer.id &&
-            row.answerRef.n === answer.n,
-        ),
-      );
-    if (answer?.kind === "message")
-      return revealRow(
-        rows.findIndex((row) => row.kind === "message" && row.message.id === answer.id),
-      );
     const landingId = qaRevealLandingId(target);
     const taskRef = taskRevealRef(target);
-    return revealRow(
-      rows.findIndex((row) =>
-        taskRef !== null
-          ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
-          : landingId === null
-            ? row.kind === "thread-questions" && row.questionIds.includes(target)
-            : row.kind === "thread-evidence" && row.landingIds.includes(landingId),
-      ),
-    );
+    return revealOrSearch({
+      notFound,
+      throughEntryId: answer?.kind === "message" ? answer.id : undefined,
+      locate: (list) =>
+        list.findIndex((row) =>
+          answer?.kind === "answer"
+            ? row.kind === "thread-answer" &&
+              row.answerRef.id === answer.id &&
+              row.answerRef.n === answer.n
+            : answer?.kind === "message"
+              ? row.kind === "message" && row.message.id === answer.id
+              : taskRef !== null
+                ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
+                : landingId === null
+                  ? row.kind === "thread-questions" && row.questionIds.includes(target)
+                  : row.kind === "thread-evidence" && row.landingIds.includes(landingId),
+        ),
+    });
   });
-  useQuestionReferenceReveal(routeThreadKey, rows.length, (target) => {
-    const index = rows.findIndex(
-      (row) => row.kind === "message" && row.message.id === target.messageId,
-    );
-    if (inFlow)
+  useQuestionReferenceReveal(routeThreadKey, rows.length, (target, notFound) => {
+    const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
+      list.findIndex((row) => row.kind === "message" && row.message.id === target.messageId);
+    if (inFlow) {
+      const index = locate(rows);
       return (
         index >= 0 &&
         revealInFlowRow(
@@ -1054,9 +1064,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
           TIMELINE_MINIMAP_TARGET_OFFSET,
         )
       );
-    return revealRow(index, () =>
-      scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
-    );
+    }
+    return revealOrSearch({
+      locate,
+      notFound,
+      throughEntryId: target.messageId,
+      afterScroll: () =>
+        scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
+    });
   });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
@@ -1836,7 +1851,7 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
             type="button"
             disabled={props.loading}
             aria-label="Load earlier turns"
-            onClick={() => props.onLoadEarlier()}
+            onClick={() => void props.onLoadEarlier()}
             className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
           >
             <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
