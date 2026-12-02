@@ -21,6 +21,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -3287,8 +3288,16 @@ const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoal
     Effect.void,
     true,
     nativeGoals,
+    undefined,
+    [claudeAdapter],
   );
-  const send = (id: string, text: string, delivery: "queue" | "auto", freshContext = false) =>
+  const send = (
+    id: string,
+    text: string,
+    delivery: "queue" | "auto",
+    freshContext = false,
+    selection: ModelSelection = runSelection,
+  ) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       yield* orchestrator.dispatch({
@@ -3299,7 +3308,7 @@ const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoal
         messageId: MessageId.make(`message:${id}`),
         text,
         attachments: [],
-        modelSelection: runSelection,
+        modelSelection: selection,
         ...(freshContext ? { freshContext } : {}),
         ...(delivery === "queue"
           ? { dispatchMode: { type: "queue_after_active" } }
@@ -3601,8 +3610,9 @@ it.effect("promotes a queued goal by stopping the running turn", () =>
 );
 
 // A fresh message skips compaction as its own turn, which steering a running turn would not.
-it.effect.each(["next", "/goal ship it", "fresh next"])(
-  "promoting %s into a compaction stops it and sends it next",
+// A message for another provider waits for the compaction instead of stopping it.
+it.effect.each(["next", "/goal ship it", "fresh next", "next on Claude"])(
+  "promoting %s into a compaction",
   (promoted) =>
     Effect.gen(function* () {
       const { events, layer, send, read, started, steered, startFirstTurn } = yield* goalHarness(
@@ -3614,7 +3624,14 @@ it.effect.each(["next", "/goal ship it", "fresh next"])(
         const threadId = yield* startFirstTurn;
         yield* send("compact", "/compact", "queue");
         yield* send("queued", "queued", "queue");
-        yield* send("next", promoted, "queue", promoted.startsWith("fresh"));
+        const switchesProvider = promoted.endsWith("Claude");
+        yield* send(
+          "next",
+          promoted,
+          "queue",
+          promoted.startsWith("fresh"),
+          switchesProvider ? claudeSelection : runSelection,
+        );
         const settled = yield* orchestrator.streamDomainEvents.pipe(
           Stream.filter(
             (event) =>
@@ -3664,26 +3681,33 @@ it.effect.each(["next", "/goal ship it", "fresh next"])(
         const nextRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === MessageId.make("message:next"),
         )!;
-        yield* orchestrator.dispatch({
-          type: "queued-message.promote-to-steer",
-          commandId: CommandId.make("promote"),
-          threadId,
-          queuedRunId: nextRun.id,
-          targetRunId: compactRun.id,
-        });
+        const promotion = yield* orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("promote"),
+            threadId,
+            queuedRunId: nextRun.id,
+            targetRunId: compactRun.id,
+          })
+          .pipe(Effect.exit);
+        assert.equal(Exit.isFailure(promotion), switchesProvider);
         yield* worker.drain();
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(steered, []);
-        assert.isTrue(
+        assert.equal(
           projection.turnItems.some(
             (item) => item.type === "run_interrupt_request" && item.runId === compactRun.id,
           ),
+          !switchesProvider,
         );
-        assert.deepEqual((yield* read(threadId)).queue, ["queued"]);
+        assert.deepEqual(
+          (yield* read(threadId)).queue,
+          switchesProvider ? ["queued", promoted] : ["queued"],
+        );
         assert.deepEqual(
           started.map((turn) => turn.message.text),
-          ["first", "/compact", promoted],
+          switchesProvider ? ["first", "/compact"] : ["first", "/compact", promoted],
         );
       }).pipe(Effect.provide(layer));
     }),

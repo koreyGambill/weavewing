@@ -8823,10 +8823,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    // A steer joins the running turn on its own provider, and another provider
-    // could take the message only by restarting that turn and killing whatever
-    // it runs. The message waits for the run to end and starts on its provider.
-    if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
+    // Another provider could take the message only by restarting the running turn
+    // and killing whatever it runs, so unless the sender asked for a restart the
+    // message waits for the run to end and starts on its provider.
+    if (
+      (dispatchMode.type === "steer_active" ||
+        (dispatchMode.type === "restart_active" && command.deliveryIntent === "auto")) &&
+      command.modelSelection !== undefined
+    ) {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (target !== undefined && target.providerInstanceId !== command.modelSelection.instanceId) {
@@ -13348,6 +13352,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
+    // Sending a message for another provider now would stop or restart the running turn, so
+    // it waits for the run to end. A /goal command keeps its own stop-and-queue handling.
+    if (
+      goalCommand === null &&
+      target !== undefined &&
+      target.providerInstanceId !== modelSelection.instanceId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A message for another provider starts when the current run ends.",
+      });
+    }
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
     if (
       target !== undefined &&
@@ -13385,18 +13402,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "A message that starts a fresh session can't steer the current turn.",
-      });
-    }
-    // Another provider could take the message only by restarting the running turn.
-    if (
-      goalCommand === null &&
-      target !== undefined &&
-      target.providerInstanceId !== modelSelection.instanceId
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "A message for another provider starts when the current run ends.",
       });
     }
     if (goalCommand !== null) {
