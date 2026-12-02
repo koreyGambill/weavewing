@@ -87,6 +87,11 @@ marked **Not saved**. Reconnect them and choose **Retry failed saves** to finish
 without writing again to environments that already saved. Changes are not queued after you close
 the dialog.
 
+On mobile, choose **Model prices** at the bottom of **Usage**, or tap a model with no known
+rates. Pick one environment, then add, edit, or remove a model's price; each save changes only
+that model on that environment. Mapping models and applying a price to several environments at
+once are available on web and desktop.
+
 ## Show only some models
 
 To count only some models, or to leave some out, add `usageModelFilter` to the server's

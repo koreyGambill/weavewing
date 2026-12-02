@@ -3,7 +3,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -29,7 +29,7 @@ import {
   usageSourceMessages,
 } from "@t3tools/shared/usageFormat";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -43,6 +43,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -119,6 +120,12 @@ function UsageScreen(props: {
     })),
   );
   const isFocused = useIsFocused();
+  const navigation = useNavigation();
+  const openPrices = (model?: string) =>
+    navigation.navigate("SettingsUsagePrices", {
+      environmentId: selectedEnvironments.length === 1 ? selectedEnvironments[0]!.environmentId : null,
+      ...(model === undefined ? {} : { model }),
+    });
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
@@ -366,10 +373,25 @@ function UsageScreen(props: {
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
                         <CostSection merged={merged} wide={wide} />
-                        <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
+                        <ModelsSection
+                          merged={merged}
+                          metric={metric}
+                          columns={wide ? 2 : 1}
+                          onPriceModel={openPrices}
+                        />
                       </UsageUpdating>
                     </>
                   )}
+                  {environments.length > 0 ? (
+                    <SettingsSection>
+                      <ListActionRow
+                        icon="tag"
+                        label="Model prices"
+                        description="Set custom rates for models Usage cannot price or prices differently."
+                        onPress={() => openPrices()}
+                      />
+                    </SettingsSection>
+                  ) : null}
                 </>
               )}
             </Animated.View>
@@ -762,6 +784,8 @@ function ModelsSection(props: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
   readonly columns: 1 | 2;
+  /** Opens the price editor for a model with no known rates. */
+  readonly onPriceModel: (model: string) => void;
 }) {
   const { merged, metric } = props;
   const colors = useProviderColors();
@@ -777,43 +801,60 @@ function ModelsSection(props: {
   return (
     <SettingsSection title="By model">
       <View className="flex-row flex-wrap">
-        {ordered.map((model, index) => (
-          <View
-            key={`${model.provider}:${model.model}`}
-            className={cn(
+        {ordered.map((model, index) => {
+          const rowProps = {
+            className: cn(
               "flex-row items-center gap-3 p-4",
               index >= props.columns && "border-t border-border-subtle",
               index % props.columns === 1 && "border-l border-border-subtle",
-            )}
-            style={{ width: `${100 / props.columns}%` }}
-          >
-            <View
-              className="size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: colors[model.provider] }}
-            />
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text className="text-base text-foreground" numberOfLines={1}>
-                {model.model}
-              </Text>
-              <Text className="text-sm text-foreground-muted">
-                {metric === "tokens"
-                  ? `${formatPercent(model.tokenShare)} of tokens · ${
-                      isModelCostUnknown(model) ? "no known rates" : formatUsd(model.costUsd)
-                    }`
-                  : isModelCostUnknown(model)
-                    ? `no known rates · ${formatTokens(model.totalTokens)} tokens`
-                    : `${formatPercent(model.costShare)} of cost · ${formatTokens(model.totalTokens)} tokens`}
-              </Text>
-            </View>
-            <Text className="text-base tabular-nums text-foreground">
+            ),
+            style: { width: `${100 / props.columns}%` as const },
+          };
+          const content = (
+            <>
+          <View
+            className="size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: colors[model.provider] }}
+          />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-base text-foreground" numberOfLines={1}>
+              {model.model}
+            </Text>
+            <Text className="text-sm text-foreground-muted">
               {metric === "tokens"
-                ? formatTokens(model.totalTokens)
+                ? `${formatPercent(model.tokenShare)} of tokens · ${
+                    isModelCostUnknown(model) ? "no known rates" : formatUsd(model.costUsd)
+                  }`
                 : isModelCostUnknown(model)
-                  ? "Unpriced"
-                  : formatUsd(model.costUsd)}
+                  ? `no known rates · ${formatTokens(model.totalTokens)} tokens`
+                  : `${formatPercent(model.costShare)} of cost · ${formatTokens(model.totalTokens)} tokens`}
             </Text>
           </View>
-        ))}
+          <Text className="text-base tabular-nums text-foreground">
+            {metric === "tokens"
+              ? formatTokens(model.totalTokens)
+              : isModelCostUnknown(model)
+                ? "Unpriced"
+                : formatUsd(model.costUsd)}
+          </Text>
+            </>
+          );
+          return isModelCostUnknown(model) ? (
+            <Pressable
+              key={`${model.provider}:${model.model}`}
+              accessibilityRole="button"
+              accessibilityHint="Opens model prices to set its rate"
+              onPress={() => props.onPriceModel(model.model)}
+              {...rowProps}
+            >
+              {content}
+            </Pressable>
+          ) : (
+            <View key={`${model.provider}:${model.model}`} {...rowProps}>
+              {content}
+            </View>
+          );
+        })}
       </View>
     </SettingsSection>
   );
