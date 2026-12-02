@@ -90,6 +90,7 @@ import {
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
+  WorkspaceContentVisible,
   WorkspaceStripControlsHost,
   WorkspaceTitlebarControlsHost,
   WorkspaceTitlebarHost,
@@ -294,13 +295,15 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         )}
         inert={coversContent || undefined}
       >
-        <WorkspaceTitlebarHost value={titlebarHost}>
-          <WorkspaceTitlebarControlsHost value={titlebarControlsHost}>
-            <WorkspaceStripControlsHost value={stripControlsHost}>
-              {children}
-            </WorkspaceStripControlsHost>
-          </WorkspaceTitlebarControlsHost>
-        </WorkspaceTitlebarHost>
+        <WorkspaceContentVisible value={!coversContent}>
+          <WorkspaceTitlebarHost value={titlebarHost}>
+            <WorkspaceTitlebarControlsHost value={titlebarControlsHost}>
+              <WorkspaceStripControlsHost value={stripControlsHost}>
+                {children}
+              </WorkspaceStripControlsHost>
+            </WorkspaceTitlebarControlsHost>
+          </WorkspaceTitlebarHost>
+        </WorkspaceContentVisible>
       </div>
       <div
         className={cn(

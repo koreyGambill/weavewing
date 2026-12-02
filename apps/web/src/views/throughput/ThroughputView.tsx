@@ -5,9 +5,10 @@ import type {
   ThroughputSummary,
 } from "@t3tools/contracts";
 import { RefreshCwIcon } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { WorkspaceContentVisible } from "../../components/WorkspaceTitlebar";
 import { Button } from "../../components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
@@ -45,13 +46,14 @@ function useDocumentVisible() {
   return useSyncExternalStore(subscribeVisibility, documentVisible, () => true);
 }
 
-/** Refetches every minute while mounted; the view only mounts its query while visible. */
-function useVisibleRefresh(refresh: () => void) {
+/** Refetches every minute while mounted and visible; stops while hidden or covered. */
+function useVisibleRefresh(refresh: () => void, visible: boolean) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps a refresh timer and the page's visibility listener in step with the mounted view.
   useEffect(() => {
+    if (!visible) return;
     const refresher = createVisibleRefresher({
       intervalMs: THROUGHPUT_REFRESH_MS,
-      isVisible: documentVisible,
+      isVisible: () => visible && documentVisible(),
       now: () => Date.now(),
       refresh,
       setTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
@@ -63,7 +65,7 @@ function useVisibleRefresh(refresh: () => void) {
       refresher.stop();
       document.removeEventListener("visibilitychange", refresher.visibilityChanged);
     };
-  }, [refresh]);
+  }, [refresh, visible]);
 }
 
 export function ThroughputView({
@@ -80,22 +82,25 @@ export function ThroughputView({
   // A server's label defaults to its host name, so it shows only when there are servers to tell apart.
   const severalEnvironments = useEnvironments().environments.length > 1;
   const permitted = useAtomValue(throughputSummary.permissionAtom(environmentId));
-  const visible = useDocumentVisible();
+  const documentIsVisible = useDocumentVisible();
+  const hostVisible = use(WorkspaceContentVisible);
+  const visible = documentIsVisible && hostVisible;
   const shell = useThreadShell(target.threadRef);
   const projects = useProjects();
   const projectId =
     shell?.projectId ??
     projects.find((project) => project.environmentId === environmentId && !project.isScratch)?.id;
   const [lastManualRefresh, setLastManualRefresh] = useState<number | null>(null);
+  const enabled = throughputQueryEnabled({ permitted, visible, environmentId });
   const query = useEnvironmentQuery(
-    throughputQueryEnabled({ permitted, visible, environmentId }) && environmentId !== null
+    enabled && environmentId !== null
       ? throughputSummary({
           environmentId,
           input: projectId === undefined ? {} : { projectId },
         })
       : null,
   );
-  useVisibleRefresh(query.refresh);
+  useVisibleRefresh(query.refresh, enabled);
   const summary = query.data;
   // Three tile columns need room; a full page on a phone still gets two.
   const full = layout === "full" && width >= 640;

@@ -7,6 +7,7 @@ import {
   WS_METHODS,
   type AuthEnvironmentScope,
   type ThreadWorkspace,
+  type ThroughputSummary,
   type WaitingItemSummary,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -1076,4 +1077,59 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
   expect(panel.getByRole("region", { name: "Throughput" }).query()).toBeNull();
   expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
   expect(summaryRequested).toBe(false);
+});
+
+it("stops polling a Throughput tile while a maximized side panel covers the workspace", async () => {
+  const gap = {
+    status: "not-measured" as const,
+    measuredAt: 1_000,
+    source: "fixture",
+    reason: "missing",
+    detail: "Not measured in fixture.",
+  };
+  const fixtureSummary: ThroughputSummary = {
+    generatedAt: 1_000,
+    machine: gap,
+    scheduler: gap,
+    cpuShare: gap,
+    gates: gap,
+    landings: gap,
+    controllerCpu: gap,
+    dispatch: gap,
+    controllerLatency15m: gap,
+    controllerLatency24h: gap,
+  };
+  let requests = 0;
+  using _summary = answerRpc(WS_METHODS.throughputSummary, () =>
+    Effect.sync(() => {
+      requests += 1;
+      return fixtureSummary;
+    }),
+  );
+  const { stack, screen } = await mountApp([threadWithHistory("covered-throughput", 1)], 1280);
+  await using _app = stack;
+  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(toolbar.getByRole("button", { name: "Throughput", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Throughput", level: 2 })).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(screen.getByRole("tab", { name: "Throughput", exact: true })).toBeVisible();
+  await act(() => {
+    vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
+  });
+  await vi.waitFor(() => expect(requests).toBeGreaterThan(0));
+  await userEvent.click(toolbar.getByRole("button", { name: "Alerts", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Alerts", level: 2 })).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
+  await expect
+    .element(panel.getByRole("button", { name: "Restore side panel size" }))
+    .toBeVisible();
+  const coveredCount = requests;
+  await act(() => {
+    vi.advanceTimersByTime(130_000);
+  });
+  expect(requests).toBe(coveredCount);
+  await userEvent.click(panel.getByRole("button", { name: "Restore side panel size" }));
+  await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
