@@ -13,14 +13,29 @@ since the record was written counts as omitted. Records from older servers store
 `history.messages` instead; delivery uses those as they are and never reads the store for them.
 
 Delivery selects from the combined items of every pending handoff against the turn's budget from
-`handoffBudget`: the model window less native usage, the new request and attachments, and a work
-reserve of a quarter of the window, at least 16,000 tokens and at most half of it. There is no fixed
-cap. When everything fits, every item goes in order. Otherwise `selectHistory` keeps the latest
-request, the latest answer and the first request, then conversation newest first, then tool output
-newest first, and the context text counts and lists what it omitted. `estimateTextTokens` charges one
-token per three UTF-8 bytes, for both history and the native-context estimate. An adapter whose
-protocol limits one prompt's length sets `maxPromptChars`, which bounds the budget further; Codex sets
-it to the 1,048,576 characters that `turn/start` accepts.
+`handoffBudget`: the model window less native usage, attachments, a work reserve of a quarter of the
+window (at least 16,000 tokens and at most half of it), and the complete prompt that rides with the
+history. `ProviderTurnStartService` builds that prompt in one function (the user's text with its
+origin header, rewind and side-chat context, restart note, related-chat excerpts and waiting work),
+measures it with a one-character stand-in for history, and sends the same function's output, so no
+block is appended after the budget is set. There is no fixed cap. When the whole history fits its
+complete envelope, every item goes in order. Otherwise `selectHistory` keeps the latest request, the
+latest answer and the first request, then conversation newest first, then tool output newest first,
+and the context text counts what it omitted and lists up to 20 omitted IDs when space allows. A
+pending record whose items another pending record also names adds no header or items of its own, so
+a delta and a wider recovery handoff deliver once, in the wider record's order. `estimateTextTokens`
+charges one token per three UTF-8 bytes. The native-context estimate counts accepted native input as
+text and delivered history as rendered, reading it through its sources wherever it is stored.
+
+An adapter whose protocol limits one prompt's length sets `maxPromptChars`. It bounds inline history
+only, to the room the rest of the prompt leaves, because injected history travels in its own request:
+Codex's `turn/start` accepts 1,048,576 characters, and `thread/inject_items` has no limit Weavewing
+knows of. The Codex adapter appends attachment path lines after the server assembles the prompt, so
+the bound excludes those lines.
+
+A delivery records the IDs it omitted. A record that names `sources` derives the IDs it delivered as
+its sources less those omissions, so the covered IDs are stored once; older records keep
+`delivery.itemIds`.
 
 A provider handoff's `summaryText`, and the `summary` of its handoff turn item, is the coverage text
 only. A merge-back's is a digest with one line per eligible delta item, each whitespace-collapsed and

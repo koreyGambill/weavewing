@@ -305,33 +305,32 @@ function historySources(
   return sources;
 }
 
-/** A handoff's source items as they read now, with the run status each item's run has. */
+/** Handoff source items as they read now, in source order, each with its run's current status. */
 export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.readHandoffSources")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getTurnStartHistory">,
+    projectionStore: Pick<ProjectionStoreV2Shape, "getHandoffSourceItems">,
     receivingEnvironmentId: EnvironmentId | null,
     sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
   ) {
-    const messages: Array<OrchestrationV2HistoricalMessage> = [];
-    for (const source of sources) {
-      const wanted = new Set<string>(source.itemIds);
-      const stored = yield* Effect.all([
-        projectionStore.getThreadRecords(source.threadId, ["runs"]),
-        projectionStore.getTurnStartHistory(source.threadId),
-      ]).pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
-      if (stored === null) continue;
-      const [{ runs }, items] = stored;
-      const runStatuses = new Map(runs.map((run) => [run.id, run.status]));
-      const byId = new Map(items.filter((item) => wanted.has(item.id)).map((i) => [i.id, i]));
-      for (const itemId of source.itemIds) {
-        const item = byId.get(itemId);
-        const message = item === undefined ? null : historicalMessage(item, receivingEnvironmentId);
-        if (item === undefined || message === null) continue;
-        const runStatus = item.runId === null ? undefined : runStatuses.get(item.runId);
-        messages.push(runStatus === undefined ? message : { ...message, runStatus });
+    const wanted = new Map<ThreadId, Set<TurnItemId>>();
+    for (const source of sources)
+      for (const itemId of source.itemIds)
+        wanted.set(source.threadId, (wanted.get(source.threadId) ?? new Set()).add(itemId));
+    const read = new Map<string, OrchestrationV2HistoricalMessage>();
+    for (const [threadId, itemIds] of wanted)
+      for (const { item, runStatus } of yield* projectionStore.getHandoffSourceItems(threadId, [
+        ...itemIds,
+      ])) {
+        const message = historicalMessage(item, receivingEnvironmentId);
+        if (message !== null)
+          read.set(item.id, runStatus === undefined ? message : { ...message, runStatus });
       }
-    }
-    return messages;
+    return sources.flatMap((source) =>
+      source.itemIds.flatMap((itemId) => {
+        const message = read.get(itemId);
+        return message === undefined ? [] : [message];
+      }),
+    );
   },
 );
 

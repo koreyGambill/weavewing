@@ -329,7 +329,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
           model: sentModels.at(-1),
           window,
           allowance: handoffBudget({
-            userText: "Continue.",
+            prompt: "Continue.",
             attachments: [],
             providerThread,
             nativeContextEstimate: 400_000,

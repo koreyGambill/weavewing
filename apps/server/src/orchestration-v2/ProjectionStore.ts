@@ -739,6 +739,17 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  /** The named items of one thread, in thread order, with the status of each item's run. */
+  readonly getHandoffSourceItems: (
+    threadId: ThreadId,
+    itemIds: ReadonlyArray<TurnItemId>,
+  ) => Effect.Effect<
+    ReadonlyArray<{
+      readonly item: OrchestrationV2TurnItem;
+      readonly runStatus: OrchestrationV2Run["status"] | undefined;
+    }>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
@@ -1455,6 +1466,7 @@ const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
 const decodeReplyText = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
+const decodeRunStatus = Schema.decodeUnknownEffect(OrchestrationV2RunJsonSchema.fields.status);
 const decodePlanJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
@@ -5655,6 +5667,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       },
       (effect, threadId, _runIds) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
+    const getHandoffSourceItems: ProjectionStoreV2Shape["getHandoffSourceItems"] = Effect.fn(
+      "ProjectionStore.getHandoffSourceItems",
+    )(
+      function* (threadId, itemIds) {
+        const rows = yield* sql<PayloadRow & { readonly run_status: string | null }>`
+          SELECT item.payload_json, run.status AS run_status
+          FROM orchestration_v2_projection_turn_items AS item
+          LEFT JOIN orchestration_v2_projection_runs AS run
+            ON run.thread_id = item.thread_id AND run.run_id = item.run_id
+          WHERE item.thread_id = ${threadId}
+            AND item.turn_item_id IN (SELECT value FROM json_each(${encodeIdList(itemIds)}))
+          ORDER BY item.ordinal ASC, item.turn_item_id ASC
+        `;
+        const items = yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
+        const runStatuses = yield* Effect.forEach(rows, (row) =>
+          row.run_status === null ? Effect.undefined : decodeRunStatus(row.run_status),
+        );
+        return items.map((item, index) => ({ item, runStatus: runStatuses[index] }));
+      },
+      (effect, threadId, _itemIds) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
@@ -10214,6 +10249,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
+      getHandoffSourceItems: readOnReader(getHandoffSourceItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getProviderThreadSession: readOnReader(getProviderThreadSession),

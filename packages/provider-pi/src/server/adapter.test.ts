@@ -2547,7 +2547,7 @@ describe("PiAdapterV2", () => {
       });
       const budget = (model: string) =>
         handoffBudget({
-          userText: "$handoff",
+          prompt: "$handoff",
           attachments: [],
           providerThread,
           nativeContextEstimate: 307_543,

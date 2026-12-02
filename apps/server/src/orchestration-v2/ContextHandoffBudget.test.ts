@@ -291,7 +291,7 @@ describe("handoff budget", () => {
 
   it("subtracts native usage, input, attachments, instructions and space for work", () => {
     const base = {
-      userText: "Continue",
+      prompt: "Continue",
       attachments: [],
       providerThread,
       nativeContextEstimate: 0,
@@ -299,7 +299,7 @@ describe("handoff budget", () => {
     };
     assert.isBelow(handoffBudget(base), 16_000);
     assert.isBelow(handoffBudget({ ...base, nativeContextEstimate: 8_000 }), handoffBudget(base));
-    assert.equal(handoffBudget({ ...base, userText: "界".repeat(30_000) }), 0);
+    assert.equal(handoffBudget({ ...base, prompt: "界".repeat(30_000) }), 0);
     assert.equal(
       handoffBudget({
         ...base,
@@ -329,7 +329,7 @@ describe("handoff budget", () => {
         handoffBudget({
           ...base,
           modelContextWindow: 1_000_000,
-          userText: "x".repeat(70_000),
+          prompt: "x".repeat(70_000),
           attachments,
           providerThread: {
             ...providerThread,
@@ -347,11 +347,6 @@ describe("handoff budget", () => {
     ] as const) {
       assert.equal(handoffBudget({ ...base, modelContextWindow, nativeContextEstimate }), expected);
     }
-    // A prompt length limit bounds history below a window that would allow more.
-    assert.equal(
-      handoffBudget({ ...base, modelContextWindow: 1_000_000, maxPromptChars: 1_048_576 }),
-      Math.floor((1_048_576 - "Continue".length) / 3),
-    );
   });
 
   it("keeps measured occupancy across a model change", () => {
@@ -414,7 +409,7 @@ describe("handoff budget", () => {
     });
     assert.equal(
       handoffBudget({
-        userText: "Continue work",
+        prompt: "Continue work",
         attachments: [
           {
             type: "image",
@@ -440,7 +435,7 @@ describe("handoff budget", () => {
     );
     assert.equal(
       handoffBudget({
-        userText: "Continue work",
+        prompt: "Continue work",
         attachments: [],
         providerThread,
         nativeContextEstimate: 120_000,
@@ -451,7 +446,7 @@ describe("handoff budget", () => {
   it("reserves context for image batches up to the attachment limit, honoring smaller known windows", () => {
     for (let count = 1; count <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS; count++) {
       const input = {
-        userText: "Compare these screenshots",
+        prompt: "Compare these screenshots",
         providerThread,
         nativeContextEstimate: 0,
         attachments: Array.from({ length: count }, (_, index) => ({
@@ -551,10 +546,15 @@ describe("handoff delivery", () => {
       ];
     },
   ).flat();
-  const runs = longThread.map((item) => ({ id: item.runId, status: "completed" }));
   const storeOf = (items: ReadonlyArray<OrchestrationV2TurnItem>) => ({
-    getTurnStartHistory: () => Effect.succeed(items),
-    getThreadRecords: () => Effect.succeed({ runs }) as never,
+    getHandoffSourceItems: (_threadId: ThreadId, itemIds: ReadonlyArray<string>) => {
+      const wanted = new Set(itemIds);
+      return Effect.succeed(
+        items
+          .filter((item) => wanted.has(item.id))
+          .map((item) => ({ item, runStatus: "completed" as const })),
+      );
+    },
   });
   const deliverLongThread = (input: {
     readonly modelContextWindow: number;
@@ -580,7 +580,7 @@ describe("handoff delivery", () => {
         handoffs: [prepared],
         providerThread: target,
         budget: handoffBudget({
-          userText: "Continue",
+          prompt: "Continue",
           attachments: [],
           providerThread: target,
           nativeContextEstimate: 0,
@@ -781,6 +781,10 @@ describe("handoff delivery", () => {
         ...handoff,
         id: ContextHandoffId.make(`handoff:retry:${index}`),
         coveredRunOrdinals: { from: index + 1, to: index + 1 },
+        history: {
+          ...handoff.history!,
+          messages: [message(`item:retry:${index}`, "user", `Retry ${index}`)],
+        },
       }));
       let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
       const result = yield* deliverContextHandoffs({
@@ -889,6 +893,111 @@ describe("handoff delivery", () => {
       assert.include(result.context, "Covered app runs: 1-216.");
       assert.notInclude(result.context, "Covered app runs: 1-215.");
     }),
+  );
+
+  it.effect.each([
+    { native: true, label: "injected history whole" },
+    { native: false, label: "inline history within the prompt limit" },
+  ])("keeps $label", ({ native }) =>
+    Effect.gen(function* () {
+      const items = longThread.slice(0, 60);
+      const sourced: OrchestrationV2ContextHandoff = {
+        ...handoff,
+        history: {
+          sources: [{ threadId, itemIds: items.map((item) => item.id) }],
+          coverage: "Recover history",
+          omittedItems: 0,
+        },
+      };
+      let injected: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+      const maxInlineChars = 20_000;
+      const result = yield* deliverContextHandoffs({
+        handoffs: [sourced],
+        providerThread,
+        budget: 100_000,
+        maxInlineChars,
+        readSources: (sources) =>
+          ContextHandoffService.readHandoffSources(storeOf(items), null, sources),
+        alreadyDeliveredItemIds: new Set(),
+        inject: (history) =>
+          Effect.sync(() => {
+            injected = history;
+            return native;
+          }),
+        persist: () => Effect.void,
+      });
+      // Injection travels in its own request, so the prompt limit never trims it.
+      assert.lengthOf(injected!.messages, items.length);
+      if (native) assert.equal(result.context, "");
+      else {
+        assert.isAtMost(result.context.length, maxInlineChars);
+        assert.include(result.context, "ASK-19 ");
+        assert.notInclude(result.context, "omitted 0 items");
+      }
+    }),
+  );
+
+  it.effect(
+    "merges a pending delta into a wider recovery handoff in source order and counts a deleted item once",
+    () =>
+      Effect.gen(function* () {
+        const runItems = (from: number, to: number) =>
+          longThread
+            .filter((item) => {
+              const run = Number(item.runId!.split(":")[1]);
+              return run >= from && run <= to;
+            })
+            .map((item) => item.id);
+        const sourced = (
+          id: string,
+          strategy: OrchestrationV2ContextHandoff["strategy"],
+          from: number,
+          to: number,
+        ): OrchestrationV2ContextHandoff => ({
+          ...handoff,
+          id: ContextHandoffId.make(id),
+          strategy,
+          coveredRunOrdinals: { from: from + 1, to: to + 1 },
+          history: {
+            sources: [{ threadId, itemIds: runItems(from, to) }],
+            coverage: `Provider context handoff. Thread: ${threadId}. Covered app runs: ${from + 1}-${to + 1}.`,
+            omittedItems: 0,
+          },
+        });
+        const deleted = TurnItemId.make("item:4:command");
+        const result = yield* deliverContextHandoffs({
+          handoffs: [
+            sourced("handoff:delta", "delta_since_target_last_seen", 3, 4),
+            sourced("handoff:recovery", "full_thread_summary", 0, 5),
+          ],
+          providerThread: { ...providerThread, nativeThreadRef: null },
+          budget: 100_000,
+          readSources: (sources) => {
+            const stored = new Map(longThread.slice(0, 18).map((item) => [item.id, item]));
+            stored.delete(deleted);
+            return Effect.succeed(
+              sources.flatMap((source) =>
+                source.itemIds.flatMap((itemId) => {
+                  const item = stored.get(itemId);
+                  const read = item === undefined ? null : historicalMessage(item, null);
+                  return read === null ? [] : [read];
+                }),
+              ),
+            );
+          },
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.equal(result.context.split("Context handoff (").length - 1, 1);
+        assert.include(result.context, "Covered app runs: 1-6.");
+        const positions = [0, 1, 2, 3, 4, 5].map((run) => result.context.indexOf(`ASK-${run} `));
+        assert.deepEqual(
+          positions,
+          positions.toSorted((a, b) => a - b),
+        );
+        assert.include(result.context, "Selected 17 intact items; omitted 1 items.");
+        assert.equal(result.context.split(deleted).length - 1, 1);
+      }),
   );
 
   it.effect("fails before delivery when even the coverage marker cannot fit", () =>

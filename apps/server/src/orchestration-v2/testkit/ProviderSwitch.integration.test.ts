@@ -1,6 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, vi } from "vite-plus/test";
-import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  estimateTextTokens,
+  historyResponseItems,
+} from "@t3tools/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -53,6 +56,7 @@ import {
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "../legacy/LegacyV1ThreadImporter.ts";
@@ -123,6 +127,7 @@ function makeTestAdapter(input: {
   readonly failResumeOnce?: Ref.Ref<boolean>;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
+  readonly maxPromptChars?: number;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
   readonly tokenUsageByRunOrdinal?: Readonly<
     Record<number, Omit<OrchestrationV2ProviderTurnTokenUsage, "updatedAt">>
@@ -202,6 +207,7 @@ function makeTestAdapter(input: {
           ...(input.getModelContextWindow === undefined
             ? {}
             : { getModelContextWindow: input.getModelContextWindow }),
+          ...(input.maxPromptChars === undefined ? {} : { maxPromptChars: input.maxPromptChars }),
           ...(input.canReuseContextUsage === undefined
             ? {}
             : { canReuseContextUsage: input.canReuseContextUsage }),
@@ -852,6 +858,242 @@ it.live("delivers new side-chat excerpts once to the main chat and keeps explici
   }),
 );
 
+it.live.each(["inline", "injected", "window"] as const)(
+  "keeps the assembled handoff prompt within the target's %s limit",
+  (delivery) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace(`prompt-limit-${delivery}`);
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const child = ThreadId.make(`prompt-limit-child-${delivery}`);
+      const maxPromptChars = 24_000;
+      const answers = Object.fromEntries(
+        [1, 2, 3, 4, 5, 6].map((run) => [run, `ANSWER-${run} ${"a".repeat(9_000)}`]),
+      );
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          responseByThreadId: {
+            [threadId]: answers,
+            [child]: Object.fromEntries(
+              [1, 2, 3, 4].map((run) => [run, `BRANCH-RESULT-${run} ${"b".repeat(900)}`]),
+            ),
+          },
+          capturedTurns,
+        }),
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+          ...(delivery === "window"
+            ? { getModelContextWindow: () => 32_000 }
+            : { getModelContextWindow: () => 1_000_000, maxPromptChars }),
+          ...(delivery === "injected" ? { injectedHistory } : {}),
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const send = Effect.fn("PromptLimitTest.send")(function* (
+          target: ThreadId,
+          prompt: string,
+          modelSelection: ModelSelection,
+          refreshSideChatContext = false,
+        ) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${target}:${prompt.slice(0, 40)}`),
+            threadId: target,
+            messageId: MessageId.make(`${target}:${prompt.slice(0, 40)}`),
+            text: prompt,
+            attachments: [],
+            modelSelection,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+            refreshSideChatContext,
+          });
+          const settled = yield* waitForIdle(target);
+          yield* worker.drain();
+          assert.equal(settled.runs.at(-1)?.status, "completed");
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("prompt-limit-create"),
+          threadId,
+          projectId,
+          title: "Prompt limit",
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("prompt-limit-fork"),
+          sourceThreadId: threadId,
+          targetThreadId: child,
+          sourcePoint: { type: "latest_stable" },
+          sideChat: true,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const run of [1, 2, 3, 4, 5, 6])
+          yield* send(threadId, `Request ${run}`, CLAUDE_MODEL_SELECTION);
+        // Eight related-chat excerpts of up to 800 characters ride with the switch.
+        for (const run of [1, 2, 3, 4])
+          yield* send(child, `Branch prompt ${run} ${"p".repeat(900)}`, CLAUDE_MODEL_SELECTION);
+        yield* send(threadId, "Switch and continue", CODEX_MODEL_SELECTION, true);
+        const turn = (yield* Ref.get(capturedTurns)).at(-1)!;
+        assert.equal(turn.driver, CODEX_DRIVER);
+        assert.include(turn.text, "BRANCH-RESULT");
+        assert.match(turn.text, /User message:\nSwitch and continue$/);
+        // A 32k window keeps a 16k work reserve.
+        if (delivery === "window") assert.isAtMost(estimateTextTokens(turn.text), 16_000);
+        else assert.isAtMost(turn.text.length, maxPromptChars);
+        if (delivery !== "injected") {
+          assert.include(turn.text, "Context handoff");
+          assert.include(turn.text, "ANSWER-6 ");
+          assert.notInclude(turn.text, "omitted 0 items");
+        } else {
+          // Injection travels in its own request, so the prompt limit does not trim it.
+          const injected = yield* encodeJson(yield* Ref.get(injectedHistory));
+          for (const run of [1, 2, 3, 4, 5, 6]) assert.include(injected, `ANSWER-${run} `);
+          assert.notInclude(turn.text, "ANSWER-");
+        }
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: `prompt-limit-${delivery}`,
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "readOnly" },
+              },
+            },
+            layerRegistry,
+          ),
+        ),
+      );
+    }),
+);
+
+it.live("counts history delivered from a fork's source as occupying the receiving session", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("delivered-ancestor-occupancy");
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const child = ThreadId.make("delivered-ancestor-child");
+    const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+      makeTestAdapter({
+        instanceId: CODEX_MODEL_SELECTION.instanceId,
+        driver: CODEX_DRIVER,
+        capabilities: CodexProviderCapabilitiesV2,
+        modelSelection: CODEX_MODEL_SELECTION,
+        responseByRunOrdinal: {},
+        responseByThreadId: { [threadId]: { 1: `ANCESTOR ${"a".repeat(60_000)}` } },
+        capturedTurns,
+      }),
+      makeTestAdapter({
+        instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+        driver: CLAUDE_DRIVER,
+        capabilities: ClaudeProviderCapabilitiesV2,
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        responseByRunOrdinal: {},
+        capturedTurns,
+        getModelContextWindow: () => 64_000,
+      }),
+    ]);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const send = Effect.fn("DeliveredAncestorTest.send")(function* (
+        target: ThreadId,
+        prompt: string,
+        modelSelection: ModelSelection,
+      ) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${target}:${prompt.slice(0, 40)}`),
+          threadId: target,
+          messageId: MessageId.make(`${target}:${prompt.slice(0, 40)}`),
+          text: prompt,
+          attachments: [],
+          modelSelection,
+          origin: { kind: "user" },
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const settled = yield* waitForIdle(target);
+        yield* worker.drain();
+        assert.equal(settled.runs.at(-1)?.status, "completed");
+        return (yield* Ref.get(capturedTurns)).at(-1)!;
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("delivered-ancestor-create"),
+        threadId,
+        projectId,
+        title: "Delivered ancestor",
+        modelSelection: CODEX_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* send(threadId, "Source request", CODEX_MODEL_SELECTION);
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("delivered-ancestor-fork"),
+        sourceThreadId: threadId,
+        targetThreadId: child,
+        sourcePoint: {
+          type: "run",
+          runId: (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id,
+        },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const forked = yield* send(child, "Start the child", CLAUDE_MODEL_SELECTION);
+      assert.include(forked.text, "ANCESTOR ");
+      yield* send(child, `BIG-REQUEST ${"x".repeat(84_000)}`, CODEX_MODEL_SELECTION);
+      const returned = yield* send(child, "Return to the first model", CLAUDE_MODEL_SELECTION);
+      assert.equal(returned.nativeThreadId, forked.nativeThreadId);
+      // The source's 20k tokens already fill the session, so the large request no longer fits.
+      assert.notInclude(returned.text, "x".repeat(1_000));
+      assert.include(returned.text, "omitted 1 items");
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          {
+            name: "delivered-ancestor-occupancy",
+            runtimePolicyOverride: {
+              cwd,
+              approvalPolicy: "never",
+              sandboxPolicy: { type: "readOnly" },
+            },
+          },
+          layerRegistry,
+        ),
+      ),
+    );
+  }),
+);
+
 describe("orchestration v2 provider switching", () => {
   it.live.each([
     "compact-native",
@@ -1359,7 +1601,7 @@ describe("orchestration v2 provider switching", () => {
                       ? projection.runs.find((run) => run.ordinal === targetOrdinal)!.id
                       : projection.runs.at(-1)!.id),
                 )
-                .flatMap((record) => record.delivery?.itemIds ?? []),
+                .flatMap(deliveredItemIds),
               sourceItem.id,
             );
           } else {
@@ -1590,7 +1832,10 @@ describe("orchestration v2 provider switching", () => {
               )!;
               const delivery = retried.contextHandoffs.at(-1)!.delivery!;
               assert.include(delivery.omittedItemIds ?? [], missedRequest.id);
-              assert.notInclude(delivery.itemIds, missedRequest.id);
+              assert.notInclude(
+                deliveredItemIds(retried.contextHandoffs.at(-1)!),
+                missedRequest.id,
+              );
             } else assert.include(delta, "First target request");
             assert.notInclude(delta, "Original request with constraints");
             assert.notInclude(delta, "Original partial work");

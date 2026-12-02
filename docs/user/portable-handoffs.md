@@ -46,10 +46,11 @@ separate and is never shortened to make history fit.
 
 When the whole conversation does not fit the receiving model's context window, Weavewing keeps the
 latest request and answer and the original request, then recent requests, answers and plans, and
-only then activity. The handoff says how many items it left out and lists their IDs, so the agent can
-read them back with Weavewing's thread-reading tool, including the remainder of a long item. For an
-important constraint, you can still repeat it in your next message. A handoff copies saved messages;
-it is not an agent-written summary.
+only then activity. The handoff says how many items it left out and, when space allows, lists up to
+20 of their IDs, so the agent can read them back with Weavewing's thread-reading tool, including the
+remainder of a long item. An item left out of a merge back lives in the child thread, so reading it
+back may need the child thread's ID. For an important constraint, you can still repeat it in your
+next message. A handoff copies saved messages; it is not an agent-written summary.
 
 Codex receives historical messages directly when its installed version supports that operation.
 Other providers receive the same messages as attributed conversation context. A handoff does not
@@ -61,8 +62,9 @@ long handoff does not store a second copy of the conversation.
 ## Context limits
 
 A handoff gets whatever room the receiving model's context window leaves after existing provider
-context, your request and attachments, and a reserve for instructions, tools, and subsequent work.
-There is no separate size cap, so a model with a large window receives a long conversation whole.
+context, your request and attachments, everything else sent with your request, such as related-chat
+excerpts and waiting questions, and a reserve for instructions, tools, and subsequent work. There is
+no separate size cap, so a model with a large window receives a long conversation whole.
 
 If the target conversation has no room for the handoff, Weavewing starts a fresh provider
 conversation with as much saved history as fits there and sends your request automatically. You do
@@ -80,10 +82,12 @@ thresholds.
 These are estimates, not exact token counts. Saved text is charged one token for every three UTF-8
 bytes, including attribution and JSON escaping, which overestimates typical English and code. When
 no capacity information is available, Weavewing assumes a 128,000-token window. It reserves at least
-16,000 tokens, or a quarter of the window when larger, for instructions, tools, and subsequent work.
+16,000 tokens, or a quarter of the window when larger, for instructions, tools, and subsequent work,
+and never more than half the window.
 Images reserve an estimated 8,192 tokens each, independent of their file size; other attachments
 reserve 4,096 each for their references. Existing context is estimated from saved activity when
 usage telemetry is unavailable. Known smaller windows still constrain the handoff. Codex accepts at
-most 1,048,576 characters in one request, so a Codex handoff also stays under that length. Image
-resolution, dense text such as hashes, custom models, and hidden native context can differ, so the
-provider may still reject an input.
+most 1,048,576 characters in one request. When Codex receives history inside the request rather than
+directly, Weavewing keeps the request it assembles under that length; Codex then adds a line of a few
+hundred characters for each attachment. Image resolution, dense text such as hashes, custom models,
+and hidden native context can differ, so the provider may still reject an input.

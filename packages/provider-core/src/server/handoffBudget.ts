@@ -100,13 +100,12 @@ const jsonTokens = (value: unknown) => estimateTextTokens(JSON.stringify(value))
 
 /** Tokens left for imported history once native context, the new turn and a work reserve fit. */
 export function handoffBudget(input: {
-  readonly userText: string;
+  /** Everything the turn's prompt carries besides imported history, as it will be sent. */
+  readonly prompt: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
-  /** The adapter's hard limit on one prompt's text, in UTF-16 code units. */
-  readonly maxPromptChars?: number | undefined;
 }): number {
   const usage = input.providerThread.contextUsage;
   const window = Math.min(
@@ -115,15 +114,18 @@ export function handoffBudget(input: {
     usage?.autoCompactThreshold ?? Infinity,
   );
   const native = usage?.usedTokens ?? input.nativeContextEstimate;
-  const current = jsonTokens(input.userText) + attachmentTokenAllowance(input.attachments);
+  const current = jsonTokens(input.prompt) + attachmentTokenAllowance(input.attachments);
   // Small windows would otherwise reserve all of themselves for work.
   const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
-  // History charged N tokens renders to at most 3N UTF-16 code units.
-  const promptRoom =
-    input.maxPromptChars === undefined
-      ? Infinity
-      : Math.floor((input.maxPromptChars - input.userText.length) / BYTES_PER_TOKEN);
-  return Math.max(0, Math.min(promptRoom, window - native - current - workReserve));
+  return Math.max(0, window - native - current - workReserve);
+}
+
+/**
+ * The history budget whose inline rendering fits in `chars` UTF-16 code units: history within N
+ * tokens renders to at most 3N UTF-8 bytes, and no string has more UTF-16 units than UTF-8 bytes.
+ */
+export function inlineHistoryBudget(chars: number): number {
+  return Math.max(0, Math.floor(chars / BYTES_PER_TOKEN));
 }
 
 export function historicalMessage(
