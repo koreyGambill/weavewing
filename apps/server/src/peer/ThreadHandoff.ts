@@ -14,6 +14,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderSessionId,
+  type RuntimeMode,
   resolveProjectProviderInstanceEnabled,
   ThreadHandoffAcceptance,
   type ThreadHandoffBlob,
@@ -70,6 +71,7 @@ import * as Stream from "effect/Stream";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
@@ -258,6 +260,8 @@ export class ThreadHandoff extends Context.Service<
       origin: OrchestrationV2LinkOrigin,
       interactionMode: ProviderInteractionMode,
       workspace?: ThreadHandoffWorkspace,
+      /** The broadest runtime mode the link allows this call; the thread never runs above it. */
+      linkRuntimeMode?: RuntimeMode,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     /**
      * Runs every check `receive` does, without importing anything. With `workspace`, answers
@@ -270,6 +274,7 @@ export class ThreadHandoff extends Context.Service<
       source: OrchestrationV2LinkedSender,
       origin: OrchestrationV2LinkOrigin,
       workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
+      linkRuntimeMode?: RuntimeMode,
     ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>;
   }
 >()("t3/peer/ThreadHandoff") {}
@@ -616,6 +621,8 @@ function workspaceNotice(input: {
   readonly nativeRestored: string | null;
   /** Why a sent provider session was not restored, or null when it was or none was sent. */
   readonly nativeProblem: string | null;
+  /** The thread's runtime mode here and on the source, when the source sent it. */
+  readonly runtimeMode: { readonly here: RuntimeMode; readonly source: RuntimeMode } | null;
 }) {
   const { receipt, plan } = input;
   const source = peerText(input.sourceLabel);
@@ -673,6 +680,9 @@ function workspaceNotice(input: {
       ? null
       : `On ${source}, this thread also worked in Xwing environments ${listed(input.otherEnvironments)}, which stay there: they hold no unpushed or uncommitted work, or it could not travel. An agent here can copy one with t3_xwing_environment_pull, which needs this machine's own link to ${source} with full access.${pullCalls(input.sourceEnvironmentId, input.otherEnvironments)}`,
     input.nativeProblem,
+    input.runtimeMode === null || input.runtimeMode.here === input.runtimeMode.source
+      ? null
+      : `Runs at ${input.runtimeMode.here} here, narrower than ${input.runtimeMode.source} on ${source}.`,
   ].filter((line) => line !== null);
   return {
     message: lines.join("\n\n"),
@@ -762,6 +772,7 @@ function unusableHere(
   provider: ServerProvider | undefined,
   currentSettings: Parameters<typeof resolveProjectProviderInstanceEnabled>[0],
   projectId: ProjectId,
+  runtimeMode: RuntimeMode,
 ) {
   if (provider === undefined) return "is not set up here";
   if (!provider.enabled) return "is turned off here";
@@ -770,9 +781,11 @@ function unusableHere(
   if (provider.auth.status === "unauthenticated") return "is signed out here";
   if (
     provider.supportedRuntimeModes?.length &&
-    !provider.supportedRuntimeModes.includes("approval-required")
+    !provider.supportedRuntimeModes.includes(runtimeMode)
   ) {
-    return "cannot ask for approval here";
+    return runtimeMode === "approval-required"
+      ? "cannot ask for approval here"
+      : `cannot run at ${runtimeMode} here`;
   }
   if (!resolveProjectProviderInstanceEnabled(currentSettings, projectId, provider.instanceId)) {
     return "is turned off for this project";
@@ -784,7 +797,8 @@ const usableHere = (
   provider: ServerProvider,
   currentSettings: Parameters<typeof resolveProjectProviderInstanceEnabled>[0],
   projectId: ProjectId,
-) => unusableHere(provider, currentSettings, projectId) === null;
+  runtimeMode: RuntimeMode,
+) => unusableHere(provider, currentSettings, projectId, runtimeMode) === null;
 
 /**
  * Why this machine would not take a provider session of this shape, or null when it would. The
@@ -1010,7 +1024,11 @@ const make = Effect.gen(function* () {
   }) =>
     ({
       environmentId: input.destination,
-      limits: { runtimeMode: "approval-required", interactionMode: input.thread.interactionMode },
+      // The destination takes the narrower of this and the link's own access.
+      limits: {
+        runtimeMode: input.thread.runtimeMode,
+        interactionMode: input.thread.interactionMode,
+      },
       sender: { environmentId: input.here, threadId: input.thread.id, title: input.thread.title },
       conversation: {
         projectId: input.projectId,
@@ -1021,6 +1039,7 @@ const make = Effect.gen(function* () {
             instanceId: input.thread.modelSelection.instanceId,
             model: input.thread.modelSelection.model,
           },
+          runtimeMode: input.thread.runtimeMode,
         },
       },
     }) as const;
@@ -1891,7 +1910,13 @@ const make = Effect.gen(function* () {
     input: IncomingConversation,
   ) {
     const { projectId, title, modelSelection } = input;
-    const named = { projectId, title, ...(modelSelection !== undefined && { modelSelection }) };
+    const runtimeMode = "runtimeMode" in input ? input.runtimeMode : undefined;
+    const named = {
+      projectId,
+      title,
+      ...(modelSelection !== undefined && { modelSelection }),
+      ...(runtimeMode !== undefined && { runtimeMode }),
+    };
     if (!("messages" in input)) return { ...named, history: input.history };
     if (!hasValidTimestamps(input.messages)) {
       return yield* refused("Each imported message needs a valid timestamp.");
@@ -2037,6 +2062,7 @@ const make = Effect.gen(function* () {
     input: AdmittedConversation,
     threadId: ThreadId,
     origin: OrchestrationV2LinkOrigin,
+    linkRuntimeMode: RuntimeMode,
   ) {
     const existing = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     if (existing !== null) {
@@ -2057,6 +2083,11 @@ const make = Effect.gen(function* () {
     }
     const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
     const resolved = resolveProjectSettings(currentSettings, input.projectId, project.value);
+    // The source's mode, never broader than a new thread here gets or the link allows.
+    const runtimeMode = [resolved.settings.defaultRuntimeMode, linkRuntimeMode].reduce(
+      (narrowest, mode) => (runtimeModeRank(mode) < runtimeModeRank(narrowest) ? mode : narrowest),
+      input.runtimeMode ?? "approval-required",
+    );
     const stored = resolved.overrides.defaultModelSelection ?? null;
     // A default the project turned off stays a candidate so the refusal can say so; a hidden
     // model is skipped, as new threads skip it.
@@ -2100,11 +2131,12 @@ const make = Effect.gen(function* () {
         continue;
       }
       const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-      const reason = unusableHere(provider, currentSettings, input.projectId);
+      const reason = unusableHere(provider, currentSettings, input.projectId, runtimeMode);
       if (reason === null) {
         return {
           imported: false,
           selection: { instanceId: selection.instanceId, model: selection.model },
+          runtimeMode,
         } as const;
       }
       reasons.push(`${name}, ${provider?.displayName ?? selection.instanceId}, ${reason}`);
@@ -2124,10 +2156,12 @@ const make = Effect.gen(function* () {
     sourceInstanceId: ProviderInstanceId,
     projectId: ProjectId,
     projectDefault: ProviderInstanceId,
+    runtimeMode: RuntimeMode,
   ) {
     const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
     const usable = (yield* registry.getProviders).filter(
-      (provider) => provider.driver === driver && usableHere(provider, currentSettings, projectId),
+      (provider) =>
+        provider.driver === driver && usableHere(provider, currentSettings, projectId, runtimeMode),
     );
     return (
       usable.find((provider) => provider.instanceId === sourceInstanceId) ??
@@ -2312,6 +2346,7 @@ const make = Effect.gen(function* () {
     source: OrchestrationV2LinkedSender,
     origin: OrchestrationV2LinkOrigin,
     workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
+    linkRuntimeMode: RuntimeMode = "approval-required",
   ) {
     const projectId =
       "repository" in checked ? yield* localProject(checked.repository, origin) : checked.projectId;
@@ -2319,12 +2354,13 @@ const make = Effect.gen(function* () {
       title: checked.title,
       history: checked.history,
       ...(checked.modelSelection === undefined ? {} : { modelSelection: checked.modelSelection }),
+      ...(checked.runtimeMode === undefined ? {} : { runtimeMode: checked.runtimeMode }),
       projectId,
     };
     // The source learns which project it found or added, and names it from then on.
     const named = "repository" in checked ? { projectId } : {};
     const threadId = yield* incomingThreadId(input, source);
-    const admitted = yield* admit(input, threadId, origin);
+    const admitted = yield* admit(input, threadId, origin, linkRuntimeMode);
     const issue = (blob: typeof ThreadHandoffBlobRequest.Type) =>
       blobs.issueUpload({ ...blob, owner: origin.sessionId }).pipe(
         Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
@@ -2485,6 +2521,7 @@ const make = Effect.gen(function* () {
         nativeSession.providerInstanceId,
         input.projectId,
         shell.modelSelection.instanceId,
+        shell.runtimeMode,
       );
       if (instance === null) return yield* notRestored(`no usable ${label} provider is set up.`);
       const providerThreadId = idAllocator.derive.providerThread({
@@ -2616,6 +2653,7 @@ const make = Effect.gen(function* () {
     readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
     readonly selection: Selection;
+    readonly runtimeMode: RuntimeMode;
     readonly messages: HandoffMessages;
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
@@ -2630,7 +2668,7 @@ const make = Effect.gen(function* () {
       title: conversation.title,
       providerInstanceId: selection.instanceId,
       modelSelection: { instanceId: selection.instanceId, model: selection.model },
-      runtimeMode: "approval-required",
+      runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       branch: input.branch,
       worktreePath: null,
@@ -2726,7 +2764,11 @@ const make = Effect.gen(function* () {
     readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
     /** What a new thread starts with, or null when this link already imported it. */
-    readonly created: { readonly selection: Selection; readonly messages: HandoffMessages } | null;
+    readonly created: {
+      readonly selection: Selection;
+      readonly runtimeMode: RuntimeMode;
+      readonly messages: HandoffMessages;
+    } | null;
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
@@ -2772,6 +2814,7 @@ const make = Effect.gen(function* () {
         payload.nativeSessionSha256 === null) &&
       record.payload.sessionId === payload.sessionId;
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    const modeHere = input.created?.runtimeMode ?? shell?.runtimeMode;
     const launchKey = CommandId.make(`thread-handoff:${threadId}:workspace`);
     const launchHash = yield* digest
       .digest(Digest.sha256, new TextEncoder().encode(launchKey))
@@ -2903,6 +2946,10 @@ const make = Effect.gen(function* () {
         otherEnvironments: workspace.otherEnvironments ?? [],
         nativeRestored: next.nativeSession?.receipt?.driver ?? null,
         nativeProblem: next.nativeSession?.problem ?? null,
+        runtimeMode:
+          conversation.runtimeMode === undefined || modeHere === undefined
+            ? null
+            : { here: modeHere, source: conversation.runtimeMode },
       });
     /** Publishes the evidence of a bound import, and records the import complete when it lands. */
     const publishBound = Effect.fn("ThreadHandoff.publishBound")(function* (
@@ -3102,6 +3149,7 @@ const make = Effect.gen(function* () {
     origin: OrchestrationV2LinkOrigin,
     interactionMode: ProviderInteractionMode,
     workspace?: ThreadHandoffWorkspace,
+    linkRuntimeMode: RuntimeMode = "approval-required",
   ) {
     const conversation = yield* admissionOf(input);
     const threadId = yield* incomingThreadId(conversation, source);
@@ -3109,7 +3157,7 @@ const make = Effect.gen(function* () {
       threadId,
       Effect.scoped(
         Effect.gen(function* () {
-          const admitted = yield* admit(conversation, threadId, origin);
+          const admitted = yield* admit(conversation, threadId, origin, linkRuntimeMode);
           const target =
             workspace === undefined ? null : yield* workspaceTarget(input.projectId, origin);
           if (target !== null && "refused" in target) return yield* refused(target.refused);
@@ -3117,7 +3165,11 @@ const make = Effect.gen(function* () {
           // import nothing.
           const created = admitted.imported
             ? null
-            : { selection: admitted.selection, messages: yield* incomingMessages(input) };
+            : {
+                selection: admitted.selection,
+                runtimeMode: admitted.runtimeMode,
+                messages: yield* incomingMessages(input),
+              };
           const carried = yield* incomingRecords(input);
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
           const common = { conversation, threadId, source, origin, interactionMode };

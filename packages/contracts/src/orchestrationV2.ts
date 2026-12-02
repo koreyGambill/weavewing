@@ -4526,6 +4526,11 @@ export const ThreadHandoffLinkedConversation = Schema.Struct({
    * instance is usable there.
    */
   modelSelection: Schema.optionalKey(ModelSelection),
+  /**
+   * The source thread's runtime mode. The destination keeps it only as far as its project's
+   * default and the link allow; without it the thread asks for approval.
+   */
+  runtimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type ThreadHandoffLinkedConversation = typeof ThreadHandoffLinkedConversation.Type;
 

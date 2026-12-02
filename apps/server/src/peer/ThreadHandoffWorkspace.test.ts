@@ -28,6 +28,7 @@ import {
   type EnvironmentId,
   type PeerLink,
   type RepositoryIdentity,
+  type RuntimeMode,
   DevelopmentEnvironmentLifecycleError,
   XwingEnvironmentId,
   type XwingEnvironmentSummary,
@@ -236,6 +237,8 @@ const identityMocks = (
   providerHomes: ProviderHomes,
   worktreeProvider: "xwing" | "t3" = "xwing",
   identity: RepositoryIdentity = appIdentity,
+  /** The project's default runtime mode, which new threads here start at. */
+  projectRuntimeMode?: RuntimeMode,
 ) =>
   Layer.mergeAll(
     Layer.mock(ProjectService.ProjectService)({
@@ -248,6 +251,9 @@ const identityMocks = (
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
+        ...(projectRuntimeMode !== undefined && {
+          projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: projectRuntimeMode } },
+        }),
         providerInstances: {
           [claudeInstance]: {
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -598,6 +604,8 @@ const serveBox = (
     readonly siblingEnvironments?: Array<XwingEnvironmentSummary>;
     /** Sibling environment launches that fail first. */
     readonly failedSiblingLaunches?: number;
+    /** The project's default runtime mode here. */
+    readonly projectRuntimeMode?: RuntimeMode;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -629,7 +637,15 @@ const serveBox = (
         Layer.provide(Layer.merge(EvidenceTransfer.layer, HandoffImportRecords.layer)),
         Layer.provide(layerSessionImport(machines.boxProviders)),
         Layer.provideMerge(layerGit),
-        Layer.provide(identityMocks(machines.boxRepo, machines.boxProviders, worktreeProvider)),
+        Layer.provide(
+          identityMocks(
+            machines.boxRepo,
+            machines.boxProviders,
+            worktreeProvider,
+            appIdentity,
+            options.projectRuntimeMode,
+          ),
+        ),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(PeerLinks.PeerLinks)({
@@ -719,6 +735,7 @@ const sourceThreadEvents = (
   extra: {
     readonly commands: ReadonlyArray<string>;
     readonly pullRequests: OrchestrationV2AppThread["pullRequests"];
+    readonly runtimeMode?: RuntimeMode;
   } = { commands: [], pullRequests: undefined },
 ) => {
   const at = DateTime.makeUnsafe(now);
@@ -762,7 +779,7 @@ const sourceThreadEvents = (
       instanceId: session?.instanceId ?? provider,
       model: session?.model ?? "gpt-5.4",
     },
-    runtimeMode: "approval-required",
+    runtimeMode: extra.runtimeMode ?? "approval-required",
     interactionMode: "default",
     branch: "feature",
     worktreePath: machines.laptopRepo,
@@ -946,6 +963,7 @@ const laptopHandoff = (
     };
     /** Pull requests linked to the thread. */
     readonly pullRequests?: OrchestrationV2AppThread["pullRequests"];
+    readonly runtimeMode?: RuntimeMode;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -1080,6 +1098,7 @@ const laptopHandoff = (
           ...sourceThreadEvents(machines, options.session, {
             commands: options.xwing?.commands ?? [],
             pullRequests: options.pullRequests,
+            ...(options.runtimeMode !== undefined && { runtimeMode: options.runtimeMode }),
           }),
           ...(options.laterMessages ?? []).flatMap((message, index) =>
             importedMessageEvents({
@@ -2090,6 +2109,46 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.strictEqual(made.length, 1);
       assert.strictEqual(moved.continuation!.records?.questions, 2);
       assert.strictEqual(moved.continuation!.siblings?.[0]?.repositories[0]?.status, "pulled");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "keeps full access where the project defaults to it",
+      source: "full-access" as const,
+      projectDefault: "full-access" as const,
+      arrives: "full-access" as const,
+    },
+    {
+      name: "narrows full access to the project's approval-required default",
+      source: "full-access" as const,
+      projectDefault: "approval-required" as const,
+      arrives: "approval-required" as const,
+    },
+    {
+      name: "keeps approval-required where the project defaults to full access",
+      source: "approval-required" as const,
+      projectDefault: "full-access" as const,
+      arrives: "approval-required" as const,
+    },
+  ])("$name", ({ source, projectDefault, arrives }) =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+        projectRuntimeMode: projectDefault,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        runtimeMode: source,
+      });
+
+      const moved = yield* laptopSide.move();
+
+      const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+      assert.strictEqual(target.thread.runtimeMode, arrives);
+      const narrowed = `Runs at ${arrives} here, narrower than ${source} on`;
+      if (arrives === source)
+        assert.notInclude(yield* noticeOn(box, moved.targetThreadId), narrowed);
+      else assert.include(yield* noticeOn(box, moved.targetThreadId), narrowed);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

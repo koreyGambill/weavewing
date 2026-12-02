@@ -499,6 +499,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
     title: source.title,
     history: historyOf(input.messages),
     modelSelection: project.defaultModelSelection,
+    runtimeMode: "approval-required",
   };
   const layer = layerFor({
     peerCapabilities: blobCapable,

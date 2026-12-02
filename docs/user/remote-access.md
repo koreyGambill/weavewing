@@ -448,7 +448,10 @@ messages in a fresh session in its project for the same repository. The thread
 keeps its provider and model when the destination has that provider set up,
 signed in and turned on for the project; otherwise it takes the project's
 default provider, then the machine's. When none of those can run it, the
-handoff is refused with the reason for each. The thread's own records go with
+handoff is refused with the reason for each. It keeps its runtime mode, such as
+full access, unless the destination project's default runtime mode or the
+link's access is narrower; then it takes the narrowest, and the destination
+thread says so. The thread's own records go with
 the messages: its question cards, answered and open, with their Q-numbers, its
 checklist, every version of its artifacts, its notes, and the pull requests
 linked to it, as links. Open questions stay open on the destination, where you

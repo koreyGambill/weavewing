@@ -431,9 +431,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       ),
     ),
   ),
+  // Asks for no mode, so the call gets the narrower of the sender's limit and the link's access,
+  // which bounds the moved thread's mode.
   t3_thread_handoff_receive: McpToolAccess.startsThreads(
-    () => ({ runtimeMode: "approval-required" }),
-    (input, { interactionMode, linkOrigin }) =>
+    () => ({}),
+    (input, { interactionMode, runtimeMode, linkOrigin }) =>
       Effect.gen(function* () {
         const sender = yield* linkedHandoffSender(linkOrigin);
         const handoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
@@ -450,13 +452,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               sender.origin,
               interactionMode,
               input.workspace,
+              runtimeMode,
             );
       }),
     "stamped",
   ),
   t3_thread_handoff_check: McpToolAccess.startsThreads(
-    () => ({ runtimeMode: "approval-required" }),
-    (input, { linkOrigin }) =>
+    () => ({}),
+    (input, { runtimeMode, linkOrigin }) =>
       Effect.gen(function* () {
         const sender = yield* linkedHandoffSender(linkOrigin);
         const project =
@@ -476,6 +479,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               sender.thread,
               sender.origin,
               input.workspace,
+              runtimeMode,
             );
       }),
     "stamped",
