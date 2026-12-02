@@ -99,10 +99,10 @@ records deliver as they did before carries existed:
 
 Dispatch refuses a `whole` send that switches providers only when it is certain the switch's items
 cannot fit: `wholeCarryOverflow` in `ContextHandoffService.ts` runs turn start's own
-`historicalMessage`, `projectComposerContextForProvider`, `handoffBudget` and `selectHistory` over
-the items dispatch already loaded, with the adapter-level `getModelContextWindow` (a window known
-without a session, which sessions never exceed), no native context and only the projected request,
-so turn start can only find less room.
+`readHandoffSources` (with `receivingEnvironmentId`), `projectComposerContextForProvider`,
+`handoffBudget` and `deliverContextHandoffs` over the prepared switch record, with the
+adapter-level `getModelContextWindow` (a window known without a session, which sessions never
+exceed), no native context and only the projected request, so turn start can only find less room.
 Only Claude's adapter has that window today; for every other provider, whose window turn start
 learns from a session or defaults to 128,000 tokens, dispatch does not check. A switch delivered
 with a merge-back is not checked, because turn start can skip items it repeats. The refusal is an

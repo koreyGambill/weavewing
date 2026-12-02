@@ -143,6 +143,7 @@ import {
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
+import { deliveredItemIds } from "./ContextHandoffDelivery.ts";
 import {
   ContextHandoffServiceV2,
   WholeCarryDoesNotFitError,
@@ -10516,39 +10517,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               providerSwitchCoveredRuns.map((run) => run.id),
             )),
           ];
-    // Refused only when certain: with a window the adapter knows, which sessions never exceed. A
-    // merge-back delivered with the switch can repeat items turn start would skip, so it is not
-    // checked. Queued sends returned above and fall back at turn start instead.
-    const receivingWindow = adapter.getModelContextWindow?.(modelSelection);
-    const wholeOverflow =
-      isProviderSwitch &&
-      command.contextCarry?.mode === "whole" &&
-      !requiresFullProviderSwitchContext &&
-      receivingWindow !== undefined &&
-      providerSwitchItems.length > 0
-        ? wholeCarryOverflow({
-            threadId: command.threadId,
-            coveredRunOrdinals: {
-              from: providerSwitchCoveredRuns[0]!.ordinal,
-              to: providerSwitchCoveredRuns.at(-1)!.ordinal,
-            },
-            items: providerSwitchItems,
-            request: {
-              text: dispatchText,
-              attachments: command.attachments,
-              context: command.context,
-            },
-            providerThread: ensuredProviderThread,
-            modelContextWindow: receivingWindow,
-          })
-        : undefined;
-    if (wholeOverflow !== undefined) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: new WholeCarryDoesNotFitError(wholeOverflow),
-      });
-    }
     const providerSwitchTransferId =
       providerSwitchCoveredRuns.length === 0 || latestHandoffRun === undefined
         ? null
@@ -10611,6 +10579,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+    // Refused only when certain: with a window the adapter knows, which sessions never exceed. A
+    // merge-back delivered with the switch can repeat items turn start would skip, so it is not
+    // checked. Queued sends returned above and fall back at turn start instead.
+    const receivingWindow = adapter.getModelContextWindow?.(modelSelection);
+    const settledTargetHandoffs =
+      ensuredProviderThread.nativeThreadRef?.nativeId == null
+        ? []
+        : projection.contextHandoffs.filter(
+            (handoff) =>
+              handoff.toProviderThreadId === ensuredProviderThread.id &&
+              handoff.delivery?.nativeThreadId ===
+                ensuredProviderThread.nativeThreadRef?.nativeId &&
+              handoff.delivery?.status !== "pending",
+          );
+    const wholeOverflow =
+      isProviderSwitch &&
+      command.contextCarry?.mode === "whole" &&
+      !requiresFullProviderSwitchContext &&
+      receivingWindow !== undefined &&
+      providerSwitchHandoff !== null
+        ? yield* wholeCarryOverflow({
+            handoff: providerSwitchHandoff,
+            projectionStore,
+            receivingEnvironmentId: yield* environmentIdentity.getEnvironmentId,
+            alreadyDeliveredItemIds: new Set(settledTargetHandoffs.flatMap(deliveredItemIds)),
+            request: {
+              text: dispatchText,
+              attachments: command.attachments,
+              context: command.context,
+            },
+            providerThread: ensuredProviderThread,
+            modelContextWindow: receivingWindow,
+          }).pipe(mapDispatchError(command))
+        : undefined;
+    if (wholeOverflow !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: new WholeCarryDoesNotFitError(wholeOverflow),
+      });
+    }
     const legacyImportRecoveryHandoff =
       (isProviderSwitch || workspaceChanged) &&
       !canResumeAcrossInstances &&

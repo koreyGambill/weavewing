@@ -9,6 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   ComposerContextId,
+  EnvironmentId,
   type ChatAttachment,
   type ComposerContextRecord,
   EventId,
@@ -33,6 +34,7 @@ import {
   ThreadId,
   type ThreadToolOverrides,
   TurnItemId,
+  type TurnOrigin,
   ProviderDriverKind,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -1060,10 +1062,25 @@ describe("context carry on a provider switch", () => {
       readonly text: string;
       readonly context?: OrchestrationMessageContext;
     };
+    /** Override the receiving server environment id for same-environment origin tests. */
+    readonly environmentId?: EnvironmentId;
+    /** Override per-turn reply body length for boundary budget tests. */
+    readonly answerLength?: number;
+    /** Override the origin attached to the six Claude history requests. */
+    readonly historyOrigin?: TurnOrigin;
     /** The provider the sends after the first one pick; the new one by default. */
     readonly laterSendsTo?: ModelSelection;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
+    const runAnswers =
+      input.answerLength === undefined
+        ? answers
+        : Object.fromEntries(
+            [1, 2, 3, 4, 5, 6].map((run) => [
+              run,
+              `ANSWER-${run} ${"a".repeat(input.answerLength!)}`,
+            ]),
+          );
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1075,7 +1092,7 @@ describe("context carry on a provider switch", () => {
         driver: CLAUDE_DRIVER,
         capabilities: ClaudeProviderCapabilitiesV2,
         modelSelection: CLAUDE_MODEL_SELECTION,
-        responseByRunOrdinal: answers,
+        responseByRunOrdinal: runAnswers,
         capturedTurns,
         backgroundWork,
         closedSessions,
@@ -1111,6 +1128,7 @@ describe("context carry on a provider switch", () => {
         options?: {
           readonly id?: string;
           readonly context?: OrchestrationMessageContext;
+          readonly origin?: TurnOrigin;
         },
       ) => {
         const key = options?.id ?? prompt;
@@ -1123,7 +1141,7 @@ describe("context carry on a provider switch", () => {
           ...(options?.context === undefined ? {} : { context: options.context }),
           attachments: [],
           modelSelection,
-          origin: { kind: "user" },
+          origin: options?.origin ?? { kind: "user" },
           createdBy: "user",
           creationSource: "web",
           dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
@@ -1148,11 +1166,13 @@ describe("context carry on a provider switch", () => {
         createdBy: "user",
         creationSource: "web",
       });
+      const historyOptions =
+        input.historyOrigin === undefined ? undefined : { origin: input.historyOrigin };
       for (const run of [1, 2, 3, 4, 5]) {
-        yield* dispatch(`Request ${run}`, CLAUDE_MODEL_SELECTION);
+        yield* dispatch(`Request ${run}`, CLAUDE_MODEL_SELECTION, undefined, false, historyOptions);
         yield* settle;
       }
-      yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
+      yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION, undefined, false, historyOptions);
       const [firstSwitch, ...laterSwitches] = input.sends;
       let refusal: unknown;
       if (input.queueFirstSwitch === true) {
@@ -1207,6 +1227,7 @@ describe("context carry on a provider switch", () => {
             },
           },
           layerRegistry,
+          input.environmentId === undefined ? undefined : { environmentId: input.environmentId },
         ),
       ),
     );
@@ -1397,6 +1418,56 @@ describe("context carry on a provider switch", () => {
         const carry = assertCountsMatchDelivery(result.projection);
         assert.equal(carry.mode, "whole");
         assert.equal(carry.omittedItems, 0);
+      }),
+  );
+
+  it.live(
+    "admits a whole send whose same-environment history fits delivery, and falls back when turn-start framing crosses the boundary",
+    () =>
+      Effect.gen(function* () {
+        const envId = EnvironmentId.make("environment:26cb64fc-f61f-4bf3-af35-11024567fa20");
+        const sameEnvOrigin: TurnOrigin = {
+          kind: "thread",
+          event: "message",
+          title: "Peer",
+          threadId: ThreadId.make("thread:peer"),
+          environmentId: envId,
+        };
+        // Probe 1: delivery drops the matching environment attribute so all 12 items fit in 32k;
+        // preflight must use the same rendering and admit rather than refusing.
+        const fits = yield* runCarry({
+          name: "whole-same-env-fits",
+          codexWindow: 32_000,
+          windowKnownAtDispatch: true,
+          environmentId: envId,
+          answerLength: 6_703,
+          historyOrigin: sameEnvOrigin,
+          sends: [{ mode: "whole" }],
+        });
+        assert.equal(latestRunOf(fits.projection).status, "completed");
+        assert.lengthOf(fits.codexTurns, 1);
+        const fitsCarry = assertCountsMatchDelivery(fits.projection);
+        assert.equal(fitsCarry.mode, "whole");
+        assert.equal(fitsCarry.omittedItems, 0);
+
+        // Probe 2: at the exact boundary where history + coverage fits preflight's bare prompt
+        // budget (E + 3) but turn start's inline prompt framing (~6 tokens) crosses it (E - 3),
+        // preflight admits and turn start falls back to Messages first.
+        const boundaryWindow = fitsCarry.estimatedTokens! * 2 + 14;
+        const boundary = yield* runCarry({
+          name: "whole-boundary-prompt-framing-fallback",
+          codexWindow: boundaryWindow,
+          windowKnownAtDispatch: true,
+          environmentId: envId,
+          answerLength: 6_703,
+          historyOrigin: sameEnvOrigin,
+          sends: [{ mode: "whole" }],
+        });
+        assert.equal(latestRunOf(boundary.projection).status, "completed");
+        assert.lengthOf(boundary.codexTurns, 1);
+        const { carry: boundaryCarry } = handoffOf(boundary.projection);
+        assert.deepInclude(boundaryCarry, { mode: "whole", fellBack: true });
+        assert.isAbove(boundaryCarry?.omittedItems ?? 0, 0);
       }),
   );
 

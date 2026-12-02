@@ -35,6 +35,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { deliverContextHandoffs, handoffDeliveryCoverage } from "./ContextHandoffDelivery.ts";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -350,46 +351,82 @@ export class WholeCarryDoesNotFitError extends Schema.TaggedError<WholeCarryDoes
 
 /**
  * What the whole conversation costs and the most room its switch can have, when even that room
- * cannot hold it; undefined when it may fit. Selection, request projection and budgeting are turn
- * start's own, with the largest window, no native context and only the projected request, so turn
- * start never finds more room.
+ * cannot hold it; undefined when it may fit. History reading, coverage framing, request projection
+ * and delivery selection are turn start's own, with the largest window, no native context and only
+ * the projected request, so turn start never finds more room.
  */
-export function wholeCarryOverflow(input: {
-  readonly threadId: ThreadId;
-  readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly request: {
-    readonly text: string;
-    readonly attachments: ReadonlyArray<ChatAttachment>;
-    readonly context?: OrchestrationMessageContext | undefined;
-  };
-  readonly providerThread: OrchestrationV2ProviderThread;
-  readonly modelContextWindow: number;
-}): { readonly estimatedTokens: number; readonly roomTokens: number } | undefined {
-  const messages = input.items.flatMap((item) => historicalMessage(item, null) ?? []);
-  const coverage = handoffCoverage(input);
-  const prompt = projectComposerContextForProvider({
-    text: input.request.text,
-    records: input.request.context?.records ?? [],
-  });
-  const roomTokens = handoffBudget({
-    prompt,
-    attachments: input.request.attachments,
-    providerThread: { ...input.providerThread, contextUsage: null },
-    nativeContextEstimate: 0,
-    modelContextWindow: input.modelContextWindow,
-  });
-  const selected = selectHistory({
-    messages,
-    coverage,
-    omittedItems: 0,
-    omittedItemIds: [],
-    budget: roomTokens,
-  });
-  return selected.messages.length === messages.length
-    ? undefined
-    : { estimatedTokens: historyCost(messages, coverage), roomTokens };
-}
+export const wholeCarryOverflow = Effect.fn("orchestrationV2.contextHandoff.wholeCarryOverflow")(
+  function* (input: {
+    readonly handoff: OrchestrationV2ContextHandoff;
+    readonly projectionStore: Pick<ProjectionStoreV2Shape, "getHandoffSourceItems">;
+    readonly receivingEnvironmentId: EnvironmentId | null;
+    readonly alreadyDeliveredItemIds?: ReadonlySet<string>;
+    readonly request: {
+      readonly text: string;
+      readonly attachments: ReadonlyArray<ChatAttachment>;
+      readonly context?: OrchestrationMessageContext | undefined;
+    };
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly modelContextWindow: number;
+  }) {
+    const sources = input.handoff.history?.sources ?? [];
+    if (sources.length === 0) return undefined;
+    const prompt = projectComposerContextForProvider({
+      text: input.request.text,
+      records: input.request.context?.records ?? [],
+    });
+    const budgetProviderThread = { ...input.providerThread, contextUsage: null };
+    const roomTokens = handoffBudget({
+      prompt,
+      attachments: input.request.attachments,
+      providerThread: budgetProviderThread,
+      nativeContextEstimate: 0,
+      modelContextWindow: input.modelContextWindow,
+    });
+    const alreadyDeliveredItemIds = input.alreadyDeliveredItemIds ?? new Set<string>();
+    let readMessages: ReadonlyArray<OrchestrationV2HistoricalMessage> = [];
+    let reportedCarry: OrchestrationV2HandoffCarry | undefined;
+    const budgetExceeded = yield* deliverContextHandoffs({
+      handoffs: [input.handoff],
+      providerThread: budgetProviderThread,
+      budget: roomTokens,
+      readSources: (requested) =>
+        readHandoffSources(input.projectionStore, input.receivingEnvironmentId, requested).pipe(
+          Effect.tap((messages) =>
+            Effect.sync(() => {
+              readMessages = messages;
+            }),
+          ),
+        ),
+      alreadyDeliveredItemIds,
+      carry: { mode: "whole" },
+      reportCarry: (_, carry) =>
+        Effect.sync(() => {
+          reportedCarry = carry;
+        }),
+      persist: () => Effect.void,
+    }).pipe(
+      Effect.flatMap((result) => result.delivered),
+      Effect.as(false),
+      Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(true) }),
+    );
+    if (!budgetExceeded && reportedCarry?.fellBack !== true) return undefined;
+    const messages = readMessages.filter((message) => !alreadyDeliveredItemIds.has(message.itemId));
+    const coverage = handoffDeliveryCoverage({
+      handoffs: [input.handoff],
+      appThreadId: input.providerThread.appThreadId,
+      budget: roomTokens,
+    });
+    const whole = selectHistory({
+      messages,
+      coverage,
+      omittedItems: 0,
+      omittedItemIds: [],
+      budget: Number.POSITIVE_INFINITY,
+    });
+    return { estimatedTokens: historyCost(whole.messages, whole.context), roomTokens };
+  },
+);
 
 /** Handoff source items as they read now, in source order, each with its run's current status. */
 export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.readHandoffSources")(

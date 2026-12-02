@@ -5,6 +5,7 @@ import type {
   OrchestrationV2HandoffCarry,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
+  ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
@@ -22,6 +23,33 @@ import {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+/** The coverage envelope text delivery prepends to imported history for `handoffs` within `budget`. */
+export function handoffDeliveryCoverage(input: {
+  readonly handoffs: ReadonlyArray<
+    Pick<OrchestrationV2ContextHandoff, "threadId" | "strategy" | "coveredRunOrdinals" | "history">
+  >;
+  readonly allStrategies?: ReadonlyArray<OrchestrationV2ContextHandoff["strategy"]>;
+  readonly totalRecords?: number;
+  readonly appThreadId?: ThreadId | null | undefined;
+  readonly budget: number;
+}): string {
+  const coverage = input.handoffs
+    .map(
+      (handoff) =>
+        `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${
+          handoff.history?.coverage ??
+          `From thread ${handoff.threadId}, runs ${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.`
+        }`,
+    )
+    .join("\n");
+  if (historyCost([], coverage) <= Math.min(4_000, input.budget / 2)) return coverage;
+  const strategies = Array.from(
+    new Set(input.allStrategies ?? input.handoffs.map((handoff) => handoff.strategy)),
+  );
+  const count = input.totalRecords ?? input.handoffs.length;
+  return `Context handoff (${strategies.join(", ")}). ${count} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.appThreadId ?? input.handoffs[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
+}
 
 /** The items a delivery carried. A record that names its sources stores only what it omitted. */
 export const deliveredItemIds = (
@@ -123,19 +151,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         ? []
         : [index],
     );
-    let coverage = covering
-      .map((index) => {
-        const handoff = pending[index]!;
-        return `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${
-          handoff.history?.coverage ??
-          `From thread ${handoff.threadId}, runs ${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.`
-        }`;
-      })
-      .join("\n");
-    if (historyCost([], coverage) > Math.min(4_000, budget / 2)) {
-      const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
-      coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
-    }
+    const coverage = handoffDeliveryCoverage({
+      handoffs: covering.map((index) => pending[index]!),
+      allStrategies: pending.map((handoff) => handoff.strategy),
+      totalRecords: pending.length,
+      appThreadId: input.providerThread.appThreadId,
+      budget,
+    });
     // A covered record's items appear in the record that covers it, in that record's order.
     const seen = new Set(input.alreadyDeliveredItemIds);
     const messages = covering

@@ -291,6 +291,7 @@ export function layerWithRegistry<Error>(
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2Shape,
     ) => ProjectionStore.ProjectionStoreV2Shape;
+    readonly environmentId?: EnvironmentId;
     readonly managedPolicy?: ManagedPolicyDocument;
   } = {},
 ): Layer.Layer<
@@ -392,7 +393,9 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.mergeAll(layerCheckpointStore, IdAllocator.layer, layerStores)),
   );
   const layerEnvironmentIdentity = Layer.succeed(ServerEnvironmentIdentity, {
-    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
+    getEnvironmentId: Effect.succeed(
+      options.environmentId ?? EnvironmentId.make("environment:replay"),
+    ),
   });
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
     Layer.provide(Layer.merge(IdAllocator.layer, layerEnvironmentIdentity)),
@@ -535,9 +538,7 @@ export function layerWithRegistry<Error>(
         layerRunExecutionServiceProvided,
         layerServerSettings,
         ThreadForkService.layer,
-        Layer.succeed(ServerEnvironmentIdentity, {
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
-        }),
+        layerEnvironmentIdentity,
       ),
     ),
   );
@@ -558,11 +559,7 @@ export function layerWithRegistry<Error>(
   const layerContinuationWorkerProvided =
     options.runContinuationWorker === true
       ? ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.succeed(ServerEnvironmentIdentity, {
-              getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
-            }),
-          ),
+          Layer.provide(layerEnvironmentIdentity),
           Layer.provide(
             Layer.mergeAll(
               layerContinuationRequests,
