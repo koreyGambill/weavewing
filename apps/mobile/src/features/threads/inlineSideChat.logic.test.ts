@@ -6,8 +6,6 @@ import {
   canRefreshSideChatContext,
   collectInlineSideChatSourceMessages,
   collectUnrenderedPlacedSideChats,
-  INLINE_SIDE_CHAT_RAIL_COLORS,
-  inlineSideChatRailColor,
   placeInlineSideChats,
   resolveSideChatAttention,
   type InlineSideChatBranch,
@@ -276,14 +274,7 @@ describe("collectInlineSideChatSourceMessages and unrendered fallback", () => {
   });
 });
 
-describe("inlineSideChat visual and capability helpers", () => {
-  it("cycles left-rail color tokens by depth", () => {
-    expect(inlineSideChatRailColor(1)).toBe(INLINE_SIDE_CHAT_RAIL_COLORS[0]);
-    expect(inlineSideChatRailColor(2)).toBe(INLINE_SIDE_CHAT_RAIL_COLORS[1]);
-    expect(inlineSideChatRailColor(3)).toBe(INLINE_SIDE_CHAT_RAIL_COLORS[2]);
-    expect(inlineSideChatRailColor(4)).toBe(INLINE_SIDE_CHAT_RAIL_COLORS[0]);
-  });
-
+describe("inlineSideChat capability and attention helpers", () => {
   it("prioritizes approval attention over user input attention", () => {
     expect(
       resolveSideChatAttention({

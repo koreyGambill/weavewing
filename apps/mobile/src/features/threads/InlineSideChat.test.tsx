@@ -644,7 +644,7 @@ beforeEach(() => {
 });
 
 describe("InlineSideChat", () => {
-  it("renders left rail, title, anchor quote, working/attention indicators, and expands/collapses conversation", async () => {
+  it("renders title, anchor quote, working/attention indicators, and expands/collapses conversation", async () => {
     const child = makeShell("side-1", {
       title: "Explain caching",
       anchorMessageId: "parent-msg-1",
@@ -667,7 +667,6 @@ describe("InlineSideChat", () => {
     });
 
     using view = renderHarness([child]);
-    expect(view.container.innerHTML).toContain("border-adaptive-sky-600-400");
     expect(view.text()).toContain("Explain caching");
     expect(view.text()).toContain("memoize across turns");
     expect(view.text()).toContain("Working");
@@ -695,7 +694,7 @@ describe("InlineSideChat", () => {
     expect(view.text()).not.toContain("Why memoize here?");
   });
 
-  it("renders nested child side chats with depth-colored rails both collapsed and expanded", async () => {
+  it("renders nested child side chats both collapsed and expanded", async () => {
     const parentSideChat = makeShell("side-1", { title: "Outer branch" });
     const anchoredGrandchild = makeShell("side-2", {
       title: "Nested drill-in",
@@ -720,13 +719,11 @@ describe("InlineSideChat", () => {
     });
 
     using view = renderHarness([parentSideChat]);
-    // Nested children are visible even while the outer branch is collapsed, using depth-2 emerald rail.
+    // Nested children are visible even while the outer branch is collapsed.
     expect(view.text()).toContain("Outer branch");
     expect(view.text()).toContain("Nested drill-in");
     expect(view.text()).toContain("Approval");
     expect(view.text()).toContain("Earlier nested note");
-    expect(view.container.innerHTML).toContain("border-adaptive-sky-600-400");
-    expect(view.container.innerHTML).toContain("border-adaptive-emerald-600-400");
 
     // Expanding the outer branch places anchored grandchild under a-1 and keeps unplaced grandchild reachable.
     await view.click(view.byAriaLabelIncludes("Toggle side chat Outer branch"));

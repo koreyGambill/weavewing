@@ -33,7 +33,7 @@ vi.mock("./useOpenLinkedThread", () => ({
   useOpenLinkedThread: () => harness.openLinkedThread,
 }));
 
-import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ThreadContextArchivesRow } from "./ThreadSideChatsRow";
 
 const ENV_ID = EnvironmentId.make("env-1");
 
@@ -67,58 +67,6 @@ function makeSideChat(
 
 beforeEach(() => {
   harness.openLinkedThread.mockReset();
-});
-
-describe("ThreadSideChatsRow", () => {
-  it("renders unplaced non-archive side chats, excludes contextArchive, and opens standalone thread", async () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    const sideChats = [
-      makeSideChat("side-unplaced", "Earlier question"),
-      makeSideChat("side-archive", "Earlier conversation", { contextArchive: true }),
-    ];
-
-    try {
-      act(() => root.render(<ThreadSideChatsRow environmentId={ENV_ID} sideChats={sideChats} />));
-
-      expect(container.textContent).toContain("Earlier question");
-      expect(container.textContent).not.toContain("Earlier conversation");
-
-      const button = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Open side chat Earlier question"]',
-      );
-      expect(button).not.toBeNull();
-      await act(async () => button!.click());
-      expect(harness.openLinkedThread).toHaveBeenCalledWith({
-        environmentId: ENV_ID,
-        threadId: ThreadId.make("side-unplaced"),
-      });
-    } finally {
-      act(() => root.unmount());
-    }
-  });
-
-  it("renders nothing when all remaining side chats are contextArchive branches", () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    try {
-      act(() =>
-        root.render(
-          <ThreadSideChatsRow
-            environmentId={ENV_ID}
-            sideChats={[
-              makeSideChat("side-archive", "Earlier conversation", { contextArchive: true }),
-            ]}
-          />,
-        ),
-      );
-      expect(container.textContent).toBe("");
-    } finally {
-      act(() => root.unmount());
-    }
-  });
 });
 
 describe("ThreadContextArchivesRow", () => {

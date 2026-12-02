@@ -6,7 +6,7 @@ import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitatio
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import type { ThreadFeedRow } from "./pending-thread-feed";
 
-export const INLINE_SIDE_CHAT_RAIL_COLORS = [
+const INLINE_SIDE_CHAT_RAIL_COLORS = [
   "border-adaptive-sky-600-400",
   "border-adaptive-emerald-600-400",
   "border-adaptive-amber-700-400",
