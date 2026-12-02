@@ -186,12 +186,9 @@ export function contextCarryLabel(carry: OrchestrationV2ContextCarry | undefined
 }
 
 /**
- * The parts of a handoff row's carry line, which clients join with " · ". Null for an item without
- * `carry`, from an older server or record, so the row renders as it did before. A carry that fell
- * back says so first, and clients show that row in their danger tone.
- *
- * @example
- * describeHandoffCarry(item)?.join(" · "); // "Last 32k tokens · 58 of 214 items · left out 156 older items"
+ * A handoff row's carry line in parts that clients join with " · "; null without `carry`, as from
+ * an older server. A carry that fell back says so first, and its row takes the danger tone.
+ * @example describeHandoffCarry(item)?.join(" · "); // "Last 32k tokens · 58 of 214 items"
  */
 export function describeHandoffCarry(
   item: Pick<Extract<OrchestrationV2TurnItem, { type: "handoff" }>, "status" | "carry">,
