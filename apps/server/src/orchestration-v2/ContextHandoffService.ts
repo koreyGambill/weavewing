@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   type EnvironmentId,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextCarry,
   OrchestrationV2ContextHandoff,
@@ -30,6 +31,7 @@ import {
   historyCost,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
@@ -348,21 +350,30 @@ export class WholeCarryDoesNotFitError extends Schema.TaggedError<WholeCarryDoes
 
 /**
  * What the whole conversation costs and the most room its switch can have, when even that room
- * cannot hold it; undefined when it may fit. Selection and budgeting are turn start's own, with
- * the largest window, no native context and only the request, so turn start never finds more room.
+ * cannot hold it; undefined when it may fit. Selection, request projection and budgeting are turn
+ * start's own, with the largest window, no native context and only the projected request, so turn
+ * start never finds more room.
  */
 export function wholeCarryOverflow(input: {
   readonly threadId: ThreadId;
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly request: { readonly text: string; readonly attachments: ReadonlyArray<ChatAttachment> };
+  readonly request: {
+    readonly text: string;
+    readonly attachments: ReadonlyArray<ChatAttachment>;
+    readonly context?: OrchestrationMessageContext | undefined;
+  };
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly modelContextWindow: number;
 }): { readonly estimatedTokens: number; readonly roomTokens: number } | undefined {
   const messages = input.items.flatMap((item) => historicalMessage(item, null) ?? []);
   const coverage = handoffCoverage(input);
+  const prompt = projectComposerContextForProvider({
+    text: input.request.text,
+    records: input.request.context?.records ?? [],
+  });
   const roomTokens = handoffBudget({
-    prompt: input.request.text,
+    prompt,
     attachments: input.request.attachments,
     providerThread: { ...input.providerThread, contextUsage: null },
     nativeContextEstimate: 0,

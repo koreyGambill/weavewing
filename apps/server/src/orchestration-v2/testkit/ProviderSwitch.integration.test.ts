@@ -8,11 +8,14 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  ComposerContextId,
   type ChatAttachment,
+  type ComposerContextRecord,
   EventId,
   MessageId,
   type ModelSelection,
   NodeId,
+  type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2DomainEvent,
@@ -32,6 +35,7 @@ import {
   TurnItemId,
   ProviderDriverKind,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1050,6 +1054,11 @@ describe("context carry on a provider switch", () => {
     readonly windowKnownAtDispatch?: boolean;
     /** The first switch is expected to be refused at dispatch. */
     readonly expectRefusal?: boolean;
+    /** Optional text and composer context for the first switching send. */
+    readonly firstSwitchMessage?: {
+      readonly text: string;
+      readonly context?: OrchestrationMessageContext;
+    };
     /** The provider the sends after the first one pick; the new one by default. */
     readonly laterSendsTo?: ModelSelection;
   }) {
@@ -1098,13 +1107,19 @@ describe("context carry on a provider switch", () => {
         modelSelection: ModelSelection,
         contextCarry?: OrchestrationV2ContextCarry,
         queue = false,
-      ) =>
-        orchestrator.dispatch({
+        options?: {
+          readonly id?: string;
+          readonly context?: OrchestrationMessageContext;
+        },
+      ) => {
+        const key = options?.id ?? prompt;
+        return orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`context-carry:${prompt}`),
+          commandId: CommandId.make(`context-carry:${key}`),
           threadId: carryThreadId,
-          messageId: MessageId.make(`context-carry:${prompt}`),
+          messageId: MessageId.make(`context-carry:${key}`),
           text: prompt,
+          ...(options?.context === undefined ? {} : { context: options.context }),
           attachments: [],
           modelSelection,
           origin: { kind: "user" },
@@ -1113,6 +1128,7 @@ describe("context carry on a provider switch", () => {
           dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
           ...(contextCarry === undefined ? {} : { contextCarry }),
         });
+      };
       const settle = Effect.gen(function* () {
         yield* waitForIdle(carryThreadId);
         yield* worker.drain();
@@ -1148,7 +1164,20 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
-        const first = dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        const first = dispatch(
+          input.firstSwitchMessage?.text ?? "Switch 1",
+          CODEX_MODEL_SELECTION,
+          firstSwitch,
+          false,
+          input.firstSwitchMessage === undefined
+            ? undefined
+            : {
+                id: "Switch 1",
+                ...(input.firstSwitchMessage.context === undefined
+                  ? {}
+                  : { context: input.firstSwitchMessage.context }),
+              },
+        );
         if (input.expectRefusal === true) refusal = yield* Effect.flip(first);
         else yield* first;
       }
@@ -1331,6 +1360,43 @@ describe("context carry on a provider switch", () => {
       assert.equal(latestRunOf(result.projection).status, "completed");
       assert.lengthOf(result.codexTurns, 1);
     }),
+  );
+
+  it.live(
+    "allows a near-limit whole send when provider projection shrinks repeated context references",
+    () =>
+      Effect.gen(function* () {
+        const reference: ComposerContextRecord = {
+          version: 1,
+          kind: "waiting-item",
+          contextId: ComposerContextId.make("waiting-item_q3"),
+          label: "Q3 · discuss · Retry backoff cap",
+          itemKind: "question",
+          key: "question/q3",
+          ref: "Q3",
+          title: "Retry backoff cap",
+        };
+        // Repeated references inflate the raw prompt past the 40k window, while projection
+        // collapses them to one short About line so the whole history fits.
+        const rawPrompt = `${Array.from({ length: 300 }, () => formatComposerContextReference(reference)).join(" ")} Switch 1`;
+        const result = yield* runCarry({
+          name: "whole-shrinking-prompt-near-limit",
+          codexWindow: 40_000,
+          windowKnownAtDispatch: true,
+          sends: [{ mode: "whole" }],
+          firstSwitchMessage: {
+            text: rawPrompt,
+            context: { version: 1, records: [reference] },
+          },
+        });
+        const switched = latestRunOf(result.projection);
+        assert.equal(switched.status, "completed");
+        assert.lengthOf(result.codexTurns, 1);
+        assert.include(result.codexTurns[0]!.text, "About Q3 (question): Retry backoff cap");
+        const carry = assertCountsMatchDelivery(result.projection);
+        assert.equal(carry.mode, "whole");
+        assert.equal(carry.omittedItems, 0);
+      }),
   );
 
   it.live("hands a fell-back switch's turn to the provider after it", () =>

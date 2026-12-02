@@ -10533,7 +10533,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               to: providerSwitchCoveredRuns.at(-1)!.ordinal,
             },
             items: providerSwitchItems,
-            request: { text: dispatchText, attachments: command.attachments },
+            request: {
+              text: dispatchText,
+              attachments: command.attachments,
+              context: command.context,
+            },
             providerThread: ensuredProviderThread,
             modelContextWindow: receivingWindow,
           })
