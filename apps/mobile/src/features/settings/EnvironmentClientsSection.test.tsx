@@ -221,7 +221,7 @@ const fullLink: AuthPairingLink = {
   id: "fixture-link-full",
   scopes: [],
   permissions: [...AuthStandardClientScopes],
-  subject: "fixture-link-subject",
+  subject: "one-time-token",
   label: "Fixture invite 192.0.2.20",
   createdAt: DateTime.makeUnsafe(0),
   expiresAt: DateTime.makeUnsafe(LINK_EXPIRES_MS),
@@ -499,7 +499,11 @@ it("revokes the exact unused link once per confirmation without naming its label
   });
 });
 
-it("sends no link revoke once the link turns into a Connect request", async () => {
+it.each([
+  ["a Connect request", connectLink],
+  ["a proof-bound Connect credential", { ...fullLink, subject: "cloud-connect" }],
+  ["an internal startup credential", { ...fullLink, subject: "administrative-bootstrap" }],
+])("sends no link revoke when the selected link is replaced by %s", async (_name, replacement) => {
   await using view = await renderClients([fullLink]);
   const request = await view.requestLinkRevoke();
   await act(() =>
@@ -507,7 +511,7 @@ it("sends no link revoke once the link turns into a Connect request", async () =
       version: 1,
       revision: 2,
       type: "pairingLinkUpserted",
-      payload: { ...connectLink, id: fullLink.id },
+      payload: { ...replacement, id: fullLink.id },
     }),
   );
   await vi.waitFor(() => expect(view.linkRevokeButtons()).toHaveLength(0));

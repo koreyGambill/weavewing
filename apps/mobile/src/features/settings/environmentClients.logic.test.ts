@@ -151,7 +151,7 @@ function link(overrides: Partial<AuthPairingLink> = {}): AuthPairingLink {
     id: "link-fixture",
     scopes: [],
     permissions: [...AuthStandardClientScopes],
-    subject: "subject-fixture",
+    subject: "one-time-token",
     label: "Fixture invite",
     createdAt: DateTime.makeUnsafe(NOW_MS - 60_000),
     expiresAt: DateTime.makeUnsafe(NOW_MS + 600_000),
@@ -160,7 +160,11 @@ function link(overrides: Partial<AuthPairingLink> = {}): AuthPairingLink {
 }
 
 describe("environmentPairingLinkRows", () => {
-  it("lists unused links newest first with a grant summary, leaving Connect requests out", () => {
+  it("lists only unused ordinary links newest first with a grant summary", () => {
+    const { permissions: _permissions, ...legacy } = link({
+      id: "legacy",
+      scopes: ["orchestration:read", "review:write"],
+    });
     const rows = environmentPairingLinkRows(
       [
         link({ id: "older", createdAt: DateTime.makeUnsafe(NOW_MS - 120_000) }),
@@ -170,7 +174,12 @@ describe("environmentPairingLinkRows", () => {
         }),
         link({ id: "custom", permissions: ["orchestration:read", "access:write"] }),
         link({ id: "settings", permissions: ["orchestration:read", "settings:write"] }),
+        link({ id: "retired", permissions: ["orchestration:read", "review:write"] }),
+        legacy,
         link({ id: "connect", connectDeviceRequest: { verificationCode: "ABCD-EFGH" } }),
+        link({ id: "trusted-connect", subject: "cloud-connect" }),
+        link({ id: "startup", subject: "administrative-bootstrap" }),
+        link({ id: "other", subject: "internal-example" }),
         link({ id: "expired", expiresAt: DateTime.makeUnsafe(NOW_MS) }),
       ],
       NOW_MS,
@@ -179,12 +188,19 @@ describe("environmentPairingLinkRows", () => {
       ["view", "View only"],
       ["custom", "Custom access"],
       ["settings", "Custom access"],
+      ["retired", "View only"],
+      ["legacy", "View only"],
       ["older", "Full access"],
     ]);
   });
 
   it("changes its expiry cutoff only when a link expires", () => {
     const links = [
+      link({
+        id: "hidden",
+        subject: "cloud-connect",
+        expiresAt: DateTime.makeUnsafe(NOW_MS + 500),
+      }),
       link({ id: "soon", expiresAt: DateTime.makeUnsafe(NOW_MS + 1_000) }),
       link({ id: "later", expiresAt: DateTime.makeUnsafe(NOW_MS + 5_000) }),
     ];

@@ -1,7 +1,7 @@
 import {
   type AuthClientMetadataDeviceType,
   type AuthClientSession,
-  AuthEnvironmentScope,
+  AuthGrantScope,
   AuthOrchestrationReadScope,
   type AuthPairingLink,
   AuthStandardClientScopes,
@@ -116,7 +116,7 @@ export function clientSessionExpiry(expiresAtMs: number, nowMs: number) {
   };
 }
 
-/** Only what a link row shows; labels, subjects, IDs and credentials never reach it. */
+/** Link metadata for display. The ID is an internal key and never rendered. */
 export interface EnvironmentPairingLinkRow {
   readonly key: string;
   readonly access: "Full access" | "View only" | "Custom access";
@@ -125,9 +125,13 @@ export interface EnvironmentPairingLinkRow {
   readonly expiresAtMs: number;
 }
 
-/** A link nobody has used, that a device could still pair with, outside T3 Connect approval. */
+function isOrdinaryPairingLink(link: AuthPairingLink): boolean {
+  // Internal grants can arrive as live upserts without Connect approval metadata.
+  return link.subject === "one-time-token" && link.connectDeviceRequest === undefined;
+}
+
 export function isUnusedPairingLink(link: AuthPairingLink, nowMs: number): boolean {
-  return link.connectDeviceRequest === undefined && DateTime.toEpochMillis(link.expiresAt) > nowMs;
+  return isOrdinaryPairingLink(link) && DateTime.toEpochMillis(link.expiresAt) > nowMs;
 }
 
 /** Unused links newest first, as of `nowMs`. */
@@ -156,7 +160,7 @@ function pairingLinkAccess(link: AuthPairingLink): EnvironmentPairingLinkRow["ac
   if (AuthStandardClientScopes.every(grants)) return "Full access";
   const viewOnly =
     grants(AuthOrchestrationReadScope) &&
-    AuthEnvironmentScope.literals.every((scope) => scope.endsWith(":read") || !grants(scope));
+    AuthGrantScope.literals.every((scope) => scope.endsWith(":read") || !grants(scope));
   return viewOnly ? "View only" : "Custom access";
 }
 
@@ -170,6 +174,7 @@ export function pairingLinksExpiredThrough(
 ): number {
   let latest = 0;
   for (const link of links) {
+    if (!isOrdinaryPairingLink(link)) continue;
     const expiresAtMs = DateTime.toEpochMillis(link.expiresAt);
     if (expiresAtMs <= nowMs && expiresAtMs > latest) latest = expiresAtMs;
   }
@@ -183,6 +188,7 @@ export function msUntilNextPairingLinkExpiry(
 ): number | null {
   let next: number | null = null;
   for (const link of links) {
+    if (!isOrdinaryPairingLink(link)) continue;
     const remainingMs = DateTime.toEpochMillis(link.expiresAt) - nowMs;
     if (remainingMs > 0 && (next === null || remainingMs < next)) next = remainingMs;
   }
