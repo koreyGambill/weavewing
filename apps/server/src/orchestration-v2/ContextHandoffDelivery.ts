@@ -1,5 +1,7 @@
 import type {
   OrchestrationV2ContextHandoff,
+  OrchestrationV2ContextHandoffSource,
+  OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -18,10 +20,19 @@ export const withInlineContext = (context: string, userText: string): string =>
 
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
-  function* <InjectError = never, PersistError = never, BudgetError = never>(input: {
+  function* <
+    InjectError = never,
+    PersistError = never,
+    BudgetError = never,
+    ReadError = never,
+  >(input: {
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly budget: number | Effect.Effect<number, BudgetError>;
+    /** Reads the items a record names; records from older servers carry their messages instead. */
+    readonly readSources: (
+      sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
@@ -69,9 +80,26 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
+    const histories = yield* Effect.forEach(pending, (handoff) => {
+      const history = handoff.history;
+      if (history?.sources === undefined || history.messages !== undefined)
+        return Effect.succeed({ messages: history?.messages ?? [], missingItemIds: [] });
+      const sourceIds = history.sources.flatMap((source) => source.itemIds);
+      return input.readSources(history.sources).pipe(
+        Effect.map((messages) => {
+          const found = new Set<string>(messages.map((message) => message.itemId));
+          // An item deleted since the handoff was prepared is reported as omitted.
+          return { messages, missingItemIds: sourceIds.filter((id) => !found.has(id)) };
+        }),
+      );
+    });
+    const priorOmittedIds = pending.map((handoff, index) => [
+      ...(handoff.history?.omittedItemIds ?? []),
+      ...histories[index]!.missingItemIds,
+    ]);
     const seen = new Set(input.alreadyDeliveredItemIds);
-    const messages = pending
-      .flatMap((handoff) => handoff.history?.messages ?? [])
+    const messages = histories
+      .flatMap((history) => history.messages)
       .filter((message) => {
         if (seen.has(message.itemId)) return false;
         seen.add(message.itemId);
@@ -88,8 +116,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
-      omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+      omittedItems: pending.reduce(
+        (sum, handoff, index) =>
+          sum + (handoff.history?.omittedItems ?? 0) + histories[index]!.missingItemIds.length,
+        0,
+      ),
+      omittedItemIds: priorOmittedIds.flat(),
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {
@@ -100,8 +132,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
         pending,
-        (handoff) =>
-          input.persist({
+        (handoff, index) => {
+          const handoffItemIds = new Set(
+            histories[index]!.messages.map((message) => message.itemId),
+          );
+          return input.persist({
             ...handoff,
             ...(nativeThreadId === undefined
               ? {}
@@ -110,21 +145,16 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                     nativeThreadId,
                     status,
                     omittedItemIds: [
-                      ...(handoff.history?.omittedItemIds ?? []),
-                      ...(handoff.history?.messages ?? [])
-                        .filter((message) => omittedItemIds.has(message.itemId))
-                        .map((message) => message.itemId),
+                      ...priorOmittedIds[index]!,
+                      ...[...handoffItemIds].filter((itemId) => omittedItemIds.has(itemId)),
                     ],
                     itemIds: selected.messages
-                      .filter((message) =>
-                        handoff.history?.messages.some(
-                          (candidate) => candidate.itemId === message.itemId,
-                        ),
-                      )
+                      .filter((message) => handoffItemIds.has(message.itemId))
                       .map((message) => message.itemId),
                   },
                 }),
-          }),
+          });
+        },
         { discard: true },
       );
     if (input.inject !== undefined && nativeThreadId !== undefined) {

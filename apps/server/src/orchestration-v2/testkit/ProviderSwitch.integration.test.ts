@@ -962,7 +962,7 @@ describe("orchestration v2 provider switching", () => {
               : scenario === "large-current-input" || priorImages || exhaustedTarget
                 ? {
                     getModelContextWindow: () =>
-                      scenario.includes("target-tight") ? 18_241 : 32_000,
+                      scenario.includes("target-tight") ? 17_000 : 32_000,
                   }
                 : {}),
           ...(scenario.endsWith("-native") || scenario === "large-current-input"
@@ -1396,7 +1396,11 @@ describe("orchestration v2 provider switching", () => {
                 threadId,
                 runId: handoff.targetRunId,
                 occurredAt: yield* DateTime.now,
-                payload: legacyHandoff,
+                // Records from before history was structured carried only this summary.
+                payload: {
+                  ...legacyHandoff,
+                  summaryText: "User: Original request with constraints",
+                },
               },
             ],
           });
@@ -1541,7 +1545,7 @@ describe("orchestration v2 provider switching", () => {
           yield* wait(1, "completed");
           yield* dispatch(
             2,
-            failure === "large-missed-request" ? "x".repeat(7_000) : "First target request",
+            failure === "large-missed-request" ? "x".repeat(40_000) : "First target request",
             CLAUDE_MODEL_SELECTION,
           );
           yield* wait(2, "failed");
@@ -1582,7 +1586,7 @@ describe("orchestration v2 provider switching", () => {
             if (failure === "large-missed-request") {
               assert.include(delta, "omitted 1 items");
               const missedRequest = retried.turnItems.find(
-                (item) => item.type === "user_message" && item.text === "x".repeat(7_000),
+                (item) => item.type === "user_message" && item.text === "x".repeat(40_000),
               )!;
               const delivery = retried.contextHandoffs.at(-1)!.delivery!;
               assert.include(delivery.omittedItemIds ?? [], missedRequest.id);
@@ -3168,10 +3172,6 @@ describe("orchestration v2 provider switching", () => {
         (item) => item.type === "user_message" && item.runId === executedRuns[2]?.id,
       );
       assert.isBelow(handoffItem?.ordinal ?? Infinity, queuedUserItem?.ordinal ?? -Infinity);
-      assert.include(
-        handoffItem?.type === "handoff" ? handoffItem.summary : "",
-        "Codex combined queued turn complete",
-      );
       assert.include(turns[2]?.text ?? "", "Codex current turn complete");
       assert.include(turns[2]?.text ?? "", "Codex combined queued turn complete");
       assert.notInclude(turns[2]?.text ?? "", "Codex first queued turn complete");
@@ -3579,11 +3579,8 @@ describe("orchestration v2 provider switching", () => {
             if (variant !== "rewind") {
               assert.lengthOf(continued.messages, 2);
               assert.equal(continued.contextHandoffs[0]?.strategy, "full_thread_summary");
-              assert.include(continued.contextHandoffs[0]?.summaryText, "Start background agents");
-              assert.include(
-                continued.contextHandoffs[0]?.summaryText,
-                "Background agents started",
-              );
+              assert.include(turns.at(-1)?.text, "Start background agents");
+              assert.include(turns.at(-1)?.text, "Background agents started");
             }
           }).pipe(
             Effect.provide(
@@ -5848,7 +5845,6 @@ describe("orchestration v2 provider switching", () => {
           (handoff) => handoff.id === projection.runs[1]?.contextHandoffId,
         );
         assert.equal(recoveryHandoff?.strategy, "full_thread_summary");
-        assert.include(recoveryHandoff?.summaryText ?? "", failedPrompt);
         if (queueBeforeFailure) {
           const handoffItem = projection.turnItems.find(
             (item) => item.type === "handoff" && item.runId === projection.runs[1]?.id,

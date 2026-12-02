@@ -1465,6 +1465,13 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
 });
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
 
+/** Items of one thread that a context handoff delivers, in delivery order. */
+export const OrchestrationV2ContextHandoffSource = Schema.Struct({
+  threadId: ThreadId,
+  itemIds: Schema.Array(TurnItemId),
+});
+export type OrchestrationV2ContextHandoffSource = typeof OrchestrationV2ContextHandoffSource.Type;
+
 export const OrchestrationV2ContextHandoff = Schema.Struct({
   id: ContextHandoffId,
   transferId: Schema.optional(Schema.NullOr(ContextTransferId)),
@@ -1488,7 +1495,10 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
   summaryText: Schema.String,
   history: Schema.optional(
     Schema.Struct({
-      messages: Schema.Array(OrchestrationV2HistoricalMessage),
+      /** A selection stored by older servers; newer records name `sources` and read them at delivery. */
+      messages: Schema.optional(Schema.Array(OrchestrationV2HistoricalMessage)),
+      /** The covered items in delivery order, grouped by the thread that stores them. */
+      sources: Schema.optional(Schema.Array(OrchestrationV2ContextHandoffSource)),
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),

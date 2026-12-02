@@ -1,7 +1,9 @@
-import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import {
+  type EnvironmentId,
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextHandoffSource,
+  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -9,6 +11,7 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -16,14 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import {
-  DEFAULT_HANDOFF_TOKEN_CAP,
-  handoffTokenCapConfig,
-  handoffCoverage,
-  historicalMessage,
-  renderHistory,
-  selectHistory,
-} from "@t3tools/provider-core/server/handoffBudget";
+import { handoffCoverage, historicalMessage } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
@@ -79,7 +75,6 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly runs?: ReadonlyArray<OrchestrationV2Run>;
     readonly strategy: Extract<
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
@@ -296,6 +291,50 @@ export const readForkHistoryItems = Effect.fn(
   ];
 });
 
+/** The items a handoff delivers, in order, grouped by the thread that stores them. */
+function historySources(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<OrchestrationV2ContextHandoffSource> {
+  const sources: Array<{ threadId: ThreadId; itemIds: Array<TurnItemId> }> = [];
+  for (const item of items) {
+    if (historicalMessage(item, null) === null) continue;
+    const last = sources.at(-1);
+    if (last?.threadId === item.threadId) last.itemIds.push(item.id);
+    else sources.push({ threadId: item.threadId, itemIds: [item.id] });
+  }
+  return sources;
+}
+
+/** A handoff's source items as they read now, with the run status each item's run has. */
+export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.readHandoffSources")(
+  function* (
+    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getTurnStartHistory">,
+    receivingEnvironmentId: EnvironmentId | null,
+    sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
+  ) {
+    const messages: Array<OrchestrationV2HistoricalMessage> = [];
+    for (const source of sources) {
+      const wanted = new Set<string>(source.itemIds);
+      const stored = yield* Effect.all([
+        projectionStore.getThreadRecords(source.threadId, ["runs"]),
+        projectionStore.getTurnStartHistory(source.threadId),
+      ]).pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+      if (stored === null) continue;
+      const [{ runs }, items] = stored;
+      const runStatuses = new Map(runs.map((run) => [run.id, run.status]));
+      const byId = new Map(items.filter((item) => wanted.has(item.id)).map((i) => [i.id, i]));
+      for (const itemId of source.itemIds) {
+        const item = byId.get(itemId);
+        const message = item === undefined ? null : historicalMessage(item, receivingEnvironmentId);
+        if (item === undefined || message === null) continue;
+        const runStatus = item.runId === null ? undefined : runStatuses.get(item.runId);
+        messages.push(runStatus === undefined ? message : { ...message, runStatus });
+      }
+    }
+    return messages;
+  },
+);
+
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
@@ -450,11 +489,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
 
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
-    const receivingEnvironmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const tokenCap = yield* handoffTokenCapConfig.pipe(
-      Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
-    );
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
@@ -484,14 +519,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ),
           );
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
-        const selected = selectHistory({
-          messages: input.items.flatMap((item) => {
-            const message = historicalMessage(item, receivingEnvironmentId);
-            return message === null ? [] : [message];
-          }),
-          coverage,
-          budget: tokenCap,
-        });
         return {
           id: handoffId,
           transferId: null,
@@ -504,12 +531,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           status: "ready",
           summaryMessageId: null,
           summaryText: makeLegacyImportSummary(input.items),
-          history: {
-            messages: selected.messages,
-            coverage,
-            omittedItems: selected.omittedItems,
-            omittedItemIds: selected.omittedItemIds,
-          },
+          history: { sources: historySources(input.items), coverage, omittedItems: 0 },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
           updatedAt: input.createdAt,
@@ -554,14 +576,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coveredRunOrdinals: input.coveredRunOrdinals,
           items: input.deltaItems,
         });
-        const selected = selectHistory({
-          messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(item, receivingEnvironmentId);
-            return message === null ? [] : [message];
-          }),
-          coverage,
-          budget: tokenCap,
-        });
         return {
           id: handoffId,
           transferId: input.transferId,
@@ -574,12 +588,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           status: "ready",
           summaryMessageId: null,
           summaryText: makeForkDeltaSummary(input),
-          history: {
-            messages: selected.messages,
-            coverage,
-            omittedItems: selected.omittedItems,
-            omittedItemIds: selected.omittedItemIds,
-          },
+          history: { sources: historySources(input.deltaItems), coverage, omittedItems: 0 },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
           updatedAt: input.createdAt,
@@ -599,7 +608,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       readonly fromProviderInstanceId: ProviderInstanceId;
       readonly toProviderInstanceId: ProviderInstanceId;
       readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-      readonly runs?: ReadonlyArray<OrchestrationV2Run>;
       readonly strategy: Extract<
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
@@ -625,25 +633,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
-      });
-      const selected = selectHistory({
-        messages: input.items.flatMap((item) => {
-          const message = historicalMessage(item, receivingEnvironmentId);
-          return message === null
-            ? []
-            : [
-                {
-                  ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                },
-              ];
-        }),
-        coverage,
-        budget: tokenCap,
       });
       return {
         id: handoffId,
@@ -656,13 +648,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         strategy: input.strategy,
         status: "ready",
         summaryMessageId: null,
-        summaryText: renderHistory(selected.messages, selected.context),
-        history: {
-          messages: selected.messages,
-          coverage,
-          omittedItems: selected.omittedItems,
-          omittedItemIds: selected.omittedItemIds,
-        },
+        summaryText: coverage,
+        history: { sources: historySources(input.items), coverage, omittedItems: 0 },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
@@ -721,8 +708,5 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
   },
 );
 
-export const layer: Layer.Layer<
-  ContextHandoffServiceV2,
-  never,
-  IdAllocator.IdAllocatorV2 | ServerEnvironmentIdentity
-> = Layer.effect(ContextHandoffServiceV2, makeContextHandoffService());
+export const layer: Layer.Layer<ContextHandoffServiceV2, never, IdAllocator.IdAllocatorV2> =
+  Layer.effect(ContextHandoffServiceV2, makeContextHandoffService());

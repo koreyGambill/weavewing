@@ -437,7 +437,7 @@ export interface ProjectionRecordFilter {
 }
 
 // A fork inherits its source's history before it has messages of its own,
-// unless a portable handoff's budget left none of that history to deliver.
+// unless its portable handoff carries none of that history.
 const inheritsForkConversation = ({
   thread,
   contextTransfers,
@@ -451,7 +451,8 @@ const inheritsForkConversation = ({
     resolution?.strategy !== "portable_context" ||
     contextHandoffs.some(
       (handoff) =>
-        handoff.id === resolution.contextHandoffId && (handoff.history?.messages.length ?? 0) > 0,
+        handoff.id === resolution.contextHandoffId &&
+        (handoff.history?.messages ?? handoff.history?.sources ?? []).length > 0,
     )
   );
 };

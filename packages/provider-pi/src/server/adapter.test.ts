@@ -2547,15 +2547,15 @@ describe("PiAdapterV2", () => {
       });
       const budget = (model: string) =>
         handoffBudget({
-          tokenCap: 16_000,
           userText: "$handoff",
           attachments: [],
           providerThread,
           nativeContextEstimate: 307_543,
           modelContextWindow: runtime.getModelContextWindow?.(modelSelection(model)),
         });
-      assert.equal(budget("default"), 16_000);
-      assert.equal(budget("anthropic/large"), 16_000);
+      // The 1M window less native use, the request and a quarter of the window for work.
+      assert.equal(budget("default"), 1_000_000 - 307_543 - 4 - 250_000);
+      assert.equal(budget("anthropic/large"), 1_000_000 - 307_543 - 4 - 250_000);
       assert.equal(runtime.getModelContextWindow?.(modelSelection("anthropic/small")), 32_000);
       assert.equal(budget("anthropic/small"), 0);
       assert.isUndefined(runtime.getModelContextWindow?.(modelSelection("anthropic/unknown")));

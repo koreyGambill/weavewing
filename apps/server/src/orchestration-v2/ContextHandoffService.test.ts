@@ -161,7 +161,7 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
       });
 
       assert.include(
-        handoff.history?.omittedItemIds ?? [],
+        (handoff.history?.sources ?? []).flatMap((source) => source.itemIds),
         TurnItemId.make("turn-item:long-single-token"),
       );
       assert.isAtMost(handoff.summaryText.length, 32_000);

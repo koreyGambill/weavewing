@@ -13,6 +13,7 @@ import {
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
@@ -57,8 +58,6 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
-  DEFAULT_HANDOFF_TOKEN_CAP,
-  handoffTokenCapConfig,
   handoffBudget,
   attachmentTokenAllowance,
   estimateTextTokens,
@@ -1091,9 +1090,8 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
-      const tokenCap = yield* handoffTokenCapConfig.pipe(
-        Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
-      );
+      const readSources = (sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>) =>
+        ContextHandoffService.readHandoffSources(projectionStore, receivingEnvironmentId, sources);
       const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
         const measuredContext = latestNativeContextUsage(projection, providerThread);
         const previousSelection =
@@ -1235,8 +1233,8 @@ export const layer: Layer.Layer<
           missedRunIds,
           budget: Effect.gen(function* () {
             return handoffBudget({
-              tokenCap,
               modelContextWindow,
+              maxPromptChars: session.maxPromptChars,
               userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
@@ -1281,7 +1279,6 @@ export const layer: Layer.Layer<
                     },
                     strategy: "delta_since_target_last_seen",
                     items: missedItems,
-                    runs: projection.runs,
                     createdAt: yield* DateTime.now,
                   }),
                 ];
@@ -1309,7 +1306,6 @@ export const layer: Layer.Layer<
               to: Math.max((rewind?.runOrdinal ?? 0) + 1, run.ordinal - 1),
             },
             strategy: "full_thread_summary",
-            runs: projection.runs,
             items: [
               ...(rewind === undefined && projection.thread.lineage.contextArchive !== undefined
                 ? yield* ContextHandoffService.readInheritedHandoffItems(
@@ -1506,7 +1502,6 @@ export const layer: Layer.Layer<
             ),
             strategy: "full_thread_summary",
             items: sourceItems,
-            runs: sourceProjection.runs,
             createdAt,
           });
           const loaded = yield* loadFromProvider(
@@ -1642,6 +1637,7 @@ export const layer: Layer.Layer<
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
+            readSources,
             deferInline: isCompactionCommandMessage(providerMessage) || goalCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
@@ -1657,6 +1653,7 @@ export const layer: Layer.Layer<
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
             budget: freshContext.budget,
+            readSources,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -2119,6 +2116,7 @@ export const layer: Layer.Layer<
             deferInline: compact || goalCommand,
             providerThread: runningProviderThread,
             budget,
+            readSources,
             alreadyDeliveredItemIds: deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}

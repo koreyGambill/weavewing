@@ -446,12 +446,12 @@ it.effect.each(forkCases)(
       assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
       assert.lengthOf(target.contextHandoffs, 1);
       const handoff = target.contextHandoffs[0]!;
-      const history = handoff.history?.messages.map((message) => message.text).join("\n") ?? "";
-      assert.include(`${handoff.summaryText}\n${history}`, "GRANDPARENT_MARKER");
-      assert.notInclude(`${handoff.summaryText}\n${history}`, "SOURCE_ROLLED_BACK_MARKER");
-      assert.notInclude(`${handoff.summaryText}\n${history}`, "ROLLED_BACK_MARKER");
-      assert.include(`${handoff.summaryText}\n${history}`, "INCLUDED_SOURCE_MARKER");
-      assert.notInclude(`${handoff.summaryText}\n${history}`, "EXCLUDED_LATER_MARKER");
+      const itemIds = (handoff.history?.sources ?? []).flatMap((source) => source.itemIds);
+      assert.include(itemIds, TurnItemId.make(`${grandparentRunId}:item`));
+      assert.notInclude(itemIds, TurnItemId.make("fork-boundary-source-rolled-back-run:item"));
+      assert.notInclude(itemIds, TurnItemId.make("fork-boundary-grandparent-rolled-back-run:item"));
+      assert.include(itemIds, TurnItemId.make("item-2"));
+      assert.notInclude(itemIds, TurnItemId.make("item-3"));
       assert.isNull(target.providerThreads[0]?.forkedFrom);
     }).pipe(Effect.provide(layer)),
 );
@@ -581,40 +581,19 @@ it.effect.each([
               contextHandoffId: null,
             },
           },
-          // Each message alone exceeds the default 16k handoff budget, so a
-          // portable handoff omits both whole items.
+          // Reasoning is never handed off, so a portable handoff carries no history.
           {
-            id: EventId.make("fork-compact-user-item"),
+            id: EventId.make("fork-compact-reasoning-item"),
             type: "turn-item.updated",
             threadId: sourceThreadId,
             runId: sourceRunId,
             occurredAt: now,
             payload: {
               ...item,
-              id: TurnItemId.make("fork-compact-user-item"),
+              id: TurnItemId.make("fork-compact-reasoning-item"),
               ordinal: 1,
-              type: "user_message",
-              createdBy: "user",
-              creationSource: "web",
-              inputIntent: "turn_start",
-              messageId: userMessageId,
-              text: "u".repeat(17_000),
-              attachments: [],
-            },
-          },
-          {
-            id: EventId.make("fork-compact-assistant-item"),
-            type: "turn-item.updated",
-            threadId: sourceThreadId,
-            runId: sourceRunId,
-            occurredAt: now,
-            payload: {
-              ...item,
-              id: TurnItemId.make("fork-compact-assistant-item"),
-              ordinal: 2,
-              type: "assistant_message",
-              messageId: MessageId.make("fork-compact-assistant-message"),
-              text: "a".repeat(17_000),
+              type: "reasoning",
+              text: "Private reasoning",
               streaming: false,
             },
           },
@@ -647,7 +626,7 @@ it.effect.each([
       const projection = yield* orchestrator.getThreadProjection(targetThreadId);
       if (execution === "portable_context") {
         assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
-        assert.deepEqual(projection.contextHandoffs[0]?.history?.messages, []);
+        assert.deepEqual(projection.contextHandoffs[0]?.history?.sources, []);
       } else {
         assert.isEmpty(projection.contextHandoffs);
       }

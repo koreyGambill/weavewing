@@ -3333,7 +3333,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   from: coveredRuns[0]!.ordinal,
                   to: coveredRuns.at(-1)!.ordinal,
                 },
-                runs: projection.runs,
                 strategy: handoffStrategy,
                 items: [
                   ...(needsFullContext && contextBoundary === 0
@@ -8028,7 +8027,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .filter((run) => run.ordinal >= contextBoundary)
                   .map((run) => run.id),
           ),
-          runs: input.projection.runs,
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -10367,7 +10365,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, portableForkItems),
               strategy: "full_thread_summary",
               items: portableForkItems,
-              runs: sourceProjection.runs,
               createdAt: now,
             })
             .pipe(
@@ -10528,7 +10525,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? "full_thread_summary"
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
-              runs: projection.runs,
               createdAt: now,
             })
             .pipe(
