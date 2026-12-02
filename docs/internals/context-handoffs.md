@@ -66,11 +66,15 @@ summary twice, and a fork made before delivery starts without it.
 
 ## Carry
 
-A provider switch's record (`create_with_handoff`, including a move to another folder or machine)
-stores the send's `contextCarry` as `history.carry`. The orchestrator copies it from the
-`message.dispatch` command, or from `run.contextCarry` when a queued run starts, so a queued send
-keeps its choice. A send without one, such as one from an older client, `t3_thread_send`, a
-scheduled task or a delegated task, stores `messages`, because nobody is there to choose again.
+A provider switch's record (`create_with_handoff`) stores the send's `contextCarry` as
+`history.carry`. The orchestrator copies it from the `message.dispatch` command, or from
+`run.contextCarry` when a queued run starts, so a queued send keeps its choice. A send without one,
+such as one from an older client, `t3_thread_send`, a scheduled task or a delegated task, stores
+`messages`, because nobody is there to choose again. Web and mobile name a carry on every send
+(`startThreadTurn` and guest approval send the chosen one, else `whole`), so only a switch's
+record takes it: a folder move on the same provider stores none and carries messages first. A
+peer import's `v1_import` history reaches its first send through `prepareLegacyImport`, which
+stores no carry, so a machine move carries messages first whatever the send names.
 `message.dispatch` rejects `summary` until the server can write one, and the `contextCarry`
 capability covers only `whole`, `messages` and `recent`.
 
@@ -82,32 +86,39 @@ records deliver as they did before carries existed:
   then conversation newest first, then tool output newest first. It never fails for size.
 - `recent` uses `selectRecentHistory` within the smaller of the budget and its `tokens`: the newest
   unbroken stretch of items, so nothing inside it is missing, and every older item is omitted.
-- `whole` uses `selectHistory` and fails with `ContextHandoffDoesNotFitError` when that leaves
-  anything out. The provider turn never starts.
+- `whole` uses `selectHistory` and fails with `ContextHandoffDoesNotFitError` when the switch's
+  records would not deliver everything they cover: items left out for size, items no longer
+  readable, omissions a record already holds, or legacy summary text left out. Records delivered
+  beside the switch, such as a merge-back, do not count. The provider turn never starts. Dynamic
+  tool items are never in a handoff's sources, so no carry sends them.
 
-A failed `whole` delivery writes `carry.failure = "does_not_fit"` on the record's `handoff` turn
-item and fails the run. The run-start failure path skips its generic error row for that error,
-because the handoff row already says why. The record stays `ready` and undelivered on the target
-provider thread, and the thread stays on the target provider, so the next send to that provider is
-not a switch: it picks the pending record up and delivers it with that send's carry. The old
-provider's session and its background work are untouched, as with any handoff.
+The carry, its outcome and its failure belong to the run that tried the delivery. That run reports
+once, totalled over its switch records, on its own `handoff` turn item: the item the orchestrator
+committed when the run created the record, or for a later run a copy of the creating run's item (or
+one built from the record when a merge-back took the only row), keyed by
+`runSignalTurnItem({ runId, signal: "context-handoff:<id>" })`. Earlier runs' items are never
+rewritten. A stopped `whole` writes `carry.failure = "does_not_fit"` with `omittedItems` and fails
+the run, and the run-start failure path skips its generic error row because that row says why. The
+record stays `ready` and undelivered on the target provider thread, and the thread stays on the
+target provider, so the next send to that provider is not a switch: it delivers the record with its
+own carry. A `whole` switch leaves the outgoing session up, busy or idle, so a stopped switch
+changes nothing there; an idle one is released by its idle timeout.
 
-The failed run's own message never reached a provider, so Resume sends it.
-`handoffCarryFailed` in `@t3tools/shared/orchestrationV2ThreadError` marks a failed run whose
-`handoff` item has a carry `failure`. Manual continuation accepts such a run, reading its `handoff` items because the command
-read leaves them out, and clients offer Resume by the same rule in `deriveResumableRunId`. The
-continuation delivers the waiting record with its own carry and sends the stopped run's message and
-attachments once (`unsentManualContinuationSource`).
+The stopped run's message never reached a provider. `handoffCarryFailed` in
+`@t3tools/shared/orchestrationV2ThreadError` marks a failed run whose own `handoff` item has a carry
+`failure`. `startNextQueuedRun` holds the queue behind it, as behind other runs that wait for the
+user, so a queued send cannot take the record. Manual continuation accepts such a run, reading its
+`handoff` items because the command read leaves them out, and clients offer Resume by the same rule
+in `deriveResumableRunId`. The continuation sends the stopped message and attachments as its request
+(`unsentManualContinuationSource`), and turn start leaves that run and every carry-stopped run out
+of retry history, so the request arrives once and a newly typed send never carries a stopped one.
 
-Clients choose through `packages/client-runtime/src/handoff.ts`. `resolvePendingHandoff` shows the
-pending row for a provider switch, and again after a carry failure, because it skips the failed run
-as the handoff's source. `contextCarryForSend` sends the chosen carry while that row shows, and
-`whole` when nothing was chosen, because a send without a carry gets `messages`.
+`resolvePendingHandoff` in `packages/client-runtime/src/handoff.ts` shows the pending row for a
+provider switch, skips every run its carry stopped, and switches from a queued run because it runs
+before the next send.
 
 The `handoff` turn item is what clients read, because the wire drops a record's `history` and
-`delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems`. When delivery
-settles, `injected` or `inline`, the item gains `omittedItems` (equal to the record's
-`delivery.omittedItemIds`), `omittedToolItems` (the omitted items that are not requests, answers,
-plans or handoff summaries) and `estimatedTokens` for the whole delivery, and the record's
-`history.carry` becomes the carry that applied. The item belongs to the run that created the record,
-so a delivery after a failed run updates that run's row and clears its failure.
+`delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems`. When the run
+tries delivery, the item gains `omittedItems`, `omittedToolItems` (the omitted items that are not
+requests, answers, plans or handoff summaries; unreadable items are not classified) and, once
+delivered, `estimatedTokens`, and the record's `history.carry` becomes the carry that applied.

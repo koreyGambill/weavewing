@@ -47,21 +47,26 @@ separate and is never shortened to make history fit.
 When you switch providers, the **Context handoff pending** row above the composer lets you choose
 how much of the conversation goes with your next message:
 
-- **Whole conversation**, the default, sends everything. If it does not fit the receiving model's
-  context window, your message is not sent to the new provider. The handoff row says it did not
-  fit, and the pending row returns. Choose **Messages first** or **Recent** there, then press
-  **Resume** with an empty composer: the stopped message and its attachments go to the new provider
-  once. Sending a new message instead hands off the conversation with that message, and the stopped
-  one stays unsent.
+- **Whole conversation**, the default, sends every saved message and command result. If any of it
+  would be left out, because it does not fit the receiving model's context window or can no longer
+  be read, your message is not sent to the new provider and the queue waits. That message's handoff
+  row says how many items would be left out, and the pending row returns. Choose **Messages first**
+  or **Recent** there, then press **Resume** with an empty composer: the stopped message and its
+  attachments go to the new provider once, and the resumed turn gets its own handoff row saying what
+  it carried. Sending a new message instead hands off the conversation with that message, and the
+  stopped one stays unsent and is not handed off.
 - **Messages first** keeps the latest request and answer and the original request, then recent
   requests, answers and plans, and only then activity, as much as fits. It always sends.
 - **Recent** sends the newest part of the conversation up to the size you pick, with nothing missing
   inside it, and leaves out everything older.
 
-Messages sent by agents, scheduled tasks and delegated tasks, and messages from apps that do not
-offer the choice, carry messages first. So do moves to another folder or machine that keep the same
-provider, forks, merge backs and rewind summaries. The handoff row shows what was carried and what
-was left out.
+Commands and guest messages you approve carry what the pending row shows. Messages sent by agents,
+scheduled tasks and delegated tasks, and messages from apps that do not offer the choice, carry
+messages first. So do moves to another folder on the same provider, forks, merge backs and rewind
+summaries. A chat moved to another machine carries its saved conversation the same way on its first
+message there, whatever the pending row shows. Each handoff row shows what that turn carried and
+what was left out; a handoff never copies tool calls made through MCP servers or other dynamic
+tools.
 
 When a handoff leaves items out, it says how many and, when space allows, lists up to 20 of their
 IDs, so the agent can read them back with Weavewing's thread-reading tool, including the remainder
