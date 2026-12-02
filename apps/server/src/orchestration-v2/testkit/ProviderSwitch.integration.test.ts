@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, vi } from "vite-plus/test";
+import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import {
   estimateTextTokens,
   historyResponseItems,
@@ -152,6 +153,15 @@ function makeTestAdapter(input: {
   readonly failSessionOpen?: Ref.Ref<boolean>;
   readonly forkThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"];
 }): ProviderAdapter.ProviderAdapterV2["Service"] {
+  // An adapter with a prompt limit sends attachment paths in its text, as Codex does.
+  const renderedText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+    input.maxPromptChars === undefined
+      ? Effect.succeed(message.text)
+      : providerMessageTextWithAttachmentPaths({
+          text: message.text,
+          attachments: message.attachments,
+          resolveAttachmentPath: (attachment) => `/attachments/${attachment.id}`,
+        });
   return {
     instanceId: input.instanceId,
     driver: input.driver,
@@ -207,7 +217,14 @@ function makeTestAdapter(input: {
           ...(input.getModelContextWindow === undefined
             ? {}
             : { getModelContextWindow: input.getModelContextWindow }),
-          ...(input.maxPromptChars === undefined ? {} : { maxPromptChars: input.maxPromptChars }),
+          ...(input.maxPromptChars === undefined
+            ? {}
+            : {
+                promptCharsLeft: (message) =>
+                  renderedText(message).pipe(
+                    Effect.map((text) => input.maxPromptChars! - text.length),
+                  ),
+              }),
           ...(input.canReuseContextUsage === undefined
             ? {}
             : { canReuseContextUsage: input.canReuseContextUsage }),
@@ -330,13 +347,14 @@ function makeTestAdapter(input: {
                 input.closedSessions === undefined
                   ? undefined
                   : (yield* Ref.get(input.closedSessions)).length;
+              const sentText = yield* renderedText(turnInput.message);
               yield* Ref.update(input.capturedTurns, (turns) => [
                 ...turns,
                 {
                   driver: input.driver,
                   threadId: turnInput.threadId,
                   providerThreadId: turnInput.providerThread.id,
-                  text: turnInput.message.text,
+                  text: sentText,
                   modelSelection: turnInput.modelSelection,
                   attachments: turnInput.message.attachments,
                   nativeThreadId: turnInput.providerThread.nativeThreadRef?.nativeId ?? null,
@@ -858,7 +876,7 @@ it.live("delivers new side-chat excerpts once to the main chat and keeps explici
   }),
 );
 
-it.live.each(["inline", "injected", "window"] as const)(
+it.live.each(["inline", "injected", "window", "attachments"] as const)(
   "keeps the assembled handoff prompt within the target's %s limit",
   (delivery) =>
     Effect.gen(function* () {
@@ -906,6 +924,7 @@ it.live.each(["inline", "injected", "window"] as const)(
           prompt: string,
           modelSelection: ModelSelection,
           refreshSideChatContext = false,
+          attachments: ReadonlyArray<ChatAttachment> = [],
         ) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -913,7 +932,7 @@ it.live.each(["inline", "injected", "window"] as const)(
             threadId: target,
             messageId: MessageId.make(`${target}:${prompt.slice(0, 40)}`),
             text: prompt,
-            attachments: [],
+            attachments,
             modelSelection,
             origin: { kind: "user" },
             createdBy: "user",
@@ -954,17 +973,33 @@ it.live.each(["inline", "injected", "window"] as const)(
         // Eight related-chat excerpts of up to 800 characters ride with the switch.
         for (const run of [1, 2, 3, 4])
           yield* send(child, `Branch prompt ${run} ${"p".repeat(900)}`, CLAUDE_MODEL_SELECTION);
-        yield* send(threadId, "Switch and continue", CODEX_MODEL_SELECTION, true);
+        // The adapter appends a line naming each attachment's saved path.
+        const attachments = Array.from(
+          { length: delivery === "attachments" ? 20 : 0 },
+          (_, index) => ({
+            type: "image" as const,
+            id: `prompt-limit-image-${index}`,
+            name: `${"n".repeat(240)}-${index}.png`,
+            mimeType: "image/png",
+            sizeBytes: 100_000,
+          }),
+        );
+        yield* send(threadId, "Switch and continue", CODEX_MODEL_SELECTION, true, attachments);
         const turn = (yield* Ref.get(capturedTurns)).at(-1)!;
         assert.equal(turn.driver, CODEX_DRIVER);
         assert.include(turn.text, "BRANCH-RESULT");
-        assert.match(turn.text, /User message:\nSwitch and continue$/);
+        assert.match(
+          turn.text,
+          delivery === "attachments"
+            ? /User message:\nSwitch and continue\n\n\[Attached image /
+            : /User message:\nSwitch and continue$/,
+        );
         // A 32k window keeps a 16k work reserve.
         if (delivery === "window") assert.isAtMost(estimateTextTokens(turn.text), 16_000);
         else assert.isAtMost(turn.text.length, maxPromptChars);
         if (delivery !== "injected") {
           assert.include(turn.text, "Context handoff");
-          assert.include(turn.text, "ANSWER-6 ");
+          if (delivery !== "attachments") assert.include(turn.text, "ANSWER-6 ");
           assert.notInclude(turn.text, "omitted 0 items");
         } else {
           // Injection travels in its own request, so the prompt limit does not trim it.

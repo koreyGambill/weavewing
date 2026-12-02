@@ -1163,10 +1163,8 @@ export const layer: Layer.Layer<
         };
       };
       // A one-character history stands in so the separators history brings are measured too.
-      const measuredPrompt = (input: Omit<Parameters<typeof promptFor>[0], "history">) => {
-        const text = promptFor({ ...input, history: " " }).text;
-        return { text, chars: text.length - 1 };
-      };
+      const measuredPrompt = (input: Omit<Parameters<typeof promptFor>[0], "history">) =>
+        promptFor({ ...input, history: " " }).text;
       const handoffContextForThread = Effect.fn("ProviderTurnStartService.handoffContext")(
         function* (loadedProviderThread: OrchestrationV2ProviderThread) {
           const measuredContext = latestNativeContextUsage(projection, providerThread);
@@ -1729,7 +1727,7 @@ export const layer: Layer.Layer<
           const compact = isCompactionCommandMessage(providerMessage);
           // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
           const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
-            measuredPrompt({ target, compact, resume: false, refresh: undefined }).text;
+            measuredPrompt({ target, compact, resume: false, refresh: undefined });
           const fits = yield* deliverContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
@@ -2216,15 +2214,21 @@ export const layer: Layer.Layer<
             refresh: explicitRefresh ?? automaticRefresh,
           };
           const measured = measuredPrompt(promptShape);
+          // The adapter measures the prompt as it will send it, with whatever it appends.
+          const promptCharsLeft =
+            session.promptCharsLeft === undefined
+              ? undefined
+              : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
             deferInline: compact || goalCommand,
             providerThread: runningProviderThread,
-            budget: budgetFor(measured.text),
+            budget: budgetFor(measured),
             readSources,
-            ...(session.maxPromptChars === undefined
+            ...(promptCharsLeft === undefined
               ? {}
-              : { maxInlineChars: session.maxPromptChars - measured.chars }),
+              : // History replaces the one-character stand-in.
+                { maxInlineChars: promptCharsLeft + 1 }),
             alreadyDeliveredItemIds: deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}

@@ -814,8 +814,11 @@ export interface ProviderAdapterV2SessionRuntime {
     cwd?: string | null,
   ) => number | undefined;
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
-  /** The longest prompt text the native protocol accepts, in UTF-16 code units; bounds inline history. */
-  readonly maxPromptChars?: number;
+  /**
+   * UTF-16 code units the native protocol still accepts after this message, rendered as the
+   * adapter sends it, including text it appends for attachments; bounds inline history.
+   */
+  readonly promptCharsLeft?: (message: ProviderAdapterV2TurnMessage) => Effect.Effect<number>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly ensureThread: (
