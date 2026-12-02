@@ -283,8 +283,20 @@ const identityMocks = (
  */
 type SessionProcess = "closed" | "open" | "opens" | "idle";
 
+/**
+ * The events a release writes on the machine's own thread store, which the harness connects once
+ * that store exists, as a real release writes the session's stopped status to each thread.
+ */
+interface ReleaseEvents {
+  write: (threadId: ThreadId, providerSessionId: ProviderSessionId) => Effect.Effect<void>;
+}
+
 /** What a machine's handoff needs beyond the thread store, Git and the link. */
-const layerSessionImport = (providerHomes: ProviderHomes, process: SessionProcess = "closed") =>
+const layerSessionImport = (
+  providerHomes: ProviderHomes,
+  process: SessionProcess = "closed",
+  releaseEvents: ReleaseEvents = { write: () => Effect.void },
+) =>
   Layer.mergeAll(
     Layer.sync(ProviderSessionManager.ProviderSessionManagerV2, () => {
       let asked = 0;
@@ -298,13 +310,20 @@ const layerSessionImport = (providerHomes: ProviderHomes, process: SessionProces
                 ? process !== "closed"
                 : process === "open",
           ),
-        otherWorkingThreads: () => Effect.succeed([]),
         // Only an idle process is released; a busy one is kept.
-        releaseUnlessBusy: () =>
-          Effect.sync(() => {
-            released = process === "idle";
-            return released;
-          }),
+        releaseIfIdle: (input: { threadId: ThreadId; providerSessionId: ProviderSessionId }) =>
+          process !== "idle"
+            ? Effect.succeed(false)
+            : Effect.suspend(() =>
+                releaseEvents.write(input.threadId, input.providerSessionId),
+              ).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    released = true;
+                    return true;
+                  }),
+                ),
+              ),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
     }),
     NativeSessionTransfer.layer,
@@ -943,6 +962,7 @@ const laptopHandoff = (
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, access);
     const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+    const releaseEvents: ReleaseEvents = { write: () => Effect.void };
     let lose = options.loseReceipts ?? 0;
     // Runs once, as the destination receives the thread, as a person editing it then would.
     const whileReceiving: { effect: Effect.Effect<void> } = { effect: Effect.void };
@@ -993,7 +1013,9 @@ const laptopHandoff = (
           ),
         ),
         Layer.provide(EvidenceTransfer.layer),
-        Layer.provide(layerSessionImport(machines.laptopProviders, options.sessionProcess)),
+        Layer.provide(
+          layerSessionImport(machines.laptopProviders, options.sessionProcess, releaseEvents),
+        ),
         Layer.provideMerge(layerGit),
         Layer.provide(
           identityMocks(machines.laptopRepo, machines.laptopProviders, "xwing", options.identity),

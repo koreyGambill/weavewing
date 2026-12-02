@@ -1796,6 +1796,56 @@ it.effect(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 releases an idle session on request only as its idle timeout would",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pending = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-release-if-idle");
+        const sibling = ThreadId.make("thread-provider-session-manager-release-if-idle-sibling");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        // The runtime still holds background work, as a Claude wakeup or a Codex tool would.
+        assert.isFalse(yield* manager.releaseIfIdle({ providerSessionId, threadId }));
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        yield* Ref.set(pending, false);
+        // Another thread on the same process may start a turn at any moment.
+        yield* manager.open({
+          threadId: sibling,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isFalse(yield* manager.releaseIfIdle({ providerSessionId, threadId }));
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* manager.detach({ providerSessionId, threadId: sibling });
+
+        assert.isTrue(yield* manager.releaseIfIdle({ providerSessionId, threadId }));
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 60_000, hasPendingBackgroundWork: Ref.get(pending) }),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 still idles out a session releaseUnlessBusy kept", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

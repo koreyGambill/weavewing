@@ -315,6 +315,7 @@ it.effect(
           detach: () => Effect.void,
           otherWorkingThreads: () => Effect.succeed([]),
           releaseUnlessBusy: () => Effect.succeed(true),
+          releaseIfIdle: () => Effect.succeed(false),
           subscribePromptSuggestion: () => Stream.empty,
         }),
       );

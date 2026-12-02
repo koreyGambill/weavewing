@@ -1079,8 +1079,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Closes the thread's provider process when no turn runs on it, as Claude Code keeps one open
-   * after each turn, so the session's files settle and can travel. Whether it is closed now.
+   * Closes the thread's provider process when it is idle, as its idle timeout would, since
+   * Claude Code keeps one open after each turn, so the session's files settle and can travel.
+   * Whether it is closed now.
    */
   const closeIdleSession = Effect.fn("ThreadHandoff.closeIdleSession")(function* (
     threadId: ThreadId,
@@ -1090,16 +1091,11 @@ const make = Effect.gen(function* () {
     return yield* threadCommands.withLock(
       threadId,
       Effect.gen(function* () {
-        const { projection } = yield* snapshotOf(threadId);
-        if (threadWorkInFlight(projection)) return false;
-        const others = yield* sessions.otherWorkingThreads({ providerSessionId, threadId });
-        if (others.length > 0) return false;
+        if (threadWorkInFlight((yield* snapshotOf(threadId)).projection)) return false;
         const released = yield* sessions
-          .releaseUnlessBusy({
+          .releaseIfIdle({
             providerSessionId,
-            ownProviderThreadIds: [],
-            throughRunOrdinal: 0,
-            reason: "idle_timeout",
+            threadId,
             detail: "Closed to continue the thread on another machine.",
           })
           .pipe(Effect.orElseSucceed(() => false));

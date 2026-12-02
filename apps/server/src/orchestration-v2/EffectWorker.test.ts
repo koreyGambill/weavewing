@@ -136,6 +136,7 @@ function layerExecutorFor(input: {
         detach: () => record("detach"),
         otherWorkingThreads: () => Effect.succeed([]),
         releaseUnlessBusy: () => Effect.succeed(true),
+        releaseIfIdle: () => Effect.succeed(false),
         subscribePromptSuggestion: () => Stream.empty,
       }),
     ),
