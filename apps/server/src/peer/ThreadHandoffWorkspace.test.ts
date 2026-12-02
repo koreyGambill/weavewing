@@ -28,6 +28,7 @@ import {
   type EnvironmentId,
   type PeerLink,
   type RepositoryIdentity,
+  DevelopmentEnvironmentLifecycleError,
   XwingEnvironmentId,
   type XwingEnvironmentSummary,
 } from "@t3tools/contracts";
@@ -358,15 +359,29 @@ const layerRecords = Layer.mergeAll(ThreadWorkspace.layer, ThreadNotes.layer).pi
  * Stands in for Xwing on the box for the sibling environments a handoff rebuilds: each launch is
  * a new environment holding a `git worktree add` of the box's checkout.
  */
-const layerSiblingXwing = (machines: Machines, environments: Array<XwingEnvironmentSummary>) =>
+const layerSiblingXwing = (
+  machines: Machines,
+  environments: Array<XwingEnvironmentSummary>,
+  /** Launches that fail before making anything, each used up as it happens. */
+  faults: { failedLaunches: number },
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const path = yield* Path.Path;
       return Layer.mergeAll(
         Layer.mock(DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle)({
-          prepareLaunch: (input) =>
-            Effect.gen(function* () {
+          prepareLaunch: (input) => {
+            if (faults.failedLaunches > 0) {
+              faults.failedLaunches--;
+              return Effect.fail(
+                new DevelopmentEnvironmentLifecycleError({
+                  operation: "attach",
+                  reason: "xwing-unavailable",
+                }),
+              );
+            }
+            return Effect.gen(function* () {
               const number = 40 + environments.length;
               const id = XwingEnvironmentId.make(`0b0c0d${number.toString(16)}`);
               const worktreePath = path.join(machines.root, "box", "envs", String(number), "repo");
@@ -402,7 +417,8 @@ const layerSiblingXwing = (machines: Machines, environments: Array<XwingEnvironm
                 ],
               });
               return { xwingEnvironmentId: id, created: true };
-            }).pipe(Effect.orDie),
+            }).pipe(Effect.orDie);
+          },
         }),
         Layer.mock(XwingEnvironments.XwingEnvironments)({
           list: () => Effect.succeed([...environments]),
@@ -545,6 +561,8 @@ const serveBox = (
     readonly dispatched?: Array<OrchestrationV2ServerCommand>;
     /** The Xwing environments the box made for sibling environments. */
     readonly siblingEnvironments?: Array<XwingEnvironmentSummary>;
+    /** Sibling environment launches that fail first. */
+    readonly failedSiblingLaunches?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -554,7 +572,11 @@ const serveBox = (
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
-            Layer.provide(layerSiblingXwing(machines, options.siblingEnvironments ?? [])),
+            Layer.provide(
+              layerSiblingXwing(machines, options.siblingEnvironments ?? [], {
+                failedLaunches: options.failedSiblingLaunches ?? 0,
+              }),
+            ),
           ),
         ),
         Layer.provideMerge(layerRecords.pipe(Layer.provide(Layer.succeedContext(threadsContext)))),
@@ -1725,6 +1747,60 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           '`t3_xwing_environment_pull {"source":"laptop","xwingEnvironment":"971"}`',
         );
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source until every sibling environment lands, then finishes it", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const siblings = yield* siblingEnvironments(machines);
+      const made: Array<XwingEnvironmentSummary> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], {
+        siblingEnvironments: made,
+        failedSiblingLaunches: 1,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: siblings.xwing,
+      });
+
+      const first = yield* laptopSide.move();
+
+      assert.isFalse(first.continuation!.sourceArchived);
+      assert.include(first.continuation!.notice ?? "", "did not land the work of other Xwing");
+      assert.strictEqual(first.continuation!.siblings?.[0]?.repositories[0]?.status, "failed");
+      assert.strictEqual(made.length, 0);
+
+      const retried = yield* laptopSide.move();
+
+      assert.isTrue(retried.continuation!.sourceArchived);
+      assert.strictEqual(retried.continuation!.siblings?.[0]?.repositories[0]?.status, "pulled");
+      assert.strictEqual(made.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when a sibling environment's files fail to upload", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const siblings = yield* siblingEnvironments(machines);
+      const made: Array<XwingEnvironmentSummary> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], {
+        siblingEnvironments: made,
+      });
+      // The bundle, the evidence, the conversation and its records arrive; the sibling's do not.
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: siblings.xwing,
+        uploadsBeforeFailure: 4,
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.strictEqual(moved.continuation!.workspace?.branch, "feature");
+      assert.include(
+        moved.continuation!.notice ?? "",
+        "did not take the work of this thread's other Xwing environments",
+      );
+      assert.strictEqual(made.length, 0);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("imports records and sibling environments once when a cut-short move is retried", () =>

@@ -76,10 +76,13 @@ const HandoffImportRecord = Schema.Struct({
     }),
   ),
   /**
-   * What landed of each sibling environment sent, once the checkout is bound and they were
-   * rebuilt, so a retry never rebuilds them in a second environment.
+   * What landed of each sibling environment sent once the checkout was bound, by a key naming
+   * the commits sent for it. A retry with the same commits keeps an outcome that landed and
+   * finishes one that did not, never rebuilding landed work in a second environment.
    */
-  siblings: Schema.optionalKey(Schema.Array(XwingEnvironmentPullResult)),
+  siblings: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ key: Schema.String, result: XwingEnvironmentPullResult })),
+  ),
   /** The notice the thread shows for this import, kept with the outcome it describes. */
   notice: Schema.NullOr(Notice),
 });

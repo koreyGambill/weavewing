@@ -487,6 +487,10 @@ function uncovered(
   if (sent.evidence !== undefined && landed.evidence === undefined) {
     return `${label} did not confirm it received the evidence folders, so this thread stays here.`;
   }
+  const notLanded = siblingsNotLanded(sent.siblings ?? [], landed.siblings ?? []);
+  if (notLanded.length > 0) {
+    return `${label} did not land the work of other Xwing environments (${listed(notLanded)}), so this thread stays here with it. Continue it on ${label} again to finish them.`;
+  }
   return null;
 }
 
@@ -524,6 +528,44 @@ function recordsLine(records: ThreadHandoffRecordsReceipt | undefined) {
   return parts.length === 0 && dropped === ""
     ? null
     : `- ${parts.length === 0 ? "No records." : `${parts.join(", ")}.`}${dropped}`;
+}
+
+/**
+ * What names a sibling's work: its environment and each repository's commits. Bundles of the
+ * same commits need not be byte for byte the same, so their hashes are left out.
+ */
+const siblingKey = (sibling: ThreadHandoffSibling) =>
+  JSON.stringify([
+    sibling.xwingEnvironmentId,
+    sibling.repositories.map((repository) => [
+      repository.name,
+      repository.repositoryKey,
+      repository.branch,
+      repository.tip,
+      repository.snapshot,
+    ]),
+  ]);
+
+const landedWhole = (result: XwingEnvironmentPullResult) =>
+  result.repositories.every((repository) => repository.status === "pulled");
+
+/** The sent sibling repositories a destination's receipt does not report as landed. */
+function siblingsNotLanded(
+  sent: ReadonlyArray<ThreadHandoffSibling>,
+  landed: ReadonlyArray<XwingEnvironmentPullResult>,
+) {
+  return sent.flatMap((sibling) => {
+    const result = landed.find(
+      (entry) => entry.source.xwingEnvironmentId === sibling.xwingEnvironmentId,
+    );
+    return sibling.repositories.flatMap((repository) =>
+      result?.repositories.some(
+        (entry) => entry.status === "pulled" && entry.name === peerText(repository.name),
+      ) === true
+        ? []
+        : [`${sibling.number ?? sibling.xwingEnvironmentId}/${peerText(repository.name)}`],
+    );
+  });
 }
 
 const siblingName = (sibling: XwingEnvironmentPullResult) =>
@@ -1371,6 +1413,7 @@ const make = Effect.gen(function* () {
           ];
     if (siblingProblem !== null) {
       sentSiblings = [];
+      siblingProblem = `${label} did not take the work of this thread's other Xwing environments: ${peerText(siblingProblem)} This thread stays here with it.`;
       yield* Effect.logInfo("thread-handoff.siblings-stay", {
         threadId: thread.id,
         reason: siblingProblem,
@@ -1451,6 +1494,7 @@ const make = Effect.gen(function* () {
     return {
       workspace,
       native: candidate === null ? null : { driver: candidate.driver, problem: nativeProblem },
+      siblingProblem,
       ...conversation,
     };
   });
@@ -1710,6 +1754,7 @@ const make = Effect.gen(function* () {
                 );
           const problem =
             (sent === null ? null : uncovered(sent, landed, label)) ??
+            sending?.siblingProblem ??
             recordsProblem ??
             (changedSince
               ? `This thread's question cards, checklist, artifacts or notes changed while they were sent, so this thread stays here. Continue it on ${label} again to send the latest.`
@@ -2697,7 +2742,9 @@ const make = Effect.gen(function* () {
       ...(next.receipt !== undefined && { workspace: next.receipt }),
       ...(next.evidence !== undefined && { evidence: next.evidence }),
       ...(recordsReceipt !== null && { records: recordsReceipt }),
-      ...(next.siblings !== undefined && { siblings: next.siblings }),
+      ...(next.siblings !== undefined && {
+        siblings: next.siblings.map((entry) => entry.result),
+      }),
       ...(sentNative === undefined && next.nativeSession === undefined
         ? {}
         : { nativeSession: next.nativeSession?.receipt ?? null }),
@@ -2710,20 +2757,35 @@ const make = Effect.gen(function* () {
       bound: HandoffImportRecords.HandoffImportRecord,
     ) {
       const sent = workspace.siblings ?? [];
-      if (bound.siblings !== undefined || sent.length === 0) return bound;
-      const landed = yield* Effect.forEach(sent, (sibling) =>
-        pulls.land({
-          source: input.source.environmentId,
-          label: origin.label,
-          sibling,
-          bundleOf: (blob) =>
-            takeBlob(
-              blob,
-              "sibling environment's bundle",
-              WorkspaceTransfer.WORKSPACE_BUNDLE_MAX_BYTES,
-            ),
-        }),
-      );
+      if (sent.length === 0) return bound;
+      const saved = bound.siblings ?? [];
+      if (
+        sent.every((sibling) =>
+          saved.some((entry) => entry.key === siblingKey(sibling) && landedWhole(entry.result)),
+        )
+      ) {
+        return bound;
+      }
+      const landed = yield* Effect.forEach(sent, (sibling) => {
+        const key = siblingKey(sibling);
+        const earlier = saved.find((entry) => entry.key === key);
+        // A rebuild cut short resumes in the environment it recorded.
+        return earlier !== undefined && landedWhole(earlier.result)
+          ? Effect.succeed(earlier)
+          : pulls
+              .land({
+                source: input.source.environmentId,
+                label: origin.label,
+                sibling,
+                bundleOf: (blob) =>
+                  takeBlob(
+                    blob,
+                    "sibling environment's bundle",
+                    WorkspaceTransfer.WORKSPACE_BUNDLE_MAX_BYTES,
+                  ),
+              })
+              .pipe(Effect.map((result) => ({ key, result })));
+      });
       const next = { ...bound, siblings: landed };
       yield* records.write(threadId, next).pipe(Effect.mapError(unavailable));
       return next;
@@ -2779,7 +2841,7 @@ const make = Effect.gen(function* () {
         evidence,
         evidenceProblem,
         records: recordsReceipt ?? undefined,
-        siblings: next.siblings ?? [],
+        siblings: (next.siblings ?? []).map((entry) => entry.result),
         otherEnvironments: workspace.otherEnvironments ?? [],
         nativeRestored: next.nativeSession?.receipt?.driver ?? null,
         nativeProblem: next.nativeSession?.problem ?? null,
@@ -2808,6 +2870,13 @@ const make = Effect.gen(function* () {
     if (record !== null && samePayload && record.stage === "complete") {
       // A lost answer: replay what the first attempt applied.
       yield* withRecords();
+      const finished = yield* withSiblings(record);
+      if (finished !== record) {
+        return yield* finish({
+          ...finished,
+          notice: noticeFor(finished, finished.evidence, null),
+        });
+      }
       if (record.notice !== null) yield* writeNotice(threadId, noticeOrdinal, record.notice);
       return receiptOf(record);
     }
