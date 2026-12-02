@@ -208,6 +208,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly titleSeed?: string;
   readonly runtimeMode: RuntimeMode;
+  /** An access level the user changed for an existing thread; the send applies it first. */
+  readonly runtimeModeChange?: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
@@ -800,6 +802,18 @@ export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRunt
   },
 );
 
+/** Sets the runtime mode, restarting a running turn under it. */
+export const applyThreadRuntimeMode = Effect.fn("EnvironmentCommands.applyThreadRuntimeMode")(
+  function* (input: SetThreadRuntimeModeInput) {
+    return yield* dispatch({
+      type: "thread.runtime-mode.apply",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runtimeMode: input.runtimeMode,
+    });
+  },
+);
+
 export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThreadInteractionMode")(
   function* (input: SetThreadInteractionModeInput) {
     return yield* dispatch({
@@ -942,6 +956,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.freshContext ? { freshContext: true } : {}),
         ...(contextCarry === undefined ? {} : { contextCarry }),
         ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
+        ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
         dispatchMode: { type: "start_immediately" },
       },
       resendAfterSocketLoss,
@@ -976,6 +991,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(contextCarry === undefined ? {} : { contextCarry }),
       ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
       dispatchMode,
     },
     resendAfterSocketLoss,

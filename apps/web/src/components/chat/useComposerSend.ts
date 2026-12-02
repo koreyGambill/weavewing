@@ -1,4 +1,5 @@
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { readRuntimeModeChange, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import { consumeSideChatRefresh, readSideChatRefreshArm } from "./sideChatContextRefresh";
 import {
@@ -275,7 +276,6 @@ interface ComposerSendInput {
     threadId: ThreadId;
     createdAt: string;
     branch?: string;
-    runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
@@ -1473,7 +1473,6 @@ export function useComposerSend(input: ComposerSendInput) {
         ...(localCheckoutBranchMismatch
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
-        runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
       });
       if (settingsResult._tag === "Failure") {
@@ -1545,6 +1544,9 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
+      const runtimeModeChange = isServerThread
+        ? readRuntimeModeChange(composerDraftTarget, activeThread.runtimeMode)
+        : undefined;
       const startPromise = startThreadTurn({
         environmentId,
         input: {
@@ -1564,6 +1566,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
+          ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
@@ -1601,6 +1604,9 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (runtimeModeChange !== undefined) {
+          releaseRuntimeModeChange(composerDraftTarget, runtimeModeChange);
+        }
         if (answerDraft) clearSentTrackedAnswer(composerDraftTarget, answerDraft);
         if (pendingTurn !== null) {
           // Wait for the receipt so Stop cannot overtake the send on the server.

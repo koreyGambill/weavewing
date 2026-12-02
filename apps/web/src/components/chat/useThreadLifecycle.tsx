@@ -13,6 +13,7 @@ import {
 } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
+import { readRuntimeModeChange, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   isIndefiniteThreadSnooze,
@@ -138,7 +139,6 @@ interface ThreadLifecycleInput {
     threadId: ThreadId;
     createdAt: string;
     branch?: string;
-    runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }) => Promise<AtomCommandResult<void, unknown>>;
 }
@@ -573,9 +573,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       threadId,
       createdAt,
       ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
-      runtimeMode,
       interactionMode: DEFAULT_INTERACTION_MODE,
     });
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
     const result =
       settingsResult._tag === "Failure"
         ? settingsResult
@@ -593,10 +594,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
               modelSelection: context.selectedModelSelection,
               ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
               runtimeMode,
+              ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,
             },
           });
+    if (result._tag === "Success" && runtimeModeChange !== undefined) {
+      releaseRuntimeModeChange(threadRef, runtimeModeChange);
+    }
     if (result._tag === "Failure") {
       setOptimisticUserMessages((messages) =>
         messages.filter((message) => message.id !== messageId),

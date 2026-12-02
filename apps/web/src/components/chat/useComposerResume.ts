@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
   type OrchestrationV2ContextCarry,
@@ -19,6 +20,7 @@ import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { makeThreadErrorSetter } from "../ChatView.logic";
+import { readRuntimeModeChange, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
 import { draftSendState } from "./chatViewSend";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
@@ -45,7 +47,6 @@ interface ComposerResumeInput {
     threadId: EnvironmentThreadShell["id"];
     createdAt: string;
     branch?: string;
-    runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }) => Promise<AtomCommandResult<void, unknown>>;
   readonly clearUsageLimitsFor: ReturnType<typeof useUsageLimitsPanel>["clearFor"];
@@ -125,10 +126,11 @@ export function useComposerResume(input: ComposerResumeInput) {
         ...(localCheckoutBranchMismatch
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
-        runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
       });
       if (settingsResult._tag === "Failure") return settingsResult;
+      const threadRef = scopeThreadRef(environmentId, threadId);
+      const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
       const turnResult = await startThreadTurn({
         environmentId,
         input: {
@@ -144,12 +146,16 @@ export function useComposerResume(input: ComposerResumeInput) {
             attachments: [],
           },
           runtimeMode,
+          ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: "start",
         },
       });
       if (turnResult._tag === "Success" && contextCarry !== undefined) {
         setComposerContextCarry(composerDraftTarget, null);
+      }
+      if (turnResult._tag === "Success" && runtimeModeChange !== undefined) {
+        releaseRuntimeModeChange(threadRef, runtimeModeChange);
       }
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);

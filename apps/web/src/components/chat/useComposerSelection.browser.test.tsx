@@ -45,7 +45,6 @@ import { render } from "../../../test/render";
 import { deriveEffectiveComposerModelState, useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
-import { toastManager } from "../ui/toast";
 import { useComposerSelection } from "./useComposerSelection";
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
@@ -223,55 +222,22 @@ it("saves a pick of a seeded model the started thread does not show", async () =
   );
 });
 
-async function pickRuntimeMode(thread: EnvironmentThreadShell) {
+it("keeps an access-level pick on a started thread pending instead of saving it", async () => {
+  const { setRuntimeMode } = setup();
+  const thread = cursorThread("thread-runtime-mode-pending");
   appAtomRegistry.set(shellAtom(thread.id), thread);
-  const screen = await render(
+  await using _screen = await render(
     <AppAtomRegistryProvider>
       <Picker thread={thread} runtime={null} />
     </AppAtomRegistryProvider>,
   );
   await page.getByRole("button", { name: "Require approval" }).click();
-  return screen;
-}
 
-it("saves an access-level change on a started thread without waiting for a send", async () => {
-  const { setRuntimeMode } = setup();
-  setRuntimeMode.mockResolvedValue(AsyncResult.success(undefined));
-  const thread = cursorThread("thread-runtime-mode");
-  await using _screen = await pickRuntimeMode(thread);
-
-  await vi.waitFor(() =>
-    expect(setRuntimeMode).toHaveBeenCalledWith(
-      expect.objectContaining({
-        environmentId,
-        input: expect.objectContaining({ threadId: thread.id, runtimeMode: "approval-required" }),
-      }),
-    ),
-  );
-  // The thread now holds the mode, so no draft is left to resend or override it.
   await vi.waitFor(() =>
     expect(
       useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
-        ?.runtimeMode ?? null,
-    ).toBeNull(),
+        ?.runtimeMode,
+    ).toBe("approval-required"),
   );
-});
-
-it("shows the thread's access level again when saving a change fails", async () => {
-  const { setRuntimeMode } = setup();
-  setRuntimeMode.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
-  const toast = vi.spyOn(toastManager, "add");
-  const thread = cursorThread("thread-runtime-mode-failed");
-  await using _screen = await pickRuntimeMode(thread);
-
-  await vi.waitFor(() => expect(setRuntimeMode).toHaveBeenCalledTimes(1));
-  await vi.waitFor(() =>
-    expect(
-      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
-        ?.runtimeMode ?? null,
-    ).toBeNull(),
-  );
-  expect(toast).toHaveBeenCalledWith(
-    expect.objectContaining({ type: "error", title: "Could not change the access level" }),
-  );
+  expect(setRuntimeMode).not.toHaveBeenCalled();
 });

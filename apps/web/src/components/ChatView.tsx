@@ -95,7 +95,6 @@ import {
   type SideChatAnchor,
   type ThreadId,
   ProviderInteractionMode,
-  RuntimeMode,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -379,6 +378,10 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import {
+  pendingRuntimeModeBannerItem,
+  useApplyThreadRuntimeMode,
+} from "./chat/ComposerRuntimeModeChange";
 import { useWaitingOnYouStrip } from "./waiting/useWaitingOnYouStrip";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
 import { questionDismissalEntries } from "./questions/questionDismissals.logic";
@@ -529,9 +532,6 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
-    reportFailure: false,
-  });
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
@@ -1091,6 +1091,13 @@ export default function ChatView(props: ChatViewProps) {
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
+  // A pick on a started thread waits for Apply or the next send before the thread holds it.
+  const pendingRuntimeMode =
+    serverThread && composerRuntimeMode !== null && composerRuntimeMode !== serverThread.runtimeMode
+      ? composerRuntimeMode
+      : null;
+  const { apply: applyRuntimeModeChange, applying: applyingRuntimeModeChange } =
+    useApplyThreadRuntimeMode();
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
@@ -2218,7 +2225,6 @@ export default function ChatView(props: ChatViewProps) {
     threadId: ThreadId;
     createdAt: string;
     branch?: string;
-    runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }): Promise<AtomCommandResult<void, unknown>> => {
     if (!serverThread) {
@@ -2238,23 +2244,6 @@ export default function ChatView(props: ChatViewProps) {
           input: {
             threadId: input.threadId,
             ...metadataUpdate,
-          },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        return result;
-      }
-    }
-
-    if (input.runtimeMode !== serverThread.runtimeMode) {
-      result = mapAtomCommandResult(
-        await setThreadRuntimeMode({
-          environmentId,
-          input: {
-            threadId: input.threadId,
-            runtimeMode: input.runtimeMode,
-            createdAt: input.createdAt,
           },
         }),
         () => undefined,
@@ -2785,6 +2774,19 @@ export default function ChatView(props: ChatViewProps) {
       freshSessionAvailable && freshSessionArmed && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey))]
         : [];
+    const pendingRuntimeModeItems =
+      pendingRuntimeMode === null || typeof composerDraftTarget === "string"
+        ? []
+        : [
+            pendingRuntimeModeBannerItem({
+              runtimeMode: pendingRuntimeMode,
+              restartsTurn: isWorking,
+              applying: applyingRuntimeModeChange || !canOperateThread,
+              onApply: () => void applyRuntimeModeChange(composerDraftTarget, pendingRuntimeMode),
+              onDiscard: () =>
+                useComposerDraftStore.getState().setRuntimeMode(composerDraftTarget, null),
+            }),
+          ];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
@@ -2794,6 +2796,7 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...freshSessionItems,
+        ...pendingRuntimeModeItems,
         ...(waitingStrip === null ? [] : [waitingStrip]),
         ...systemComposerBannerItems,
       ];
@@ -2806,6 +2809,7 @@ export default function ChatView(props: ChatViewProps) {
       ...usageLimitsItems,
       ...projectCloneItems,
       ...freshSessionItems,
+      ...pendingRuntimeModeItems,
       ...(waitingStrip === null ? [] : [waitingStrip]),
       ...systemComposerBannerItems,
       branchMismatchBannerItem({
