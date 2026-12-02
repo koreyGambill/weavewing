@@ -50,28 +50,26 @@ export function useApplyThreadRuntimeMode() {
     const key = scopedThreadKey(target);
     applyingByThreadKey.set(key, (applyingByThreadKey.get(key) ?? 0) + 1);
     setApplying(true);
-    try {
-      const result = await applyRuntimeMode({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId, runtimeMode, createdAt: new Date().toISOString() },
-      });
-      if (result._tag === "Success") {
-        releaseRuntimeModeChange(target, runtimeMode);
-      } else if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Could not apply the access level",
-            description: `The change is still pending. ${error instanceof Error ? error.message : "Try again."}`,
-          }),
-        );
-      }
-    } finally {
-      const remaining = (applyingByThreadKey.get(key) ?? 1) - 1;
-      if (remaining === 0) applyingByThreadKey.delete(key);
-      else applyingByThreadKey.set(key, remaining);
-      setApplying(false);
+    const result = await applyRuntimeMode({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, runtimeMode, createdAt: new Date().toISOString() },
+    });
+    // Commands settle into a result rather than throwing, so this always runs.
+    const remaining = (applyingByThreadKey.get(key) ?? 1) - 1;
+    if (remaining === 0) applyingByThreadKey.delete(key);
+    else applyingByThreadKey.set(key, remaining);
+    setApplying(false);
+    if (result._tag === "Success") {
+      releaseRuntimeModeChange(target, runtimeMode);
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not apply the access level",
+          description: `The change is still pending. ${error instanceof Error ? error.message : "Try again."}`,
+        }),
+      );
     }
   };
   return { apply, applying };
