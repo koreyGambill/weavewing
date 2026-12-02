@@ -26,6 +26,30 @@ export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoff
   }
 }
 
+export class ContextHandoffDoesNotFitError extends Schema.TaggedError<ContextHandoffDoesNotFitError>()(
+  "ContextHandoffDoesNotFitError",
+  {},
+) {
+  override get message() {
+    return "The whole conversation does not fit the receiving model's context. Choose what to carry and send again.";
+  }
+}
+
+/** Whether turn startup failed because a whole-conversation handoff did not fit; its handoff row reports it. */
+export function isContextHandoffDoesNotFit(cause: unknown): boolean {
+  for (let depth = 0; depth < 16 && cause != null; depth++) {
+    if (Cause.isCause(cause)) {
+      cause = Cause.squash(cause);
+      continue;
+    }
+    if (typeof cause !== "object") return false;
+    if ((cause as { readonly _tag?: unknown })._tag === "ContextHandoffDoesNotFitError")
+      return true;
+    cause = (cause as { readonly cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<ContextHandoffBackgroundWorkError>()(
   "ContextHandoffBackgroundWorkError",
   {},
@@ -110,6 +134,11 @@ function curatedCauseMessages(cause: unknown): {
       switch (tag) {
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
+        case "ContextHandoffDoesNotFitError":
+          return {
+            known: new ContextHandoffDoesNotFitError().message,
+            category: categoryMessage(),
+          };
         case "ContextHandoffBackgroundWorkError":
           return {
             known: new ContextHandoffBackgroundWorkError().message,
