@@ -79,7 +79,7 @@ const harness = vi.hoisted(() => ({
   refreshArmedByKey: new Map<string, boolean>(),
   clearDraftCalls: [] as Array<{ readonly key: string; readonly options?: unknown }>,
   scheduleUnusedAttachmentCleanup: vi.fn(),
-  mergeComposerDraftContent: vi.fn(async () => {}),
+  mergeComposerDraftContent: vi.fn(async (_key: string, _patch: unknown) => {}),
   appendComposerDraftAttachments: vi.fn(),
   enqueueThreadOutboxMessage: vi.fn(async () => {}),
   openLinkedThread: vi.fn(),
