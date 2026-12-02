@@ -138,7 +138,11 @@ function resolveEffort(
   return { value, label: descriptor.options.find((option) => option.id === value)?.label ?? value };
 }
 
-/** The `recent` carry sizes clients offer, smallest first. */
+/**
+ * The `recent` carry sizes clients offer, smallest first.
+ *
+ * @public Web and mobile pickers import it.
+ */
 export const RECENT_CARRY_TOKEN_PRESETS = [32_000, 64_000, 128_000, 256_000, 512_000] as const;
 
 /**

@@ -282,7 +282,12 @@ describe("handoff carry line shared by web and mobile", () => {
       { mode: "whole", ...covered, omittedItems: 0, estimatedTokens: 61_000 },
       "Whole conversation · 214 items · ~61k tokens",
     ],
-    ["a whole conversation before delivery", "completed", { mode: "whole", ...covered }, "Whole conversation · 214 items"],
+    [
+      "a whole conversation before delivery",
+      "completed",
+      { mode: "whole", ...covered },
+      "Whole conversation · 214 items",
+    ],
     [
       "messages first with tool results left out",
       "completed",
@@ -307,7 +312,12 @@ describe("handoff carry line shared by web and mobile", () => {
       { mode: "recent", recentTokens: 512_000, ...covered, omittedItems: 0 },
       "Last 512k tokens · 214 of 214 items",
     ],
-    ["a summary being written", "running", { mode: "summary", ...covered }, "Summarizing 214 items…"],
+    [
+      "a summary being written",
+      "running",
+      { mode: "summary", ...covered },
+      "Summarizing 214 items…",
+    ],
     [
       "a delivered summary",
       "completed",
