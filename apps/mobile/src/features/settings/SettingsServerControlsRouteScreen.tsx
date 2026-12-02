@@ -430,7 +430,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       "incomingCardSummaries",
                       projectSelected
                         ? "Environment-wide setting. Select All projects to change it."
-                        : "Use the text generation model to summarize long messages from other threads, delegated tasks, and scheduled tasks, up to 100 a day. When off, show the first line.",
+                        : "The receiving thread’s text generation model writes a one-line preview for long messages from other threads, delegated tasks, and scheduled tasks, up to 100 a day. When off, show the first line.",
                     )}
                     value={uniform("incomingCardSummaries")}
                     disabled={disabledFor("incomingCardSummaries")}
