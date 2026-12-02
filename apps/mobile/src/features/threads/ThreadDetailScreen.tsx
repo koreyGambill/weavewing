@@ -236,6 +236,7 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -1030,6 +1031,10 @@ function ThreadDetailBody(
     archiveKey === null || archiveKey === revealedArchiveFor
       ? selectedThreadFeed
       : selectedThreadFeed.filter((entry) => entry.id === jumpMessageId || !isArchived(entry));
+  const sideChatPlacement = placeInlineSideChats(
+    sideChats,
+    collectInlineSideChatSourceMessages(displayedThreadFeed),
+  );
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1759,6 +1764,7 @@ function ThreadDetailBody(
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
                   feed={displayedThreadFeed}
+                  inlineSideChats={sideChatPlacement.byMessageId}
                   pendingHandoff={props.pendingHandoff}
                   worktreeSetup={props.worktreeSetup}
                   setupWorkingStartedAt={props.setupWorkingStartedAt}
@@ -2000,7 +2006,7 @@ function ThreadDetailBody(
                     {props.draftMode ? null : (
                       <ThreadSideChatsRow
                         environmentId={props.environmentId}
-                        threadId={props.selectedThread.id}
+                        sideChats={sideChatPlacement.unplaced}
                       />
                     )}
                     {props.feedbackSubmissions.map((submission) => (

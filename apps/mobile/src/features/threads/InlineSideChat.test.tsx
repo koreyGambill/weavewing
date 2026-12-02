@@ -1,0 +1,734 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  PendingThreadRequests,
+  ThreadApprovalCards,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { act, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+type Children = { children?: ReactNode; className?: string };
+
+const harness = vi.hoisted(() => ({
+  canOperate: true,
+  sideChatsByParent: new Map<string, ReadonlyArray<EnvironmentThreadShell>>(),
+  threadStateById: new Map<
+    string,
+    {
+      status: "idle" | "loading" | "ready" | "deleted";
+      data: Option.Option<OrchestrationV2ThreadProjection>;
+      error: Option.Option<string>;
+      history: { hasMoreHistory: boolean; loading: boolean; error: string | null };
+    }
+  >(),
+  pendingRequestsById: new Map<string, PendingThreadRequests>(),
+  approvalCardsById: new Map<string, ThreadApprovalCards>(),
+  serverConfig: {
+    environment: {
+      capabilities: {
+        sideChatContextRefresh: true,
+      },
+    },
+  } as unknown as ServerConfig | null,
+  draftTextByKey: new Map<string, string>(),
+  refreshArmedByKey: new Map<string, boolean>(),
+  openLinkedThread: vi.fn(),
+  stageThreadContextInDraft: vi.fn(async () => true),
+  dialogAlert: vi.fn(),
+  startTurn: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  interruptTurn: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  respondToApproval: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  respondToUserInput: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  dismissUserInput: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  loadEarlierHistory: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+}));
+
+vi.mock("react-native", () => ({
+  View: ({ children, className }: Children) => <div className={className}>{children}</div>,
+  Pressable: (props: {
+    children?: ReactNode;
+    onPress?: () => void;
+    disabled?: boolean;
+    accessibilityLabel?: string;
+    accessibilityRole?: string;
+    accessibilityState?: {
+      expanded?: boolean;
+      selected?: boolean;
+      checked?: boolean;
+      disabled?: boolean;
+    };
+    className?: string;
+  }) => (
+    <button
+      type="button"
+      className={props.className}
+      aria-label={props.accessibilityLabel}
+      aria-expanded={props.accessibilityState?.expanded}
+      aria-pressed={props.accessibilityState?.selected}
+      aria-checked={props.accessibilityState?.checked}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.children}
+    </button>
+  ),
+}));
+
+vi.mock("../../components/ui/AppActivityIndicator", () => ({
+  AppActivityIndicator: () => <span data-spinner="true" />,
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: (props: { name: string }) => <span data-symbol={props.name} />,
+}));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: (props: { children?: ReactNode; accessibilityRole?: string; className?: string }) => (
+    <span role={props.accessibilityRole} className={props.className}>
+      {props.children}
+    </span>
+  ),
+  AppTextInput: (props: {
+    accessibilityLabel?: string;
+    value: string;
+    editable?: boolean;
+    placeholder?: string;
+    onChangeText: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label={props.accessibilityLabel}
+      placeholder={props.placeholder}
+      readOnly={props.editable === false}
+      value={props.value}
+      onChange={(event) => props.onChangeText(event.currentTarget.value)}
+    />
+  ),
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: {
+    label: string;
+    accessibilityLabel?: string;
+    disabled?: boolean;
+    loading?: boolean;
+    onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel ?? props.label}
+      disabled={props.disabled || props.loading}
+      onClick={props.onPress}
+    >
+      {props.label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
+vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: harness.dialogAlert }));
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => "test-uuid-1" }));
+vi.mock("../../native/SelectableMarkdownText", () => ({
+  SelectableMarkdownText: (props: { markdown: string }) => (
+    <div data-markdown="true">{props.markdown}</div>
+  ),
+}));
+vi.mock("../files/FileMarkdownPreview", () => ({
+  useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
+}));
+vi.mock("./useOpenLinkedThread", () => ({
+  useOpenLinkedThread: () => harness.openLinkedThread,
+}));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: (_environmentId: EnvironmentId, scope: string) =>
+    scope === AuthOrchestrationOperateScope ? harness.canOperate : false,
+  readEnvironmentScope: (_environmentId: EnvironmentId, scope: string) =>
+    scope === AuthOrchestrationOperateScope ? harness.canOperate : false,
+}));
+vi.mock("../../state/entities", () => ({
+  useSideChats: (ref: { threadId: ThreadId }) => harness.sideChatsByParent.get(ref.threadId) ?? [],
+  useEnvironmentServerConfig: () => harness.serverConfig,
+}));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: { kind: string; threadId: string }) => {
+    if (atom.kind === "pendingRequests") {
+      return harness.pendingRequestsById.get(atom.threadId) ?? { approvals: [], userInputs: [] };
+    }
+    if (atom.kind === "approvalCards") {
+      return (
+        harness.approvalCardsById.get(atom.threadId) ?? { statuses: new Map(), discussing: null }
+      );
+    }
+    return null;
+  },
+}));
+vi.mock("../../state/threads", () => ({
+  useEnvironmentThread: (_environmentId: EnvironmentId, threadId: ThreadId) =>
+    harness.threadStateById.get(threadId) ?? {
+      status: "loading" as const,
+      data: Option.none(),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    },
+  environmentThreadDetails: {
+    pendingRequestsAtom: (ref: { threadId: ThreadId }) => ({
+      kind: "pendingRequests",
+      threadId: ref.threadId,
+    }),
+    approvalCardsAtom: (ref: { threadId: ThreadId }) => ({
+      kind: "approvalCards",
+      threadId: ref.threadId,
+    }),
+  },
+  threadEnvironment: {
+    startTurn: "startTurn",
+    interruptTurn: "interruptTurn",
+    respondToApproval: "respondToApproval",
+    respondToUserInput: "respondToUserInput",
+    dismissUserInput: "dismissUserInput",
+    loadEarlierHistory: "loadEarlierHistory",
+  },
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (cmd: string) => {
+    switch (cmd) {
+      case "startTurn":
+        return harness.startTurn;
+      case "interruptTurn":
+        return harness.interruptTurn;
+      case "respondToApproval":
+        return harness.respondToApproval;
+      case "respondToUserInput":
+        return harness.respondToUserInput;
+      case "dismissUserInput":
+        return harness.dismissUserInput;
+      case "loadEarlierHistory":
+        return harness.loadEarlierHistory;
+      default:
+        return vi.fn();
+    }
+  },
+}));
+vi.mock("../../state/use-composer-drafts", () => {
+  const listeners = new Set<() => void>();
+  let version = 0;
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const notify = () => {
+    version += 1;
+    for (const listener of listeners) listener();
+  };
+  return {
+    useComposerDraft: (key: string) => {
+      useSyncExternalStore(subscribe, () => version);
+      return {
+        text: harness.draftTextByKey.get(key) ?? "",
+        attachments: [],
+      };
+    },
+    useComposerDraftSettings: (key: string) => {
+      useSyncExternalStore(subscribe, () => version);
+      return {
+        sideChatRefresh: harness.refreshArmedByKey.get(key) ? true : undefined,
+        modelSelection: undefined,
+        runtimeMode: undefined,
+      };
+    },
+    setComposerDraftText: (key: string, value: string) => {
+      harness.draftTextByKey.set(key, value);
+      notify();
+    },
+    setSideChatRefreshArmed: (key: string, armed: boolean) => {
+      harness.refreshArmedByKey.set(key, armed);
+      notify();
+    },
+    clearComposerDraftContent: (key: string) => {
+      harness.draftTextByKey.set(key, "");
+      notify();
+    },
+    stageThreadContextInDraft: harness.stageThreadContextInDraft,
+  };
+});
+
+import { InlineSideChatGroup } from "./InlineSideChat";
+
+const ENV_ID = EnvironmentId.make("env-1");
+const PARENT_ID = ThreadId.make("parent-1");
+
+function makeShell(
+  id: string,
+  options?: {
+    readonly title?: string;
+    readonly parentId?: string;
+    readonly anchorMessageId?: string;
+    readonly anchorText?: string;
+    readonly working?: boolean;
+    readonly approval?: boolean;
+    readonly userInput?: boolean;
+    readonly latestUserMessageAt?: string | null;
+  },
+): EnvironmentThreadShell {
+  return {
+    environmentId: ENV_ID,
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("proj-1"),
+    title: options?.title ?? `Side chat ${id}`,
+    modelSelection: { provider: "codex", instanceId: "codex-1", model: "gpt-5" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:01.000Z",
+    archivedAt: null,
+    deletedAt: null,
+    lastVisitedAt: null,
+    latestUserMessageAt: options?.latestUserMessageAt ?? "2026-01-01T00:00:01.000Z",
+    latestRun: null,
+    runtime: options?.working
+      ? {
+          status: "running",
+          activeRunId: RunId.make("run-active"),
+          activeAttemptId: null,
+          activeSince: "2026-01-01T00:00:01.000Z",
+          lastError: null,
+          lastErrorClass: null,
+          usageLimitResetAt: null,
+        }
+      : null,
+    hasPendingApprovals: options?.approval ?? false,
+    hasPendingUserInput: options?.userInput ?? false,
+    pendingSubagentRequest: null,
+    pendingBackgroundTasks: [],
+    blockedOnThreadWait: false,
+    snoozedUntil: null,
+    settledOverride: null,
+    limitRecovery: null,
+    goal: null,
+    lineage: {
+      parentThreadId: ThreadId.make(options?.parentId ?? "parent-1"),
+      relationshipToParent: "fork",
+      sideChat: true,
+      ...(options?.anchorMessageId !== undefined
+        ? {
+            sideChatAnchor: {
+              messageId: MessageId.make(options.anchorMessageId),
+              text: options.anchorText ?? "Quoted line",
+            },
+          }
+        : {}),
+    },
+    forkedFrom: null,
+    source: {} as EnvironmentThreadShell["source"],
+  } as unknown as EnvironmentThreadShell;
+}
+
+function makeProjection(
+  threadId: string,
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): OrchestrationV2ThreadProjection {
+  return {
+    thread: { id: ThreadId.make(threadId) },
+    runs: [],
+    attempts: [],
+    nodes: [],
+    visibleTurnItems: items,
+    turnItems: items.map((entry) => entry.item),
+    messages: [],
+    runtimeRequests: [],
+    providerTurns: [],
+    providerSessions: [],
+    checkpoints: [],
+    subagents: [],
+    contextTransfers: [],
+    plans: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+}
+
+function projectedMessage(
+  id: string,
+  role: "user" | "assistant",
+  text: string,
+  options?: { readonly threadId?: string; readonly visibility?: "local" | "inherited" },
+): OrchestrationV2ProjectedTurnItem {
+  const sourceThreadId = ThreadId.make(options?.threadId ?? "side-1");
+  const at = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
+  const base = {
+    id: TurnItemId.make(`item-${id}`),
+    threadId: sourceThreadId,
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    sequence: 1,
+    status: "completed" as const,
+    startedAt: at,
+    updatedAt: at,
+    completedAt: at,
+    messageId: MessageId.make(id),
+    text,
+    attachments: [],
+  };
+  return {
+    sourceThreadId,
+    sourceItemId: base.id,
+    visibility: options?.visibility ?? "local",
+    item:
+      role === "user"
+        ? { ...base, type: "user_message", origin: { kind: "user" } }
+        : { ...base, type: "assistant_message", streaming: false },
+  } as unknown as OrchestrationV2ProjectedTurnItem;
+}
+
+function renderHarness(sideChats: ReadonlyArray<EnvironmentThreadShell>) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Host() {
+    const [expanded, setExpanded] = useState<ReadonlySet<ThreadId>>(() => new Set());
+    return (
+      <InlineSideChatGroup
+        environmentId={ENV_ID}
+        parentThreadId={PARENT_ID}
+        sideChats={sideChats}
+        expandedSideChatIds={expanded}
+        onToggleSideChat={(id) =>
+          setExpanded((current) => {
+            const next = new Set(current);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          })
+        }
+      />
+    );
+  }
+  act(() => root.render(<Host />));
+  const byAriaLabel = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const byAriaLabelIncludes = (fragment: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+      button.getAttribute("aria-label")?.includes(fragment),
+    );
+  return {
+    container,
+    text: () => container.textContent ?? "",
+    byAriaLabel,
+    byAriaLabelIncludes,
+    async click(button: HTMLButtonElement | null | undefined) {
+      if (!button) throw new Error("Expected button to exist");
+      await act(async () => button.click());
+    },
+    type(ariaLabel: string, value: string) {
+      const textarea = container.querySelector<HTMLTextAreaElement>(
+        `textarea[aria-label="${ariaLabel}"]`,
+      );
+      if (!textarea) throw new Error(`No textarea labelled ${ariaLabel}`);
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      act(() => {
+        setter.call(textarea, value);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    },
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+    },
+  };
+}
+
+beforeEach(() => {
+  harness.canOperate = true;
+  harness.sideChatsByParent.clear();
+  harness.threadStateById.clear();
+  harness.pendingRequestsById.clear();
+  harness.approvalCardsById.clear();
+  harness.draftTextByKey.clear();
+  harness.refreshArmedByKey.clear();
+  harness.serverConfig = {
+    environment: { capabilities: { sideChatContextRefresh: true } },
+  } as unknown as ServerConfig;
+  harness.openLinkedThread.mockReset();
+  harness.stageThreadContextInDraft.mockReset().mockResolvedValue(true);
+  harness.dialogAlert.mockReset();
+  harness.startTurn.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  harness.interruptTurn.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  harness.respondToApproval.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  harness.respondToUserInput.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  harness.dismissUserInput.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+});
+
+describe("InlineSideChat", () => {
+  it("renders left rail, title, anchor quote, working/attention indicators, and expands/collapses conversation", async () => {
+    const child = makeShell("side-1", {
+      title: "Explain caching",
+      anchorMessageId: "parent-msg-1",
+      anchorText: "memoize across turns",
+      working: true,
+    });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(
+        makeProjection("side-1", [
+          projectedMessage("inh-1", "assistant", "Inherited parent text", {
+            visibility: "inherited",
+          }),
+          projectedMessage("u-1", "user", "Why memoize here?"),
+          projectedMessage("a-1", "assistant", "Because recomputing on every frame is slow."),
+        ]),
+      ),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([child]);
+    expect(view.container.innerHTML).toContain("border-adaptive-sky-600-400");
+    expect(view.text()).toContain("Explain caching");
+    expect(view.text()).toContain("memoize across turns");
+    expect(view.text()).toContain("Working");
+    expect(view.text()).not.toContain("Why memoize here?");
+
+    const toggle = view.byAriaLabelIncludes("Toggle side chat Explain caching");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+
+    await view.click(toggle);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(view.text()).toContain("Why memoize here?");
+    expect(view.text()).toContain("Because recomputing on every frame is slow.");
+    expect(view.text()).not.toContain("Inherited parent text");
+
+    // Open full-screen stays reachable.
+    await view.click(view.byAriaLabel("Open side chat Explain caching full screen"));
+    expect(harness.openLinkedThread).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      threadId: ThreadId.make("side-1"),
+    });
+
+    // Collapse back.
+    await view.click(toggle);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(view.text()).not.toContain("Why memoize here?");
+  });
+
+  it("renders nested child side chats with depth-colored rails both collapsed and expanded", async () => {
+    const parentSideChat = makeShell("side-1", { title: "Outer branch" });
+    const anchoredGrandchild = makeShell("side-2", {
+      title: "Nested drill-in",
+      parentId: "side-1",
+      anchorMessageId: "a-1",
+      anchorText: "deep detail",
+      approval: true,
+    });
+    const unplacedGrandchild = makeShell("side-3", {
+      title: "Earlier nested note",
+      parentId: "side-1",
+      anchorMessageId: "not-loaded-msg",
+    });
+    harness.sideChatsByParent.set("side-1", [anchoredGrandchild, unplacedGrandchild]);
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(
+        makeProjection("side-1", [projectedMessage("a-1", "assistant", "Outer reply")]),
+      ),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([parentSideChat]);
+    // Nested children are visible even while the outer branch is collapsed, using depth-2 emerald rail.
+    expect(view.text()).toContain("Outer branch");
+    expect(view.text()).toContain("Nested drill-in");
+    expect(view.text()).toContain("Approval");
+    expect(view.text()).toContain("Earlier nested note");
+    expect(view.container.innerHTML).toContain("border-adaptive-sky-600-400");
+    expect(view.container.innerHTML).toContain("border-adaptive-emerald-600-400");
+
+    // Expanding the outer branch places anchored grandchild under a-1 and keeps unplaced grandchild reachable.
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Outer branch"));
+    expect(view.text()).toContain("Outer reply");
+    expect(view.text()).toContain("Nested drill-in");
+    expect(view.text()).toContain("Earlier nested note");
+  });
+
+  it("supports inline replies with Get newest context, pending approvals, and user input in operate mode", async () => {
+    const child = makeShell("side-1", { title: "Debug branch", approval: true });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    harness.pendingRequestsById.set("side-1", {
+      approvals: [
+        {
+          requestId: RuntimeRequestId.make("req-approval"),
+          requestKind: "command",
+          createdAt: "2026-01-01T00:00:01.000Z",
+          detail: "git status",
+          responseCapability: "live",
+        },
+      ],
+      userInputs: [
+        {
+          requestId: RuntimeRequestId.make("req-input"),
+          createdAt: "2026-01-01T00:00:02.000Z",
+          responseCapability: "live",
+          dismissible: true,
+          questions: [
+            {
+              id: "q-1",
+              header: "Scope",
+              question: "Which target?",
+              multiSelect: false,
+              options: [{ label: "Mobile", description: "Only apps/mobile" }],
+            },
+          ],
+        },
+      ],
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Debug branch"));
+
+    // Pending approval responds inline.
+    await view.click(view.byAriaLabel("Approve"));
+    expect(harness.respondToApproval).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: {
+        threadId: ThreadId.make("side-1"),
+        requestId: RuntimeRequestId.make("req-approval"),
+        decision: "accept",
+      },
+    });
+
+    // Pending user input selects option and submits inline.
+    await view.click(view.byAriaLabel("Mobile"));
+    await view.click(view.byAriaLabel("Submit answers"));
+    expect(harness.respondToUserInput).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: {
+        threadId: ThreadId.make("side-1"),
+        requestId: RuntimeRequestId.make("req-input"),
+        answers: { "q-1": "Mobile" },
+      },
+    });
+
+    // Toggle Get newest context and send inline reply.
+    const refreshButton = view.byAriaLabel("Get newest context");
+    expect(refreshButton?.getAttribute("aria-pressed")).toBe("false");
+    await view.click(refreshButton);
+    expect(refreshButton?.getAttribute("aria-pressed")).toBe("true");
+
+    view.type("Reply in side chat Debug branch", "Check the latest diff");
+    await view.click(view.byAriaLabel("Send reply in Debug branch"));
+
+    expect(harness.startTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: ENV_ID,
+        input: expect.objectContaining({
+          threadId: ThreadId.make("side-1"),
+          refreshSideChatContext: true,
+          message: expect.objectContaining({ text: "Check the latest diff" }),
+        }),
+      }),
+    );
+  });
+
+  it("enforces read-only permissions when AuthOrchestrationOperateScope is absent", async () => {
+    harness.canOperate = false;
+    const child = makeShell("side-1", { title: "Read-only branch", approval: true });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(
+        makeProjection("side-1", [projectedMessage("a-1", "assistant", "Visible to viewer")]),
+      ),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    harness.pendingRequestsById.set("side-1", {
+      approvals: [
+        {
+          requestId: RuntimeRequestId.make("req-approval"),
+          requestKind: "command",
+          createdAt: "2026-01-01T00:00:01.000Z",
+          detail: "ls",
+          responseCapability: "live",
+        },
+      ],
+      userInputs: [
+        {
+          requestId: RuntimeRequestId.make("req-input"),
+          createdAt: "2026-01-01T00:00:02.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [
+            {
+              id: "q-1",
+              header: "Confirm",
+              question: "Proceed?",
+              multiSelect: false,
+              options: [{ label: "Yes", description: "Continue" }],
+            },
+          ],
+        },
+      ],
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Read-only branch"));
+
+    expect(view.text()).toContain("Visible to viewer");
+    expect(view.text()).toContain("This connection cannot respond to approvals.");
+    expect(view.text()).toContain("This connection cannot submit answers.");
+    expect(view.text()).toContain(
+      "This connection is read-only and cannot reply in this side chat.",
+    );
+    expect(view.byAriaLabel("Approve")).toBeNull();
+    expect(view.byAriaLabel("Get newest context")).toBeNull();
+    expect(view.byAriaLabel("Send reply in Read-only branch")).toBeNull();
+    expect(view.byAriaLabel("Submit answers")?.disabled).toBe(true);
+
+    // Viewing full-screen remains permitted for read-only connections.
+    await view.click(view.byAriaLabel("Open side chat Read-only branch full screen"));
+    expect(harness.openLinkedThread).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      threadId: ThreadId.make("side-1"),
+    });
+  });
+
+  it("hides Get newest context when server lacks sideChatContextRefresh capability", async () => {
+    harness.serverConfig = {
+      environment: { capabilities: { sideChatContextRefresh: false } },
+    } as unknown as ServerConfig;
+    const child = makeShell("side-1", { title: "Legacy server branch" });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Legacy server branch"));
+
+    expect(view.byAriaLabel("Get newest context")).toBeNull();
+    view.type("Reply in side chat Legacy server branch", "Plain reply");
+    await view.click(view.byAriaLabel("Send reply in Legacy server branch"));
+    expect(harness.startTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: ENV_ID,
+        input: expect.not.objectContaining({ refreshSideChatContext: true }),
+      }),
+    );
+  });
+});

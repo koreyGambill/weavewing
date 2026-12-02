@@ -1,24 +1,25 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
-import { useSideChats } from "../../state/entities";
+import { isNonArchiveSideChat, resolveSideChatAttention } from "./inlineSideChat.logic";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
 
 /**
- * The thread's side chats, started on web or desktop. Each opens as a normal thread, so its
- * approvals and questions can be answered from the phone.
+ * Fallback strip for side chats whose source message isn't loaded in the current history page
+ * or has no matching anchor or run. Each opens as a standalone thread so no side chat disappears.
  */
 export function ThreadSideChatsRow(props: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
 }) {
-  const sideChats = useSideChats({ environmentId: props.environmentId, threadId: props.threadId });
   const openLinkedThread = useOpenLinkedThread();
+  const sideChats = props.sideChats.filter(isNonArchiveSideChat);
   if (sideChats.length === 0) return null;
   return (
     <View
@@ -36,12 +37,7 @@ export function ThreadSideChatsRow(props: {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
         <View className="flex-row gap-1 pr-4">
           {sideChats.map((sideChat) => {
-            const needs =
-              sideChat.hasPendingApprovals || sideChat.pendingSubagentRequest === "approval"
-                ? "approval"
-                : sideChat.hasPendingUserInput || sideChat.pendingSubagentRequest
-                  ? "input"
-                  : null;
+            const needs = resolveSideChatAttention(sideChat);
             const working = resolveThreadListV2GlyphWorking(
               sideChat,
               resolveThreadListV2Status(sideChat),

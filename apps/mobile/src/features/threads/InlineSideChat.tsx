@@ -1,0 +1,923 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import {
+  buildPendingUserInputAnswers,
+  isPendingUserInputOptionSelected,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  seedUserInputDraftAnswers,
+  type ApprovalResponder,
+  type ThreadUserInputQuestion,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  MessageId,
+  type EnvironmentId,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
+import * as Option from "effect/Option";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { cn } from "../../lib/cn";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import {
+  buildThreadFeed,
+  type PendingApproval,
+  type PendingUserInput,
+  type ThreadFeedEntry,
+} from "../../lib/threadActivity";
+import { uuidv4 } from "../../lib/uuid";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { useEnvironmentServerConfig, useSideChats } from "../../state/entities";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import {
+  environmentThreadDetails,
+  threadEnvironment,
+  useEnvironmentThread,
+} from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  clearComposerDraftContent,
+  setComposerDraftText,
+  setSideChatRefreshArmed,
+  stageThreadContextInDraft,
+  useComposerDraft,
+  useComposerDraftSettings,
+} from "../../state/use-composer-drafts";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import {
+  canRefreshSideChatContext,
+  collectInlineSideChatSourceMessages,
+  inlineSideChatRailColor,
+  isNonArchiveSideChat,
+  placeInlineSideChats,
+  resolveSideChatAttention,
+} from "./inlineSideChat.logic";
+import { PendingApprovalCard } from "./PendingApprovalCard";
+import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
+
+export interface InlineSideChatGroupProps {
+  readonly environmentId: EnvironmentId;
+  readonly parentThreadId: ThreadId;
+  readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly depth?: number;
+  readonly expandedSideChatIds: ReadonlySet<ThreadId>;
+  readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
+  readonly anchorKey?: string;
+  readonly ancestorIds?: ReadonlySet<ThreadId>;
+}
+
+export function InlineSideChatGroup(props: InlineSideChatGroupProps) {
+  if (props.sideChats.length === 0) return null;
+  const depth = props.depth ?? 1;
+  return (
+    <View className="mt-2 gap-1.5">
+      {props.sideChats.map((child) => (
+        <InlineSideChat
+          key={child.id}
+          environmentId={props.environmentId}
+          parentThreadId={props.parentThreadId}
+          child={child}
+          depth={depth}
+          expandedSideChatIds={props.expandedSideChatIds}
+          onToggleSideChat={props.onToggleSideChat}
+          anchorKey={props.anchorKey}
+          ancestorIds={props.ancestorIds}
+        />
+      ))}
+    </View>
+  );
+}
+
+export interface InlineSideChatProps {
+  readonly environmentId: EnvironmentId;
+  readonly parentThreadId: ThreadId;
+  readonly child: EnvironmentThreadShell;
+  readonly depth: number;
+  readonly expandedSideChatIds: ReadonlySet<ThreadId>;
+  readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
+  readonly anchorKey?: string;
+  readonly ancestorIds?: ReadonlySet<ThreadId>;
+}
+
+export function InlineSideChat(props: InlineSideChatProps) {
+  const { child, depth, environmentId, parentThreadId, expandedSideChatIds, onToggleSideChat } =
+    props;
+  const childRef = scopeThreadRef(environmentId, child.id);
+  const allChildSideChats = useSideChats(childRef);
+  const visitedAncestors = new Set(props.ancestorIds);
+  visitedAncestors.add(parentThreadId);
+  visitedAncestors.add(child.id);
+  const nestedSideChats = allChildSideChats.filter(
+    (branch) => isNonArchiveSideChat(branch) && !visitedAncestors.has(branch.id),
+  );
+
+  const expanded = expandedSideChatIds.has(child.id);
+  const quote = child.lineage.sideChatAnchor?.text?.trim() || undefined;
+  const attention = resolveSideChatAttention(child);
+  const working = resolveThreadListV2GlyphWorking(child, resolveThreadListV2Status(child));
+  const railColor = inlineSideChatRailColor(depth);
+  const accessibilityLabel = [
+    `Toggle side chat ${child.title}`,
+    quote ? `quoted: ${quote}` : null,
+    attention === null ? null : `needs ${attention}`,
+    working ? "working" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <View className={cn("min-w-0 border-l-2 pl-2.5", railColor)}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ expanded }}
+        onPress={() => onToggleSideChat(child.id, props.anchorKey)}
+        className="min-h-10 flex-row items-center gap-2 rounded-xl px-2 py-1.5 active:bg-subtle"
+      >
+        <SymbolView
+          name="arrow.triangle.branch"
+          size={13}
+          tintColorClassName="accent-foreground-muted"
+        />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <View className="flex-row items-center gap-1.5">
+            <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+              {child.title}
+            </Text>
+            {attention !== null ? (
+              <View className="shrink-0 rounded-full bg-adaptive-amber-500-a12-a16 px-2 py-0.5">
+                <Text className="font-t3-bold text-3xs text-adaptive-amber-700-300">
+                  {attention === "approval" ? "Approval" : "Input"}
+                </Text>
+              </View>
+            ) : working ? (
+              <View className="shrink-0 flex-row items-center gap-1 rounded-full bg-adaptive-sky-500-a12-a16 px-2 py-0.5">
+                <AppActivityIndicator size="small" />
+                <Text className="font-t3-bold text-3xs text-adaptive-sky-700-300">Working</Text>
+              </View>
+            ) : null}
+          </View>
+          {!expanded && quote !== undefined ? (
+            <Text className="font-sans text-xs text-foreground-muted" numberOfLines={1}>
+              “{quote}”
+            </Text>
+          ) : null}
+        </View>
+        <SymbolView
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName="accent-icon-subtle"
+          type="monochrome"
+        />
+      </Pressable>
+
+      {expanded ? (
+        <InlineSideChatConversation
+          environmentId={environmentId}
+          parentRef={scopeThreadRef(environmentId, parentThreadId)}
+          child={child}
+          quote={quote}
+          depth={depth}
+          nestedSideChats={nestedSideChats}
+          expandedSideChatIds={expandedSideChatIds}
+          onToggleSideChat={onToggleSideChat}
+          anchorKey={props.anchorKey}
+          ancestorIds={visitedAncestors}
+        />
+      ) : nestedSideChats.length > 0 ? (
+        <InlineSideChatGroup
+          environmentId={environmentId}
+          parentThreadId={child.id}
+          sideChats={nestedSideChats}
+          depth={depth + 1}
+          expandedSideChatIds={expandedSideChatIds}
+          onToggleSideChat={onToggleSideChat}
+          anchorKey={props.anchorKey}
+          ancestorIds={visitedAncestors}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function InlineSideChatConversation(props: {
+  readonly environmentId: EnvironmentId;
+  readonly parentRef: ScopedThreadRef;
+  readonly child: EnvironmentThreadShell;
+  readonly quote: string | undefined;
+  readonly depth: number;
+  readonly nestedSideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly expandedSideChatIds: ReadonlySet<ThreadId>;
+  readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
+  readonly anchorKey?: string;
+  readonly ancestorIds: ReadonlySet<ThreadId>;
+}) {
+  const { environmentId, parentRef, child, depth } = props;
+  const childRef = scopeThreadRef(environmentId, child.id);
+  const childThreadKey = scopedThreadKey(environmentId, child.id);
+  const openLinkedThread = useOpenLinkedThread();
+  const markdownStyles = useMarkdownPreviewStyles();
+
+  const threadState = useEnvironmentThread(environmentId, child.id);
+  const detail = Option.getOrNull(threadState.data);
+  const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(childRef));
+  const approvalCards = useAtomValue(environmentThreadDetails.approvalCardsAtom(childRef));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const serverConfig = useEnvironmentServerConfig(environmentId);
+
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
+    reportFailure: false,
+  });
+  const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    reportFailure: false,
+  });
+
+  const draft = useComposerDraft(childThreadKey);
+  const draftSettings = useComposerDraftSettings(childThreadKey);
+  const sideChatRefreshArmed = draftSettings.sideChatRefresh === true;
+  const supportsSideChatRefresh =
+    serverConfig?.environment.capabilities.sideChatContextRefresh === true;
+  const showRefreshControl = canRefreshSideChatContext({
+    canOperate,
+    supportsRefresh: supportsSideChatRefresh,
+    armed: sideChatRefreshArmed,
+  });
+
+  const [sending, setSending] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
+  const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
+  const [userInputError, setUserInputError] = useState<string | null>(null);
+
+  const localItems =
+    detail === null ? [] : detail.visibleTurnItems.filter((row) => row.visibility !== "inherited");
+  const feedEntries: ReadonlyArray<ThreadFeedEntry> =
+    detail === null
+      ? []
+      : buildThreadFeed(localItems, {
+          attempts: detail.attempts,
+          nodes: detail.nodes,
+        });
+  const nestedPlacement = placeInlineSideChats(
+    props.nestedSideChats,
+    collectInlineSideChatSourceMessages(feedEntries),
+  );
+
+  const activeRun = detail === null ? null : resolveActiveThreadRun(detail);
+  const working =
+    resolveThreadListV2GlyphWorking(child, resolveThreadListV2Status(child)) ||
+    (activeRun !== null &&
+      (activeRun.status === "preparing" ||
+        activeRun.status === "starting" ||
+        activeRun.status === "running"));
+  const interruptibleRunId =
+    activeRun !== null &&
+    (activeRun.status === "preparing" ||
+      activeRun.status === "starting" ||
+      activeRun.status === "running" ||
+      activeRun.status === "waiting")
+      ? activeRun.id
+      : null;
+
+  const waitingApprovals = pendingRequests?.approvals ?? [];
+  const displayedApprovals: ReadonlyArray<PendingApproval> =
+    approvalCards.discussing !== null &&
+    !waitingApprovals.some((entry) => entry.requestId === approvalCards.discussing?.requestId)
+      ? [...waitingApprovals, approvalCards.discussing]
+      : waitingApprovals;
+  const pendingUserInputs = pendingRequests?.userInputs ?? [];
+
+  const handleOpenFullScreen = () => {
+    openLinkedThread({ environmentId, threadId: child.id });
+  };
+
+  const handleBringBack = async () => {
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    try {
+      if (!(await stageThreadContextInDraft(parentRef, childRef, child.title))) {
+        Dialog.alert("Too many context items", "Remove some context from the draft and try again.");
+      }
+    } catch (error) {
+      Dialog.alert(
+        "Could not load the parent draft",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+
+  const handleStop = () => {
+    if (
+      interruptibleRunId === null ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
+    void interruptTurn({
+      environmentId,
+      input: { threadId: child.id, runId: interruptibleRunId },
+    });
+  };
+
+  const handleRespondToApproval: ApprovalResponder = async (requestId, decision, feedback) => {
+    if (
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      respondingApprovalId !== null
+    ) {
+      return;
+    }
+    setRespondingApprovalId(requestId);
+    setApprovalError(null);
+    const result = await respondToApproval({
+      environmentId,
+      input: {
+        threadId: child.id,
+        requestId,
+        decision,
+        ...(feedback === undefined ? {} : { feedback }),
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setApprovalError(
+        failure instanceof Error ? failure.message : "Failed to submit approval decision.",
+      );
+    }
+    setRespondingApprovalId((current) => (current === requestId ? null : current));
+    return result;
+  };
+
+  const handleSubmitUserInput = async (
+    requestId: RuntimeRequestId,
+    answers: Record<string, string | ReadonlyArray<string>>,
+  ) => {
+    if (
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      respondingUserInputId !== null
+    ) {
+      return;
+    }
+    setRespondingUserInputId(requestId);
+    setUserInputError(null);
+    const result = await respondToUserInput({
+      environmentId,
+      input: { threadId: child.id, requestId, answers },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setUserInputError(failure instanceof Error ? failure.message : "Failed to submit answers.");
+    }
+    setRespondingUserInputId((current) => (current === requestId ? null : current));
+    return result;
+  };
+
+  const handleDismissUserInput = async (requestId: RuntimeRequestId) => {
+    if (
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      respondingUserInputId !== null
+    ) {
+      return;
+    }
+    setRespondingUserInputId(requestId);
+    setUserInputError(null);
+    const result = await dismissUserInput({
+      environmentId,
+      input: { threadId: child.id, requestId },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setUserInputError(failure instanceof Error ? failure.message : "Failed to dismiss request.");
+    }
+    setRespondingUserInputId((current) => (current === requestId ? null : current));
+    return result;
+  };
+
+  const handleSendReply = async () => {
+    const trimmed = draft.text.trim();
+    if (
+      sending ||
+      trimmed.length === 0 ||
+      threadState.status === "deleted" ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
+    const refreshSideChatContext = !trimmed.startsWith("/") && sideChatRefreshArmed;
+    if (refreshSideChatContext && serverConfig !== null && !supportsSideChatRefresh) {
+      Dialog.alert(
+        "Newest context unavailable",
+        "Turn off Get newest context to send this message with the current context.",
+      );
+      return;
+    }
+    setSending(true);
+    setReplyError(null);
+    const result = await startTurn({
+      environmentId,
+      input: {
+        threadId: child.id,
+        message: {
+          messageId: MessageId.make(uuidv4()),
+          origin: { kind: "user" },
+          role: "user",
+          text: trimmed,
+          attachments: [],
+        },
+        modelSelection: draftSettings.modelSelection ?? child.modelSelection,
+        titleSeed: deriveThreadTitleSeed({ text: trimmed, attachments: [] }),
+        runtimeMode: draftSettings.runtimeMode ?? child.runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        ...(working ? { dispatchMode: refreshSideChatContext ? "queue" : "auto" } : {}),
+        ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
+        createdAt: new Date().toISOString(),
+      },
+    });
+    setSending(false);
+    if (result._tag === "Success") {
+      clearComposerDraftContent(childThreadKey);
+      if (refreshSideChatContext) setSideChatRefreshArmed(childThreadKey, false);
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setReplyError(failure instanceof Error ? failure.message : "Could not send reply.");
+    }
+  };
+
+  const detailError = Option.getOrNull(threadState.error);
+  const canBringBack =
+    canOperate &&
+    (child.latestUserMessageAt !== null || child.lineage.contextArchive !== undefined);
+  const trimmedDraft = draft.text.trim();
+
+  return (
+    <View className="mt-1 gap-2.5 pb-1 pl-1">
+      {props.quote !== undefined ? (
+        <View className="rounded-r-lg border-l-2 border-border-subtle bg-subtle px-2.5 py-1.5">
+          <Text selectable className="font-sans text-xs leading-relaxed text-foreground-secondary">
+            “{props.quote}”
+          </Text>
+        </View>
+      ) : null}
+
+      <View className="flex-row flex-wrap items-center gap-1.5">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Open side chat ${child.title} full screen`}
+          onPress={handleOpenFullScreen}
+          className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 active:opacity-70"
+        >
+          <SymbolView
+            name="arrow.up.right"
+            size={12}
+            tintColorClassName="accent-foreground-secondary"
+          />
+          <Text className="font-t3-medium text-xs text-foreground-secondary">Open full chat</Text>
+        </Pressable>
+        {canBringBack ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Bring back ${child.title} to parent draft`}
+            onPress={() => void handleBringBack()}
+            className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 active:opacity-70"
+          >
+            <SymbolView
+              name="arrow.uturn.backward"
+              size={12}
+              tintColorClassName="accent-foreground-secondary"
+            />
+            <Text className="font-t3-medium text-xs text-foreground-secondary">Bring back</Text>
+          </Pressable>
+        ) : null}
+        {canOperate && interruptibleRunId !== null ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Stop side chat ${child.title}`}
+            onPress={handleStop}
+            className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 active:opacity-70"
+          >
+            <SymbolView name="stop.fill" size={11} tintColorClassName="accent-danger-foreground" />
+            <Text className="font-t3-medium text-xs text-danger-foreground">Stop</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {threadState.status === "deleted" ? (
+        <Text className="font-sans text-xs text-foreground-muted">This side chat was deleted.</Text>
+      ) : detail === null ? (
+        detailError !== null ? (
+          <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
+            {detailError}
+          </Text>
+        ) : (
+          <View className="flex-row items-center gap-2 py-1">
+            <AppActivityIndicator size="small" />
+            <Text className="font-sans text-xs text-foreground-muted">Loading side chat…</Text>
+          </View>
+        )
+      ) : (
+        <View className="gap-2">
+          {threadState.history.hasMoreHistory ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Load earlier messages in ${child.title}`}
+              disabled={threadState.history.loading}
+              onPress={() =>
+                void loadEarlierHistory({
+                  environmentId,
+                  input: { threadId: child.id },
+                })
+              }
+              className="min-h-9 self-start rounded-full bg-subtle px-3 py-1.5 active:opacity-70 disabled:opacity-50"
+            >
+              <Text className="font-t3-medium text-xs text-foreground-secondary">
+                {threadState.history.loading ? "Loading earlier…" : "Load earlier"}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {feedEntries.length === 0 &&
+          !working &&
+          displayedApprovals.length === 0 &&
+          pendingUserInputs.length === 0 ? (
+            <Text className="font-sans text-xs text-foreground-muted">No messages yet.</Text>
+          ) : null}
+
+          {feedEntries.map((entry) => {
+            if (entry.type === "message") {
+              const { message } = entry;
+              const presentation = resolveUserMessagePresentation(message);
+              const renderedText = renderAssistantCitationsAsText(presentation.text).trim();
+              if (renderedText.length === 0) return null;
+              if (message.role === "user") {
+                return (
+                  <View
+                    key={entry.id}
+                    className="max-w-[90%] self-end rounded-2xl bg-user-bubble px-3 py-2"
+                  >
+                    <Text selectable className="font-sans text-sm text-user-bubble-foreground">
+                      {renderedText}
+                    </Text>
+                  </View>
+                );
+              }
+              const nestedForMessage = nestedPlacement.byMessageId.get(message.id) ?? [];
+              return (
+                <View key={entry.id} className="min-w-0 gap-1">
+                  <SelectableMarkdownText
+                    markdown={renderedText}
+                    textStyle={markdownStyles.nativeTextStyle}
+                  />
+                  {nestedForMessage.length > 0 ? (
+                    <InlineSideChatGroup
+                      environmentId={environmentId}
+                      parentThreadId={child.id}
+                      sideChats={nestedForMessage}
+                      depth={depth + 1}
+                      expandedSideChatIds={props.expandedSideChatIds}
+                      onToggleSideChat={props.onToggleSideChat}
+                      anchorKey={props.anchorKey}
+                      ancestorIds={props.ancestorIds}
+                    />
+                  ) : null}
+                </View>
+              );
+            }
+            if (entry.type === "sent-message") {
+              const text = entry.text.trim();
+              if (text.length === 0) return null;
+              return (
+                <View key={entry.id} className="min-w-0">
+                  <SelectableMarkdownText
+                    markdown={text}
+                    textStyle={markdownStyles.nativeTextStyle}
+                  />
+                </View>
+              );
+            }
+            if (entry.type === "activity-group" && entry.activities.length > 0) {
+              const label =
+                entry.activities.length === 1
+                  ? entry.activities[0]!.summary
+                  : `${entry.activities.length} steps · ${entry.activities.at(-1)!.summary}`;
+              return (
+                <Text
+                  key={entry.id}
+                  numberOfLines={1}
+                  className="font-sans text-xs text-foreground-muted"
+                >
+                  {label}
+                </Text>
+              );
+            }
+            return null;
+          })}
+
+          {working ? (
+            <View className="flex-row items-center gap-2 py-0.5">
+              <AppActivityIndicator size="small" />
+              <Text className="font-sans text-xs text-foreground-muted">Working…</Text>
+            </View>
+          ) : null}
+        </View>
+      )}
+
+      {displayedApprovals.map((approval) => (
+        <PendingApprovalCard
+          key={approval.requestId}
+          canOperateThread={canOperate}
+          approval={approval}
+          status={approvalCards.statuses.get(approval.requestId) ?? "waiting"}
+          respondingApprovalId={respondingApprovalId}
+          onRespond={handleRespondToApproval}
+        />
+      ))}
+      {approvalError !== null ? (
+        <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
+          {approvalError}
+        </Text>
+      ) : null}
+
+      {pendingUserInputs.map((pendingUserInput) => (
+        <InlinePendingUserInputCard
+          key={pendingUserInput.requestId}
+          canOperateThread={canOperate}
+          pendingUserInput={pendingUserInput}
+          respondingUserInputId={respondingUserInputId}
+          onSubmit={handleSubmitUserInput}
+          onDismiss={handleDismissUserInput}
+        />
+      ))}
+      {userInputError !== null ? (
+        <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
+          {userInputError}
+        </Text>
+      ) : null}
+
+      {nestedPlacement.unplaced.length > 0 ? (
+        <InlineSideChatGroup
+          environmentId={environmentId}
+          parentThreadId={child.id}
+          sideChats={nestedPlacement.unplaced}
+          depth={depth + 1}
+          expandedSideChatIds={props.expandedSideChatIds}
+          onToggleSideChat={props.onToggleSideChat}
+          anchorKey={props.anchorKey}
+          ancestorIds={props.ancestorIds}
+        />
+      ) : null}
+
+      {threadState.status === "deleted" ? null : canOperate ? (
+        <View className="gap-2 pt-1">
+          <TextInput
+            accessibilityLabel={`Reply in side chat ${child.title}`}
+            placeholder="Reply in side chat…"
+            value={draft.text}
+            editable={!sending}
+            multiline
+            className="min-h-11 rounded-2xl border border-input-border bg-input px-3 py-2 font-sans text-sm text-foreground"
+            onChangeText={(value) => setComposerDraftText(childThreadKey, value)}
+          />
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            {showRefreshControl ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Get newest context"
+                accessibilityHint={
+                  sideChatRefreshArmed
+                    ? "Newest context will accompany your next message. Tap to cancel."
+                    : "Sends the parent chat's newest context with your next message"
+                }
+                accessibilityState={{ selected: sideChatRefreshArmed }}
+                disabled={sending}
+                onPress={() => setSideChatRefreshArmed(childThreadKey, !sideChatRefreshArmed)}
+                className={cn(
+                  "min-h-9 flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-70",
+                  sideChatRefreshArmed ? "border-primary bg-primary/15" : "border-border bg-subtle",
+                )}
+              >
+                <SymbolView
+                  name="arrow.clockwise"
+                  size={12}
+                  tintColorClassName={
+                    sideChatRefreshArmed ? "accent-primary-text" : "accent-icon-muted"
+                  }
+                  type="monochrome"
+                />
+                <Text
+                  className={cn(
+                    "font-t3-medium text-xs",
+                    sideChatRefreshArmed ? "text-primary-text" : "text-foreground-secondary",
+                  )}
+                >
+                  Get newest context
+                </Text>
+              </Pressable>
+            ) : (
+              <View />
+            )}
+            <Button
+              label="Send"
+              accessibilityLabel={`Send reply in ${child.title}`}
+              tone="primary"
+              size="compact"
+              loading={sending}
+              disabled={trimmedDraft.length === 0 || sending}
+              onPress={() => void handleSendReply()}
+            />
+          </View>
+          {replyError !== null ? (
+            <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
+              {replyError}
+            </Text>
+          ) : null}
+        </View>
+      ) : (
+        <Text className="font-sans text-xs text-foreground-muted">
+          This connection is read-only and cannot reply in this side chat.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function InlinePendingUserInputCard(props: {
+  readonly canOperateThread: boolean;
+  readonly pendingUserInput: PendingUserInput;
+  readonly respondingUserInputId: RuntimeRequestId | null;
+  readonly onSubmit: (
+    requestId: RuntimeRequestId,
+    answers: Record<string, string | ReadonlyArray<string>>,
+  ) => Promise<unknown>;
+  readonly onDismiss: (requestId: RuntimeRequestId) => Promise<unknown>;
+}) {
+  const { pendingUserInput, canOperateThread } = props;
+  const [draftsByQuestionId, setDraftsByQuestionId] = useState<
+    Record<string, PendingUserInputDraftAnswer>
+  >({});
+  const seededDrafts = seedUserInputDraftAnswers(pendingUserInput.questions, draftsByQuestionId);
+  const answers = buildPendingUserInputAnswers(pendingUserInput.questions, seededDrafts);
+  const canRespond = pendingUserInput.responseCapability !== "not_resumable";
+  const isResponding = props.respondingUserInputId === pendingUserInput.requestId;
+  const interactionDisabled = !canOperateThread || !canRespond || isResponding;
+  const questionCount = pendingUserInput.questions.length;
+
+  const selectOption = (question: ThreadUserInputQuestion, optionValue: string) => {
+    if (interactionDisabled) return;
+    setDraftsByQuestionId((current) => {
+      const seeded = seedUserInputDraftAnswers([question], current)[question.id];
+      return {
+        ...current,
+        [question.id]: togglePendingUserInputOptionSelection(question, seeded, optionValue),
+      };
+    });
+  };
+
+  const changeCustomAnswer = (question: ThreadUserInputQuestion, customAnswer: string) => {
+    if (interactionDisabled) return;
+    setDraftsByQuestionId((current) => {
+      const seeded = seedUserInputDraftAnswers([question], current)[question.id];
+      return {
+        ...current,
+        [question.id]: setPendingUserInputCustomAnswer(question, seeded, customAnswer),
+      };
+    });
+  };
+
+  return (
+    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-3.5">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="font-t3-bold text-2xs uppercase tracking-[1px] text-foreground-secondary">
+          User input needed
+        </Text>
+        <Text className="font-sans text-xs text-foreground-muted">
+          {questionCount} question{questionCount === 1 ? "" : "s"}
+        </Text>
+      </View>
+
+      {!canRespond ? (
+        <Text className="font-sans text-xs leading-5 text-warning-foreground">
+          The provider process for this request is no longer available. Interrupt or restart the run
+          to continue.
+        </Text>
+      ) : null}
+
+      {pendingUserInput.questions.map((question) => {
+        const draft = seededDrafts[question.id];
+        return (
+          <View key={question.id} className="gap-2">
+            <Text className="font-t3-bold text-xs uppercase tracking-[0.8px] text-foreground-muted">
+              {question.header}
+            </Text>
+            <Text selectable className="font-sans text-sm text-foreground">
+              {question.question}
+            </Text>
+            <View className="gap-1.5">
+              {question.options.map((option) => {
+                const optionValue = option.value ?? option.label.trim();
+                const selected = isPendingUserInputOptionSelected(question, draft, optionValue);
+                const description =
+                  option.description !== option.label ? option.description : undefined;
+                return (
+                  <Pressable
+                    key={optionValue}
+                    accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                    accessibilityLabel={option.label}
+                    accessibilityState={{ checked: selected, disabled: interactionDisabled }}
+                    disabled={interactionDisabled}
+                    onPress={() => selectOption(question, optionValue)}
+                    className={cn(
+                      "min-h-11 rounded-2xl border px-3 py-2.5",
+                      selected ? "border-primary bg-primary/10" : "border-border bg-input",
+                    )}
+                  >
+                    <Text
+                      className={cn(
+                        "font-t3-bold text-sm",
+                        selected ? "text-foreground" : "text-foreground-secondary",
+                      )}
+                    >
+                      {option.label}
+                    </Text>
+                    {description ? (
+                      <Text className="mt-0.5 font-sans text-xs text-foreground-muted">
+                        {description}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+            {question.allowCustomAnswer !== false ? (
+              <TextInput
+                accessibilityLabel={`Custom answer for ${question.header}`}
+                placeholder="Type an answer…"
+                value={draft?.customAnswer ?? ""}
+                editable={!interactionDisabled}
+                multiline
+                className="min-h-11 rounded-2xl border border-input-border bg-input px-3 py-2 font-sans text-sm text-foreground"
+                onChangeText={(value) => changeCustomAnswer(question, value)}
+              />
+            ) : null}
+          </View>
+        );
+      })}
+
+      <View className="flex-row flex-wrap items-center gap-2">
+        <Button
+          label="Submit answers"
+          tone={answers ? "primary" : "secondary"}
+          size="compact"
+          disabled={interactionDisabled || answers === null}
+          onPress={() => {
+            if (answers !== null) void props.onSubmit(pendingUserInput.requestId, answers);
+          }}
+        />
+        {pendingUserInput.dismissible ? (
+          <Button
+            label="Dismiss without answering"
+            tone="text"
+            size="compact"
+            disabled={!canOperateThread || isResponding}
+            onPress={() => void props.onDismiss(pendingUserInput.requestId)}
+          />
+        ) : null}
+      </View>
+
+      {!canOperateThread ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          This connection cannot submit answers.
+        </Text>
+      ) : null}
+    </View>
+  );
+}

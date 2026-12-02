@@ -28,6 +28,9 @@ import {
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
+import { InlineSideChatGroup } from "./InlineSideChat";
+import { collectUnrenderedPlacedSideChats } from "./inlineSideChat.logic";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
@@ -343,6 +346,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly inlineSideChats?: ReadonlyMap<MessageId, ReadonlyArray<EnvironmentThreadShell>>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
@@ -1792,6 +1796,9 @@ function renderFeedEntry(
     readonly formatMessageTime: (input: string) => string;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
+    readonly inlineSideChats?: ReadonlyMap<MessageId, ReadonlyArray<EnvironmentThreadShell>>;
+    readonly expandedSideChatIds: ReadonlySet<ThreadId>;
+    readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
     readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
     readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
@@ -2539,6 +2546,16 @@ function renderFeedEntry(
           onPressPreview={props.onPressPreview}
           onPlaybackStart={props.onPlaybackStart}
         />
+        {props.inlineSideChats?.get(message.id)?.length ? (
+          <InlineSideChatGroup
+            environmentId={props.environmentId}
+            parentThreadId={props.threadId}
+            sideChats={props.inlineSideChats.get(message.id)!}
+            expandedSideChatIds={props.expandedSideChatIds}
+            onToggleSideChat={props.onToggleSideChat}
+            anchorKey={entry.id}
+          />
+        ) : null}
         {showAssistantMeta && message.checkpointSummary ? (
           <TurnDiffStat
             checkpoint={message.checkpointSummary}
@@ -3133,16 +3150,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
+    readonly expandedSideChatIds: ReadonlySet<ThreadId>;
     readonly revealedMessageId: MessageId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
     expandedWorkRows: {},
     expandedTurnIds: new Set(),
+    expandedSideChatIds: new Set(),
     revealedMessageId: null,
   });
-  const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
-    interactionState;
+  const {
+    copiedRowId,
+    expandedWorkGroups,
+    expandedWorkRows,
+    expandedTurnIds,
+    expandedSideChatIds,
+    revealedMessageId,
+  } = interactionState;
   const markdownLinkRequest = useRef<AbortController | null>(null);
   const onInlinePlaybackStart = () => {
     markdownLinkRequest.current?.abort();
@@ -3607,6 +3632,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     copiedRowId,
     expandedWorkGroups,
     expandedWorkRows,
+    expandedSideChatIds,
+    inlineSideChats: props.inlineSideChats,
     workRowSizing,
     iconSubtleColor,
     markdownStyles,
@@ -3731,6 +3758,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
 
+  const hiddenInlineSideChats = collectUnrenderedPlacedSideChats(
+    props.inlineSideChats,
+    presentedFeed,
+  );
   const anchoredEndSpace = resolveChatListAnchoredEndSpace(
     presentedFeed,
     props.anchorMessageId,
@@ -3914,6 +3945,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
+  const onToggleSideChat = (sideChatId: ThreadId, anchorKey?: string) => {
+    preserveDisclosurePosition(anchorKey ?? null);
+    setInteractionState((current) => {
+      const next = new Set(current.expandedSideChatIds);
+      if (next.has(sideChatId)) {
+        next.delete(sideChatId);
+      } else {
+        next.add(sideChatId);
+      }
+      return { ...current, expandedSideChatIds: next };
+    });
+  };
+
   const onPressPreview = (source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
     openPreview(markdownLinkScope, { file: source });
@@ -4019,6 +4063,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,
+            inlineSideChats: props.inlineSideChats,
+            expandedSideChatIds,
+            onToggleSideChat,
             workRowSizing,
             workGroupScrollPositions,
             terminalAssistantMessageIds,
@@ -4166,14 +4213,29 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </View>
             }
             ListFooterComponent={
-              props.pendingHandoff ? (
-                <ThreadHandoffDivider
-                  environmentId={props.environmentId}
-                  endpoints={props.pendingHandoff}
-                  iconColor={iconSubtleColor}
-                  surfaceColor={screenColor}
-                  label="Context handoff pending"
-                />
+              hiddenInlineSideChats.length > 0 || props.pendingHandoff ? (
+                <>
+                  {hiddenInlineSideChats.length > 0 ? (
+                    <View className="mb-3 px-1">
+                      <InlineSideChatGroup
+                        environmentId={props.environmentId}
+                        parentThreadId={props.threadId}
+                        sideChats={hiddenInlineSideChats}
+                        expandedSideChatIds={expandedSideChatIds}
+                        onToggleSideChat={onToggleSideChat}
+                      />
+                    </View>
+                  ) : null}
+                  {props.pendingHandoff ? (
+                    <ThreadHandoffDivider
+                      environmentId={props.environmentId}
+                      endpoints={props.pendingHandoff}
+                      iconColor={iconSubtleColor}
+                      surfaceColor={screenColor}
+                      label="Context handoff pending"
+                    />
+                  ) : null}
+                </>
               ) : null
             }
             contentContainerStyle={{
