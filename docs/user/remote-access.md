@@ -672,12 +672,13 @@ server, remove a device or link there, or revoke an unused pairing link to
 prevent new pairings. On mobile, open an environment, choose **Show clients and
 links** under **Clients with access**, and tap **Revoke** on another client; it must
 pair again to reconnect. **Sign out everyone else…** below the list ends every
-other session on that server and stops trusting every T3 Connect device except
-the phone you use; the phone stays signed in. It leaves unused pairing links
-working, and while **Require approval for new devices** is off, a T3 Connect
-device can sign straight back in. **Unused pairing links** below it shows each link's
-permissions and age, and **Revoke** there stops new pairings with that link. A
-T3 Connect device waiting for approval stays in its approval prompt. **Devices** lists your phones, browsers and outside agents
+other session on that server and keeps your current phone session signed in.
+It removes trust for other T3 Connect devices and cancels their pending
+approvals. While **Require approval for new devices** is off, a T3 Connect
+device can sign straight back in. Ordinary unused pairing links keep working.
+The **Unused pairing links** list shows each link's permissions and age, and
+**Revoke** there stops new pairings with that link. Manage new T3 Connect requests
+in the approval prompt. **Devices** lists your phones, browsers and outside agents
 with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
 `weavewing auth --help`.

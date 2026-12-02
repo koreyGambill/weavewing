@@ -268,7 +268,7 @@ function EnvironmentClients(props: AccessListProps) {
       ? () =>
           confirmRevoke({
             title: "Sign out everyone else?",
-            message: `Every other client signed in to ${props.environmentLabel} is signed out, and T3 Connect devices other than this one are no longer trusted. This device stays signed in.\n\nThis does not stop a device from coming back: unused pairing links still work, and a T3 Connect device can sign in again on its own unless Require approval for new devices is on.`,
+            message: `Every other client is signed out of ${props.environmentLabel}. This device stays signed in. Other trusted T3 Connect devices lose trust, and their pending approvals are canceled.\n\nOrdinary unused pairing links still work. A T3 Connect device can sign in again on its own unless Require approval for new devices is on.`,
             confirmText: "Sign out",
             target: () => {
               if (!grantsAccessWrite(registry.get(sessionStateAtom))) return undefined;
