@@ -11,9 +11,11 @@ export function ThreadContextDivider(props: {
   active?: boolean;
   failed?: boolean;
   children?: ReactNode;
+  /** Content under the divider, which brings its own spacing. */
+  detail?: ReactNode;
 }) {
-  return (
-    <View className="mb-3 flex-row items-center gap-3 px-1 py-1">
+  const divider = (
+    <View className="flex-row items-center gap-3">
       <View className="h-px min-w-2 flex-1 bg-separator" />
       <View className="shrink flex-row flex-wrap items-center justify-center gap-1.5">
         {props.icon ? (
@@ -43,6 +45,12 @@ export function ThreadContextDivider(props: {
         {props.children}
       </View>
       <View className="h-px min-w-2 flex-1 bg-separator" />
+    </View>
+  );
+  return (
+    <View className="mb-3 px-1 py-1">
+      {divider}
+      {props.detail}
     </View>
   );
 }

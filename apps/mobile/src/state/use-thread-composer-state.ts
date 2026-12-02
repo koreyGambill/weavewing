@@ -6,7 +6,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { threadSteersDuringCompaction } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -66,6 +65,7 @@ import {
   selectPendingAcknowledgedMessages,
 } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
+import { contextCarryForSend, resolveCarryHandoff } from "../features/threads/context-carry";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import {
@@ -83,6 +83,7 @@ import {
   isSideChatRefreshArmed,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
+  updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
@@ -358,13 +359,17 @@ export function useThreadComposerState(input: {
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-  const pendingHandoff = resolvePendingHandoff(
+  const pendingHandoff = resolveCarryHandoff(
     selectedThreadProjection?.projection,
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
       ? null
       : modelSelection,
     serverConfig?.providers ?? [],
   );
+  const pendingContextCarry =
+    pendingHandoff === null
+      ? undefined
+      : contextCarryForSend(selectedDraft.contextCarry, serverConfig);
   const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -800,6 +805,11 @@ export function useThreadComposerState(input: {
     );
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    // A fresh session carries nothing, and a redirect never switches providers.
+    const contextCarry =
+      beforeDispatch === undefined && !freshContext && pendingHandoff !== null
+        ? contextCarryForSend(draft.contextCarry, serverConfig)
+        : undefined;
     // Like a fresh session, the refresh waits for the next regular prompt in this side chat.
     const refreshSideChatContext =
       beforeDispatch === undefined &&
@@ -844,11 +854,13 @@ export function useThreadComposerState(input: {
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(followUpDispatchMode === null ? {} : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      ...(contextCarry ? { contextCarry } : {}),
       ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
+    if (draft.contextCarry) updateComposerDraftSettings(threadKey, { contextCarry: undefined });
     if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, false);
     enqueuePromise.then(
       () => {
@@ -863,6 +875,9 @@ export function useThreadComposerState(input: {
         });
         appendComposerDraftAttachments(threadKey, attachments, { restore: true });
         if (freshContext) setFreshSessionPending(threadKey, true);
+        if (draft.contextCarry) {
+          updateComposerDraftSettings(threadKey, { contextCarry: draft.contextCarry });
+        }
         if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, true);
         setThreadComposerError(
           threadKey,
@@ -952,6 +967,7 @@ export function useThreadComposerState(input: {
     onRemoveQueuedEditAttachment,
     modelSelection,
     pendingHandoff,
+    pendingContextCarry,
     canSwitchThreadProvider,
     runtimeMode,
     interactionMode,

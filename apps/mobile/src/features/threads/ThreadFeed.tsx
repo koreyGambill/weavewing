@@ -26,6 +26,7 @@ import {
   ThreadHandoffRow,
   ThreadModelSwitchDivider,
 } from "./thread-handoff-row";
+import { ContextCarryControl } from "./context-carry-control";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { InlineSideChatGroup } from "./InlineSideChat";
@@ -4249,6 +4250,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                       iconColor={iconSubtleColor}
                       surfaceColor={screenColor}
                       label="Context handoff pending"
+                      detail={
+                        <ContextCarryControl
+                          environmentId={props.environmentId}
+                          threadId={props.threadId}
+                        />
+                      }
                     />
                   ) : null}
                 </>

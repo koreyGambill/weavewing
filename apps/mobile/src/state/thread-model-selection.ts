@@ -16,15 +16,19 @@ import {
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
 
-/** Sets an existing thread's pick on the thread, so any next turn runs on it. */
+/**
+ * Sets an existing thread's pick on the thread, so any next turn runs on it. `carryReset` comes
+ * from `contextCarryResetForPick` and drops a carry choice the new pick no longer hands off.
+ */
 export function selectThreadModel(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   value: ModelSelection,
+  carryReset: { readonly contextCarry?: undefined },
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   // Its own object, so an older reply for an equal pick cannot release this one.
   const modelSelection = { ...value };
-  updateComposerDraftSettings(threadKey, { modelSelection });
+  updateComposerDraftSettings(threadKey, { modelSelection, ...carryReset });
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   // Another instance replaces the live session, which may hold an open question; that pick
   // still waits for a sent message.

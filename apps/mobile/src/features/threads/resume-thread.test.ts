@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
@@ -46,6 +46,22 @@ describe("resumeThread", () => {
     expect(calls[0]?.input).toMatchObject({
       manualContinuationOfRunId: runId,
       dispatchMode: "start",
+    });
+  });
+
+  it("continues on another provider with the pending handoff's carry choice", async () => {
+    const { calls, base } = setup();
+    await resumeThread({
+      ...base,
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" },
+      contextCarry: { mode: "recent", tokens: 64_000 },
+      resumableRunId: runId,
+      queueHeld: false,
+    });
+
+    expect(calls[0]?.input).toMatchObject({
+      modelSelection: { instanceId: "claudeAgent" },
+      contextCarry: { mode: "recent", tokens: 64_000 },
     });
   });
 

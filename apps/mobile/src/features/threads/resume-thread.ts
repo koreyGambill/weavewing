@@ -9,6 +9,7 @@ import type {
   EnvironmentId,
   MessageId,
   ModelSelection,
+  OrchestrationV2ContextCarry,
   ProviderInteractionMode,
   RunId,
   RuntimeMode,
@@ -33,6 +34,8 @@ export async function resumeThread<E>(input: {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly modelSelection: ModelSelection | null;
+  /** The pending handoff's carry choice, for a continuation on another provider. */
+  readonly contextCarry?: OrchestrationV2ContextCarry | undefined;
   readonly messageId: MessageId;
   readonly createdAt: string;
   readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
@@ -66,6 +69,7 @@ export async function resumeThread<E>(input: {
         threadId: thread.id,
         manualContinuationOfRunId: input.resumableRunId,
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        ...(input.contextCarry ? { contextCarry: input.contextCarry } : {}),
         message: {
           messageId: input.messageId,
           origin: { kind: "system" as const, event: "manual continuation" },

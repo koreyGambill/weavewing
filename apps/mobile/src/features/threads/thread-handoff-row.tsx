@@ -21,13 +21,14 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { environmentThreadDetails } from "../../state/threads";
 import { serverEnvironment } from "../../state/server";
+import { handoffCarryLine } from "./context-carry";
 import { ThreadContextDivider } from "./thread-context-divider";
 
 type HandoffProvider = ServerProvider & {
@@ -92,6 +93,7 @@ export function ThreadHandoffRow(props: {
   const endpoints = useAtomValue(endpointsAtom);
   if (item.type !== "handoff" || endpoints === null) return null;
   const color = item.status === "failed" ? "#e11d48" : props.iconColor;
+  const carryLine = handoffCarryLine(item);
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}
@@ -100,6 +102,19 @@ export function ThreadHandoffRow(props: {
       surfaceColor={props.surfaceColor}
       label="Context handoff"
       failed={item.status === "failed"}
+      detail={
+        carryLine === null ? null : (
+          <Text
+            className={
+              carryLine.failed
+                ? "px-4 pt-1 text-center text-xs text-danger-foreground"
+                : "px-4 pt-1 text-center text-xs text-foreground-muted"
+            }
+          >
+            {carryLine.text}
+          </Text>
+        )
+      }
     />
   );
 }
@@ -111,6 +126,7 @@ export function ThreadHandoffDivider(props: {
   surfaceColor: string;
   label: string;
   failed?: boolean;
+  detail?: ReactNode;
 }) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
@@ -137,6 +153,7 @@ export function ThreadHandoffDivider(props: {
       icon="arrow.left.arrow.right"
       iconColor={props.iconColor}
       failed={props.failed}
+      detail={props.detail}
     >
       <View className="flex-row flex-wrap items-center justify-center gap-1.5">
         {endpoints.from.map((endpoint, index) => (
