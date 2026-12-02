@@ -4728,165 +4728,264 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  const holdReconcileFixture = Effect.fnUntraced(function* (prefix: string, active: string) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projectId = ProjectId.make(`${prefix}-project`);
+    yield* seedProject({
+      projectId,
+      title: "Holds",
+      workspaceRoot: "/workspace/holds",
+      defaultModelSelection: null,
+      createdAt: "2026-11-07T00:00:00.000Z",
+    });
+    const checkout = (xwingEnvironmentId: string) => ({
+      xwingEnvironmentId,
+      repositorySource: "/workspace/holds",
+      checkoutPath: `/xwing/${xwingEnvironmentId}/repo`,
+      number: 1,
+      name: "env",
+    });
+    const bound = (name: string, xwingEnvironmentId = active) => {
+      const threadId = ThreadId.make(`${prefix}-${name}`);
+      return orchestrator
+        .dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${prefix}-${name}-create`),
+          threadId,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: name,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: checkout(xwingEnvironmentId).checkoutPath,
+          developmentEnvironment: checkout(xwingEnvironmentId),
+        })
+        .pipe(Effect.as(threadId));
+    };
+    const parent = yield* bound("parent");
+    const writeTask = Effect.fnUntraced(function* (
+      childId: ThreadId,
+      task: string,
+      status: "running" | "completed",
+    ) {
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${prefix}-${task}-${status}`),
+            type: "subagent.updated",
+            threadId: parent,
+            occurredAt: now,
+            payload: {
+              id: NodeId.make(`${prefix}-${task}`),
+              threadId: parent,
+              runId: null,
+              parentNodeId: NodeId.make(`${prefix}-parent-node`),
+              origin: "app_owned",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: modelSelection.instanceId,
+              providerThreadId: null,
+              childThreadId: childId,
+              nativeTaskRef: null,
+              prompt: "Work",
+              title: task,
+              model: null,
+              status,
+              result: status === "completed" ? "Done" : null,
+              startedAt: null,
+              completedAt: status === "completed" ? now : null,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+    });
+    const delegate = Effect.fnUntraced(function* (
+      name: string,
+      status: "running" | "completed",
+      xwingEnvironmentId?: string,
+    ) {
+      const childId = yield* bound(name, xwingEnvironmentId);
+      const child = (yield* orchestrator.getThreadProjection(childId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${prefix}-${name}-lineage`),
+            type: "thread.metadata-updated",
+            threadId: childId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...child,
+              lineage: {
+                ...child.lineage,
+                parentThreadId: parent,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* writeTask(childId, `${name}-task`, status);
+      return childId;
+    });
+    const rebind = Effect.fnUntraced(function* (threadId: ThreadId, xwingEnvironmentId: string) {
+      const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${prefix}-${threadId}-rebind`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              worktreePath: checkout(xwingEnvironmentId).checkoutPath,
+              developmentEnvironment: { ...checkout(xwingEnvironmentId), selectedAt: now },
+            },
+          },
+        ],
+      });
+    });
+    const holds: Array<{ readonly id: string; readonly owner: string; readonly key: string }> = [];
+    let service: DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds["Service"] | undefined;
+    let beforeListingAll: Effect.Effect<void> = Effect.void;
+    const statuses: Record<string, "active" | "archived"> = {
+      [active]: "active",
+      deadbeef: "archived",
+    };
+    const reconcile = Effect.flatMap(
+      DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds,
+      (held) => {
+        service = held;
+        return held.reconcile;
+      },
+    ).pipe(
+      Effect.provide(
+        DevelopmentEnvironmentHolds.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ServerEnvironmentIdentity)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
+              }),
+              Layer.mock(XwingEnvironments.XwingEnvironments)({
+                list: () =>
+                  Effect.succeed(
+                    Object.entries(statuses).map(([id, status]) => ({ id, status })) as never,
+                  ),
+              }),
+              Layer.mock(XwingOperations.XwingOperations)({
+                listHolds: ({ id, owner }) =>
+                  (id === undefined ? beforeListingAll : Effect.void).pipe(
+                    Effect.andThen(
+                      Effect.sync(
+                        () =>
+                          holds
+                            .filter((hold) => hold.owner === owner && (id ?? hold.id) === hold.id)
+                            .map((hold) => ({ ...hold, environmentId: hold.id })) as never,
+                      ),
+                    ),
+                  ),
+                registerHold: (hold) =>
+                  Effect.sync(() => {
+                    holds.push(hold);
+                    return {
+                      hold: { environmentStatus: statuses[hold.id] },
+                      result: "created",
+                    } as never;
+                  }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    return {
+      bound,
+      delegate,
+      writeTask,
+      rebind,
+      parent,
+      holds,
+      reconcile,
+      releaseThread: (input: {
+        readonly xwingEnvironmentId: string;
+        readonly threadId: ThreadId;
+      }) =>
+        Effect.suspend(() =>
+          service!.releaseThread({
+            ...input,
+            xwingEnvironmentId: XwingEnvironmentId.make(input.xwingEnvironmentId),
+          }),
+        ),
+      beforeListingAll: (effect: Effect.Effect<void>) => {
+        beforeListingAll = effect;
+      },
+      heldThreads: (threadIds: ReadonlyArray<ThreadId>) =>
+        holds.map((hold) => [hold.id, DevelopmentEnvironmentHolds.holdThread(hold.key, threadIds)]),
+    };
+  });
+
   it.effect("reconciles one hold for each bound thread that holds an active environment", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projectId = ProjectId.make("hold-reconcile-project");
-      yield* seedProject({
-        projectId,
-        title: "Holds",
-        workspaceRoot: "/workspace/holds",
-        defaultModelSelection: null,
-        createdAt: "2026-11-07T00:00:00.000Z",
-      });
-      const bound = (name: string, xwingEnvironmentId = "f00dcafe") => {
-        const threadId = ThreadId.make(`hold-reconcile-${name}`);
-        const checkoutPath = `/xwing/${xwingEnvironmentId}/repo`;
-        return orchestrator
-          .dispatch({
-            type: "thread.create",
-            commandId: CommandId.make(`hold-reconcile-${name}-create`),
-            threadId,
-            projectId,
-            createdBy: "user",
-            creationSource: "web",
-            title: name,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: checkoutPath,
-            developmentEnvironment: {
-              xwingEnvironmentId,
-              repositorySource: "/workspace/holds",
-              checkoutPath,
-              number: 1,
-              name: "env",
-            },
-          })
-          .pipe(Effect.as(threadId));
-      };
-      const parent = yield* bound("parent");
-      const delegate = Effect.fnUntraced(function* (name: string, status: "running" | "completed") {
-        const childId = yield* bound(name);
-        const child = (yield* orchestrator.getThreadProjection(childId)).thread;
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`hold-reconcile-${name}-lineage`),
-              type: "thread.metadata-updated",
-              threadId: childId,
-              occurredAt: now,
-              payload: {
-                ...child,
-                lineage: {
-                  ...child.lineage,
-                  parentThreadId: parent,
-                  relationshipToParent: "subagent",
-                },
-              },
-            },
-            {
-              id: EventId.make(`hold-reconcile-${name}-task`),
-              type: "subagent.updated",
-              threadId: parent,
-              occurredAt: now,
-              payload: {
-                id: NodeId.make(`hold-reconcile-${name}-task`),
-                threadId: parent,
-                runId: null,
-                parentNodeId: NodeId.make("hold-reconcile-parent-node"),
-                origin: "app_owned",
-                createdBy: "agent",
-                driver: ProviderDriverKind.make("codex"),
-                providerInstanceId: modelSelection.instanceId,
-                providerThreadId: null,
-                childThreadId: childId,
-                nativeTaskRef: null,
-                prompt: "Work",
-                title: name,
-                model: null,
-                status,
-                result: null,
-                startedAt: null,
-                completedAt: null,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-        return childId;
-      });
-      const running = yield* delegate("running-child", "running");
-      const completed = yield* delegate("completed-child", "completed");
-      const deleted = yield* bound("deleted");
+      const fixture = yield* holdReconcileFixture("hold-reconcile", "f00dcafe");
+      const { parent } = fixture;
+      const running = yield* fixture.delegate("running-child", "running");
+      const completed = yield* fixture.delegate("completed-child", "completed");
+      const followUp = yield* fixture.delegate("follow-up-child", "completed");
+      yield* TestClock.adjust("1 minute");
+      yield* fixture.writeTask(followUp, "follow-up-child-follow-up", "running");
+      const rebound = yield* fixture.delegate("rebound-child", "completed", "c0c0a000");
+      yield* TestClock.adjust("1 minute");
+      yield* fixture.rebind(rebound, "f00dcafe");
+      const deleted = yield* fixture.bound("deleted");
       yield* orchestrator.dispatch({
         type: "thread.delete",
         commandId: CommandId.make("hold-reconcile-delete"),
         threadId: deleted,
       });
-      const archived = yield* bound("archived-environment", "deadbeef");
+      const archived = yield* fixture.bound("archived-environment", "deadbeef");
+      const threadIds = [parent, running, completed, followUp, rebound, deleted, archived];
+      const expected = [
+        ["f00dcafe", followUp],
+        ["f00dcafe", parent],
+        ["f00dcafe", rebound],
+        ["f00dcafe", running],
+      ];
 
-      const holds: Array<{ readonly id: string; readonly owner: string; readonly key: string }> =
-        [];
-      const reconcile = Effect.flatMap(
-        DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds,
-        (service) => service.reconcile,
-      ).pipe(
-        Effect.provide(
-          DevelopmentEnvironmentHolds.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.mock(ServerEnvironmentIdentity)({
-                  getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
-                }),
-                Layer.mock(XwingEnvironments.XwingEnvironments)({
-                  list: () =>
-                    Effect.succeed([
-                      { id: "f00dcafe", status: "active" },
-                      { id: "deadbeef", status: "archived" },
-                    ] as never),
-                }),
-                Layer.mock(XwingOperations.XwingOperations)({
-                  listHolds: ({ owner }) =>
-                    Effect.succeed(
-                      holds
-                        .filter((hold) => hold.owner === owner)
-                        .map((hold) => ({ ...hold, environmentId: hold.id })) as never,
-                    ),
-                  registerHold: (hold) =>
-                    Effect.sync(() => {
-                      holds.push(hold);
-                      return { result: "created" } as never;
-                    }),
-                }),
-              ),
+      yield* fixture.reconcile;
+      assert.deepEqual(fixture.heldThreads(threadIds), expected);
+      yield* fixture.reconcile;
+      assert.deepEqual(fixture.heldThreads(threadIds), expected);
+    }),
+  );
+
+  it.effect("does not reconcile a hold that its thread's release already settled", () =>
+    Effect.gen(function* () {
+      const fixture = yield* holdReconcileFixture("hold-release-first", "0ff1ce00");
+      const child = yield* fixture.delegate("child", "running");
+      // The child finishes and its release runs after the reconcile read which threads hold.
+      fixture.beforeListingAll(
+        fixture
+          .writeTask(child, "child-task", "completed")
+          .pipe(
+            Effect.andThen(
+              fixture.releaseThread({ xwingEnvironmentId: "0ff1ce00", threadId: child }),
             ),
+            Effect.orDie,
           ),
-        ),
       );
-      const heldThreads = () =>
-        holds.map((hold) => [
-          hold.id,
-          DevelopmentEnvironmentHolds.holdThread(hold.key, [
-            parent,
-            running,
-            completed,
-            deleted,
-            archived,
-          ]),
-        ]);
-      yield* reconcile;
-      assert.deepEqual(heldThreads(), [
-        ["f00dcafe", parent],
-        ["f00dcafe", running],
-      ]);
-      yield* reconcile;
-      assert.deepEqual(heldThreads(), [
-        ["f00dcafe", parent],
-        ["f00dcafe", running],
+
+      yield* fixture.reconcile;
+      assert.deepEqual(fixture.heldThreads([fixture.parent, child]), [
+        ["0ff1ce00", fixture.parent],
       ]);
     }),
   );

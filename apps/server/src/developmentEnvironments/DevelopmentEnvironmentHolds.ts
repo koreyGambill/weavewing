@@ -107,34 +107,40 @@ const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<string>();
   const owner = Effect.map(identity.getEnvironmentId, holdOwner);
 
+  // Callers hold the environment's lock.
+  const register = Effect.fnUntraced(function* (binding: DevelopmentEnvironmentHoldBinding) {
+    const unavailable = new DevelopmentEnvironmentCheckoutUnavailableError({
+      xwingEnvironmentId: binding.xwingEnvironmentId,
+      reason: "hold-unavailable",
+    });
+    const id = decodeXwingEnvironmentId(binding.xwingEnvironmentId);
+    if (Option.isNone(id)) return yield* unavailable;
+    const environmentId = yield* identity.getEnvironmentId;
+    const hold = {
+      id: id.value,
+      owner: holdOwner(environmentId),
+      key: holdKey(binding),
+    };
+    const registered = yield* operations
+      .registerHold({
+        ...hold,
+        label: holdLabel(binding.title),
+        detail: `T3 server ${environmentId}; thread ${binding.threadId}`,
+      })
+      .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Xwing did not register a development environment hold", cause),
+        ),
+        Effect.mapError(() => unavailable),
+      );
+    return { hold, registered };
+  });
+
   const retain: DevelopmentEnvironmentHolds["Service"]["retain"] = (binding, commit, options) =>
     locks.withLock(
       binding.xwingEnvironmentId,
       Effect.gen(function* () {
-        const unavailable = new DevelopmentEnvironmentCheckoutUnavailableError({
-          xwingEnvironmentId: binding.xwingEnvironmentId,
-          reason: "hold-unavailable",
-        });
-        const id = decodeXwingEnvironmentId(binding.xwingEnvironmentId);
-        if (Option.isNone(id)) return yield* unavailable;
-        const environmentId = yield* identity.getEnvironmentId;
-        const hold = {
-          id: id.value,
-          owner: holdOwner(environmentId),
-          key: holdKey(binding),
-        };
-        const registered = yield* operations
-          .registerHold({
-            ...hold,
-            label: holdLabel(binding.title),
-            detail: `T3 server ${environmentId}; thread ${binding.threadId}`,
-          })
-          .pipe(
-            Effect.tapError((cause) =>
-              Effect.logWarning("Xwing did not register a development environment hold", cause),
-            ),
-            Effect.mapError(() => unavailable),
-          );
+        const { hold, registered } = yield* register(binding);
         const exit = yield* Effect.exit(commit);
         if (Exit.isFailure(exit) && registered.result === "created" && !options?.keepOnFailure) {
           yield* operations.releaseHold(hold).pipe(
@@ -179,7 +185,7 @@ const make = Effect.gen(function* () {
         .map((environment) => environment.id),
     );
     const held = yield* operations.listHolds({ owner: yield* owner });
-    let registered = 0;
+    let count = 0;
     for (const binding of bindings) {
       if (!active.has(binding.xwingEnvironmentId)) continue;
       if (
@@ -192,12 +198,37 @@ const make = Effect.gen(function* () {
         continue;
       }
       const exit = yield* Effect.exit(
-        retain({ ...binding, period: RECONCILED_PERIOD }, Effect.void),
+        locks.withLock(
+          binding.xwingEnvironmentId,
+          Effect.gen(function* () {
+            // A release that ran after the listing had no hold to release, so eligibility is read
+            // again under the lock releases take.
+            const current = yield* projections.listDevelopmentEnvironmentHoldBindings({
+              threadId: binding.threadId,
+            });
+            if (!current.some((entry) => entry.xwingEnvironmentId === binding.xwingEnvironmentId))
+              return false;
+            const { hold, registered } = yield* register({
+              ...binding,
+              period: RECONCILED_PERIOD,
+            });
+            if (registered.hold.environmentStatus === "active") return true;
+            // Archived since the catalog was read; holding the archive would keep it forever.
+            if (registered.result === "created") yield* operations.releaseHold(hold);
+            return false;
+          }),
+        ),
       );
-      if (Exit.isSuccess(exit)) registered += 1;
+      if (Exit.isFailure(exit)) {
+        yield* Effect.logWarning("A development environment hold was not reconciled", exit.cause);
+      } else if (exit.value) {
+        count += 1;
+      }
     }
-    if (registered > 0) {
-      yield* Effect.logInfo("Registered missing development environment holds", { registered });
+    if (count > 0) {
+      yield* Effect.logInfo("Registered missing development environment holds", {
+        registered: count,
+      });
     }
   }).pipe(
     Effect.catch((cause) =>
