@@ -155,14 +155,16 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
 vi.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
     accessibilityLabel,
+    disabled,
     value,
     onValueChange,
   }: {
     accessibilityLabel?: string;
+    disabled?: boolean;
     value: boolean;
     onValueChange: (value: boolean) => void;
   }) => (
-    <button onClick={() => onValueChange(!value)}>
+    <button disabled={disabled} onClick={() => onValueChange(!value)}>
       {accessibilityLabel === "Include forks and delegated threads"
         ? accessibilityLabel
         : "Toggle enabled"}
@@ -1231,7 +1233,9 @@ describe("review settings", () => {
     it("creates a paused context review in the project checkout with no thread", async () => {
       startNewTask();
       act(() => button("Select Reviews threads").click());
+      act(() => button("Toggle enabled").click());
       act(() => button("Select Context use").click());
+      expect(button("Toggle enabled").disabled).toBe(true);
       act(() => {
         setReview(fillRule);
         updateScheduledTaskEditor(
@@ -1317,13 +1321,14 @@ describe("review settings", () => {
       expect(input).not.toHaveProperty("agent");
     });
 
-    it("clears review threads and drops an old kind menu when changing environments", () => {
+    it("clears review threads and drops old review menus when changing environments", () => {
       startNewTask();
       act(() => button("Select Reviews threads").click());
       act(() => setReview((review) => ({ ...review, threadIds: [ThreadId.make("thread-a")] })));
       act(() => {
         button("Select Target").click();
         lastButton("Select Context use").click();
+        lastButton("Select Store findings only").click();
       });
       expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
         environmentId: "target",
@@ -1331,8 +1336,46 @@ describe("review settings", () => {
           projectId: "target-project",
           workspace: "root",
           enabled: false,
-          review: { saved: { kind: "standards" }, threadIds: [] },
+          review: { saved: { kind: "standards" }, threadIds: [], delivery: "thread-or-alert" },
         },
+      });
+    });
+
+    it("keeps a selected target visible and blocks a new review after moving projects", async () => {
+      const threadId = ThreadId.make("review-target");
+      mocks.thread = {
+        id: threadId,
+        title: "Review target",
+        projectId: ProjectId.make("project"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      };
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview((review) => ({ ...fillRule(review), threadIds: [threadId] })));
+      act(() => button("Select Moved project").click());
+      expect(container.textContent).toContain("Outside this task's project");
+      await act(async () => button("Create task").click());
+      expect(mocks.upsert).not.toHaveBeenCalled();
+      expect(mocks.alert).toHaveBeenCalledWith("Review targets unavailable", expect.any(String));
+    });
+
+    it("uses a constant prompt when a new review has a webhook schedule", async () => {
+      startNewTask();
+      act(() => {
+        updateScheduledTaskEditor(
+          (current) => current && { ...current, draft: { ...current.draft, prompt: "" } },
+          null,
+        );
+      });
+      act(() => button("On webhook").click());
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview(fillRule));
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+        prompt: "Read-only review",
+        schedule: { type: "webhook" },
+        agent: { type: "review" },
       });
     });
   });

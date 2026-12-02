@@ -28,6 +28,7 @@ import type {
   ScheduledTaskReviewAgent,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -817,13 +818,16 @@ function reviewDeliveryLabel(
 
 /** A saved review keeps its kind; its rules, sources, targets and delivery are edited here. */
 function ReviewSettingsFields(props: {
-  readonly environmentId: EnvironmentId;
   readonly review: ReviewSettingsDraft;
   /** Set while the review is not saved yet, so its kind can still change. */
   readonly onChangeKind?: (kind: ReviewSettingsDraft["saved"]["kind"]) => void;
   readonly taskProjectId: ProjectId | null;
   readonly threadEventTrigger: boolean;
-  readonly connected: boolean;
+  readonly targetThreads: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly title: string;
+  }>;
   readonly disabled: boolean;
   readonly unavailableMessage: string | null;
   readonly onChange: (update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) => void;
@@ -831,13 +835,6 @@ function ReviewSettingsFields(props: {
 }) {
   const { review, disabled, onChange } = props;
   const kind = review.saved.kind;
-  const threads = useWatchedEventThreads(props.environmentId, review.threadIds);
-  const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
-  const archive = useScheduledTaskArchivedThreads(
-    props.connected && canRead && threads.length < review.threadIds.length
-      ? props.environmentId
-      : null,
-  );
   const errors = reviewSettingsErrors(review);
   const setRule = (id: string, field: "title" | "instructions", value: string) =>
     onChange((current) => ({
@@ -1017,9 +1014,7 @@ function ReviewSettingsFields(props: {
           }}
         />
         {review.threadIds.map((threadId) => {
-          const thread =
-            threads.find((row) => row.id === threadId) ??
-            archive.threads.find((row) => row.id === threadId);
+          const thread = props.targetThreads.find((row) => row.id === threadId);
           return (
             <EventThreadRow
               key={threadId}
@@ -1454,6 +1449,17 @@ function TaskForm({
   const environmentUnavailable = !availableTargets.some(
     (target) => target.environmentId === environmentId,
   );
+  const canReadThreads = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const reviewThreadShells = useWatchedEventThreads(environmentId, draft.review?.threadIds);
+  const archivedReviewThreads = useScheduledTaskArchivedThreads(
+    !environmentUnavailable &&
+      canReadThreads &&
+      draft.review &&
+      reviewThreadShells.length < draft.review.threadIds.length
+      ? environmentId
+      : null,
+  );
+  const reviewTargetThreads = [...reviewThreadShells, ...archivedReviewThreads.threads];
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1492,7 +1498,9 @@ function TaskForm({
     setDraft((current) => ({
       ...current,
       prompt:
-        mode === "webhook" && !current.prompt.trim() ? DEFAULT_WEBHOOK_PROMPT : current.prompt,
+        mode === "webhook" && !current.review && !current.prompt.trim()
+          ? DEFAULT_WEBHOOK_PROMPT
+          : current.prompt,
       schedule: {
         ...current.schedule,
         mode,
@@ -1509,6 +1517,7 @@ function TaskForm({
   // No review runner without automations, but edits made before it went away stay undoable.
   const offersReviewSettings = offersLimits || reviewSettingsEdited(draft);
   const offersAgentChoice = draft.task === null && (offersLimits || draft.review !== undefined);
+  const newContextReview = draft.task === null && draft.review?.saved.kind === "context-review";
   const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
   const subagentModels = grantTask?.grant?.subagents?.models ?? [];
   const worktreeProvider = config?.settings?.worktreeProvider ?? "t3";
@@ -1675,6 +1684,19 @@ function TaskForm({
         );
         return;
       }
+      if (
+        draft.projectId !== null &&
+        agent.targets.threadIds.some(
+          (id) =>
+            reviewTargetThreads.find((thread) => thread.id === id)?.projectId !== draft.projectId,
+        )
+      ) {
+        Dialog.alert(
+          "Review targets unavailable",
+          "Choose target threads in this task's project, or remove the unavailable selections.",
+        );
+        return;
+      }
       reviewAgent = agent;
     } else if (reviewSettingsEdited(draft)) {
       // The subscription remains open after delivering a successful task list.
@@ -1744,7 +1766,9 @@ function TaskForm({
     ) {
       Dialog.alert(
         "Incomplete task",
-        "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
+        draft.review
+          ? "Add a name, project, model, and valid schedule."
+          : "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
       );
       return;
     }
@@ -1757,11 +1781,12 @@ function TaskForm({
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
-      prompt: draft.prompt.trim() || REVIEW_PROMPT,
+      prompt:
+        draft.task === null && draft.review ? REVIEW_PROMPT : draft.prompt.trim() || REVIEW_PROMPT,
       projectId: draft.projectId,
       modelSelection: withImplicitFastModeSelection(draft.modelSelection, config?.providers ?? []),
       schedule,
-      enabled: draft.enabled,
+      enabled: draft.enabled && !(draft.task === null && reviewAgent?.kind === "context-review"),
       threadId: draft.threadId,
       ...(draft.task !== null && draft.detachFromThread ? { detachFromThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
@@ -1879,7 +1904,14 @@ function TaskForm({
           {draft.review ? null : promptField}
         </SettingsSection>
 
-        <SettingsSection title="Context">
+        <SettingsSection
+          title="Context"
+          footer={
+            draft.review?.saved.kind === "context-review"
+              ? "Context use reviews need a Claude Haiku model."
+              : undefined
+          }
+        >
           <SelectRow
             label="Project"
             value={
@@ -2366,10 +2398,23 @@ function TaskForm({
             </Text>
             <ThemedSwitch
               accessibilityLabel="Task enabled"
-              value={draft.enabled}
-              onValueChange={(enabled) => setDraft((current) => ({ ...current, enabled }))}
+              disabled={newContextReview}
+              value={draft.enabled && !newContextReview}
+              onValueChange={(enabled) =>
+                setEnvironmentDraft((current) => ({
+                  ...current,
+                  enabled:
+                    enabled &&
+                    !(current.task === null && current.review?.saved.kind === "context-review"),
+                }))
+              }
             />
           </View>
+          {newContextReview ? (
+            <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              Context use reviews start paused. You can resume this task after creating it.
+            </Text>
+          ) : null}
         </SettingsSection>
         {draft.schedule.mode === "fixed_time" ? (
           <Text className="px-2 text-sm text-foreground-muted">
@@ -2394,10 +2439,9 @@ function TaskForm({
         ) : null}
         {draft.review ? (
           <ReviewSettingsFields
-            environmentId={environmentId}
             review={draft.review}
             taskProjectId={draft.projectId}
-            connected={!environmentUnavailable}
+            targetThreads={reviewTargetThreads}
             threadEventTrigger={
               draft.schedule.mode === "event" &&
               draft.schedule.event !== undefined &&
@@ -2414,7 +2458,9 @@ function TaskForm({
                 ? (kind) => setEnvironmentDraft((current) => changeNewReviewKind(current, kind))
                 : undefined
             }
-            onChange={(update) => setDraft((current) => updateReviewSettings(current, update))}
+            onChange={(update) =>
+              setEnvironmentDraft((current) => updateReviewSettings(current, update))
+            }
             onAddThreads={() => navigation.navigate("SettingsScheduledTaskReviewThreads")}
           />
         ) : null}

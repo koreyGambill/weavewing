@@ -598,16 +598,7 @@ export function reviewSettingsDraft(agent: ScheduledTaskReviewAgent): ReviewSett
   };
 }
 
-const REVIEW_FIELDS = [
-  "rules",
-  "instructionFiles",
-  "includeProjectAgents",
-  "targetState",
-  "threadIds",
-  "includeChildren",
-  "delivery",
-] as const;
-type ReviewField = (typeof REVIEW_FIELDS)[number];
+type ReviewField = Exclude<keyof ReviewSettingsDraft, "saved">;
 
 const sameRules = (left: ReadonlyArray<MonitoringRule>, right: ReadonlyArray<MonitoringRule>) =>
   left.length === right.length &&
@@ -698,7 +689,7 @@ export function reviewAgentUpdateFromDraft(
 export function newReviewAgentFromDraft(
   review: ReviewSettingsDraft,
 ): ScheduledTaskReviewAgent | null {
-  return reviewAgentFromFields(review, review.saved, new Set(REVIEW_FIELDS));
+  return reviewAgentFromFields(review, review.saved, editedReviewFields(review));
 }
 
 function reviewAgentFromFields(
@@ -777,10 +768,11 @@ export function changeNewReviewKind(
   kind: ScheduledTaskReviewAgent["kind"],
 ): ScheduledTaskDraft {
   if (draft.task !== null) return draft;
-  return updateReviewSettings(draft, (review) => ({
+  const updated = updateReviewSettings(draft, (review) => ({
     ...review,
     saved: { ...review.saved, kind },
   }));
+  return updated !== draft && kind === "context-review" ? { ...updated, enabled: false } : updated;
 }
 
 /** Target threads belong to one environment, so another one starts with none. */
