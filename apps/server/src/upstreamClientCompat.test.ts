@@ -8,9 +8,7 @@ import {
   EventId,
   OrchestrationV2AppThread,
   ORCHESTRATION_V2_WS_METHODS,
-  RunId,
   ThreadId,
-  TurnItemId,
   ExecutionEnvironmentDescriptor,
   PEER_LINK_UNAUTHORIZED_STATUS_CAPABILITY,
   PeerLinkSummary,
@@ -626,14 +624,11 @@ describe("upstream client wire compatibility", () => {
         type: "thread.tags-updated" | "thread.tool-overrides-updated",
         sequence: number,
       ) =>
-        toWire(
-          successOf(subscription),
-          {
-            kind: "event",
-            sequence,
-            event: { id: EventId.make("event"), threadId, occurredAt: at, type, payload: thread },
-          },
-        );
+        toWire(successOf(subscription), {
+          kind: "event",
+          sequence,
+          event: { id: EventId.make("event"), threadId, occurredAt: at, type, payload: thread },
+        });
       const known = stream("thread.tags-updated", 8);
       expect(known).toMatchObject({
         event: { payload: { delegateRole: "review", toolOverrides: thread.toolOverrides } },
@@ -879,10 +874,7 @@ describe("upstream client wire compatibility", () => {
         Exit.succeed(request),
       );
       const snapshot = { kind: "snapshot" as const, ...trackedSnapshot };
-      const sent = toWire(
-        successOf(forkRpcs.get(subscribeThread)!),
-        snapshot,
-      );
+      const sent = toWire(successOf(forkRpcs.get(subscribeThread)!), snapshot);
       expect(sent).not.toHaveProperty("projection.thread.trackedAsks");
       response(subscribeThread, snapshot, { kind: "snapshot", ...bareSnapshot });
       expect(
