@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthSessionState,
@@ -110,39 +111,44 @@ function EnvironmentClients(props: {
   const requestRevoke = (row: EnvironmentClientRow) => {
     if (sending.current) return;
     const presented = ++confirmation.current;
-    const listAtom = atom;
-    const listTransport = transport;
+    const isOnListRoute = () =>
+      navigation.isFocused() &&
+      transport !== null &&
+      connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) ===
+        transport;
     Dialog.confirm({
       title: `Revoke ${row.label}?`,
       message: `${row.label} (${clientStatus(row)}) loses access to ${props.environmentLabel} and must pair again to reconnect.`,
       confirmText: "Revoke",
       destructive: true,
+      onCancel: () => {
+        if (presented === confirmation.current) confirmation.current += 1;
+      },
       onConfirm: () => {
         if (presented !== confirmation.current || sending.current) return;
         confirmation.current += 1;
-        const latest = registry.get(listAtom);
+        if (!isOnListRoute() || !grantsAccessWrite(registry.get(sessionStateAtom))) return;
+        const latest = registry.get(atom);
         const target =
           latest._tag === "Success"
             ? latest.value.find((session) => session.sessionId === row.key && !session.current)
             : undefined;
-        if (
-          target === undefined ||
-          !navigation.isFocused() ||
-          listTransport === null ||
-          connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) !==
-            listTransport ||
-          !grantsAccessWrite(registry.get(sessionStateAtom))
-        ) {
-          return;
-        }
+        if (target === undefined) return;
         sending.current = true;
         setRevoking(row.key);
         void revokeClient({ environmentId, input: { sessionId: target.sessionId } }).then(
           (outcome) => {
             sending.current = false;
             setRevoking(null);
-            if (outcome._tag === "Failure") {
+            if (
+              outcome._tag === "Failure" &&
+              !isAtomCommandInterrupted(outcome) &&
+              confirmation.current === presented + 1 &&
+              isOnListRoute()
+            ) {
               Dialog.alert("Could not revoke access", "Check the client list and try again.");
+            } else if (outcome._tag === "Success" && !outcome.value.revoked && isOnListRoute()) {
+              refresh();
             }
           },
         );
@@ -234,7 +240,6 @@ function ClientRow(props: {
           label="Revoke"
           accessibilityLabel={`Revoke ${row.label}`}
           tone="text"
-          size="compact"
           loading={props.revoking}
           disabled={props.busy}
           onPress={props.onRevoke}

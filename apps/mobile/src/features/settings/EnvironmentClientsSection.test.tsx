@@ -32,7 +32,12 @@ type SessionGrant = { readonly authenticated: true; readonly permissions: AuthEn
 const sessionState = Atom.make<AsyncResult.AsyncResult<SessionGrant>>(AsyncResult.initial()).pipe(
   Atom.keepAlive,
 );
-type ConfirmRequest = { readonly title: string; readonly message: string; onConfirm(): void };
+type ConfirmRequest = {
+  readonly title: string;
+  readonly message: string;
+  onCancel?(): void;
+  onConfirm(): void;
+};
 const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
   revoke: vi.fn(),
@@ -42,6 +47,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+  isAtomCommandInterrupted: () => false,
   environmentConnectionAtom: () => connection,
   followStreamInEnvironment: (_environment: unknown, stream: unknown) => stream,
 }));
@@ -56,11 +62,7 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.revoke }));
 vi.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: (props: {
-    accessibilityLabel: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
+  Button: (props: { accessibilityLabel: string; disabled?: boolean; onPress: () => void }) => (
     <button aria-label={props.accessibilityLabel} disabled={props.disabled} onClick={props.onPress}>
       Revoke
     </button>
@@ -157,7 +159,11 @@ it("waits for the new route's access decision and recovers from its denial on th
     await act(() =>
       root.render(
         <RegistryContext.Provider value={registry}>
-          <EnvironmentClientsSection environmentId={EnvironmentId.make("fixture")} connected />
+          <EnvironmentClientsSection
+            environmentId={EnvironmentId.make("fixture")}
+            environmentLabel="Fixture host"
+            connected
+          />
         </RegistryContext.Provider>,
       ),
     );
@@ -198,7 +204,9 @@ const desktop: AuthClientSession = {
   connected: false,
   current: false,
 };
-const clientsSnapshot = (clientSessions: ReadonlyArray<AuthClientSession>): AuthAccessStreamEvent => ({
+const clientsSnapshot = (
+  clientSessions: ReadonlyArray<AuthClientSession>,
+): AuthAccessStreamEvent => ({
   version: 1,
   revision: 1,
   type: "snapshot",
@@ -318,6 +326,17 @@ it("sends nothing from a confirmation another one replaced", async () => {
   const stale = await view.requestRevoke();
   await view.requestRevoke();
   await act(() => stale.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("retires a canceled confirmation", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestRevoke();
+  await act(() => {
+    request.onCancel?.();
+    request.onConfirm();
+  });
   expect(mocks.revoke).not.toHaveBeenCalled();
 });
 
