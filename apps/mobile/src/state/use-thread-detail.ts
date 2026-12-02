@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import type {
@@ -86,7 +85,6 @@ export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjec
 }
 
 const EMPTY_WORKTREE_PATH_ATOM = Atom.make<string | null>(null);
-const EMPTY_PENDING_REQUESTS_ATOM = Atom.make<PendingThreadRequests | null>(null);
 
 export function useThreadWorktreePath(ref: ScopedThreadRef | null) {
   return useAtomValue(
@@ -97,13 +95,4 @@ export function useThreadWorktreePath(ref: ScopedThreadRef | null) {
 export function useSelectedThreadWorktreePath() {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useThreadWorktreePath(selectedThreadDetailRef);
-}
-
-export function useSelectedThreadPendingRequests() {
-  const { selectedThreadDetailRef } = useThreadSelection();
-  return useAtomValue(
-    selectedThreadDetailRef === null
-      ? EMPTY_PENDING_REQUESTS_ATOM
-      : environmentThreadDetails.pendingRequestsAtom(selectedThreadDetailRef),
-  );
 }
