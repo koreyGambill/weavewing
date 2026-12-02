@@ -4,25 +4,65 @@ import * as Stream from "effect/Stream";
 
 const SSE_EVENT_SEPARATOR = /(?:\r\n|\r(?!\n)|\n){2}/u;
 
-async function* sseDataLines(response: Response): AsyncGenerator<string> {
-  if (response.body === null) return;
-  const decoder = new TextDecoder();
-  let buffered = "";
-  for await (const chunk of response.body) {
-    buffered += decoder.decode(chunk as Uint8Array, { stream: true });
-    let separator = SSE_EVENT_SEPARATOR.exec(buffered);
-    while (separator !== null) {
-      const rawEvent = buffered.slice(0, separator.index);
-      buffered = buffered.slice(separator.index + separator[0].length);
-      const data = rawEvent
-        .split(/\r\n|\r|\n/u)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice("data:".length).trimStart())
-        .join("\n");
-      if (data.length > 0) yield data;
-      separator = SSE_EVENT_SEPARATOR.exec(buffered);
-    }
+function extractSseEvents(buffered: string): {
+  readonly events: ReadonlyArray<string>;
+  readonly rest: string;
+} {
+  const events: Array<string> = [];
+  let remaining = buffered;
+  let separator = SSE_EVENT_SEPARATOR.exec(remaining);
+  while (separator !== null) {
+    const rawEvent = remaining.slice(0, separator.index);
+    remaining = remaining.slice(separator.index + separator[0].length);
+    const data = rawEvent
+      .split(/\r\n|\r|\n/u)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice("data:".length).trimStart())
+      .join("\n");
+    if (data.length > 0) events.push(data);
+    separator = SSE_EVENT_SEPARATOR.exec(remaining);
   }
+  return { events, rest: remaining };
+}
+
+function sseDataLines<E>(
+  response: Response,
+  onError: (cause: unknown) => E,
+): Stream.Stream<string, E> {
+  if (response.body === null) return Stream.empty;
+  const body = response.body;
+  return Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.sync(() => body.getReader()),
+      (reader) => Effect.promise(() => reader.cancel().catch(() => undefined)),
+    ).pipe(
+      Effect.map((reader) => {
+        const decoder = new TextDecoder();
+        return Stream.unfold({ buffered: "", done: false }, (state) =>
+          state.done
+            ? Effect.undefined
+            : Effect.tryPromise({
+                try: () => reader.read(),
+                catch: onError,
+              }).pipe(
+                Effect.map((chunk) => {
+                  if (chunk.done) {
+                    const flushed = state.buffered + decoder.decode();
+                    const { events } = extractSseEvents(flushed);
+                    return events.length > 0
+                      ? ([events, { buffered: "", done: true }] as const)
+                      : undefined;
+                  }
+                  const nextBuffered =
+                    state.buffered + decoder.decode(chunk.value, { stream: true });
+                  const { events, rest } = extractSseEvents(nextBuffered);
+                  return [events, { buffered: rest, done: false }] as const;
+                }),
+              ),
+        ).pipe(Stream.flatMap((events) => Stream.fromIterable(events)));
+      }),
+    ),
+  );
 }
 
 export const discardResponseBody = (response: Response): Effect.Effect<void> =>
@@ -37,12 +77,13 @@ export function responsePayloads<E>(
   }
   const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
   if (mediaType.toLowerCase() === "text/event-stream") {
-    return Stream.fromAsyncIterable(sseDataLines(response), onError).pipe(
+    return sseDataLines(response, onError).pipe(
       Stream.mapEffect((data) => Effect.try({ try: () => JSON.parse(data), catch: onError })),
     );
   }
   return Stream.unwrap(
     Effect.tryPromise({ try: () => response.text(), catch: onError }).pipe(
+      Effect.onInterrupt(() => discardResponseBody(response)),
       Effect.flatMap((text) =>
         text.trim().length === 0
           ? Effect.succeed(Stream.empty)

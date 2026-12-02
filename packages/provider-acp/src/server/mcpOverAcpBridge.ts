@@ -115,52 +115,80 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
   const send = (
     connection: Connection,
     message: unknown,
-  ): Effect.Effect<ReadonlyArray<unknown>, AcpMcpOverAcpError> =>
+    onPayload: (payload: unknown) => Effect.Effect<boolean>,
+  ): Effect.Effect<void, AcpMcpOverAcpError> =>
     untilNegotiated(
       connection,
-      Effect.gen(function* () {
-        const body = JSON.stringify(message);
-        if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES) {
-          return yield* new AcpMcpOverAcpError({ message: "MCP-over-ACP message exceeds 8 MiB." });
-        }
-        const response = yield* Effect.tryPromise({
-          try: (signal) =>
-            fetchImplementation(options.endpoint, {
-              method: "POST",
-              signal,
-              headers: {
-                "content-type": "application/json",
-                accept: "application/json, text/event-stream",
-                authorization: options.authorization,
-                ...(options.deferMcpTools === true
-                  ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" }
-                  : {}),
-                ...(connection.sessionId === null
-                  ? {}
-                  : { "mcp-session-id": connection.sessionId }),
-                ...(connection.protocolVersion === null
-                  ? {}
-                  : { "mcp-protocol-version": connection.protocolVersion }),
-              },
-              body,
-            }),
-          catch: bridgeError,
-        });
-        connection.sessionId = response.headers.get("mcp-session-id") ?? connection.sessionId;
-        if (!response.ok) {
-          yield* Effect.promise(
-            () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
+      Effect.scoped(
+        Effect.gen(function* () {
+          const body = JSON.stringify(message);
+          if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES) {
+            return yield* new AcpMcpOverAcpError({
+              message: "MCP-over-ACP message exceeds 8 MiB.",
+            });
+          }
+          // Scope the AbortController across both the header wait and response body read
+          // so interrupting mid-stream or stopping early on a reply tears down the request.
+          let finishedCleanly = false;
+          const controller = yield* Effect.acquireRelease(
+            Effect.sync(() => new AbortController()),
+            (abortController) =>
+              finishedCleanly ? Effect.void : Effect.sync(() => abortController.abort()),
           );
-          return yield* new AcpMcpOverAcpError({
-            message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+          const response = yield* Effect.tryPromise({
+            try: () =>
+              fetchImplementation(options.endpoint, {
+                method: "POST",
+                signal: controller.signal,
+                headers: {
+                  "content-type": "application/json",
+                  accept: "application/json, text/event-stream",
+                  authorization: options.authorization,
+                  ...(options.deferMcpTools === true
+                    ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" }
+                    : {}),
+                  ...(connection.sessionId === null
+                    ? {}
+                    : { "mcp-session-id": connection.sessionId }),
+                  ...(connection.protocolVersion === null
+                    ? {}
+                    : { "mcp-protocol-version": connection.protocolVersion }),
+                },
+                body,
+              }),
+            catch: bridgeError,
           });
-        }
-        const payloads = [...(yield* Stream.runCollect(responsePayloads(response, bridgeError)))];
-        for (const payload of payloads) {
-          connection.protocolVersion = protocolVersionOf(payload) ?? connection.protocolVersion;
-        }
-        return payloads;
-      }).pipe(Effect.mapError(bridgeError)),
+          connection.sessionId = response.headers.get("mcp-session-id") ?? connection.sessionId;
+          if (!response.ok) {
+            yield* Effect.promise(
+              () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
+            );
+            return yield* new AcpMcpOverAcpError({
+              message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+            });
+          }
+          let stoppedEarly = false;
+          yield* responsePayloads(response, bridgeError).pipe(
+            Stream.mapEffect((payload) => {
+              connection.protocolVersion = protocolVersionOf(payload) ?? connection.protocolVersion;
+              return onPayload(payload).pipe(
+                Effect.tap((stop) =>
+                  stop
+                    ? Effect.sync(() => {
+                        stoppedEarly = true;
+                      })
+                    : Effect.void,
+                ),
+              );
+            }),
+            Stream.takeUntil((stop) => stop),
+            Stream.runDrain,
+          );
+          if (!stoppedEarly) {
+            finishedCleanly = true;
+          }
+        }).pipe(Effect.mapError(bridgeError)),
+      ),
     );
 
   const disconnect = Effect.fn("mcpOverAcpBridge.disconnect")(function* (
@@ -224,49 +252,64 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
     message: Effect.fn("mcpOverAcpBridge.message")(function* (request, onNotification) {
       const connection = yield* connectionFor(request.connectionId);
       const id = ++connection.nextRequestId;
-      const payloads = yield* send(connection, {
-        jsonrpc: "2.0",
-        id,
-        method: request.method,
-        ...(request.params == null ? {} : { params: request.params }),
-      });
-      if (onNotification !== undefined) {
-        for (const payload of payloads) {
-          const notice = asEnvelope(payload);
-          if (notice !== null && notice.id === undefined && typeof notice.method === "string") {
-            const params =
-              typeof notice.params === "object" &&
-              notice.params !== null &&
-              !Array.isArray(notice.params)
-                ? (notice.params as NonNullable<AcpSchema.MessageMcpNotification["params"]>)
-                : undefined;
-            yield* onNotification({
-              connectionId: request.connectionId,
-              method: notice.method,
-              ...(params === undefined ? {} : { params }),
-            });
-          }
-        }
-      }
-      const response = payloads.find((payload) => asEnvelope(payload)?.id === id);
-      const envelope = asEnvelope(response);
-      if (envelope === null) {
+      let matched: JsonRpcEnvelope | null = null;
+      yield* send(
+        connection,
+        {
+          jsonrpc: "2.0",
+          id,
+          method: request.method,
+          ...(request.params == null ? {} : { params: request.params }),
+        },
+        (payload) =>
+          Effect.gen(function* () {
+            const envelope = asEnvelope(payload);
+            if (envelope === null) return false;
+            if (envelope.id === undefined && typeof envelope.method === "string") {
+              if (onNotification !== undefined) {
+                const params =
+                  typeof envelope.params === "object" &&
+                  envelope.params !== null &&
+                  !Array.isArray(envelope.params)
+                    ? (envelope.params as NonNullable<AcpSchema.MessageMcpNotification["params"]>)
+                    : undefined;
+                yield* onNotification({
+                  connectionId: request.connectionId,
+                  method: envelope.method,
+                  ...(params === undefined ? {} : { params }),
+                });
+              }
+              return false;
+            }
+            if (envelope.id === id) {
+              matched = envelope;
+              return true;
+            }
+            return false;
+          }),
+      );
+      if (matched === null) {
         return yield* new AcpMcpOverAcpError({
           message: "MCP server did not return a matching response.",
         });
       }
-      if (envelope.error !== undefined) {
-        return yield* new AcpMcpOverAcpError({ message: errorMessage(envelope.error) });
+      const responseEnvelope: JsonRpcEnvelope = matched;
+      if (responseEnvelope.error !== undefined) {
+        return yield* new AcpMcpOverAcpError({ message: errorMessage(responseEnvelope.error) });
       }
-      return (envelope.result ?? null) as AcpSchema.MessageMcpResponse;
+      return (responseEnvelope.result ?? null) as AcpSchema.MessageMcpResponse;
     }),
     notification: Effect.fn("mcpOverAcpBridge.notification")(function* (request) {
       const connection = yield* connectionFor(request.connectionId);
-      yield* send(connection, {
-        jsonrpc: "2.0",
-        method: request.method,
-        ...(request.params == null ? {} : { params: request.params }),
-      });
+      yield* send(
+        connection,
+        {
+          jsonrpc: "2.0",
+          method: request.method,
+          ...(request.params == null ? {} : { params: request.params }),
+        },
+        () => Effect.succeed(false),
+      );
     }),
     disconnect,
     dispose: Effect.suspend(() =>

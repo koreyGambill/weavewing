@@ -253,4 +253,149 @@ describe("AcpMcpOverAcpBridge", () => {
       ]);
     }),
   );
+
+  it.effect(
+    "forwards SSE notifications and returns the matching reply without waiting for end-of-stream",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const notificationReceived = Promise.withResolvers<void>();
+        const releaseReply = Promise.withResolvers<void>();
+        const bodyCancelled = Promise.withResolvers<void>();
+        const notifications: Array<unknown> = [];
+        const bridge = yield* makeAcpMcpOverAcpBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          deferMcpTools: true,
+          allocateConnectionId: Effect.succeed("connection-sse-open"),
+          fetchImplementation: async (_url, init) => {
+            const request = JSON.parse(String(init?.body)) as { id?: unknown; method?: unknown };
+            if (request.method === "initialize") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: request.id,
+                  result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: {} },
+                }),
+                {
+                  headers: { "content-type": "application/json", "mcp-session-id": "session-sse" },
+                },
+              );
+            }
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} })}\n\n`,
+                  ),
+                );
+                void releaseReply.promise.then(() => {
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "ok" }] } })}\n\n`,
+                    ),
+                  );
+                  // Keep the SSE stream open intentionally after the reply.
+                });
+              },
+              cancel() {
+                bodyCancelled.resolve();
+              },
+            });
+            return new Response(stream, {
+              headers: { "content-type": "text/event-stream", "mcp-session-id": "session-sse" },
+            });
+          },
+        });
+
+        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        yield* bridge.message({ connectionId, method: "initialize" });
+
+        const callFiber = yield* bridge
+          .message(
+            {
+              connectionId,
+              method: "tools/call",
+              params: { name: "tool_search", arguments: { query: "schedule" } },
+            },
+            (notification) =>
+              Effect.sync(() => {
+                notifications.push(notification);
+                notificationReceived.resolve();
+              }),
+          )
+          .pipe(Effect.forkChild);
+
+        // Notification must arrive before the reply is even sent or the stream closes.
+        yield* Effect.promise(() => notificationReceived.promise);
+        expect(notifications).toEqual([
+          { connectionId, method: "notifications/tools/list_changed", params: {} },
+        ]);
+
+        releaseReply.resolve();
+        const result = yield* Fiber.join(callFiber);
+        expect(result).toEqual({ content: [{ type: "text", text: "ok" }] });
+
+        // Once the reply is received, the still-open SSE body must be cancelled.
+        yield* Effect.promise(() => bodyCancelled.promise);
+      }),
+  );
+
+  it.effect(
+    "cancels the response body and aborts fetch when interrupted after headers arrive",
+    () =>
+      Effect.gen(function* () {
+        const headersSent = Promise.withResolvers<AbortSignal>();
+        const bodyCancelled = Promise.withResolvers<void>();
+        const bridge = yield* makeAcpMcpOverAcpBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          allocateConnectionId: Effect.succeed("connection-abort-body"),
+          fetchImplementation: async (_url, init) => {
+            if (!init?.signal) throw new Error("Missing cancellation signal");
+            const request = JSON.parse(String(init.body)) as { id?: unknown; method?: unknown };
+            if (request.method === "initialize") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: request.id,
+                  result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: {} },
+                }),
+                {
+                  headers: {
+                    "content-type": "application/json",
+                    "mcp-session-id": "session-abort",
+                  },
+                },
+              );
+            }
+            const stream = new ReadableStream<Uint8Array>({
+              pull() {
+                headersSent.resolve(init.signal!);
+                // Stall indefinitely after headers arrive.
+                return new Promise<void>(() => {});
+              },
+              cancel() {
+                bodyCancelled.resolve();
+              },
+            });
+            return new Response(stream, {
+              headers: { "content-type": "text/event-stream", "mcp-session-id": "session-abort" },
+            });
+          },
+        });
+
+        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        yield* bridge.message({ connectionId, method: "initialize" });
+
+        const fiber = yield* bridge
+          .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
+          .pipe(Effect.forkChild);
+        const signal = yield* Effect.promise(() => headersSent.promise);
+        yield* Fiber.interrupt(fiber);
+
+        expect(signal.aborted).toBe(true);
+        yield* Effect.promise(() => bodyCancelled.promise);
+      }),
+  );
 });
