@@ -7,7 +7,7 @@ import {
   type EnvironmentId,
   sessionGrantsScope,
 } from "@t3tools/contracts";
-import type { AsyncResult } from "effect/reactivity";
+import { Atom, type AsyncResult } from "effect/reactivity";
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
@@ -79,6 +79,10 @@ function clientStatus(row: EnvironmentClientRow): string {
   return `Last connected ${relativeTime(row.lastConnectedAt)} ago`;
 }
 
+const pendingClientRevoke = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<string | null>(null),
+);
+
 function EnvironmentClients(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -96,8 +100,8 @@ function EnvironmentClients(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const [revoking, setRevoking] = useState<string | null>(null);
-  const sending = useRef(false);
+  const pending = pendingClientRevoke(environmentId);
+  const revoking = useAtomValue(pending);
   // Each confirmation gets a number; only the latest one shown may send.
   const confirmation = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native confirmation can outlive this list; unmounting retires it so its button sends nothing
@@ -109,7 +113,7 @@ function EnvironmentClients(props: {
   );
 
   const requestRevoke = (row: EnvironmentClientRow) => {
-    if (sending.current) return;
+    if (registry.get(pending) !== null) return;
     const presented = ++confirmation.current;
     const isOnListRoute = () =>
       navigation.isFocused() &&
@@ -125,7 +129,7 @@ function EnvironmentClients(props: {
         if (presented === confirmation.current) confirmation.current += 1;
       },
       onConfirm: () => {
-        if (presented !== confirmation.current || sending.current) return;
+        if (presented !== confirmation.current || registry.get(pending) !== null) return;
         confirmation.current += 1;
         if (!isOnListRoute() || !grantsAccessWrite(registry.get(sessionStateAtom))) return;
         const latest = registry.get(atom);
@@ -134,20 +138,17 @@ function EnvironmentClients(props: {
             ? latest.value.find((session) => session.sessionId === row.key && !session.current)
             : undefined;
         if (target === undefined) return;
-        sending.current = true;
-        setRevoking(row.key);
+        // Keep the claim while the request runs, even if the list closes.
+        const release = registry.mount(pending);
+        registry.set(pending, target.sessionId);
         void revokeClient({ environmentId, input: { sessionId: target.sessionId } }).then(
           (outcome) => {
-            sending.current = false;
-            setRevoking(null);
-            if (
-              outcome._tag === "Failure" &&
-              !isAtomCommandInterrupted(outcome) &&
-              confirmation.current === presented + 1 &&
-              isOnListRoute()
-            ) {
+            registry.set(pending, null);
+            release();
+            if (confirmation.current !== presented + 1 || !isOnListRoute()) return;
+            if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
               Dialog.alert("Could not revoke access", "Check the client list and try again.");
-            } else if (outcome._tag === "Success" && !outcome.value.revoked && isOnListRoute()) {
+            } else if (outcome._tag === "Success" && !outcome.value.revoked) {
               refresh();
             }
           },

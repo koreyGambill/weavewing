@@ -340,6 +340,32 @@ it("retires a canceled confirmation", async () => {
   expect(mocks.revoke).not.toHaveBeenCalled();
 });
 
+it("blocks another revoke while the first is pending across a list remount", async () => {
+  await using view = await renderClients();
+  const pending = Promise.withResolvers<AsyncResult.AsyncResult<{ revoked: boolean }>>();
+  mocks.revoke
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestRevoke();
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+
+  const toggleList = () => view.container.querySelector("button")?.click();
+  await act(toggleList);
+  expect(view.revokeButton()).toBeNull();
+  await act(toggleList);
+  await vi.waitFor(() => expect(view.revokeButton()?.disabled).toBe(true));
+  await act(() => view.revokeButton()?.click());
+  expect(mocks.confirm).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+
+  await act(() => pending.resolve(AsyncResult.success({ revoked: true })));
+  expect(view.revokeButton()?.disabled).toBe(false);
+  const next = await view.requestRevoke();
+  await act(() => next.onConfirm());
+  expect(mocks.revoke).toHaveBeenCalledTimes(2);
+});
+
 it("sends nothing once the screen loses focus", async () => {
   await using view = await renderClients();
   const request = await view.requestRevoke();
