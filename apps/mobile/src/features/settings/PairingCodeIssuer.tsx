@@ -221,6 +221,7 @@ export function PairingCodeIssuer(props: {
     }
     const copied = await Clipboard.setStringAsync(code.credential, {
       android: { isSensitive: true },
+      ios: { expiresAt: new Date(code.expiresAtMs - toServerClock(environmentId, 0)) },
     }).catch(() => false);
     setState((current) =>
       current.kind === "issued" && current.code.id === code.id

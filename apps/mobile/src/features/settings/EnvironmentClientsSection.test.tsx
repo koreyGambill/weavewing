@@ -934,6 +934,7 @@ it("never shows the code, copies it on request and drops it on Done", async () =
   await view.press("Copy pairing code");
   expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(CODE, {
     android: { isSensitive: true },
+    ios: { expiresAt: new Date(LINK_EXPIRES_MS) },
   });
   await vi.waitFor(() => expect(view.container.textContent).toContain("Copied"));
   await view.press("Copy pairing code");
