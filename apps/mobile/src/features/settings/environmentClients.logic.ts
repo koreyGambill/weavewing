@@ -1,12 +1,10 @@
 import {
-  AuthAccessWriteScope,
   type AuthClientMetadataDeviceType,
   type AuthClientSession,
-  AuthOrchestrationOperateScope,
+  AuthEnvironmentScope,
   AuthOrchestrationReadScope,
   type AuthPairingLink,
   AuthStandardClientScopes,
-  AuthTerminalOperateScope,
   EnvironmentAuthorizationError,
   sessionGrantsScope,
 } from "@t3tools/contracts";
@@ -158,7 +156,7 @@ function pairingLinkAccess(link: AuthPairingLink): EnvironmentPairingLinkRow["ac
   if (AuthStandardClientScopes.every(grants)) return "Full access";
   const viewOnly =
     grants(AuthOrchestrationReadScope) &&
-    ![AuthOrchestrationOperateScope, AuthTerminalOperateScope, AuthAccessWriteScope].some(grants);
+    AuthEnvironmentScope.literals.every((scope) => scope.endsWith(":read") || !grants(scope));
   return viewOnly ? "View only" : "Custom access";
 }
 

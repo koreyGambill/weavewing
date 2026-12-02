@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { recordServerClock } from "@t3tools/client-runtime/clock";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   AuthAccessReadScope,
@@ -522,7 +523,23 @@ it("sends no link revoke once the link expired or the manage grant is gone", asy
 
   await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
   const expired = await view.requestLinkRevoke();
-  using _now = vi.spyOn(Date, "now").mockReturnValue(LINK_EXPIRES_MS);
+  const localNow = LINK_EXPIRES_MS - 60_000;
+  using _now = vi.spyOn(Date, "now").mockReturnValue(localNow);
+  const environmentId = EnvironmentId.make("fixture");
+  recordServerClock(environmentId, {
+    serverTimeMs: LINK_EXPIRES_MS,
+    requestedAtMs: localNow,
+    receivedAtMs: localNow,
+  });
+  using _clock = {
+    [Symbol.dispose]: () =>
+      recordServerClock(environmentId, {
+        serverTimeMs: undefined,
+        requestedAtMs: localNow,
+        receivedAtMs: localNow,
+      }),
+  };
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
   await act(() => expired.onConfirm());
   expect(mocks.revoke).not.toHaveBeenCalled();
 });

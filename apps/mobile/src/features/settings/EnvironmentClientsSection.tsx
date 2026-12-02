@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
@@ -178,8 +179,7 @@ function useRevokeConfirmation(
   const isOnListRoute = () =>
     navigation.isFocused() &&
     transport !== null &&
-    connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) ===
-      transport;
+    connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) === transport;
 
   return <A,>(request: RevokeRequest<A>) => {
     if (registry.get(pending) !== null) return;
@@ -306,12 +306,13 @@ function EnvironmentPairingLinks(props: AccessListProps) {
   const revoking = useAtomValue(pending);
   const confirmRevoke = useRevokeConfirmation(environmentId, access.transport, pending);
   const links = access.result._tag === "Success" ? access.result.value.pairingLinks : [];
+  const hostNow = () => toServerClock(environmentId, Date.now());
 
   // The server may not announce an expiry, so the list drops a link when its time passes.
   const subscribe = (onChange: () => void) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
-      const delayMs = msUntilNextPairingLinkExpiry(links, Date.now());
+      const delayMs = msUntilNextPairingLinkExpiry(links, hostNow());
       if (delayMs === null) return;
       timer = setTimeout(
         () => {
@@ -324,14 +325,14 @@ function EnvironmentPairingLinks(props: AccessListProps) {
     schedule();
     return () => clearTimeout(timer);
   };
-  const getExpiredThrough = () => pairingLinksExpiredThrough(links, Date.now());
+  const getExpiredThrough = () => pairingLinksExpiredThrough(links, hostNow());
   const expiredThrough = useSyncExternalStore(subscribe, getExpiredThrough, getExpiredThrough);
   const rows = environmentPairingLinkRows(links, expiredThrough);
 
   const requestRevoke = (row: EnvironmentPairingLinkRow) =>
     confirmRevoke({
       title: "Revoke this pairing link?",
-      message: `This ${row.access.toLowerCase()} link to ${props.environmentLabel} was created ${relativeTime(row.createdAt)} ago. Nobody can pair with it after you revoke it; devices that already paired keep their access.`,
+      message: `This ${row.access.toLowerCase()} link to ${props.environmentLabel} was created ${relativeTime(row.createdAt, hostNow())} ago. Nobody can pair with it after you revoke it; devices that already paired keep their access.`,
       target: () => {
         if (!grantsAccessWrite(registry.get(sessionStateAtom))) return undefined;
         const latest = registry.get(access.atom);
@@ -339,7 +340,7 @@ function EnvironmentPairingLinks(props: AccessListProps) {
           latest._tag === "Success"
             ? latest.value.pairingLinks.find((candidate) => candidate.id === row.key)
             : undefined;
-        return link !== undefined && isUnusedPairingLink(link, Date.now()) ? link.id : undefined;
+        return link !== undefined && isUnusedPairingLink(link, hostNow()) ? link.id : undefined;
       },
       send: (id) => revokePairingLink({ environmentId, input: { id } }),
       settled: (outcome) => {

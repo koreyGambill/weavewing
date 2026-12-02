@@ -169,6 +169,7 @@ describe("environmentPairingLinkRows", () => {
           permissions: ["orchestration:read", "filesystem:read", "terminal:read"],
         }),
         link({ id: "custom", permissions: ["orchestration:read", "access:write"] }),
+        link({ id: "settings", permissions: ["orchestration:read", "settings:write"] }),
         link({ id: "connect", connectDeviceRequest: { verificationCode: "ABCD-EFGH" } }),
         link({ id: "expired", expiresAt: DateTime.makeUnsafe(NOW_MS) }),
       ],
@@ -177,6 +178,7 @@ describe("environmentPairingLinkRows", () => {
     expect(rows.map((row) => [row.key, row.access])).toEqual([
       ["view", "View only"],
       ["custom", "Custom access"],
+      ["settings", "Custom access"],
       ["older", "Full access"],
     ]);
   });
