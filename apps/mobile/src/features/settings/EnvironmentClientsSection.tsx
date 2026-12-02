@@ -43,6 +43,7 @@ import {
   clientSessionExpiry,
   environmentClientsView,
   environmentPairingLinkRows,
+  hasOtherClients,
   isUnusedPairingLink,
   msUntilNextPairingLinkExpiry,
   pairingLinksExpiredThrough,
@@ -97,9 +98,11 @@ function clientStatus(row: EnvironmentClientRow): string {
   return `Last connected ${relativeTime(row.lastConnectedAt)} ago`;
 }
 
+/** One client revoke or sign-out of everyone else per environment, holding its target. */
 const pendingClientRevoke = Atom.family((_environmentId: EnvironmentId) =>
   Atom.make<string | null>(null),
 );
+const EVERYONE_ELSE = "everyone-else";
 const pendingPairingLinkRevoke = Atom.family((_environmentId: EnvironmentId) =>
   Atom.make<string | null>(null),
 );
@@ -148,6 +151,8 @@ function EnvironmentAccess(props: {
 interface RevokeRequest<Target extends string, A> {
   readonly title: string;
   readonly message: string;
+  /** Defaults to "Revoke". */
+  readonly confirmText?: string;
   /** The exact live target, or undefined when it may no longer be revoked from here. */
   readonly target: () => Target | undefined;
   readonly send: (target: Target) => Promise<A>;
@@ -187,7 +192,7 @@ function useRevokeConfirmation(
     Dialog.confirm({
       title: request.title,
       message: request.message,
-      confirmText: "Revoke",
+      confirmText: request.confirmText ?? "Revoke",
       destructive: true,
       onCancel: () => {
         if (presented === confirmation.current) confirmation.current += 1;
@@ -225,6 +230,10 @@ function EnvironmentClients(props: AccessListProps) {
     reportFailure: false,
     reportDefect: false,
   });
+  const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const pending = pendingClientRevoke(environmentId);
   const revoking = useAtomValue(pending);
   const confirmRevoke = useRevokeConfirmation(environmentId, access.transport, pending);
@@ -251,6 +260,36 @@ function EnvironmentClients(props: AccessListProps) {
         }
       },
     });
+
+  const { transport } = access;
+  // Ends every other session and Connect trust on the environment, keeping this device's.
+  const requestSignOut =
+    props.canRevoke && transport !== null
+      ? () =>
+          confirmRevoke({
+            title: "Sign out everyone else?",
+            message: `Every other client signed in to ${props.environmentLabel} is signed out, and T3 Connect devices other than this one are no longer trusted. This device stays signed in.\n\nThis does not stop a device from coming back: unused pairing links still work, and a T3 Connect device can sign in again on its own unless Require approval for new devices is on.`,
+            confirmText: "Sign out",
+            target: () => {
+              if (!grantsAccessWrite(registry.get(sessionStateAtom))) return undefined;
+              const latest = registry.get(access.atom);
+              return latest._tag === "Success" && hasOtherClients(latest.value)
+                ? EVERYONE_ELSE
+                : undefined;
+            },
+            send: () => revokeOtherClients({ environmentId, input: { transport } }),
+            settled: (outcome) => {
+              if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+                Dialog.alert(
+                  "Could not sign out the other clients",
+                  "Check the client list and try again.",
+                );
+              } else if (outcome._tag === "Success" && outcome.value === 0) {
+                access.refresh();
+              }
+            },
+          })
+      : undefined;
 
   switch (view.kind) {
     case "denied":
@@ -286,6 +325,17 @@ function EnvironmentClients(props: AccessListProps) {
               icon="ellipsis"
               label={`Show all ${view.rows.length} clients`}
               onPress={() => setShowAll(true)}
+            />
+          ) : null}
+          {requestSignOut &&
+          access.result._tag === "Success" &&
+          hasOtherClients(access.result.value) ? (
+            <SettingsActionRow
+              label="Sign out everyone else…"
+              tone="danger"
+              loading={revoking === EVERYONE_ELSE}
+              disabled={revoking !== null}
+              onPress={requestSignOut}
             />
           ) : null}
         </>

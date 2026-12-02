@@ -38,6 +38,7 @@ const sessionState = Atom.make<AsyncResult.AsyncResult<SessionGrant>>(AsyncResul
 type ConfirmRequest = {
   readonly title: string;
   readonly message: string;
+  readonly confirmText: string;
   onCancel?(): void;
   onConfirm(): void;
 };
@@ -57,7 +58,12 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 vi.mock("@t3tools/client-runtime/rpc", () => ({ subscribeDynamic: mocks.subscribe }));
 vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: Atom.runtime(Layer.empty) }));
 vi.mock("../../state/auth", () => ({
-  authEnvironment: { accessChanges: () => oldAccess, revokeClient: {}, revokePairingLink: {} },
+  authEnvironment: {
+    accessChanges: () => oldAccess,
+    revokeClient: {},
+    revokeOtherClients: {},
+    revokePairingLink: {},
+  },
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => sessionState },
@@ -82,8 +88,15 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/ListActionRow", () => ({
-  ListActionRow: ({ label, onPress }: { label: string; onPress: () => void }) => (
-    <button onClick={onPress}>{label}</button>
+  ListActionRow: (props: {
+    label: string;
+    disabled?: boolean;
+    loading?: boolean;
+    onPress: () => void;
+  }) => (
+    <button disabled={props.disabled || props.loading} onClick={props.onPress}>
+      {props.label}
+    </button>
   ),
 }));
 vi.mock("../../components/StatusPill", () => ({
@@ -302,10 +315,18 @@ async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) 
   };
   const requestRevoke = () => confirmAfter(() => revokeButton()?.click());
   const requestLinkRevoke = () => confirmAfter(() => linkRevokeButtons()[0]?.click());
+  const signOutButton = () =>
+    [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Sign out everyone else…",
+    ) ?? null;
+  const requestSignOut = () => confirmAfter(() => signOutButton()?.click());
   return {
     registry,
     container,
     connect,
+    transport: () => current,
+    signOutButton,
+    requestSignOut,
     revokeButton,
     requestRevoke,
     linkRevokeButtons,
@@ -546,4 +567,101 @@ it("sends no link revoke once the link expired or the manage grant is gone", asy
   mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
   await act(() => expired.onConfirm());
   expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("offers to sign everyone else out only with a settled manage grant and another client", async () => {
+  await using view = await renderClients();
+  expect(view.signOutButton()).not.toBeNull();
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  expect(view.signOutButton()).toBeNull();
+  await act(() => view.registry.set(sessionState, revalidating(AuthAccessWriteScope)));
+  expect(view.signOutButton()).toBeNull();
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
+  await act(() => view.push(clientsSnapshot([phone])));
+  await vi.waitFor(() => expect(view.container.textContent).not.toContain("Safari on macOS"));
+  expect(view.signOutButton()).toBeNull();
+});
+
+it("always confirms signing everyone else out, says what it leaves open, and sends once", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.success(1));
+  const canceled = await view.requestSignOut();
+  expect(canceled.title).toBe("Sign out everyone else?");
+  expect(canceled.confirmText).toBe("Sign out");
+  expect(canceled.message).toContain("Fixture host");
+  expect(canceled.message).toContain("This device stays signed in");
+  expect(canceled.message).toContain("unused pairing links still work");
+  expect(canceled.message).toContain("unless Require approval for new devices is on");
+  await act(() => {
+    canceled.onCancel?.();
+    canceled.onConfirm();
+  });
+  expect(mocks.revoke).not.toHaveBeenCalled();
+
+  const request = await view.requestSignOut();
+  await act(() => {
+    request.onConfirm();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { transport: view.transport() },
+  });
+});
+
+it("holds one sign-out per environment across a list remount and blocks client revokes meanwhile", async () => {
+  await using view = await renderClients();
+  const pending = Promise.withResolvers<AsyncResult.AsyncResult<number>>();
+  mocks.revoke.mockReturnValueOnce(pending.promise);
+  const request = await view.requestSignOut();
+  await act(() => request.onConfirm());
+
+  const toggleList = () => view.container.querySelector("button")?.click();
+  await act(toggleList);
+  await act(toggleList);
+  await vi.waitFor(() => expect(view.signOutButton()?.disabled).toBe(true));
+  expect(view.revokeButton()?.disabled).toBe(true);
+  await act(() => view.signOutButton()?.click());
+  await act(() => view.revokeButton()?.click());
+  expect(mocks.confirm).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+
+  await act(() => pending.resolve(AsyncResult.success(1)));
+  expect(view.signOutButton()?.disabled).toBe(false);
+});
+
+it("sends no sign-out after the route is replaced, focus is lost, or nobody else is left", async () => {
+  await using view = await renderClients();
+  const replaced = await view.requestSignOut();
+  await act(() => view.connect({} as RpcSession));
+  await vi.waitFor(() => expect(view.signOutButton()).not.toBeNull());
+  await act(() => replaced.onConfirm());
+
+  const unfocused = await view.requestSignOut();
+  mocks.focused = false;
+  await act(() => unfocused.onConfirm());
+  mocks.focused = true;
+
+  const alone = await view.requestSignOut();
+  await act(() => view.push(clientsSnapshot([phone])));
+  await vi.waitFor(() => expect(view.signOutButton()).toBeNull());
+  await act(() => alone.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("reports a failed sign-out with neutral copy", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("private detail"))));
+  const request = await view.requestSignOut();
+  await act(() => request.onConfirm());
+  await vi.waitFor(() =>
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Could not sign out the other clients",
+      "Check the client list and try again.",
+    ),
+  );
+  expect(view.signOutButton()?.disabled).toBe(false);
 });

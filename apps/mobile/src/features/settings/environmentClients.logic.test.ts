@@ -1,6 +1,7 @@
 import {
   AuthAccessStreamError,
   type AuthClientSession,
+  type AuthConnectDevice,
   type AuthPairingLink,
   AuthSessionId,
   AuthStandardClientScopes,
@@ -16,6 +17,7 @@ import {
   clientSessionExpiry,
   environmentClientsView,
   environmentPairingLinkRows,
+  hasOtherClients,
   msUntilNextPairingLinkExpiry,
   pairingLinksExpiredThrough,
 } from "./environmentClients.logic";
@@ -131,6 +133,32 @@ describe("environmentClientsView", () => {
     expect(shown).not.toMatch(
       /192\.0\.2\.10|198\.51\.100\.4|100\.64\.0\.7|203\.0\.113\.8|FixtureAgent|subject-fixture|session-fixture|access:read|bearer-access-token|opaque-fixture-value|fixture-node/,
     );
+  });
+});
+
+describe("hasOtherClients", () => {
+  const current = session({ current: true });
+  const connectCurrent = session({ current: true, method: "dpop-access-token" });
+  const device = (proofKeyThumbprint: string): AuthConnectDevice => ({
+    proofKeyThumbprint,
+    verificationCode: "ABCD-EFGH",
+    approvedAt: DateTime.makeUnsafe(NOW_MS),
+  });
+  it.each([
+    ["only this device", [current], undefined, false],
+    ["another session", [current, session()], undefined, true],
+    ["a trusted Connect device while this one is not on Connect", [current], [device("a")], true],
+    ["this Connect device's own key", [connectCurrent], [device("a")], false],
+    ["a second trusted Connect key", [connectCurrent], [device("a"), device("b")], true],
+    ["one key with no current session listed", [], [device("a")], false],
+  ] as const)("reports others for %s: %s", (_name, clientSessions, connectDevices, expected) => {
+    expect(
+      hasOtherClients({
+        pairingLinks: [],
+        clientSessions,
+        ...(connectDevices ? { connectDevices } : {}),
+      }),
+    ).toBe(expected);
   });
 });
 
