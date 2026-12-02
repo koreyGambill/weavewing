@@ -9,7 +9,6 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   CONTEXT_CARRY_CHOICES,
-  contextCarryForSend,
   contextCarryLabel,
   describeHandoffCarry,
   resolveHandoffEndpoints,
@@ -121,7 +120,7 @@ describe("pending context handoff", () => {
     });
   });
 
-  it.each(["preparing", "queued", "failed", "cancelled", "rolled_back"] as const)(
+  it.each(["preparing", "failed", "cancelled", "rolled_back"] as const)(
     "keeps the preview when an unstarted handoff run is %s",
     (status) => {
       const selection = { instanceId: to, model: "destination" };
@@ -146,63 +145,88 @@ describe("pending context handoff", () => {
     },
   );
 
-  it("returns after a whole carry did not fit, with Resume offered for the stopped send", () => {
-    // The state ProviderSwitch.integration.test.ts leaves when a whole carry does not fit: the
-    // failed run counts as started, and its handoff item is completed with a carry failure.
+  it("switches from a queued run, which runs before the next send", () => {
+    const queued = {
+      ...projection,
+      runs: [
+        ...projection.runs,
+        {
+          ...projection.runs[0]!,
+          ...run("queued", 2, to, "destination"),
+          status: "queued" as const,
+          startedAt: null,
+        },
+      ],
+    };
+    // Returning to the running provider switches back after the queued run.
+    expect(resolvePendingHandoff(queued, { instanceId: from, model: "source" }, [])).toEqual({
+      from: [{ instanceId: to, model: "destination" }],
+      to: { instanceId: from, model: "source" },
+    });
+    // Another message for the queued provider joins its run, which already switches.
+    expect(resolvePendingHandoff(queued, { instanceId: to, model: "destination" }, [])).toBeNull();
+  });
+
+  it("returns after each stopped switch, with Resume for the latest, until a run delivers", () => {
+    // The state ProviderSwitch.integration.test.ts leaves: each run that tried the switch has its
+    // own handoff row, completed, and a run its carry stopped counts as started and failed.
     const selection = { instanceId: to, model: "destination" };
-    const failedRunId = RunId.make("switch-run");
     const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 2, 16, 23, second));
-    const afterFailure = (failure: "does_not_fit" | undefined) =>
-      ({
+    const attempt = (id: string, ordinal: number, failed: boolean) => ({
+      run: {
+        ...run(id, ordinal, to, "destination"),
+        status: failed ? "failed" : "completed",
+        startedAt: at(ordinal * 2),
+        completedAt: at(ordinal * 2 + 1),
+        contextHandoffId: ContextHandoffId.make("handoff"),
+      },
+      items: [
+        { type: "user_message", runId: RunId.make(id), status: "completed" },
+        {
+          type: "handoff",
+          runId: RunId.make(id),
+          status: "completed",
+          fromProviderInstanceIds: [from],
+          toProviderInstanceId: to,
+          carry: {
+            mode: "whole",
+            coveredItems: 12,
+            ...(failed ? { failure: "does_not_fit" } : {}),
+          },
+        },
+      ],
+    });
+    const thread = (...attempts: ReadonlyArray<ReturnType<typeof attempt>>) => {
+      const turnItems = attempts.flatMap((entry) => entry.items);
+      return {
         runs: [
           {
             ...run("source", 6, from, "source"),
             status: "completed",
-            startedAt: at(40),
-            completedAt: at(41),
+            startedAt: at(1),
+            completedAt: at(2),
             contextHandoffId: null,
           },
-          {
-            ...run("switch-run", 7, to, "destination"),
-            status: "failed",
-            startedAt: at(42),
-            completedAt: at(43),
-            contextHandoffId: ContextHandoffId.make("handoff"),
-            contextCarry: { mode: "whole" },
-          },
+          ...attempts.map((entry) => entry.run),
         ],
-        turnItems: [
-          { type: "user_message", runId: failedRunId, status: "completed" },
-          {
-            type: "handoff",
-            runId: failedRunId,
-            status: "completed",
-            fromProviderInstanceIds: [from],
-            toProviderInstanceId: to,
-            carry: { mode: "whole", coveredItems: 12, ...(failure ? { failure } : {}) },
-          },
-        ],
-      }) as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">;
-    const withVisible = (failure: "does_not_fit" | undefined) => {
-      const state = afterFailure(failure);
-      return {
-        ...state,
-        visibleTurnItems: state.turnItems.map((item) => ({ item })),
+        turnItems,
+        visibleTurnItems: turnItems.map((item) => ({ item })),
       } as unknown as OrchestrationV2ThreadProjection;
     };
+    const pending = { from: [{ instanceId: from, model: "source" }], to: selection };
 
-    expect(resolvePendingHandoff(withVisible("does_not_fit"), selection, [])).toEqual({
-      from: [{ instanceId: from, model: "source" }],
-      to: selection,
-    });
-    expect(deriveResumableRunId(afterFailure("does_not_fit"), null)).toBe(failedRunId);
-    // Once a later send or Resume delivers the record, the server clears the failure.
-    expect(resolvePendingHandoff(withVisible(undefined), selection, [])).toBeNull();
-    expect(deriveResumableRunId(afterFailure(undefined), null)).toBeNull();
+    const once = thread(attempt("first", 7, true));
+    expect(resolvePendingHandoff(once, selection, [])).toEqual(pending);
+    expect(deriveResumableRunId(once, null)).toBe(RunId.make("first"));
+    const twice = thread(attempt("first", 7, true), attempt("second", 8, true));
+    expect(resolvePendingHandoff(twice, selection, [])).toEqual(pending);
+    expect(deriveResumableRunId(twice, null)).toBe(RunId.make("second"));
+    // A later run that delivers has its own row; the stopped rows stay as they were.
+    const delivered = thread(attempt("first", 7, true), attempt("resumed", 8, false));
+    expect(resolvePendingHandoff(delivered, selection, [])).toBeNull();
+    expect(deriveResumableRunId(delivered, null)).toBeNull();
     // Choosing the old provider again needs no handoff.
-    expect(
-      resolvePendingHandoff(withVisible("does_not_fit"), { instanceId: from, model: "source" }, []),
-    ).toBeNull();
+    expect(resolvePendingHandoff(once, { instanceId: from, model: "source" }, [])).toBeNull();
   });
 
   it("appears on selection, updates the destination, and disappears on returning", () => {
@@ -374,7 +398,7 @@ describe("handoff carry line shared by web and mobile", () => {
       "recent tokens that fit everything",
       "completed",
       { mode: "recent", recentTokens: 512_000, ...covered, omittedItems: 0 },
-      "Last 512k tokens · 214 of 214 items",
+      "Last 512k tokens · 214 items",
     ],
     [
       "a summary being written",
@@ -386,13 +410,25 @@ describe("handoff carry line shared by web and mobile", () => {
       "a delivered summary",
       "completed",
       { mode: "summary", ...covered, omittedItems: 0, estimatedTokens: 1_200 },
-      "Summary of 214 items · ~1.2k tokens",
+      "Summary · 214 items · ~1.2k tokens",
     ],
     [
       "a whole conversation that did not fit",
       "failed",
       { mode: "whole", ...covered, failure: "does_not_fit" },
       "Did not fit · choose Messages first or Recent, then Resume",
+    ],
+    [
+      "a whole conversation that would leave items out",
+      "completed",
+      { mode: "whole", ...covered, omittedItems: 40, failure: "does_not_fit" },
+      "Did not fit · would leave out 40 of 214 items · choose Messages first or Recent, then Resume",
+    ],
+    [
+      "messages first with everything and its estimate",
+      "completed",
+      { mode: "messages", coveredItems: 6, omittedItems: 0, estimatedTokens: 2_100 },
+      "Messages first · 6 items · ~2.1k tokens",
     ],
     [
       "a summary that failed",
@@ -406,25 +442,6 @@ describe("handoff carry line shared by web and mobile", () => {
 });
 
 describe("context carry choice shared by web and mobile", () => {
-  const capable = { contextCarry: true };
-
-  it("sends the whole conversation explicitly when nothing was chosen", () => {
-    expect(
-      contextCarryForSend({ pending: true, chosen: undefined, capabilities: capable }),
-    ).toEqual({ mode: "whole" });
-    const recent = { mode: "recent", tokens: 64_000 } as const;
-    expect(contextCarryForSend({ pending: true, chosen: recent, capabilities: capable })).toBe(
-      recent,
-    );
-  });
-
-  it("sends nothing without a pending switch or a server that honors it", () => {
-    const chosen = { mode: "messages" } as const;
-    expect(contextCarryForSend({ pending: false, chosen, capabilities: capable })).toBeUndefined();
-    expect(contextCarryForSend({ pending: true, chosen, capabilities: {} })).toBeUndefined();
-    expect(contextCarryForSend({ pending: true, chosen, capabilities: undefined })).toBeUndefined();
-  });
-
   it("offers whole, messages and recent, and names each choice", () => {
     expect(CONTEXT_CARRY_CHOICES.map((choice) => choice.mode)).toEqual([
       "whole",

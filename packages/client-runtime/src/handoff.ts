@@ -1,5 +1,4 @@
 import type {
-  ExecutionEnvironmentCapabilities,
   ModelSelection,
   OrchestrationV2ContextCarry,
   OrchestrationV2ModelSwitch,
@@ -34,22 +33,21 @@ export function resolvePendingHandoff(
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
-  // A handoff whose carry failed delivered nothing, so the switch is still pending and its run is
-  // not the source; the row returns so the owner can choose another carry and send again.
-  const newestHandoff = projection.visibleTurnItems.findLast(
-    (entry) => entry.item.type === "handoff",
-  )?.item;
-  const failedCarryRunId =
-    newestHandoff?.type === "handoff" && newestHandoff.carry?.failure !== undefined
-      ? newestHandoff.runId
-      : null;
-  // The handoff row is committed before the provider starts. Use its destination
-  // during startup so the footer does not duplicate the committed handoff.
+  // A run its carry stopped delivered nothing, so it is not the source and its switch is pending.
+  const carryStopped = new Set(
+    projection.visibleTurnItems.flatMap(({ item }) =>
+      item.type === "handoff" && item.carry?.failure !== undefined ? [item.runId] : [],
+    ),
+  );
+  // A queued run runs before the next send, so that send switches from it. The handoff row is
+  // committed before the provider starts, so a starting handoff run is the source too.
   const from = projection.runs.findLast(
     (run) =>
       run.status !== "rolled_back" &&
-      run.id !== failedCarryRunId &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+      !carryStopped.has(run.id) &&
+      (run.startedAt !== null ||
+        run.status === "queued" ||
+        (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
@@ -161,12 +159,12 @@ export const CONTEXT_CARRY_CHOICES = [
   {
     mode: "whole",
     label: "Whole conversation",
-    detail: "Everything, including tool output. Stops if it does not fit.",
+    detail: "Saved messages and command output. Stops if any is left out.",
   },
   {
     mode: "messages",
     label: "Messages first",
-    detail: "Every message, then tool output while it fits.",
+    detail: "First and latest requests, then newer messages, then output.",
   },
   {
     mode: "recent",
@@ -195,19 +193,6 @@ export function contextCarryLabel(carry: OrchestrationV2ContextCarry | undefined
 }
 
 /**
- * The carry a pending switch's send names, else undefined. With no choice it names whole, because
- * servers carry messages first for a send without a carry.
- */
-export function contextCarryForSend(input: {
-  readonly pending: boolean;
-  readonly chosen: OrchestrationV2ContextCarry | undefined;
-  readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "contextCarry"> | undefined;
-}): OrchestrationV2ContextCarry | undefined {
-  if (!input.pending || input.capabilities?.contextCarry !== true) return undefined;
-  return input.chosen ?? { mode: "whole" };
-}
-
-/**
  * The parts of a handoff row's carry line, which clients join with " · ". Null for an item without
  * `carry`, from an older server or record, so the row renders as it did before.
  *
@@ -219,41 +204,37 @@ export function describeHandoffCarry(
 ): ReadonlyArray<string> | null {
   const carry = item.carry;
   if (carry === undefined) return null;
-  if (carry.failure === "does_not_fit") {
-    return ["Did not fit", "choose Messages first or Recent, then Resume"];
-  }
-  if (carry.failure === "summary_failed") return ["Summary failed", "choose again, then Resume"];
   const covered = countOf(carry.coveredItems, "item");
-  const tokens =
-    carry.estimatedTokens === undefined
-      ? []
-      : [`~${formatContextWindowTokens(carry.estimatedTokens)} tokens`];
-  if (carry.mode === "whole") return ["Whole conversation", covered, ...tokens];
-  if (carry.mode === "summary") {
-    return item.status === "running"
-      ? [`Summarizing ${covered}…`]
-      : [`Summary of ${covered}`, ...tokens];
+  const omitted = carry.omittedItems ?? 0;
+  if (carry.failure === "summary_failed") return ["Summary failed", "choose again, then Resume"];
+  if (carry.failure === "does_not_fit") {
+    return [
+      "Did not fit",
+      ...(omitted > 0 ? [`would leave out ${omitted} of ${covered}`] : []),
+      "choose Messages first or Recent, then Resume",
+    ];
   }
+  if (carry.mode === "summary" && item.status === "running") return [`Summarizing ${covered}…`];
   const label =
-    carry.mode === "messages"
-      ? "Messages first"
-      : carry.recentTokens === undefined
+    carry.mode === "recent"
+      ? carry.recentTokens === undefined
         ? "Recent conversation"
-        : `Last ${formatContextWindowTokens(carry.recentTokens)} tokens`;
-  if (carry.omittedItems === undefined) return [label, covered];
-  const delivered = `${carry.coveredItems - carry.omittedItems} of ${covered}`;
-  if (carry.mode === "recent") {
-    return carry.omittedItems === 0
-      ? [label, delivered]
-      : [label, delivered, `left out ${countOf(carry.omittedItems, "older item")}`];
-  }
+        : `Last ${formatContextWindowTokens(carry.recentTokens)} tokens`
+      : contextCarryLabel({ mode: carry.mode });
   const toolItems = carry.omittedToolItems ?? 0;
-  const otherItems = carry.omittedItems - toolItems;
+  const leftOut =
+    carry.mode === "recent"
+      ? [`left out ${countOf(omitted, "older item")}`]
+      : [
+          ...(toolItems > 0 ? [`left out ${countOf(toolItems, "tool result")}`] : []),
+          ...(omitted > toolItems ? [`left out ${countOf(omitted - toolItems, "message")}`] : []),
+        ];
   return [
     label,
-    delivered,
-    ...(toolItems > 0 ? [`left out ${countOf(toolItems, "tool result")}`] : []),
-    ...(otherItems > 0 ? [`left out ${countOf(otherItems, "message")}`] : []),
+    ...(omitted === 0 ? [covered] : [`${carry.coveredItems - omitted} of ${covered}`, ...leftOut]),
+    ...(carry.estimatedTokens === undefined
+      ? []
+      : [`~${formatContextWindowTokens(carry.estimatedTokens)} tokens`]),
   ];
 }
 

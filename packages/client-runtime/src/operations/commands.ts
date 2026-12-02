@@ -215,8 +215,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
   /**
-   * What a provider switch carries; sent only when the server can honor it. Servers carry messages
-   * first for a send without one, because its caller may not be there to choose again.
+   * What a provider switch carries, the whole conversation when absent; sent only when the server
+   * can honor it. Servers carry messages first for a send without one.
    */
   readonly contextCarry?: OrchestrationV2ContextCarry;
   /** Include a server snapshot from the side-chat tree on this send only. */
@@ -550,6 +550,21 @@ export interface ResolveGuestMessageInput extends ThreadCommandInput {
   readonly guestMessageId: GuestMessageId;
   readonly decision: "send" | "dismiss";
   readonly creationSource?: "web" | "mobile";
+  /** What a provider switch carries, as for `startThreadTurn`. */
+  readonly contextCarry?: OrchestrationV2ContextCarry;
+}
+
+/**
+ * Every client send names its carry, so a send that shows no chooser still carries what the chooser
+ * shows by default. Servers ignore it when the send switches nothing.
+ */
+function sentContextCarry(
+  config: { readonly environment: { readonly capabilities: { readonly contextCarry?: boolean } } },
+  chosen: OrchestrationV2ContextCarry | undefined,
+): OrchestrationV2ContextCarry | undefined {
+  return config.environment.capabilities.contextCarry === true
+    ? (chosen ?? { mode: "whole" })
+    : undefined;
 }
 /** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
 export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (
@@ -564,6 +579,7 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
       guestMessageId: input.guestMessageId,
     });
   }
+  const contextCarry = sentContextCarry(yield* getInitialServerConfig(), input.contextCarry);
   return yield* dispatch({
     type: "message.dispatch",
     origin: { kind: "user" },
@@ -573,6 +589,7 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
     guestMessageId: input.guestMessageId,
     text: "",
     attachments: [],
+    ...(contextCarry === undefined ? {} : { contextCarry }),
     dispatchMode: { type: "queue_after_active" },
     createdBy: "user",
     creationSource: input.creationSource ?? "web",
@@ -794,34 +811,26 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       detail: "Send from an existing chat to include its newest context.",
     });
   }
-  const config =
-    input.expectedEnvironmentId !== undefined ||
-    input.refreshSideChatContext ||
-    input.contextCarry !== undefined
-      ? yield* getInitialServerConfig()
-      : undefined;
-  if (config !== undefined) {
-    if (
-      input.expectedEnvironmentId !== undefined &&
-      config.environment.environmentId !== input.expectedEnvironmentId
-    ) {
-      return yield* new ConnectionBlockedError({
-        reason: "configuration",
-        detail: "Connected to a different environment. Message was not sent.",
-      });
-    }
-    if (
-      input.refreshSideChatContext &&
-      config.environment.capabilities.sideChatContextRefresh !== true
-    ) {
-      return yield* new ConnectionBlockedError({
-        reason: "configuration",
-        detail: "This server does not support refreshing side-chat context.",
-      });
-    }
+  const config = yield* getInitialServerConfig();
+  if (
+    input.expectedEnvironmentId !== undefined &&
+    config.environment.environmentId !== input.expectedEnvironmentId
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      detail: "Connected to a different environment. Message was not sent.",
+    });
   }
-  const contextCarry =
-    config?.environment.capabilities.contextCarry === true ? input.contextCarry : undefined;
+  if (
+    input.refreshSideChatContext &&
+    config.environment.capabilities.sideChatContextRefresh !== true
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      detail: "This server does not support refreshing side-chat context.",
+    });
+  }
+  const contextCarry = sentContextCarry(config, input.contextCarry);
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,

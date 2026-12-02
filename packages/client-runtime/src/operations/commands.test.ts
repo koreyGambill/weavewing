@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   CommandId,
   EnvironmentId,
+  GuestMessageId,
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -47,6 +48,7 @@ import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFix
 import {
   archiveThread,
   interruptThreadTurn,
+  resolveGuestMessage,
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
@@ -268,39 +270,68 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("sends a context carry, whole included, only when the server honors it", () =>
-    Effect.gen(function* () {
-      const send = Effect.fn(function* (
-        advertiseContextCarry: boolean,
-        contextCarry: OrchestrationV2ContextCarry,
-        dispatchMode?: "start",
-      ) {
-        const commands: OrchestrationV2Command[] = [];
-        const supervisor = yield* makeSupervisor({ commands, projects: [], advertiseContextCarry });
-        yield* startThreadTurn({
-          commandId: CommandId.make("carry-command"),
-          threadId: v2ThreadId,
-          message: {
-            messageId: MessageId.make("carry-message"),
-            origin: { kind: "user" as const },
-            role: "user" as const,
-            text: "Continue on the other provider",
-            attachments: [],
-          },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          contextCarry,
-          ...(dispatchMode === undefined ? {} : { dispatchMode }),
-        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-        const [command] = commands;
-        return command?.type === "message.dispatch" ? command.contextCarry : "not dispatched";
-      });
-      const recent = { mode: "recent", tokens: 32_000 } as const;
-      expect(yield* send(true, recent)).toEqual(recent);
-      expect(yield* send(true, { mode: "summary" }, "start")).toEqual({ mode: "summary" });
-      expect(yield* send(true, { mode: "whole" })).toEqual({ mode: "whole" });
-      expect(yield* send(false, recent)).toBeUndefined();
-    }).pipe(Effect.provide(layerTestRandom)),
+  it.effect(
+    "sends a context carry, the whole conversation by default, when the server honors it",
+    () =>
+      Effect.gen(function* () {
+        const send = Effect.fn(function* (
+          advertiseContextCarry: boolean,
+          contextCarry: OrchestrationV2ContextCarry | undefined,
+          dispatchMode?: "start",
+        ) {
+          const commands: OrchestrationV2Command[] = [];
+          const supervisor = yield* makeSupervisor({
+            commands,
+            projects: [],
+            advertiseContextCarry,
+          });
+          yield* startThreadTurn({
+            commandId: CommandId.make("carry-command"),
+            threadId: v2ThreadId,
+            message: {
+              messageId: MessageId.make("carry-message"),
+              origin: { kind: "user" as const },
+              role: "user" as const,
+              text: "Continue on the other provider",
+              attachments: [],
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            ...(contextCarry === undefined ? {} : { contextCarry }),
+            ...(dispatchMode === undefined ? {} : { dispatchMode }),
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+          const [command] = commands;
+          return command?.type === "message.dispatch" ? command.contextCarry : "not dispatched";
+        });
+        const recent = { mode: "recent", tokens: 32_000 } as const;
+        expect(yield* send(true, recent)).toEqual(recent);
+        expect(yield* send(true, { mode: "summary" }, "start")).toEqual({ mode: "summary" });
+        expect(yield* send(true, { mode: "whole" })).toEqual({ mode: "whole" });
+        // A send that shows no chooser carries what the chooser shows by default.
+        expect(yield* send(true, undefined)).toEqual({ mode: "whole" });
+        expect(yield* send(false, recent)).toBeUndefined();
+        expect(yield* send(false, undefined)).toBeUndefined();
+
+        const approve = Effect.fn(function* (contextCarry?: OrchestrationV2ContextCarry) {
+          const commands: OrchestrationV2Command[] = [];
+          const supervisor = yield* makeSupervisor({
+            commands,
+            projects: [],
+            advertiseContextCarry: true,
+          });
+          yield* resolveGuestMessage({
+            threadId: v2ThreadId,
+            guestMessageId: GuestMessageId.make("guest-message"),
+            decision: "send",
+            ...(contextCarry === undefined ? {} : { contextCarry }),
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+          const [command] = commands;
+          return command?.type === "message.dispatch" ? command.contextCarry : "not dispatched";
+        });
+        // An approved guest message is a send too, and carries the same way.
+        expect(yield* approve()).toEqual({ mode: "whole" });
+        expect(yield* approve(recent)).toEqual(recent);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("preserves an existing worktree and branch during first-message launch", () =>
