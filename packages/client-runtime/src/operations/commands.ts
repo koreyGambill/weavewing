@@ -214,7 +214,10 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
-  /** What a provider switch carries; sent only when not whole and the server can honor it. */
+  /**
+   * What a provider switch carries; sent only when the server can honor it. Servers carry messages
+   * first for a send without one, because its caller may not be there to choose again.
+   */
   readonly contextCarry?: OrchestrationV2ContextCarry;
   /** Include a server snapshot from the side-chat tree on this send only. */
   readonly refreshSideChatContext?: boolean;
@@ -791,11 +794,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       detail: "Send from an existing chat to include its newest context.",
     });
   }
-  const requestedCarry = input.contextCarry?.mode === "whole" ? undefined : input.contextCarry;
   const config =
     input.expectedEnvironmentId !== undefined ||
     input.refreshSideChatContext ||
-    requestedCarry !== undefined
+    input.contextCarry !== undefined
       ? yield* getInitialServerConfig()
       : undefined;
   if (config !== undefined) {
@@ -818,9 +820,8 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       });
     }
   }
-  // An absent field means whole, which is also what servers without the capability carry.
   const contextCarry =
-    config?.environment.capabilities.contextCarry === true ? requestedCarry : undefined;
+    config?.environment.capabilities.contextCarry === true ? input.contextCarry : undefined;
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,

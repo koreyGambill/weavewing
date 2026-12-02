@@ -268,7 +268,7 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("sends a context carry only when it is not whole and the server honors it", () =>
+  it.effect("sends a context carry, whole included, only when the server honors it", () =>
     Effect.gen(function* () {
       const send = Effect.fn(function* (
         advertiseContextCarry: boolean,
@@ -298,7 +298,7 @@ describe("V2 environment commands", () => {
       const recent = { mode: "recent", tokens: 32_000 } as const;
       expect(yield* send(true, recent)).toEqual(recent);
       expect(yield* send(true, { mode: "summary" }, "start")).toEqual({ mode: "summary" });
-      expect(yield* send(true, { mode: "whole" })).toBeUndefined();
+      expect(yield* send(true, { mode: "whole" })).toEqual({ mode: "whole" });
       expect(yield* send(false, recent)).toBeUndefined();
     }).pipe(Effect.provide(layerTestRandom)),
   );
