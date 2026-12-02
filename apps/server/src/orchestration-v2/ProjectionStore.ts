@@ -849,11 +849,10 @@ export interface ProjectionStoreV2Shape {
     ProjectionStoreV2Error
   >;
   /**
-   * Threads whose Xwing binding holds its environment: every bound thread that is not deleted
-   * or settled, except a provider's own subagents, which never hold. A delegated child's hold
-   * follows its tasks instead of settlement: it holds while one of its tasks is unfinished, or
-   * when no task finished since its current binding was selected, since each finished task
-   * released its hold. An environment the thread unlinked does not count.
+   * Threads whose Xwing binding holds its environment: bound, not deleted or settled, not a
+   * provider's own subagent, and not to an environment the thread unlinked. A delegated child
+   * holds instead while one of its tasks is unfinished, or when none finished since its current
+   * binding was selected, since each finished task released its hold.
    */
   readonly listDevelopmentEnvironmentHoldBindings: (filter?: {
     readonly threadId?: ThreadId | undefined;
