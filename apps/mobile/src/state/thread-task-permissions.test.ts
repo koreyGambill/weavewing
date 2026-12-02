@@ -55,6 +55,7 @@ const state = vi.hoisted(() => ({
   answer: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
+  releaseRuntimeMode: vi.fn(),
   question: {
     id: "language",
     header: "Language",
@@ -188,6 +189,7 @@ vi.mock("./use-composer-drafts", async () => {
       state.draft.text = text;
     },
     updateComposerDraftSettings: state.updateSettings,
+    releaseComposerDraftRuntimeMode: state.releaseRuntimeMode,
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
     appendComposerDraftAttachments: vi.fn(),
@@ -389,6 +391,32 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     composer.onChangeDraftMessage("Edited locally");
     expect(state.draft.text).toBe("Edited locally");
+  });
+
+  it("queues a message without an access level when the user changed none", async () => {
+    state.grantedEnvironments.add("secondary");
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBe("message");
+    // The thread's committed level must not ride along; another device may change it first.
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ runtimeMode: expect.anything() }),
+    );
+  });
+
+  it("queues a pending access level with the message, then releases the pick", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.draft = { ...state.draft, runtimeMode: "approval-required" };
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ runtimeMode: "approval-required" }),
+    );
+    await vi.waitFor(() =>
+      expect(state.releaseRuntimeMode).toHaveBeenCalledWith(
+        "secondary:thread",
+        "approval-required",
+      ),
+    );
   });
 
   it("keeps an armed fresh session for the message after an approval redirect", async () => {

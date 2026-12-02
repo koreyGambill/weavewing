@@ -405,7 +405,7 @@ describe("queued task operation access", () => {
     expect(remaining()).toEqual([]);
   });
 
-  it("stops the remaining settings and turn commands when an earlier update loses access", async () => {
+  it("stops the turn command when an earlier settings update loses access", async () => {
     setOperateGrant("secondary", true);
     const queued = message({
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "different-model" },
@@ -413,16 +413,36 @@ describe("queued task operation access", () => {
       interactionMode: "plan",
     });
     await state.manager.enqueue(queued);
-    state.runtime.mockImplementationOnce(async () => {
+    state.interaction.mockImplementationOnce(async () => {
       setOperateGrant("secondary", false);
       return AsyncResult.success(undefined);
     });
     await runDrain();
-    expect(state.runtime).toHaveBeenCalledOnce();
-    expect(state.interaction).not.toHaveBeenCalled();
+    expect(state.interaction).toHaveBeenCalledOnce();
     expect(state.prepare).not.toHaveBeenCalled();
     expect(state.start).not.toHaveBeenCalled();
     expect(remaining()).toEqual([queued]);
+  });
+
+  it("writes no access level for a queued message without a pending change", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({}));
+    await runDrain();
+    expect(state.runtime).not.toHaveBeenCalled();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.start.mock.calls[0]?.[0]).not.toHaveProperty("input.runtimeModeChange");
+  });
+
+  it("carries a queued message's pending access level on its turn start", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({ runtimeMode: "approval-required" }));
+    await runDrain();
+    expect(state.runtime).not.toHaveBeenCalled();
+    expect(state.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeModeChange: "approval-required" }),
+      }),
+    );
   });
 
   it.each([

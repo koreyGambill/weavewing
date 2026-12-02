@@ -817,22 +817,10 @@ export function createThreadOutboxDelivery(): {
       return restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
 
-    if (settings.runtimeMode !== thread.runtimeMode) {
-      if (!hasAccess()) return true;
-      const runtimeResult = await runDeliveryCommand(threadEnvironment.setRuntimeMode, {
-        environmentId: queuedMessage.environmentId,
-        input: {
-          commandId: settingsCommandId(queuedMessage, "runtime-mode"),
-          threadId: queuedMessage.threadId,
-          runtimeMode: settings.runtimeMode,
-          createdAt: queuedMessage.createdAt,
-        },
-      });
-      if (AsyncResult.isFailure(runtimeResult)) {
-        reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
-        return false;
-      }
-    }
+    // Only a pick the user made rides on the message; the server applies it, restarting a
+    // running turn with this message.
+    const runtimeModeChange =
+      settings.runtimeMode === thread.runtimeMode ? undefined : settings.runtimeMode;
 
     if (settings.interactionMode !== thread.interactionMode) {
       if (!hasAccess()) return true;
@@ -958,6 +946,7 @@ export function createThreadOutboxDelivery(): {
           attachments: queuedMessage.attachments,
         }),
         runtimeMode: sendSettings.runtimeMode,
+        ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",

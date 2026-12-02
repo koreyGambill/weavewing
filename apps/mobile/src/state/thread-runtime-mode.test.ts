@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ setRuntimeMode: vi.fn(), alert: vi.fn() }));
+const state = vi.hoisted(() => ({ applyRuntimeMode: vi.fn(), alert: vi.fn() }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
@@ -11,36 +11,50 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     command(input),
 }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => true }));
-vi.mock("./threads", () => ({ threadEnvironment: { setRuntimeMode: state.setRuntimeMode } }));
+vi.mock("./threads", () => ({ threadEnvironment: { applyRuntimeMode: state.applyRuntimeMode } }));
 vi.mock("../components/ui/Dialog", () => ({ alert: state.alert }));
 
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { selectThreadRuntimeMode } from "./thread-runtime-mode";
-import { getComposerDraftSnapshot } from "./use-composer-drafts";
+import { applyThreadRuntimeMode, pendingThreadRuntimeMode } from "./thread-runtime-mode";
+import { getComposerDraftSnapshot, updateComposerDraftSettings } from "./use-composer-drafts";
 
 const ref = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread") };
-const draftMode = () =>
-  getComposerDraftSnapshot(scopedThreadKey(ref.environmentId, ref.threadId)).runtimeMode;
+const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+const draftMode = () => getComposerDraftSnapshot(threadKey).runtimeMode;
 
-it("saves an access-level change on a thread without waiting for a send", async () => {
-  state.setRuntimeMode.mockResolvedValueOnce(AsyncResult.success(undefined));
-  selectThreadRuntimeMode(ref, "approval-required");
+it("treats only a pick that differs from the thread's access level as pending", () => {
+  expect(pendingThreadRuntimeMode(threadKey, undefined, "full-access")).toBeUndefined();
+  expect(pendingThreadRuntimeMode(threadKey, "full-access", "full-access")).toBeUndefined();
+  expect(pendingThreadRuntimeMode(threadKey, "approval-required", "full-access")).toBe(
+    "approval-required",
+  );
+});
 
-  expect(state.setRuntimeMode).toHaveBeenCalledWith(
+it("applies a pending access level to the thread and then clears it", async () => {
+  state.applyRuntimeMode.mockResolvedValueOnce(AsyncResult.success(undefined));
+  updateComposerDraftSettings(threadKey, { runtimeMode: "approval-required" });
+
+  await applyThreadRuntimeMode(ref, "approval-required");
+
+  expect(state.applyRuntimeMode).toHaveBeenCalledWith(
     expect.objectContaining({
       environmentId: ref.environmentId,
       input: expect.objectContaining({ threadId: ref.threadId, runtimeMode: "approval-required" }),
     }),
   );
-  // The thread now holds the mode, so no draft is left to resend or override it.
-  await vi.waitFor(() => expect(draftMode()).toBeUndefined());
+  expect(draftMode()).toBeUndefined();
 });
 
-it("shows the thread's access level again when saving a change fails", async () => {
-  state.setRuntimeMode.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("offline"))));
-  selectThreadRuntimeMode(ref, "auto-accept-edits");
+it("keeps a send from carrying the access level while Apply saves it, and after a failed Apply", async () => {
+  let finish = (_result: unknown) => {};
+  state.applyRuntimeMode.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  updateComposerDraftSettings(threadKey, { runtimeMode: "auto-accept-edits" });
 
-  await vi.waitFor(() => expect(state.alert).toHaveBeenCalledTimes(1));
-  expect(state.alert.mock.calls[0]?.[0]).toBe("Could not change the access level");
-  expect(draftMode()).toBeUndefined();
+  const applying = applyThreadRuntimeMode(ref, "auto-accept-edits");
+  expect(pendingThreadRuntimeMode(threadKey, draftMode(), "full-access")).toBeUndefined();
+
+  finish(AsyncResult.failure(Cause.fail(new Error("offline"))));
+  await applying;
+  expect(state.alert.mock.calls[0]?.[0]).toBe("Could not apply the access level");
+  expect(pendingThreadRuntimeMode(threadKey, draftMode(), "full-access")).toBe("auto-accept-edits");
 });

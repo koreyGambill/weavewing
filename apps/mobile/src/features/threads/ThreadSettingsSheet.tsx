@@ -89,6 +89,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadReportedModelSelection } from "../../state/entities";
 import {
   setComposerDraftText,
+  updateComposerDraftSettings,
   useComposerDraft,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
@@ -96,7 +97,8 @@ import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { contextCarryResetForPick } from "./context-carry";
-import { selectThreadRuntimeMode } from "../../state/thread-runtime-mode";
+import { applyThreadRuntimeMode } from "../../state/thread-runtime-mode";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
@@ -207,6 +209,21 @@ function ProviderHeader(props: {
   );
 }
 
+/** The Runtime row's value, marked pending until the thread holds it. */
+function runtimeModeRowValue(
+  session: Pick<
+    ThreadSettingsSessionValue,
+    "runtimeMode" | "runtimeModeChoices" | "runtimeModeApply"
+  >,
+): string | undefined {
+  const label = session.runtimeModeChoices.find(
+    (choice) => choice.mode === session.runtimeMode,
+  )?.label;
+  return label === undefined || session.runtimeModeApply === undefined
+    ? label
+    : `${label} · Pending`;
+}
+
 function DisclosureRow(props: {
   readonly label: string;
   readonly value: string | undefined;
@@ -285,6 +302,14 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  /** Set while the shown runtime mode is a pick the thread does not hold yet. */
+  readonly runtimeModeApply?: RuntimeModeApply;
+};
+
+type RuntimeModeApply = {
+  /** A turn is running, so applying restarts it at the new mode. */
+  readonly restartsTurn: boolean;
+  readonly onApply: () => void;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -310,6 +335,7 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly runtimeModeApply: RuntimeModeApply | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -630,6 +656,7 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    runtimeModeApply: props.runtimeModeApply,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
@@ -998,15 +1025,26 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
-            isLast
+            isLast={session.runtimeModeApply === undefined}
             label="Runtime"
-            value={
-              session.runtimeModeChoices.find((choice) => choice.mode === session.runtimeMode)
-                ?.label
-            }
+            value={runtimeModeRowValue(session)}
             onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
           />
         </Animated.View>
+        {session.runtimeModeApply === undefined ? null : (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={session.runtimeModeApply.onApply}
+              className="flex-row items-center bg-grouped-card px-4 py-2 active:bg-subtle"
+              style={{ minHeight: ROW_MIN_HEIGHT.item }}
+            >
+              <Text className="text-sm font-t3-medium text-primary">
+                {session.runtimeModeApply.restartsTurn ? "Apply and restart" : "Apply"}
+              </Text>
+            </Pressable>
+          </Animated.View>
+        )}
       </Animated.View>
 
       <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">Catalog</Text>
@@ -1480,6 +1518,11 @@ export function ExistingThreadSettingsRouteScreen({
     ) ?? null;
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection, contextCarryResetForPick(modelSelection, selection));
+  const pendingRuntimeMode =
+    draftSettings.runtimeMode !== undefined &&
+    draftSettings.runtimeMode !== selectedThread.runtimeMode
+      ? draftSettings.runtimeMode
+      : undefined;
 
   return (
     <ThreadSettingsPickerScreen
@@ -1512,7 +1555,15 @@ export function ExistingThreadSettingsRouteScreen({
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={draftSettings.runtimeMode ?? selectedThread.runtimeMode}
-      onUpdateRuntimeMode={(runtimeMode) => selectThreadRuntimeMode(route.params, runtimeMode)}
+      onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      {...(pendingRuntimeMode === undefined
+        ? {}
+        : {
+            runtimeModeApply: {
+              restartsTurn: threadRuntimeIsActive(selectedThread.runtime),
+              onApply: () => void applyThreadRuntimeMode(route.params, pendingRuntimeMode),
+            },
+          })}
       onClose={() => navigation.goBack()}
     />
   );
