@@ -1973,9 +1973,9 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 /**
- * What one run carried for a provider switch, or why it stopped, on that run's own handoff row;
- * earlier runs' rows never change. `running` marks a summary being written. Counts after
- * `coveredItems` are set when the run tries delivery; it delivered `coveredItems - omittedItems`.
+ * What one run carried for a provider switch, on that run's own handoff row; earlier runs' rows
+ * never change. `running` marks a summary being written. Counts after `coveredItems` are set at
+ * delivery; the run delivered `coveredItems - omittedItems`.
  */
 export const OrchestrationV2HandoffCarry = Schema.Struct({
   mode: Schema.Literals(["whole", "messages", "summary", "recent"]),
@@ -1985,12 +1985,8 @@ export const OrchestrationV2HandoffCarry = Schema.Struct({
   /** The tool-output items among `omittedItems`; unreadable items are not classified. */
   omittedToolItems: Schema.optional(NonNegativeInt),
   estimatedTokens: Schema.optional(NonNegativeInt),
-  /**
-   * Why this run stopped before its provider started, so the client can offer the choices again.
-   * `does_not_fit` means `whole` would leave out `omittedItems` items. `summary_failed` has no
-   * producer yet; it stays so older clients can read it when summaries arrive.
-   */
-  failure: Schema.optional(Schema.Literals(["does_not_fit", "summary_failed"])),
+  /** The chosen `mode` could not carry everything, so delivery carried messages first instead. */
+  fellBack: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2HandoffCarry = typeof OrchestrationV2HandoffCarry.Type;
 

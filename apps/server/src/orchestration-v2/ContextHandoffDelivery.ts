@@ -7,10 +7,7 @@ import type {
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import {
-  ContextHandoffBudgetError,
-  ContextHandoffDoesNotFitError,
-} from "@t3tools/provider-core/server/failure";
+import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -211,27 +208,23 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             .length,
       ),
     });
-    // Whole stops for anything the switch would not deliver: items that did not fit, items no
-    // longer readable, omissions a record already holds, or legacy context left out.
-    const stops = (selected: Selected) =>
+    // Whole carries messages first when anything the switch covers is left out: items that did
+    // not fit, items no longer readable, omissions a record already holds, or legacy context.
+    const fellBack = (selected: Selected) =>
       carry.mode === "whole" &&
       (switchCarry(selected).omittedItems > 0 || (oldContext !== "" && fullCoverage === coverage));
     const report = (reported: OrchestrationV2HandoffCarry): Effect.Effect<void, PersistError> =>
       input.reportCarry === undefined || switchIndexes.length === 0
         ? Effect.void
         : input.reportCarry(pending[switchIndexes.at(-1)!]!, reported);
-    const fail = (selected: Selected | undefined) =>
-      input.deferInline
-        ? Effect.succeed({ context: "", delivered: Effect.void, unsent: Effect.void })
-        : selected === undefined
-          ? Effect.fail(new ContextHandoffBudgetError())
-          : report({ ...switchCarry(selected), failure: "does_not_fit" }).pipe(
-              Effect.andThen(Effect.fail(new ContextHandoffDoesNotFitError())),
-            );
+    const fail = input.deferInline
+      ? Effect.succeed({ context: "", delivered: Effect.void, unsent: Effect.void })
+      : Effect.fail(new ContextHandoffBudgetError());
     const reportDelivered = (selected: Selected) =>
       report({
         ...switchCarry(selected),
         estimatedTokens: historyCost(selected.messages, selected.context),
+        ...(fellBack(selected) ? { fellBack: true as const } : {}),
       });
     const persist = (status: "pending" | "injected" | "inline", selected: Selected) => {
       const selectedItemIds = new Set(selected.messages.map((message) => message.itemId));
@@ -269,7 +262,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const injecting = inject !== undefined;
     if (injecting) {
       const selected = select(budget);
-      if (selected === undefined || stops(selected)) return yield* fail(selected);
+      if (selected === undefined) return yield* fail;
       if (
         pending.some(
           (handoff) =>
@@ -297,9 +290,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         ? budget
         : Math.min(budget, inlineHistoryBudget(input.maxInlineChars)),
     );
-    if (selected === undefined || stops(selected)) {
+    if (selected === undefined) {
       if (injecting) yield* unsent;
-      return yield* fail(selected);
+      return yield* fail;
     }
     if (!injecting) yield* persist("pending", selected);
     return {

@@ -1040,22 +1040,12 @@ describe("context carry on a provider switch", () => {
     readonly codexWindow: number;
     readonly sends: ReadonlyArray<OrchestrationV2ContextCarry | undefined>;
     readonly queueFirstSwitch?: boolean;
-    /** Queues this message for the old provider behind the queued first switch. */
-    readonly queueBehindSwitch?: string;
-    /** Queues this plain message for the new provider behind the queued first switch. */
-    readonly queueWithSwitch?: string;
     /** The provider the sends after the first one pick; the new one by default. */
     readonly laterSendsTo?: ModelSelection;
-    /** The provider Resume picks; the new one by default. */
-    readonly resumeOn?: ModelSelection;
-    /** Resumes the latest run, after the sends, with this carry. */
-    readonly resumeWith?: OrchestrationV2ContextCarry;
-    /** The outgoing session has no background work, so a switch may release it. */
-    readonly idleOutgoing?: boolean;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-    const backgroundWork = yield* Ref.make(input.idleOutgoing !== true);
+    const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
     const lastClaudeStarted = yield* Deferred.make<void>();
     const releaseLastClaude = yield* Deferred.make<void>();
@@ -1095,7 +1085,6 @@ describe("context carry on a provider switch", () => {
         modelSelection: ModelSelection,
         contextCarry?: OrchestrationV2ContextCarry,
         queue = false,
-        attachments: ReadonlyArray<ChatAttachment> = [],
       ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
@@ -1103,7 +1092,7 @@ describe("context carry on a provider switch", () => {
           threadId: carryThreadId,
           messageId: MessageId.make(`context-carry:${prompt}`),
           text: prompt,
-          attachments,
+          attachments: [],
           modelSelection,
           origin: { kind: "user" },
           createdBy: "user",
@@ -1142,57 +1131,17 @@ describe("context carry on a provider switch", () => {
           (yield* orchestrator.getThreadProjection(carryThreadId)).runs.at(-1)?.contextCarry,
           firstSwitch,
         );
-        if (input.queueWithSwitch !== undefined) {
-          yield* dispatch(input.queueWithSwitch, CODEX_MODEL_SELECTION, undefined, true);
-        }
-        if (input.queueBehindSwitch !== undefined) {
-          yield* dispatch(input.queueBehindSwitch, CLAUDE_MODEL_SELECTION, undefined, true);
-        }
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
-        yield* dispatch(
-          "Switch 1",
-          CODEX_MODEL_SELECTION,
-          firstSwitch,
-          false,
-          input.resumeWith === undefined ? [] : [carryAttachment],
-        );
+        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
       }
       yield* settle;
-      const afterFirst = yield* orchestrator.getThreadProjection(carryThreadId);
-      const codexTurnsAfterFirst = (yield* Ref.get(capturedTurns)).filter(
-        (turn) => turn.driver === CODEX_DRIVER,
-      ).length;
-      const closedAfterFirst = yield* Ref.get(closedSessions);
       for (const [index, carry] of laterSwitches.entries()) {
         yield* dispatch(`Switch ${index + 2}`, input.laterSendsTo ?? CODEX_MODEL_SELECTION, carry);
         yield* settle;
       }
-      if (input.resumeWith !== undefined) {
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("context-carry:resume"),
-          threadId: carryThreadId,
-          messageId: MessageId.make("context-carry:resume"),
-          text: "",
-          attachments: [],
-          modelSelection: input.resumeOn ?? CODEX_MODEL_SELECTION,
-          origin: { kind: "system", event: "manual continuation" },
-          createdBy: "user",
-          creationSource: "web",
-          manualContinuationOfRunId: (yield* orchestrator.getThreadProjection(carryThreadId)).runs
-            .filter((run) => run.status !== "queued")
-            .at(-1)!.id,
-          dispatchMode: { type: "start_immediately" },
-          contextCarry: input.resumeWith,
-        });
-        yield* settle;
-      }
       return {
-        afterFirst,
-        codexTurnsAfterFirst,
-        closedAfterFirst,
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1215,13 +1164,6 @@ describe("context carry on a provider switch", () => {
       ),
     );
   });
-  const carryAttachment: ChatAttachment = {
-    type: "image",
-    id: "context-carry-image",
-    name: "diagram.png",
-    mimeType: "image/png",
-    sizeBytes: 1_000,
-  };
   /** The switch record and the handoff row of the run that last tried to deliver it. */
   const handoffOf = (
     projection: OrchestrationV2ThreadProjection,
@@ -1242,8 +1184,6 @@ describe("context carry on a provider switch", () => {
   };
   const latestRunOf = (projection: OrchestrationV2ThreadProjection) =>
     projection.runs.filter((run) => run.status !== "queued").at(-1)!;
-  const occurrences = (text: string | undefined, part: string) =>
-    (text ?? "").split(part).length - 1;
   // Each run contributes its request and then its answer, oldest first.
   const historyMarkers = [1, 2, 3, 4, 5, 6].flatMap((run) => [
     `Request ${run}\n`,
@@ -1258,7 +1198,7 @@ describe("context carry on a provider switch", () => {
     assert.equal(carry?.omittedItems, record.delivery?.omittedItemIds?.length);
     assert.equal(carry?.omittedToolItems, 0);
     assert.isAbove(carry?.estimatedTokens ?? 0, 0);
-    assert.isUndefined(carry?.failure);
+    assert.isUndefined(carry?.fellBack);
     const wireItem = projectThreadProjectionForWire(projection).turnItems.find(
       (item) =>
         item.type === "handoff" &&
@@ -1269,173 +1209,50 @@ describe("context carry on a provider switch", () => {
     return carry!;
   };
 
-  it.live(
-    "fails a whole carry that does not fit before the provider starts, and delivers the next choice",
-    () =>
+  it.live.each([
+    { label: "sent directly", queued: false },
+    { label: "queued behind a run", queued: true },
+  ])(
+    "carries messages first when whole does not fit, $label, and says so on the switch's row",
+    ({ queued }) =>
       Effect.gen(function* () {
         const result = yield* runCarry({
-          name: "whole-then-messages",
+          name: `whole-falls-back${queued ? "-queued" : ""}`,
           codexWindow: 32_000,
-          sends: [{ mode: "whole" }, { mode: "messages" }],
+          sends: [{ mode: "whole" }],
+          queueFirstSwitch: queued,
         });
-        const failedRun = result.afterFirst.runs.at(-1)!;
-        assert.equal(failedRun.status, "failed");
-        assert.equal(result.codexTurnsAfterFirst, 0);
-        const failed = handoffOf(result.afterFirst);
-        assert.equal(failed.carry?.mode, "whole");
-        assert.equal(failed.carry?.failure, "does_not_fit");
-        assert.isUndefined(failed.record.delivery);
-        // The handoff row carries the reason, so no generic error row repeats it.
+        const switched = latestRunOf(result.projection);
+        assert.equal(switched.status, "completed");
+        assert.equal(switched.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+        assert.lengthOf(result.codexTurns, 1);
+        const text = result.codexTurns[0]!.text;
+        for (const kept of ["Context handoff", "Request 1\n", "ANSWER-6 ", "Switch 1"])
+          assert.include(text, kept);
+        const { record, carry } = handoffOf(result.projection);
+        assert.deepInclude(carry, { mode: "whole", fellBack: true });
+        assert.isAbove(carry?.omittedItems ?? 0, 0);
+        assert.equal(carry?.omittedItems, record.delivery?.omittedItemIds?.length);
         assert.isFalse(
-          result.afterFirst.turnItems.some(
-            (item) => item.runId === failedRun.id && item.type === "error",
+          result.projection.turnItems.some(
+            (item) => item.runId === switched.id && item.type === "error",
           ),
         );
-        // The previous provider keeps its background work.
-        assert.deepEqual(result.closedAfterFirst, []);
-
-        const retried = result.projection.runs.at(-1)!;
-        assert.equal(retried.status, "completed");
-        assert.equal(retried.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
-        const [turn] = result.codexTurns;
-        assert.include(turn?.text, "Context handoff");
-        assert.include(turn?.text, "ANSWER-6 ");
-        assert.include(turn?.text, "Request 1\n");
-        // The stopped request was never sent; a new message does not carry it as history.
-        assert.equal(occurrences(turn?.text, "Switch 1"), 0);
-        // The failed attempt's row still says why it stopped; the new send has its own row.
-        assert.equal(handoffOf(result.projection, failedRun).carry?.failure, "does_not_fit");
-        const carry = assertCountsMatchDelivery(result.projection);
-        assert.equal(carry.mode, "messages");
-        assert.isAbove(carry.omittedItems ?? 0, 0);
-        // The retry is not a second switch: it delivers the failed send's record.
-        assert.lengthOf(
-          result.projection.contextHandoffs.filter((handoff) => handoff.history?.carry),
-          1,
-        );
-        assert.deepEqual(handoffOf(result.projection).record.history?.carry, { mode: "messages" });
       }),
   );
 
-  it.live("resumes a send whose whole carry did not fit with another carry, sending it once", () =>
+  it.live("hands a fell-back switch's turn to the provider after it", () =>
     Effect.gen(function* () {
       const result = yield* runCarry({
-        name: "whole-then-resume",
+        name: "fell-back-then-back",
         codexWindow: 32_000,
-        sends: [{ mode: "whole" }],
-        resumeWith: { mode: "messages" },
-      });
-      const failedRun = result.afterFirst.runs.at(-1)!;
-      assert.equal(handoffOf(result.afterFirst).carry?.failure, "does_not_fit");
-      const resumed = result.projection.runs.at(-1)!;
-      assert.equal(resumed.manualContinuationOfRunId, failedRun.id);
-      assert.equal(resumed.status, "completed");
-      assert.deepEqual(resumed.contextCarry, { mode: "messages" });
-      // The new provider gets the stopped message and its attachment once, after the history.
-      assert.lengthOf(result.codexTurns, 1);
-      const [turn] = result.codexTurns;
-      assert.include(turn?.text, "Request 1\n");
-      assert.match(turn?.text ?? "", /User message:\nSwitch 1$/);
-      assert.equal(occurrences(turn?.text, "Switch 1"), 1);
-      assert.deepEqual(turn?.attachments, [carryAttachment]);
-      assert.equal(assertCountsMatchDelivery(result.projection).mode, "messages");
-      assert.equal(handoffOf(result.projection, failedRun).carry?.failure, "does_not_fit");
-    }),
-  );
-
-  it.live(
-    "explains a second whole failure on its own row, keeps the idle outgoing session, and resumes it",
-    () =>
-      Effect.gen(function* () {
-        const result = yield* runCarry({
-          name: "whole-twice-then-resume",
-          codexWindow: 32_000,
-          sends: [{ mode: "whole" }, { mode: "whole" }],
-          resumeWith: { mode: "messages" },
-          idleOutgoing: true,
-        });
-        // An idle outgoing session stays up when the switch stops before the new provider starts.
-        assert.deepEqual(result.closedAfterFirst, []);
-        const [first, second, resumed] = result.projection.runs.slice(-3);
-        assert.equal(first!.status, "failed");
-        assert.equal(second!.status, "failed");
-        for (const stopped of [first!, second!]) {
-          assert.equal(handoffOf(result.projection, stopped).carry?.failure, "does_not_fit");
-          assert.isFalse(
-            result.projection.turnItems.some(
-              (item) => item.runId === stopped.id && item.type === "error",
-            ),
-          );
-        }
-        assert.equal(resumed!.manualContinuationOfRunId, second!.id);
-        assert.equal(resumed!.status, "completed");
-        assert.lengthOf(result.codexTurns, 1);
-        const [turn] = result.codexTurns;
-        assert.equal(occurrences(turn?.text, "Switch 2"), 1);
-        assert.equal(occurrences(turn?.text, "Switch 1"), 0);
-        assert.equal(assertCountsMatchDelivery(result.projection).mode, "messages");
-      }),
-  );
-
-  it.live("resumes every message batched into a stopped switch, once and in order", () =>
-    Effect.gen(function* () {
-      const result = yield* runCarry({
-        name: "batched-resume",
-        codexWindow: 32_000,
-        sends: [{ mode: "whole" }],
-        queueFirstSwitch: true,
-        queueWithSwitch: "Also check the logs",
-        resumeWith: { mode: "messages" },
-      });
-      const stopped = latestRunOf(result.afterFirst);
-      assert.equal(handoffOf(result.afterFirst).carry?.failure, "does_not_fit");
-      assert.lengthOf(stopped.inputMessageIds ?? [], 2);
-      assert.equal(latestRunOf(result.projection).status, "completed");
-      assert.lengthOf(result.codexTurns, 1);
-      const text = result.codexTurns[0]!.text;
-      assert.equal(occurrences(text, "Switch 1"), 1);
-      assert.equal(occurrences(text, "Also check the logs"), 1);
-      assert.isBelow(text.indexOf("Switch 1"), text.indexOf("Also check the logs"));
-    }),
-  );
-
-  it.live.each([
-    { label: "a new message", resume: false },
-    { label: "Resume", resume: true },
-  ])("sends no stopped request as history when $label goes to another provider", ({ resume }) =>
-    Effect.gen(function* () {
-      const result = yield* runCarry({
-        name: `stopped-then-elsewhere-${resume ? "resume" : "send"}`,
-        codexWindow: 32_000,
-        sends: resume ? [{ mode: "whole" }] : [{ mode: "whole" }, undefined],
+        sends: [{ mode: "whole" }, undefined],
         laterSendsTo: CLAUDE_MODEL_SELECTION,
-        ...(resume ? { resumeWith: { mode: "messages" }, resumeOn: CLAUDE_MODEL_SELECTION } : {}),
       });
       assert.equal(latestRunOf(result.projection).status, "completed");
       assert.lengthOf(result.claudeTurnsAfterFirst, 1);
-      // Resume sends the stopped request once, as the request; a new message never sends it.
-      assert.equal(occurrences(result.claudeTurnsAfterFirst[0]!.text, "Switch 1"), resume ? 1 : 0);
-    }),
-  );
-
-  it.live("holds the queue behind a switch its whole carry stopped", () =>
-    Effect.gen(function* () {
-      const result = yield* runCarry({
-        name: "whole-holds-queue",
-        codexWindow: 32_000,
-        sends: [{ mode: "whole" }],
-        queueFirstSwitch: true,
-        queueBehindSwitch: "Queued behind",
-      });
-      const stopped = latestRunOf(result.afterFirst);
-      assert.equal(stopped.status, "failed");
-      assert.equal(handoffOf(result.afterFirst).carry?.failure, "does_not_fit");
-      // Starting it would end the chance to choose again for the stopped send.
-      const waiting = result.afterFirst.runs.at(-1)!;
-      assert.equal(waiting.userMessageId, MessageId.make("context-carry:Queued behind"));
-      assert.equal(waiting.status, "queued");
-      assert.isTrue(waiting.queueHeld);
-      assert.equal(result.codexTurnsAfterFirst, 0);
+      // A carry never keeps a turn out of later history.
+      assert.include(result.claudeTurnsAfterFirst[0]!.text, "Switch 1");
     }),
   );
 

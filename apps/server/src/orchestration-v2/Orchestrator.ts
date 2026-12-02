@@ -145,7 +145,6 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import {
   ContextHandoffServiceV2,
-  readCarryStoppedRunIds,
   handoffItemCarry,
   readForkHistoryItems,
   restoreArchivedRunsForFork,
@@ -2995,13 +2994,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun && failedRunId !== undefined && failedRun.id === failedRunId
           ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
           : undefined;
-      // A switch its carry stopped waits for the owner to choose again and Resume it; a queued
-      // send would deliver the waiting handoff in its place.
-      const carryStopped =
-        failedRun !== null &&
-        failedRun.id === failedRunId &&
-        failureClass === undefined &&
-        (yield* readCarryStoppedRunIds(projectionStore, threadId, [failedRun])).has(failedRun.id);
       const worktreeMissing =
         worktreeSetupPending(projection) ||
         (endedRunId !== undefined &&
@@ -3026,7 +3018,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         worktreeMissing ||
         instanceDisabledForProject ||
-        carryStopped ||
         (failureClass !== undefined &&
           failureClass !== "validation_error" &&
           failedRun?.providerInstanceId === queuedRun.providerInstanceId)
@@ -3240,13 +3231,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return;
       }
-      // A whole carry can stop the switch before the new provider starts, so the outgoing
-      // session stays as it was; its idle timeout releases it.
-      const sessionsToDetach =
-        switchPlan?.transition.type === "create_with_handoff" &&
-        queuedRun.contextCarry?.mode === "whole"
-          ? []
-          : releasableSessions.filter((session) => !busySessionIds.has(session.id));
+      const sessionsToDetach = releasableSessions.filter(
+        (session) => !busySessionIds.has(session.id),
+      );
       const canResumeAcrossInstances =
         !freshContext &&
         switchPlan?.instanceChanged === true &&
@@ -3277,7 +3264,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         queuedProviderThread.id,
       );
-      const coveredCandidates =
+      const coveredRuns =
         freshContext ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
@@ -3290,13 +3277,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 run.ordinal > (targetLastCompletedRun?.ordinal ?? 0) &&
                 run.ordinal <= latestHandoffRun.ordinal,
             );
-      // A request a carry stopped reached no provider, so it is not history to hand off.
-      const stoppedRunIds = yield* readCarryStoppedRunIds(
-        projectionStore,
-        threadId,
-        coveredCandidates,
-      );
-      const coveredRuns = coveredCandidates.filter((run) => !stoppedRunIds.has(run.id));
       const needsFullContext = deliveryProviderThread.nativeThreadRef === null;
       const legacyImportItems =
         projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
@@ -3349,7 +3329,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ),
                 ),
                 toProviderThreadId: queuedProviderThread.id,
-                fromProviderInstanceId: coveredRuns.at(-1)!.providerInstanceId,
+                fromProviderInstanceId: latestHandoffRun.providerInstanceId,
                 toProviderInstanceId: queuedRun.providerInstanceId,
                 coveredRunOrdinals: {
                   from: coveredRuns[0]!.ordinal,
@@ -8519,19 +8499,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
-      // The command read leaves out handoff items; a failed carry is the source run's own.
-      const carryFailed =
-        source !== undefined &&
-        limited?.class !== "usage_limit" &&
-        (yield* readCarryStoppedRunIds(projectionStore, command.threadId, [source]).pipe(
-          mapDispatchError(command),
-        )).has(source.id);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          !(source.status === "failed" && limited?.class === "usage_limit") &&
-          !carryFailed) ||
+          !(source.status === "failed" && limited?.class === "usage_limit")) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         source.ordinal <= (projection.thread.contextRewind?.runOrdinal ?? 0) ||
         projection.thread.archivedAt !== null ||
@@ -9777,12 +9749,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
-    // A whole carry can stop the switch before the new provider starts, so the outgoing session
-    // stays as it was; its idle timeout releases it.
-    const keepsOutgoingSession =
-      !freshContext &&
-      providerSwitchPlan?.transition.type === "create_with_handoff" &&
-      command.contextCarry?.mode === "whole";
     for (const detaching of releasableSessions) {
       if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A handoff starts a separate native conversation, so its old session can finish in place.
@@ -9798,7 +9764,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.",
         });
       }
-      if (!keepsOutgoingSession) sessionsToDetach.push(detaching);
+      sessionsToDetach.push(detaching);
     }
 
     if (
@@ -10516,7 +10482,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetProviderThread === undefined
         ? undefined
         : lastDeliveredRunForProviderThread(projection, targetProviderThread.id);
-    const providerSwitchCandidates =
+    const providerSwitchCoveredRuns =
       (!isProviderSwitch && !workspaceChanged) ||
       canResumeAcrossInstances ||
       latestHandoffRun === undefined
@@ -10529,15 +10495,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (requiresFullProviderSwitchContext ? 0 : (targetLastCompletedRun?.ordinal ?? 0)) &&
               run.ordinal <= latestHandoffRun.ordinal,
           );
-    // A request a carry stopped reached no provider, so it is not history to hand off.
-    const providerSwitchStopped = yield* readCarryStoppedRunIds(
-      projectionStore,
-      command.threadId,
-      providerSwitchCandidates,
-    ).pipe(mapDispatchError(command));
-    const providerSwitchCoveredRuns = providerSwitchCandidates.filter(
-      (run) => !providerSwitchStopped.has(run.id),
-    );
     const providerSwitchNeedsFullContext =
       targetProviderThread === undefined ||
       targetProviderThread.nativeThreadRef === null ||
@@ -10594,7 +10551,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ),
               toProviderThreadId: ensuredProviderThread.id,
-              fromProviderInstanceId: providerSwitchCoveredRuns.at(-1)!.providerInstanceId,
+              fromProviderInstanceId: latestHandoffRun.providerInstanceId,
               toProviderInstanceId: modelSelection.instanceId,
               coveredRunOrdinals: {
                 from: providerSwitchCoveredRuns[0]!.ordinal,

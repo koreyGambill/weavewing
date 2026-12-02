@@ -535,7 +535,7 @@ export const layer: Layer.Layer<
       const resumeSource = manualResume
         ? unsentManualContinuationSource(run, projection)
         : undefined;
-      // Resume sends a stopped run's whole input, each message it batched included.
+      // Resume sends an unsent run's whole input, each message it batched included.
       const inputIds = resumeSource?.inputMessageIds ?? run.inputMessageIds ?? [run.userMessageId];
       const inputMessages = inputIds.flatMap((id) => {
         const input = messagesById.get(id);
@@ -1304,7 +1304,7 @@ export const layer: Layer.Layer<
           };
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
-          const unsentRuns = projection.runs.filter(
+          const missedRuns = projection.runs.filter(
             (source) =>
               !resumeFellBack &&
               !archivedRunIds?.has(source.id) &&
@@ -1315,12 +1315,6 @@ export const layer: Layer.Layer<
               // Resume sends this run's own message as the request.
               source.id !== resumeSource?.id,
           );
-          const carryStopped = yield* ContextHandoffService.readCarryStoppedRunIds(
-            projectionStore,
-            projection.thread.id,
-            unsentRuns,
-          );
-          const missedRuns = unsentRuns.filter((source) => !carryStopped.has(source.id));
           const missedRunIds = new Set(missedRuns.map((source) => source.id));
           return {
             sameNativeThread,
@@ -1393,11 +1387,6 @@ export const layer: Layer.Layer<
             targetThreadId: projection.thread.id,
             type: "provider_resume_fallback",
           });
-          const carryStoppedBefore = yield* ContextHandoffService.readCarryStoppedRunIds(
-            projectionStore,
-            projection.thread.id,
-            projection.runs.filter((source) => source.ordinal < run.ordinal),
-          );
           const createdAt = yield* DateTime.now;
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
@@ -1420,7 +1409,7 @@ export const layer: Layer.Layer<
                   )
                 : []),
               // Rolled-back turns, including those a rewind to a reply archived, left the conversation.
-              // A stopped request was never sent; Resume sends it as the request, not history.
+              // Resume sends its source's unsent message as the request, not history.
               ...(yield* projectionStore.getTurnStartHistory(input.threadId)).filter((item) =>
                 item.runId === null
                   ? rewind === undefined
@@ -1430,7 +1419,6 @@ export const layer: Layer.Layer<
                       item.contextHandoffId === rewindSummaryFor(providerThread)?.id
                     ) &&
                     !archivedRunIds?.has(item.runId) &&
-                    !carryStoppedBefore.has(item.runId) &&
                     item.runId !== resumeSource?.id &&
                     projection.runs.some(
                       (source) =>

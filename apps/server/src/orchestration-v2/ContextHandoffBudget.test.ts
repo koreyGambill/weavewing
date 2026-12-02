@@ -34,7 +34,6 @@ import {
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ContextHandoffDoesNotFitError } from "@t3tools/provider-core/server/failure";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -691,50 +690,32 @@ describe("handoff delivery", () => {
     }),
   );
 
-  it.effect("fails a whole carry that does not fit and reports it on its handoff row", () =>
+  it.effect.each([
+    { label: "does not fit", window: 128_000, stored: longThread },
+    {
+      label: "names an item no longer readable",
+      window: 1_000_000,
+      stored: longThread.filter((item) => item.id !== "item:5:command"),
+    },
+  ])("carries messages first and says so on its row when whole $label", ({ window, stored }) =>
     Effect.gen(function* () {
       const reported: Array<OrchestrationV2HandoffCarry> = [];
-      const error = yield* deliverLongThread({
-        modelContextWindow: 128_000,
-        storedItems: longThread,
+      const { context } = yield* deliverLongThread({
+        modelContextWindow: window,
+        storedItems: stored,
         carry: { mode: "whole" },
         reported,
-      }).pipe(Effect.flip);
-      assert.instanceOf(error, ContextHandoffDoesNotFitError);
+      });
+      // The same ranking Messages first uses keeps the newest exchange and the first request.
+      for (const kept of ["ASK-701 ", "ANSWER-701 ", "ASK-0 "]) assert.include(context, kept);
+      assert.lengthOf(reported, 1);
       assert.deepInclude(reported[0], {
         mode: "whole",
         coveredItems: 2106,
-        failure: "does_not_fit",
+        fellBack: true,
       });
       assert.isAbove(reported[0]!.omittedItems ?? 0, 0);
-      const { context } = yield* deliverLongThread({
-        modelContextWindow: 1_000_000,
-        storedItems: longThread,
-        carry: { mode: "whole" },
-      });
-      assert.include(context, "Selected 2106 intact items; omitted 0 items.");
-    }),
-  );
-
-  it.effect("stops a whole carry when a covered item can no longer be read", () =>
-    Effect.gen(function* () {
-      const reported: Array<OrchestrationV2HandoffCarry> = [];
-      const error = yield* deliverLongThread({
-        modelContextWindow: 1_000_000,
-        storedItems: longThread.filter((item) => item.id !== "item:5:command"),
-        carry: { mode: "whole" },
-        reported,
-      }).pipe(Effect.flip);
-      assert.instanceOf(error, ContextHandoffDoesNotFitError);
-      assert.deepEqual(reported, [
-        {
-          mode: "whole",
-          coveredItems: 2106,
-          omittedItems: 1,
-          omittedToolItems: 0,
-          failure: "does_not_fit",
-        },
-      ]);
+      assert.isAbove(reported[0]!.estimatedTokens ?? 0, 0);
     }),
   );
 

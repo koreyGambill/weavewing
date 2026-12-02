@@ -955,7 +955,7 @@ describe("context carry", () => {
     expect(() =>
       decodeOrchestrationV2TurnItemJson({
         ...handoffItem,
-        carry: { mode: "whole", coveredItems: 214, failure: "timed_out" },
+        carry: { mode: "whole", coveredItems: 214, fellBack: false },
       }),
     ).toThrow();
   });
