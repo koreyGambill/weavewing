@@ -230,7 +230,8 @@ is marked stale. A section whose source is missing, unreadable or too slow says
 - **Scheduler**: from Sparkwing's queue (`sparkwing queue list`). **Outside the
   scheduler** is Sparkwing's estimate: the CPU it measured outside admitted jobs,
   divided by that plus the CPU admitted jobs used, dated when Sparkwing measured it.
-  It reads not measured until Sparkwing has sampled every admitted job. **Used by
+  It reads not measured until Sparkwing has sampled every admitted job and
+  attributed external CPU cleanly. **Used by
   admitted jobs** is their CPU when last sampled, **Reserved by leases** the cores
   their leases hold, and **Waiting** the jobs that asked for cores and wait for
   admission. The controller's status is checked right before the queue is read,

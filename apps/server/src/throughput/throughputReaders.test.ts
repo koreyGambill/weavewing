@@ -62,7 +62,17 @@ describe("percentile", () => {
 
 describe("the scheduler's CPU split", () => {
   const queue = {
-    resources: [{ key: "cores", capacity: 16, held: 5.25, external: 6 }],
+    resources: [
+      {
+        key: "cores",
+        capacity: 16,
+        held: 5.25,
+        reserved: 2,
+        external: 6,
+        external_source: "measured",
+        available: 2.75,
+      },
+    ],
     holders: [
       { usage: { cpu_measured: true, current_cpu_cores: 1.5 } },
       { usage: { cpu_measured: true, current_cpu_cores: 0.5 } },
@@ -72,7 +82,7 @@ describe("the scheduler's CPU split", () => {
   };
 
   it("reads leases, sampled use, the outside estimate and its age", () => {
-    expect(parseSchedulerQueue(JSON.stringify(queue))).toEqual({
+    expect(parseSchedulerQueue(JSON.stringify(queue))).toMatchObject({
       scheduler: {
         capacityCores: 16,
         heldCores: 5.25,
@@ -89,32 +99,84 @@ describe("the scheduler's CPU split", () => {
 
   it("divides Sparkwing's outside estimate by its own admitted and outside total", () => {
     const reading = parseSchedulerQueue(JSON.stringify(queue));
-    expect(reading && cpuShare(reading.scheduler)).toEqual({
+    expect(reading && cpuShare(reading)).toEqual({
       share: 0.75,
       admittedCores: 2,
       externalCores: 6,
     });
   });
 
-  it("is not measured while a holder has no sample, without an outside figure, or with no CPU", () => {
+  it("treats an omitted external field with external_source measured as a measured zero", () => {
+    const measuredZero = parseSchedulerQueue(
+      JSON.stringify({
+        ...queue,
+        resources: [
+          {
+            key: "cores",
+            capacity: 16,
+            held: 5.25,
+            reserved: 2,
+            external_source: "measured",
+            available: 8.75,
+          },
+        ],
+      }),
+    );
+    expect(measuredZero?.scheduler.externalCores).toBe(0);
+    expect(measuredZero && cpuShare(measuredZero)).toEqual({
+      share: 0,
+      admittedCores: 2,
+      externalCores: 0,
+    });
+  });
+
+  it("refuses to report an outside share when external_source is unattributed", () => {
+    const unattributed = parseSchedulerQueue(
+      JSON.stringify({
+        ...queue,
+        resources: [
+          {
+            key: "cores",
+            capacity: 16,
+            held: 4,
+            reserved: 2,
+            external: 2,
+            external_source: "unattributed",
+            available: 8,
+          },
+        ],
+      }),
+    );
+    expect(unattributed?.scheduler.externalCores).toBeNull();
+    expect(unattributed && cpuShare(unattributed)).toBe("unattributed");
+  });
+
+  it("is not measured while a holder has no sample, when unmeasured or unknown, or with no CPU", () => {
     const unsampled = parseSchedulerQueue(
       JSON.stringify({ ...queue, holders: [...queue.holders, { usage: { cpu_measured: false } }] }),
     );
-    expect(unsampled && cpuShare(unsampled.scheduler)).toBe("incomplete");
+    expect(unsampled && cpuShare(unsampled)).toBe("incomplete");
     const noUsage = parseSchedulerQueue(JSON.stringify({ ...queue, holders: [{}] }));
-    expect(noUsage && cpuShare(noUsage.scheduler)).toBe("incomplete");
-    const noExternal = parseSchedulerQueue(
+    expect(noUsage && cpuShare(noUsage)).toBe("incomplete");
+    const unmeasured = parseSchedulerQueue(
+      JSON.stringify({
+        ...queue,
+        resources: [{ key: "cores", capacity: 16, held: 0, external_source: "unmeasured" }],
+      }),
+    );
+    expect(unmeasured && cpuShare(unmeasured)).toBe("no-external");
+    const olderDaemon = parseSchedulerQueue(
       JSON.stringify({ ...queue, resources: [{ key: "cores", capacity: 16, held: 0 }] }),
     );
-    expect(noExternal && cpuShare(noExternal.scheduler)).toBe("no-external");
+    expect(olderDaemon && cpuShare(olderDaemon)).toBe("no-external");
     const idle = parseSchedulerQueue(
       JSON.stringify({
         ...queue,
         holders: [],
-        resources: [{ key: "cores", capacity: 16, held: 0, external: 0 }],
+        resources: [{ key: "cores", capacity: 16, held: 0, external_source: "measured" }],
       }),
     );
-    expect(idle && cpuShare(idle.scheduler)).toBe("no-cpu");
+    expect(idle && cpuShare(idle)).toBe("no-cpu");
   });
 });
 

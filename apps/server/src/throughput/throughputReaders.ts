@@ -29,7 +29,10 @@ const QueueSnapshot = Schema.Struct({
       key: Schema.String,
       capacity: Schema.Number,
       held: Schema.Number,
+      reserved: Schema.optional(Schema.NullOr(Schema.Number)),
       external: Schema.optional(Schema.NullOr(Schema.Number)),
+      external_source: Schema.optional(Schema.NullOr(Schema.String)),
+      available: Schema.optional(Schema.NullOr(Schema.Number)),
     }),
   ),
   holders: Schema.optional(
@@ -51,9 +54,17 @@ const QueueSnapshot = Schema.Struct({
 });
 const decodeQueueSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(QueueSnapshot));
 
-/** One queue snapshot and how old Sparkwing's external measurement in it was. */
+/**
+ * How Sparkwing produced the cores row's `external` reading: `measured` (or another future named
+ * host-reading source), `unattributed` (host reading still includes some admitted jobs' CPU),
+ * `unmeasured` (host sampler failed), or `unknown` (older daemon with empty `external_source`).
+ */
+export type ExternalSourceStatus = "measured" | "unattributed" | "unmeasured" | "unknown";
+
+/** One queue snapshot, its external-CPU attribution status, and how old that measurement was. */
 export interface QueueReading {
   readonly scheduler: ThroughputScheduler;
+  readonly externalStatus: ExternalSourceStatus;
   readonly measurementAgeMs: number | null;
 }
 
@@ -68,6 +79,29 @@ export function parseSchedulerQueue(stdout: string): QueueReading | null {
     0,
   );
   const age = snapshot.external_measurement_age_ms;
+  const rawSource = typeof cores.external_source === "string" ? cores.external_source.trim() : "";
+  let externalStatus: ExternalSourceStatus;
+  let externalCores: number | null;
+  if (rawSource === "") {
+    externalStatus = "unknown";
+    externalCores = null;
+  } else if (rawSource === "unmeasured") {
+    externalStatus = "unmeasured";
+    externalCores = null;
+  } else if (rawSource === "unattributed") {
+    externalStatus = "unattributed";
+    externalCores = null;
+  } else if (cores.external === undefined) {
+    // Go's `omitempty` omits a measured zero on the wire when `external_source` stands behind it.
+    externalStatus = "measured";
+    externalCores = 0;
+  } else if (typeof cores.external === "number" && Number.isFinite(cores.external)) {
+    externalStatus = "measured";
+    externalCores = Math.max(0, cores.external);
+  } else {
+    externalStatus = "unmeasured";
+    externalCores = null;
+  }
   return {
     scheduler: {
       capacityCores: Math.max(0, cores.capacity),
@@ -78,32 +112,36 @@ export function parseSchedulerQueue(stdout: string): QueueReading | null {
         (holder) =>
           holder.usage?.cpu_measured === true && typeof holder.usage.current_cpu_cores === "number",
       ),
-      externalCores:
-        typeof cores.external === "number" && Number.isFinite(cores.external)
-          ? Math.max(0, cores.external)
-          : null,
+      externalCores,
       waiting: snapshot.waiters?.length ?? 0,
     },
+    externalStatus,
     measurementAgeMs: typeof age === "number" && Number.isFinite(age) && age >= 0 ? age : null,
   };
 }
 
 /** Why Sparkwing's CPU split cannot be divided into a share. */
-export type CpuShareGap = "incomplete" | "no-external" | "no-cpu";
+export type CpuShareGap = "incomplete" | "unattributed" | "no-external" | "no-cpu";
 
 /**
  * Sparkwing's estimate of the CPU outside admitted jobs, from its own admitted and external
- * figures only; never mixed with another sampler's busy CPU.
+ * figures only; never mixed with another sampler's busy CPU and never computed from an
+ * unattributed host reading that still carries Sparkwing jobs' CPU.
  */
-export function cpuShare(scheduler: ThroughputScheduler): ThroughputCpuShare | CpuShareGap {
-  if (!scheduler.admittedMeasured) return "incomplete";
-  if (scheduler.externalCores === null) return "no-external";
-  const total = scheduler.admittedCores + scheduler.externalCores;
+export function cpuShare(
+  reading: Pick<QueueReading, "scheduler" | "externalStatus">,
+): ThroughputCpuShare | CpuShareGap {
+  if (reading.externalStatus === "unattributed") return "unattributed";
+  if (!reading.scheduler.admittedMeasured) return "incomplete";
+  if (reading.externalStatus !== "measured" || reading.scheduler.externalCores === null) {
+    return "no-external";
+  }
+  const total = reading.scheduler.admittedCores + reading.scheduler.externalCores;
   if (!(total > 0)) return "no-cpu";
   return {
-    share: scheduler.externalCores / total,
-    admittedCores: scheduler.admittedCores,
-    externalCores: scheduler.externalCores,
+    share: reading.scheduler.externalCores / total,
+    admittedCores: reading.scheduler.admittedCores,
+    externalCores: reading.scheduler.externalCores,
   };
 }
 

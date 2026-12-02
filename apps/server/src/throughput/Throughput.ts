@@ -516,7 +516,7 @@ const make = Effect.gen(function* () {
       share = { ...gap, source: SOURCE.cpuShare };
     } else {
       scheduler = measured(SOURCE.scheduler, now, reading.scheduler);
-      const estimate = cpuShare(reading.scheduler);
+      const estimate = cpuShare(reading);
       const sampledAt = now - (reading.measurementAgeMs ?? 0);
       share =
         typeof estimate !== "string"
@@ -527,6 +527,8 @@ const make = Effect.gen(function* () {
               estimate,
               {
                 incomplete: "Sparkwing has not yet sampled every admitted job's CPU.",
+                unattributed:
+                  "Sparkwing's outside-CPU reading includes some of its own jobs' CPU, so the outside share cannot be separated.",
                 "no-external": "Sparkwing reported no figure for CPU outside admitted jobs.",
                 "no-cpu": "Sparkwing measured no CPU use to divide.",
               }[estimate],

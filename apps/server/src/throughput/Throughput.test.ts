@@ -40,7 +40,17 @@ const iso = (at: number) => new Date(at).toISOString();
 const RUNNING: Reply = { stdout: JSON.stringify({ state: "running" }) };
 const QUEUE: Reply = {
   stdout: JSON.stringify({
-    resources: [{ key: "cores", capacity: 16, held: 4, external: 6 }],
+    resources: [
+      {
+        key: "cores",
+        capacity: 16,
+        held: 4,
+        reserved: 2,
+        external: 6,
+        external_source: "measured",
+        available: 4,
+      },
+    ],
     holders: [{ usage: { cpu_measured: true, current_cpu_cores: 2 } }],
     waiters: [{}],
     external_measurement_age_ms: 4_000,
@@ -285,7 +295,17 @@ describe("Throughput", () => {
       {
         queue: {
           stdout: JSON.stringify({
-            resources: [{ key: "cores", capacity: 16, held: 2, external: 6 }],
+            resources: [
+              {
+                key: "cores",
+                capacity: 16,
+                held: 2,
+                reserved: 2,
+                external: 6,
+                external_source: "measured",
+                available: 6,
+              },
+            ],
             holders: [{ usage: { cpu_measured: false } }],
           }),
         },
@@ -297,6 +317,67 @@ describe("Throughput", () => {
           expect(summary.cpuShare).toMatchObject({ status: "not-measured", reason: "incomplete" });
         }),
     ),
+  );
+
+  it.effect("reads an unattributed external sample as not measured and a measured zero as 0%", () =>
+    Effect.gen(function* () {
+      yield* withThroughput(
+        {
+          queue: {
+            stdout: JSON.stringify({
+              resources: [
+                {
+                  key: "cores",
+                  capacity: 16,
+                  held: 4,
+                  reserved: 2,
+                  external: 2,
+                  external_source: "unattributed",
+                  available: 8,
+                },
+              ],
+              holders: [{ usage: { cpu_measured: true, current_cpu_cores: 2 } }],
+            }),
+          },
+        },
+        (service) =>
+          Effect.gen(function* () {
+            const summary = yield* summarize(service);
+            expect(summary.scheduler.status).toBe("measured");
+            expect(summary.cpuShare).toMatchObject({
+              status: "not-measured",
+              reason: "unattributed",
+            });
+          }),
+      );
+      yield* withThroughput(
+        {
+          queue: {
+            stdout: JSON.stringify({
+              resources: [
+                {
+                  key: "cores",
+                  capacity: 16,
+                  held: 4,
+                  reserved: 2,
+                  external_source: "measured",
+                  available: 10,
+                },
+              ],
+              holders: [{ usage: { cpu_measured: true, current_cpu_cores: 2 } }],
+            }),
+          },
+        },
+        (service) =>
+          Effect.gen(function* () {
+            const summary = yield* summarize(service);
+            expect(summary.cpuShare).toMatchObject({
+              status: "measured",
+              data: { share: 0, admittedCores: 2, externalCores: 0 },
+            });
+          }),
+      );
+    }),
   );
 
   it.effect("reads unrecognized output as not measured", () =>
