@@ -185,11 +185,9 @@ export type JournalGap =
 const SKIPPED_JOURNAL_STDERR = /Skipped\s+(\d+)\s+unreadable journal records\./;
 
 /**
- * Parses `sparkwing daemon events --kind grant,release -o json`. Its last line must be the page
- * record, and stderr must not report unreadable records Sparkwing discarded before emitting JSON.
- * An empty page cannot distinguish a quiet day from an empty Sparkwing home or missing journal,
- * so zero records reads as `no-records`. A grant or release without its lease or time is skipped
- * and counted.
+ * Parses `sparkwing daemon events --kind grant,release -o json`: the last line is the page record,
+ * and a stderr report of discarded records reads as `skipped-records`. An empty page can't tell a
+ * quiet day from a missing journal, so it reads as `no-records`; incomplete records are counted.
  */
 export function parseJournal(
   stdout: string,

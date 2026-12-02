@@ -1108,7 +1108,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   );
   const { stack, screen } = await mountApp([threadWithHistory("covered-throughput", 1)], 1280);
   await using _app = stack;
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  using _timers = fakeTimers();
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(toolbar.getByRole("button", { name: "Throughput", exact: true }));
