@@ -1431,6 +1431,57 @@ const siblingEnvironments = Effect.fn("test.siblingEnvironments")(function* (mac
   };
 });
 
+/**
+ * Xwing environments in the laptop's folder, each holding checkouts with an uncommitted edit, and
+ * one command per environment that works in it.
+ */
+const liveEnvironments = Effect.fn("test.liveEnvironments")(function* (
+  machines: Machines,
+  shape: ReadonlyArray<{ readonly number: number; readonly repositories: number }>,
+) {
+  const path = yield* Path.Path;
+  const catalog: Array<XwingEnvironmentSummary> = [];
+  const commands: Array<string> = [];
+  for (const { number, repositories } of shape) {
+    const root = path.join(machines.laptopHome, ".xwing", "envs", String(number));
+    const checkouts = [];
+    for (let index = 0; index < repositories; index++) {
+      const checkout = path.join(root, `repo-${index}`);
+      const branch = `live-${number}-${index}`;
+      yield* git(
+        machines.laptopRepo,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        branch,
+        checkout,
+        "origin/main",
+      );
+      yield* write(path.join(checkout, "README.md"), `hello from ${branch}\n`);
+      checkouts.push({
+        name: `repo-${index}`,
+        sourcePath: machines.laptopRepo,
+        path: checkout,
+        branch,
+        present: true,
+      });
+    }
+    catalog.push({
+      id: XwingEnvironmentId.make(`0${number}abcd`),
+      number,
+      name: String(number),
+      status: "active",
+      rootPath: root,
+      createdAt: now,
+      updatedAt: now,
+      repositories: checkouts,
+    });
+    commands.push(`cd ${root}/repo-0 && git status`);
+  }
+  return { catalog, commands };
+});
+
 const noticeOn = Effect.fn("test.noticeOn")(function* (
   box: Context.Context<ProjectionStore.ProjectionStoreV2>,
   threadId: ThreadId,
@@ -1835,6 +1886,43 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         yield* noticeOn(box, moved.targetThreadId),
         "environments 2064, 971, 973, 974, which stay there",
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses 11 sibling environments with work before stopping the thread", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const xwing = yield* liveEnvironments(
+        machines,
+        Array.from({ length: 11 }, (_, index) => ({ number: 900 + index, repositories: 1 })),
+      );
+      const { peer } = yield* serveBox(machines, workspaceCapable, []);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        xwing,
+        running: true,
+      });
+
+      const refusal = yield* laptopSide.move({ stopFirst: true }).pipe(Effect.flip);
+
+      assert.include(refusal.message, "11 other Xwing environments");
+      assert.notInclude(refusal.message, "already stopped");
+      assert.deepStrictEqual(dispatched, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses a sibling environment with work in 21 repositories", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const xwing = yield* liveEnvironments(machines, [{ number: 950, repositories: 21 }]);
+      const { peer } = yield* serveBox(machines, workspaceCapable, []);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, { xwing });
+
+      const refusal = yield* laptopSide.move().pipe(Effect.flip);
+
+      assert.include(refusal.message, "in 21 repositories, more than the 20");
+      assert.deepStrictEqual(dispatched, []);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

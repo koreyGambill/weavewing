@@ -1229,6 +1229,13 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const outsideWritesOf = (projection: OrchestrationV2ThreadProjection) =>
+    EvidenceTransfer.threadOutsideWrites({
+      items: projection.visibleTurnItems,
+      home,
+      ownEnvironments: ownEnvironments(projection.thread),
+    });
+
   /**
    * The other Xwing environments the thread worked in, captured here: those with unpushed or
    * uncommitted work travel, and the rest, with any whose work cannot travel, are listed.
@@ -1269,19 +1276,18 @@ const make = Effect.gen(function* () {
             ]
           : [],
       );
+      if (carried.length > THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX) {
+        return yield* refused(
+          `Xwing environment ${id} holds unpushed or uncommitted work in ${carried.length} repositories, more than the ${THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX} one handoff carries. Push or finish the work in some of them, then try again.`,
+        );
+      }
       if (
         carried.length === 0 ||
-        carried.length > THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX ||
         environment.repositories.some((repository) => repository.problem !== undefined)
       ) {
         listedHere.push(id);
       }
-      if (carried.length > 0) {
-        live.push({
-          environment,
-          repositories: carried.slice(0, THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX),
-        });
-      }
+      if (carried.length > 0) live.push({ environment, repositories: carried });
     }
     if (live.length > THREAD_HANDOFF_SIBLINGS_MAX) {
       return yield* refused(
@@ -1314,11 +1320,7 @@ const make = Effect.gen(function* () {
     const captured = yield* transfer
       .capture({ cwd: plan.checkout, remote: plan.remote, sourceThreadId: thread.id })
       .pipe(Effect.mapError(fromCaptureError));
-    const outside = EvidenceTransfer.threadOutsideWrites({
-      items: projection.visibleTurnItems,
-      home,
-      ownEnvironments: ownEnvironments(thread),
-    });
+    const outside = outsideWritesOf(projection);
     const packed = yield* evidence
       .pack(outside.evidenceFolders)
       .pipe(
@@ -1584,6 +1586,10 @@ const make = Effect.gen(function* () {
               if ("refused" in acceptance.workspace) {
                 return yield* conversationOnly(acceptance.workspace.refused);
               }
+            }
+            if (stoppable && workspacePlan !== null) {
+              // Counted before the stop, so a thread past the limits is refused still running.
+              yield* Effect.scoped(collectSiblings(outsideWritesOf(projection).otherEnvironments));
             }
             if (stoppable) {
               ({ snapshotSequence, projection } = yield* stopForHandoff(
@@ -2302,6 +2308,8 @@ const make = Effect.gen(function* () {
     ) {
       return yield* conversationOnlyImported();
     }
+    // The conversation's own blobs are reserved first, so optional ones never crowd them out.
+    const conversationLinks = yield* historyLink;
     const uploads = yield* Effect.forEach(workspace.blobs, issue);
     // The session and sibling environments are optional, so links they cannot have, such as
     // over the link's quota, refuse only them.
@@ -2325,7 +2333,7 @@ const make = Effect.gen(function* () {
     return {
       accepted: true,
       ...named,
-      ...(yield* historyLink),
+      ...conversationLinks,
       workspace: {
         uploads,
         ...(nativeSession !== undefined && { nativeSession }),
