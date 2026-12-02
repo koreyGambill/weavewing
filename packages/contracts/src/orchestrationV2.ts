@@ -3860,6 +3860,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runtimeMode: RuntimeMode,
   }),
+  /** Sets the runtime mode and restarts a running turn under it; an idle thread only saves it. */
+  Schema.Struct({
+    type: Schema.Literal("thread.runtime-mode.apply"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runtimeMode: RuntimeMode,
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),
     commandId: CommandId,
@@ -3918,6 +3925,8 @@ export const OrchestrationV2Command = Schema.Union([
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+    /** A runtime mode the sender changed; set on the thread first, restarting a running turn with this message. */
+    runtimeMode: Schema.optional(RuntimeMode),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
         parentRunId: RunId,

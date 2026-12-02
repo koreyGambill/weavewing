@@ -75,6 +75,7 @@ import {
   ProviderInstanceId,
   ProviderInteractionMode,
   isRuntimeModeAbove,
+  RUNTIME_MODE_LABELS,
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
   type ProviderSessionId,
@@ -782,6 +783,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.title.regeneration.complete":
     case "thread.workspace.select":
     case "thread.runtime-mode.set":
+    case "thread.runtime-mode.apply":
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
     case "provider-session.detach":
@@ -8355,6 +8357,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     return thread;
+  });
+
+  /** The run a runtime mode change restarts: one whose provider turn is still running. */
+  const activeRunForRuntimeModeChange = Effect.fn("Orchestrator.activeRunForRuntimeModeChange")(
+    function* (command: Extract<OrchestrationV2Command, { readonly threadId: ThreadId }>) {
+      const { run, providerTurn } = yield* projectionStore
+        .getRunningTurnContext(command.threadId)
+        .pipe(mapDispatchError(command));
+      return providerTurn === undefined ? undefined : run;
+    },
+  );
+
+  /**
+   * Sets the runtime mode a message carries on its thread before the message. A running turn
+   * restarts with the message, so a wider or a narrower mode takes effect at once.
+   */
+  const applyRuntimeModeToMessage = Effect.fn("Orchestrator.applyRuntimeModeToMessage")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    if (command.runtimeMode === undefined) return command;
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(mapDispatchError(command));
+    if (command.runtimeMode === thread.runtimeMode) return command;
+    yield* dispatchThreadMutation(
+      {
+        type: "thread.runtime-mode.set",
+        commandId: command.commandId,
+        threadId: command.threadId,
+        runtimeMode: command.runtimeMode,
+      },
+      events,
+      effects,
+    );
+    const running = yield* activeRunForRuntimeModeChange(command);
+    return running === undefined
+      ? command
+      : { ...command, dispatchMode: { type: "restart_active" as const, targetRunId: running.id } };
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -17736,6 +17778,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.tool-overrides.set":
         yield* dispatchThreadToolOverridesSet(command, events, effects);
         break;
+      case "thread.runtime-mode.apply": {
+        const { runtimeMode } = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (runtimeMode === command.runtimeMode) break;
+        const running = yield* activeRunForRuntimeModeChange(command);
+        if (running === undefined) {
+          yield* dispatchThreadMutation(
+            { ...command, type: "thread.runtime-mode.set" },
+            events,
+            effects,
+          );
+          break;
+        }
+        const continuation = yield* applyRuntimeModeToMessage(
+          {
+            type: "message.dispatch",
+            origin: { kind: "system", event: "access level change" },
+            commandId: command.commandId,
+            threadId: command.threadId,
+            messageId: MessageId.make(`message:access-level-change:${command.commandId}`),
+            text: `Your access level is now ${RUNTIME_MODE_LABELS[command.runtimeMode]}, so this turn restarted under it. Continue the task.`,
+            attachments: [],
+            runtimeMode: command.runtimeMode,
+            dispatchMode: { type: "restart_active", targetRunId: running.id },
+            createdBy: "user",
+            creationSource: "server",
+          },
+          events,
+          effects,
+        );
+        cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
+        break;
+      }
       case "message.dispatch": {
         if (command.advisoryOnly) yield* assertAdvisory(command);
         if (command.idleCheckin) yield* assertIdleCheckin(command);
@@ -17744,14 +17820,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.guestMessageId === undefined
             ? undefined
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
-        const dispatched =
+        const dispatched = yield* applyRuntimeModeToMessage(
           guestSend === undefined
             ? withoutGuestAttribution(command)
             : {
                 ...command,
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
-              };
+              },
+          events,
+          effects,
+        );
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
@@ -18304,11 +18383,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "queue.resume" ||
       command.type === "queued-run.start" ||
-      (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
+      ((command.type === "thread.runtime-mode.set" ||
+        command.type === "thread.runtime-mode.apply") &&
+        runtimeModeCeiling !== undefined)
     ) {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
+          userStarted:
+            command.type !== "thread.runtime-mode.set" &&
+            command.type !== "thread.runtime-mode.apply",
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );

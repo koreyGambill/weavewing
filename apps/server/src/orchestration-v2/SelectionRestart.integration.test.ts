@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ProviderSession,
@@ -15,6 +16,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   type RunId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -72,14 +74,20 @@ interface RestartAdapterState {
   readonly opened: ReadonlyArray<{
     readonly model: string | null;
     readonly cwd: string | null;
+    readonly runtimeMode: RuntimeMode;
   }>;
   readonly started: ReadonlyArray<{
     readonly model: string;
     readonly cwd: string | null;
     readonly attemptId: string;
+    readonly runtimeMode: RuntimeMode;
+    readonly text: string;
+    readonly providerSessionId: string;
   }>;
   readonly closedSessionCount: number;
   readonly failedReplacementOpen: boolean;
+  /** Reported by the session as background work it would lose on release. */
+  readonly backgroundWork?: boolean;
 }
 
 function makeRestartAdapter(
@@ -113,6 +121,7 @@ function makeRestartAdapter(
                 {
                   model: sessionInput.modelSelection.model,
                   cwd: sessionInput.runtimePolicy.cwd,
+                  runtimeMode: sessionInput.runtimePolicy.runtimeMode,
                 },
               ],
             },
@@ -187,6 +196,9 @@ function makeRestartAdapter(
           providerSessionId: sessionInput.providerSessionId,
           providerSession,
           events: Stream.fromQueue(events),
+          hasPendingBackgroundWork: Ref.get(state).pipe(
+            Effect.map((current) => current.backgroundWork === true),
+          ),
           ensureThread: (threadInput) =>
             Effect.gen(function* () {
               const createdAt = yield* DateTime.now;
@@ -223,6 +235,9 @@ function makeRestartAdapter(
                     model: input.modelSelection.model,
                     cwd: input.runtimePolicy.cwd,
                     attemptId: input.attemptId,
+                    runtimeMode: input.runtimePolicy.runtimeMode,
+                    text: input.message.text,
+                    providerSessionId: sessionInput.providerSessionId,
                   },
                 ],
               }));
@@ -1105,4 +1120,234 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
         assert.deepEqual(messages, ["first", "second", "third"]);
       }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)));
     }),
+);
+
+const fixedModeCapabilities: OrchestrationV2ProviderCapabilities = {
+  ...exclusiveCapabilities,
+  sessions: { ...exclusiveCapabilities.sessions, supportsRuntimeModeSwitchInSession: false },
+};
+
+interface SendFields {
+  readonly model?: string;
+  readonly text?: string;
+  readonly runtimeMode?: RuntimeMode;
+  readonly dispatchMode?: { readonly type: "start_immediately" | "queue_after_active" };
+}
+
+/** A full-access thread on the restart adapter: its turns on `initialSelection` keep running. */
+const runtimeModeScenario = Effect.fn("SelectionRestartTest.runtimeModeScenario")(function* (
+  name: string,
+  capabilities: OrchestrationV2ProviderCapabilities,
+) {
+  const cwd = yield* checkpointWorkspace(`runtime-mode-${name}`);
+  const threadId = ThreadId.make(`thread:runtime-mode-${name}`);
+  const state = yield* Ref.make<RestartAdapterState>({
+    activeTurn: null,
+    opened: [],
+    started: [],
+    closedSessionCount: 0,
+    failedReplacementOpen: false,
+  });
+  const layer = ProviderReplayHarness.layerWithRegistry(
+    { name: `runtime-mode-${name}` },
+    ProviderAdapterRegistry.layerSingle(makeRestartAdapter(state, capabilities)),
+  );
+  const create = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`command:runtime-mode-${name}:create`),
+      threadId,
+      projectId: ProjectId.make("project:runtime-mode"),
+      title: "Runtime mode change",
+      modelSelection: initialSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: cwd,
+    });
+  });
+  const send = (key: string, fields: SendFields = {}) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`command:runtime-mode-${name}:${key}`),
+        threadId,
+        messageId: MessageId.make(`message:runtime-mode-${name}:${key}`),
+        text: fields.text ?? key,
+        attachments: [],
+        modelSelection: {
+          instanceId: providerInstanceId,
+          model: fields.model ?? initialSelection.model,
+        },
+        ...(fields.runtimeMode === undefined ? {} : { runtimeMode: fields.runtimeMode }),
+        dispatchMode: fields.dispatchMode ?? { type: "start_immediately" },
+      });
+      yield* worker.drain();
+    });
+  const applyMode = (runtimeMode: RuntimeMode) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.apply",
+        commandId: CommandId.make(`command:runtime-mode-${name}:apply:${runtimeMode}`),
+        threadId,
+        runtimeMode,
+      });
+      yield* worker.drain();
+    });
+  /** Runs `action`, then waits for the first later event that matches. */
+  const until = <X, Y, Z>(
+    matches: (event: OrchestrationV2DomainEvent) => boolean,
+    action: Effect.Effect<X, Y, Z>,
+  ) =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const running = yield* eventSink
+        .stream({ threadId, afterSequence: yield* eventSink.latestSequence({ threadId }) })
+        .pipe(
+          Stream.map((stored) => stored.event),
+          Stream.filter(matches),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* action;
+      yield* Fiber.join(running);
+      yield* worker.drain();
+    });
+  const untilTurnRuns = <X, Y, Z>(action: Effect.Effect<X, Y, Z>) =>
+    until(
+      (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      action,
+    );
+  const projection = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return yield* orchestrator.getThreadProjection(threadId);
+  });
+  return { layer, state, create, send, applyMode, until, untilTurnRuns, projection };
+});
+
+it.live("applying an access level to an idle thread saves it without starting a turn", () =>
+  Effect.gen(function* () {
+    const scenario = yield* runtimeModeScenario("idle", pooledCapabilities);
+    const after = yield* Effect.gen(function* () {
+      yield* scenario.create;
+      yield* scenario.applyMode("approval-required");
+      return yield* scenario.projection;
+    }).pipe(Effect.provide(scenario.layer));
+    assert.equal(after.thread.runtimeMode, "approval-required");
+    assert.deepEqual(after.runs, []);
+  }),
+);
+
+it.live.each([
+  { name: "switches in place", capabilities: pooledCapabilities, reopened: false },
+  { name: "reopens its session", capabilities: fixedModeCapabilities, reopened: true },
+] as const)(
+  "applying a narrower access level restarts the running turn under it when the provider $name",
+  ({ name, capabilities, reopened }) =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario(`restart-${reopened}`, capabilities);
+      const [after, captured] = yield* Effect.gen(function* () {
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        yield* scenario.untilTurnRuns(scenario.applyMode("approval-required"));
+        return [yield* scenario.projection, yield* Ref.get(scenario.state)] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(after.thread.runtimeMode, "approval-required", name);
+      assert.deepEqual(
+        after.providerTurns.map((turn) => turn.status),
+        ["interrupted", "running"],
+      );
+      assert.deepEqual(
+        captured.started.map((turn) => turn.runtimeMode),
+        ["full-access", "approval-required"],
+      );
+      assert.include(captured.started[1]?.text, "Supervised");
+      // The continuation resumes the same native conversation through the same provider session.
+      assert.lengthOf(after.providerThreads, 1);
+      assert.equal(captured.started[0]?.providerSessionId, captured.started[1]?.providerSessionId);
+      assert.deepEqual(
+        captured.opened.map((open) => open.runtimeMode),
+        reopened ? ["full-access", "approval-required"] : ["full-access"],
+      );
+      assert.equal(captured.closedSessionCount, reopened ? 1 : 0);
+      assert.equal(after.runs.at(-1)?.runtimeMode, "approval-required");
+      assert.isTrue(
+        after.messages.some(
+          (message) =>
+            message.origin?.kind === "system" && message.origin.event === "access level change",
+        ),
+      );
+    }),
+);
+
+it.live("a message carrying a changed access level restarts the running turn with it", () =>
+  Effect.gen(function* () {
+    const scenario = yield* runtimeModeScenario("message", pooledCapabilities);
+    const after = yield* Effect.gen(function* () {
+      yield* scenario.create;
+      yield* scenario.untilTurnRuns(scenario.send("first"));
+      yield* scenario.untilTurnRuns(
+        scenario.send("narrower", {
+          text: "Keep going, but ask first.",
+          runtimeMode: "approval-required",
+          dispatchMode: { type: "queue_after_active" },
+        }),
+      );
+      return yield* scenario.projection;
+    }).pipe(Effect.provide(scenario.layer));
+    const captured = yield* Ref.get(scenario.state);
+
+    assert.equal(after.thread.runtimeMode, "approval-required");
+    assert.deepEqual(
+      captured.started.map((turn) => [turn.runtimeMode, turn.text]),
+      [
+        ["full-access", "first"],
+        ["approval-required", "Keep going, but ask first."],
+      ],
+    );
+  }),
+);
+
+it.live("refuses to start a turn on a session opened at another access level", () =>
+  Effect.gen(function* () {
+    const scenario = yield* runtimeModeScenario("refuse", fixedModeCapabilities);
+    const after = yield* Effect.gen(function* () {
+      yield* scenario.create;
+      yield* scenario.until(
+        (event) => event.type === "run.updated" && event.payload.status === "completed",
+        scenario.send("first", { model: seedSelection.model }),
+      );
+      yield* scenario.applyMode("approval-required");
+      // Work the release would end appears after the change, so the session cannot reopen.
+      yield* Ref.update(scenario.state, (current) => ({ ...current, backgroundWork: true }));
+      yield* scenario.until(
+        (event) => event.type === "run.updated" && event.payload.status === "failed",
+        scenario.send("second", { model: seedSelection.model }),
+      );
+      return yield* scenario.projection;
+    }).pipe(Effect.provide(scenario.layer));
+    const captured = yield* Ref.get(scenario.state);
+
+    assert.deepEqual(
+      captured.started.map((turn) => turn.runtimeMode),
+      ["full-access"],
+    );
+    assert.equal(after.runs.at(-1)?.status, "failed");
+    assert.isTrue(
+      after.turnItems.some((item) => JSON.stringify(item).includes("previous access level")),
+    );
+  }),
 );
