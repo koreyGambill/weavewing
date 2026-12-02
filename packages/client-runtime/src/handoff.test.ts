@@ -1,10 +1,12 @@
 import {
   ContextHandoffId,
+  MessageId,
   ProviderInstanceId,
   RunId,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   CONTEXT_CARRY_CHOICES,
@@ -79,6 +81,7 @@ describe("handoff endpoints shared by web and mobile", () => {
 });
 
 const projection = {
+  messages: [],
   runs: [
     {
       ...run("source", 1, from, "source"),
@@ -163,6 +166,72 @@ describe("pending context handoff", () => {
     });
     // Another message for the queued provider joins its run, which already switches.
     expect(resolvePendingHandoff(queued, { instanceId: to, model: "destination" }, [])).toBeNull();
+  });
+
+  it("derives the handoff source from queued delivery order after reordering", () => {
+    const gemini = ProviderInstanceId.make("gemini");
+    const claudeRun = {
+      ...projection.runs[0]!,
+      ...run("queued-claude", 2, to, "claude-opus"),
+      status: "queued" as const,
+      startedAt: null,
+      queuePosition: 2,
+      requestedAt: DateTime.makeUnsafe("2026-10-11T00:01:00Z"),
+      userMessageId: MessageId.make("msg-claude"),
+    };
+    const geminiRun = {
+      ...projection.runs[0]!,
+      ...run("queued-gemini", 3, gemini, "gemini-pro"),
+      status: "queued" as const,
+      startedAt: null,
+      queuePosition: 1,
+      requestedAt: DateTime.makeUnsafe("2026-10-11T00:02:00Z"),
+      userMessageId: MessageId.make("msg-gemini"),
+    };
+    const reordered = {
+      ...projection,
+      messages: [{ id: MessageId.make("msg-claude") }, { id: MessageId.make("msg-gemini") }],
+      runs: [...projection.runs, claudeRun, geminiRun],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    // Gemini moved ahead of Claude, so Claude runs last before the next send.
+    expect(resolvePendingHandoff(reordered, { instanceId: gemini, model: "gemini-pro" }, [])).toEqual(
+      {
+        from: [{ instanceId: to, model: "claude-opus" }],
+        to: { instanceId: gemini, model: "gemini-pro" },
+      },
+    );
+    expect(resolvePendingHandoff(reordered, { instanceId: to, model: "claude-opus" }, [])).toBeNull();
+
+    // A later automatic completion inherits the active provider rather than switching back.
+    const withCompletion = {
+      ...reordered,
+      messages: [
+        ...reordered.messages,
+        {
+          id: MessageId.make("msg-completion"),
+          delegatedCompletion: { generation: 1, parentRunId: RunId.make("source"), taskIds: [] },
+        },
+      ],
+      runs: [
+        ...reordered.runs,
+        {
+          ...projection.runs[0]!,
+          ...run("queued-completion", 4, from, "source"),
+          status: "queued" as const,
+          startedAt: null,
+          queuePosition: 3,
+          requestedAt: DateTime.makeUnsafe("2026-10-11T00:03:00Z"),
+          userMessageId: MessageId.make("msg-completion"),
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(withCompletion, { instanceId: gemini, model: "gemini-pro" }, []),
+    ).toEqual({
+      from: [{ instanceId: to, model: "claude-opus" }],
+      to: { instanceId: gemini, model: "gemini-pro" },
+    });
   });
 
   it("appears on selection, updates the destination, and disappears on returning", () => {

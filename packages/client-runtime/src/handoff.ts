@@ -12,6 +12,7 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
+import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "@t3tools/shared/queuedRunOrder";
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 
 import { isReasoningSelect } from "./modelTraits.ts";
@@ -26,22 +27,28 @@ export type HandoffTimelineRun = Pick<
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
 export function resolvePendingHandoff(
-  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+  projection: Pick<ThreadStructure, "runs" | "messages" | "visibleTurnItems"> | null | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
-  // A queued run runs before the next send, so that send switches from it. The handoff row is
-  // committed before the provider starts, so a starting handoff run is the source too.
-  const from = projection.runs.findLast(
-    (run) =>
-      run.status !== "rolled_back" &&
-      (run.startedAt !== null ||
-        run.status === "queued" ||
-        (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection;
+  // Queued runs execute in delivery order before the next send, so the last queued run that picks
+  // a model is the source; automatic completions and follow-thread turns inherit whatever ran
+  // before them. Otherwise the latest started run (or starting handoff run) is the source.
+  const lastQueued = queuedRunsInDeliveryOrder(projection).findLast((run) => {
+    if (isAutomaticCompletionRun(projection, run)) return false;
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    return message?.followsThreadSelection !== true;
+  });
+  const from =
+    lastQueued?.modelSelection ??
+    projection.runs.findLast(
+      (run) =>
+        run.status !== "rolled_back" &&
+        (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+    )?.modelSelection;
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);

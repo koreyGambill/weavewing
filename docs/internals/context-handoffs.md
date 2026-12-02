@@ -123,7 +123,8 @@ Resume of an unsent run sends that run's whole input, every message it batched i
 leaves that run out of retry and recovery history.
 
 `resolvePendingHandoff` in `packages/client-runtime/src/handoff.ts` shows the pending row for a
-provider switch, and treats a queued run as the switch's source because it runs before the next
+provider switch, and derives the queued source from actual delivery order
+(`queuedRunsInDeliveryOrder`) because queued runs execute in `queuePosition` order before the next
 send.
 
 The `handoff` turn item is what clients read, because the wire drops a record's `history` and

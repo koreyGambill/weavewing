@@ -618,6 +618,10 @@
     "./pinOrderKey": {
       "types": "./src/pinOrderKey.ts",
       "import": "./src/pinOrderKey.ts"
+    },
+    "./queuedRunOrder": {
+      "types": "./src/queuedRunOrder.ts",
+      "import": "./src/queuedRunOrder.ts"
     }
   },
   "scripts": {
