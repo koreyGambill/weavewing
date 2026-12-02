@@ -36,6 +36,23 @@ export function clearThreadComposerError(threadKey: string, messageId?: string):
   appAtomRegistry.set(threadComposerErrorsAtom, next);
 }
 
+/** Clear only when the stored error is still the exact entry the composer rendered, preserving later rejections. */
+export function clearRenderedThreadComposerError(
+  threadKey: string,
+  renderedError: ThreadComposerError | null,
+): void {
+  if (renderedError === null) {
+    return;
+  }
+  const current = appAtomRegistry.get(threadComposerErrorsAtom);
+  if (current[threadKey] !== renderedError) {
+    return;
+  }
+  const next = { ...current };
+  delete next[threadKey];
+  appAtomRegistry.set(threadComposerErrorsAtom, next);
+}
+
 export function clearThreadComposerErrorsForEnvironment(environmentId: string): void {
   const current = appAtomRegistry.get(threadComposerErrorsAtom);
   const prefix = `${environmentId}:`;

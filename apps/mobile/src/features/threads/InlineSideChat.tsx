@@ -56,7 +56,7 @@ import { useEnvironmentServerConfig, useSideChats } from "../../state/entities";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
-  clearThreadComposerError,
+  clearRenderedThreadComposerError,
   setThreadComposerError,
   threadComposerErrorsAtom,
 } from "../../state/thread-composer-error";
@@ -312,7 +312,8 @@ function InlineSideChatConversation(props: {
   });
 
   const [sending, setSending] = useState(false);
-  const composerError = useAtomValue(threadComposerErrorsAtom)[childThreadKey]?.message ?? null;
+  const composerErrorEntry = useAtomValue(threadComposerErrorsAtom)[childThreadKey] ?? null;
+  const composerError = composerErrorEntry?.message ?? null;
 
   const localItems =
     detail === null ? [] : detail.visibleTurnItems.filter((row) => row.visibility !== "inherited");
@@ -477,7 +478,7 @@ function InlineSideChatConversation(props: {
 
     const metadata = makeQueuedMessageMetadata();
     setSending(true);
-    clearThreadComposerError(childThreadKey);
+    clearRenderedThreadComposerError(childThreadKey, composerErrorEntry);
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId,
       threadId: child.id,
@@ -869,7 +870,7 @@ function InlineSideChatConversation(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Dismiss error in ${child.title}`}
-                onPress={() => clearThreadComposerError(childThreadKey)}
+                onPress={() => clearRenderedThreadComposerError(childThreadKey, composerErrorEntry)}
                 hitSlop={10}
                 className="min-h-6 min-w-6 items-center justify-center active:opacity-60"
               >

@@ -1232,4 +1232,45 @@ describe("InlineSideChat", () => {
     expect(view.text()).not.toContain("Selected model is no longer available.");
     expect(harness.atomRegistry?.get(threadComposerErrorsAtom)[childThreadKey]).toBeUndefined();
   });
+
+  it("keeps a delivery rejection that arrives after render when inline Send is tapped", async () => {
+    const child = makeShell("side-1", { title: "Race branch" });
+    const childThreadKey = scopedThreadKey(ENV_ID, child.id);
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Race branch"));
+    view.type("Reply in side chat Race branch", "Follow-up before seeing rejection");
+
+    const sendButton = view.byAriaLabel("Send reply in Race branch");
+    expect(sendButton).not.toBeNull();
+
+    // Outbox rejects an earlier send after the last render; user taps Send before the banner renders.
+    await act(async () => {
+      setThreadComposerError(
+        childThreadKey,
+        "Rate limit exceeded.",
+        MessageId.make("msg-prior-rejection"),
+      );
+      sendButton!.click();
+    });
+
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledTimes(1);
+    expect(harness.atomRegistry?.get(threadComposerErrorsAtom)[childThreadKey]?.message).toBe(
+      "Rate limit exceeded.",
+    );
+    expect(view.text()).toContain("Rate limit exceeded.");
+
+    // Once the rejection has rendered, sending a retry clears that rendered error.
+    view.type("Reply in side chat Race branch", "Retry after seeing rejection");
+    await view.click(view.byAriaLabel("Send reply in Race branch"));
+
+    expect(harness.atomRegistry?.get(threadComposerErrorsAtom)[childThreadKey]).toBeUndefined();
+    expect(view.text()).not.toContain("Rate limit exceeded.");
+  });
 });

@@ -114,7 +114,11 @@ import {
   useQueuedRunEdit,
 } from "./queued-run-edit";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
-import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
+import {
+  clearRenderedThreadComposerError,
+  setThreadComposerError,
+  threadComposerErrorsAtom,
+} from "./thread-composer-error";
 import {
   useSelectedThreadProjection,
   useSelectedThreadVisibleTurnItems,
@@ -214,6 +218,7 @@ export function useThreadComposerState(input: {
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageId = useAtomValue(dispatchingQueuedMessageIdAtom);
+  const threadComposerErrors = useAtomValue(threadComposerErrorsAtom);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
@@ -231,6 +236,8 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
+  const renderedComposerError =
+    selectedThreadKey === null ? null : (threadComposerErrors[selectedThreadKey] ?? null);
   const questionThreadRef = selectedThreadShell
     ? { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id }
     : null;
@@ -823,7 +830,7 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
     onWillEnqueue?.();
-    clearThreadComposerError(threadKey);
+    clearRenderedThreadComposerError(threadKey, renderedComposerError);
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,

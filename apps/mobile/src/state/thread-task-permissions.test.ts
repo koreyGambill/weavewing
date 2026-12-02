@@ -217,12 +217,15 @@ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError:
 import { waitingItemDiscussRecord } from "@t3tools/client-runtime/state/waiting-item-references";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Alert } from "react-native";
+import { appAtomRegistry } from "./atom-registry";
+import { setThreadComposerError, threadComposerErrorsAtom } from "./thread-composer-error";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
 beforeEach(() => {
+  appAtomRegistry.set(threadComposerErrorsAtom, {});
   state.grantedEnvironments = new Set(["primary"]);
   state.connectionState = "connected";
   state.draft = {
@@ -618,6 +621,22 @@ describe("mobile task permissions", () => {
         text: "Keep my draft",
       }),
     );
+  });
+
+  it("keeps a delivery rejection recorded after render when full-screen Send is tapped", async () => {
+    state.grantedEnvironments.add("secondary");
+    const threadKey = "secondary:thread";
+    const composerBeforeError = useThreadComposerState(NO_SIDE_CHATS);
+
+    setThreadComposerError(threadKey, "Selected model is no longer available.", "msg-old");
+    expect(await composerBeforeError.onSendMessage()).toBe("message");
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
+      "Selected model is no longer available.",
+    );
+
+    const composerAfterErrorRendered = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composerAfterErrorRendered.onSendMessage()).toBe("message");
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]).toBeUndefined();
   });
 
   it("rechecks the target environment before an approval response", async () => {
