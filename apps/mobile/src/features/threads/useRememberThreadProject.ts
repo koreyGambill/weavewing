@@ -15,9 +15,7 @@ export function useRememberThreadProject(project: EnvironmentProject | null) {
   const environmentId = project?.environmentId;
   const projectId = project?.id;
   const remember =
-    project !== null &&
-    serverConfig !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    project !== null && serverConfig !== null && !isScratchProject(project, serverConfig);
 
   useFocusEffect(
     useCallback(() => {

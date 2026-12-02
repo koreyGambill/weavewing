@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveProjectGroupLabel,
+  selectProjectGroupIcon,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -138,11 +139,18 @@ function ProjectOverviewContent(props: {
 }) {
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
-  const displayName = deriveProjectGroupLabel({
-    groupKey: props.group.key,
-    representative,
-    members: props.members,
-  });
+  const displayName =
+    props.members.length === props.group.members.length
+      ? props.group.label
+      : deriveProjectGroupLabel({
+          groupKey: props.group.key,
+          representative,
+          members: props.members,
+        });
+  const icon =
+    props.members.length === props.group.members.length
+      ? props.group.icon
+      : selectProjectGroupIcon(props.members, displayName);
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const threads = useThreadShells();
@@ -306,11 +314,11 @@ function ProjectOverviewContent(props: {
     <>
       <View className="flex-row items-center gap-4 px-2">
         <ProjectFavicon
-          environmentId={representative.environmentId}
-          projectTitle={representative.title}
-          workspaceRoot={representative.workspaceRoot}
-          faviconPath={representative.faviconPath}
-          projectIcon={representative.projectIcon}
+          environmentId={icon.environmentId}
+          projectTitle={icon.title}
+          workspaceRoot={icon.workspaceRoot}
+          faviconPath={icon.faviconPath}
+          projectIcon={icon.projectIcon}
           size={48}
         />
         <View className="min-w-0 flex-1">

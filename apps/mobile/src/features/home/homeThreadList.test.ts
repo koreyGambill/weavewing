@@ -5,7 +5,12 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildHomeProjectScopes, findHomeProjectScope } from "./homeThreadList";
+import {
+  buildHomeProjectScopes,
+  buildPresentedProjectByKey,
+  findHomeProjectScope,
+} from "./homeThreadList";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
 
@@ -221,5 +226,222 @@ describe("home project scopes", () => {
     expect(findHomeProjectScope(scopes, "environment-local:project-target")).toBe(targetScope);
     expect(findHomeProjectScope(scopes, "environment-local:missing")).toBeNull();
     expect(findHomeProjectScope(scopes, null)).toBeNull();
+  });
+
+  it("projects unified icon, short repo label, and pin state across machines even under a machine filter", () => {
+    const macId = EnvironmentId.make("env-laptop");
+    const wslId = EnvironmentId.make("env-devbox");
+    const repo = {
+      canonicalKey: "github.com/alexdev/weavewing",
+      displayName: "alexdev/weavewing",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/alexdev/weavewing.git",
+      },
+    };
+    const macProject = makeProject({
+      environmentId: macId,
+      id: ProjectId.make("weavewing-mac"),
+      title: "weavewing",
+      workspaceRoot: "/Users/alex/code/weavewing",
+      repositoryIdentity: repo,
+      faviconPath: "assets/weavewing/mark.svg",
+      pinnedAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    });
+    const wslProject = makeProject({
+      environmentId: wslId,
+      id: ProjectId.make("weavewing-wsl"),
+      title: "t3code",
+      workspaceRoot: "/home/devbox/code/weavewing",
+      repositoryIdentity: repo,
+      projectIcon: { kind: "lucide", name: "globe-2", color: "blue" },
+      updatedAt: "2026-11-19T10:00:00.000Z",
+    });
+
+    const wslOnlyScopes = buildHomeProjectScopes({
+      projects: [wslProject, macProject],
+      environmentId: wslId,
+      projectGroupingMode: "repository",
+    });
+    expect(wslOnlyScopes).toHaveLength(1);
+    const scope = wslOnlyScopes[0]!;
+    expect(scope.title).toBe("weavewing");
+    expect(scope.pinned).toBe(true);
+    expect(scope.icon).toEqual({
+      environmentId: macId,
+      workspaceRoot: "/Users/alex/code/weavewing",
+      title: "weavewing",
+      faviconPath: "assets/weavewing/mark.svg",
+      projectIcon: null,
+    });
+    expect(scope.projectRefs).toEqual([{ environmentId: wslId, projectId: wslProject.id }]);
+
+    const presented = buildPresentedProjectByKey(wslOnlyScopes, [wslProject, macProject]);
+    const wslPresented = presented.get(scopedProjectKey(wslId, wslProject.id));
+    expect(wslPresented?.title).toBe("weavewing");
+    expect(wslPresented?.icon).toEqual(scope.icon);
+    expect(wslPresented?.pinnedAt).toBe("2026-12-01T10:00:00.000Z");
+  });
+
+  it("matches ~/code across Mac and WSL home directories while keeping scratch separate", () => {
+    const macId = EnvironmentId.make("env-laptop");
+    const wslId = EnvironmentId.make("env-devbox");
+    const macCode = makeProject({
+      environmentId: macId,
+      id: ProjectId.make("mac-code"),
+      title: "code",
+      workspaceRoot: "/Users/alex/code",
+    });
+    const wslCode = makeProject({
+      environmentId: wslId,
+      id: ProjectId.make("wsl-code"),
+      title: "code",
+      workspaceRoot: "/home/devbox/code",
+    });
+    const wslScratch = makeProject({
+      environmentId: wslId,
+      id: ProjectId.make("wsl-scratch"),
+      title: "No project",
+      workspaceRoot: "/home/devbox/.t3/scratch",
+      isScratch: true,
+    });
+
+    const scopes = buildHomeProjectScopes({
+      projects: [macCode, wslCode, wslScratch],
+      environmentId: null,
+      projectGroupingMode: "repository",
+      resolveHomeDirectory: (id) => (id === macId ? "/Users/alex" : "/home/devbox"),
+    });
+
+    expect(scopes).toHaveLength(2);
+    const codeScope = scopes.find((scope) => scope.title === "code");
+    expect(codeScope?.projectRefs).toHaveLength(2);
+    const scratchScope = scopes.find((scope) => scope.representative.isScratch);
+    expect(scratchScope?.title).toBe("No project");
+    expect(scratchScope?.projectRefs).toEqual([{ environmentId: wslId, projectId: wslScratch.id }]);
+  });
+
+  it("drops the owner prefix when machine filtering leaves only one repository with that short name", () => {
+    const macId = EnvironmentId.make("env-laptop");
+    const wslId = EnvironmentId.make("env-devbox");
+    const projects = [
+      makeProject({
+        environmentId: macId,
+        id: ProjectId.make("alice-ww"),
+        title: "weavewing",
+        workspaceRoot: "/Users/alex/code/weavewing",
+        repositoryIdentity: {
+          canonicalKey: "github.com/alice/weavewing",
+          displayName: "alice/weavewing",
+          owner: "alice",
+          name: "weavewing",
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/alice/weavewing.git",
+          },
+        },
+      }),
+      makeProject({
+        environmentId: wslId,
+        id: ProjectId.make("bob-ww"),
+        title: "weavewing",
+        workspaceRoot: "/home/dev/code/weavewing",
+        repositoryIdentity: {
+          canonicalKey: "github.com/bob/weavewing",
+          displayName: "bob/weavewing",
+          owner: "bob",
+          name: "weavewing",
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/bob/weavewing.git",
+          },
+        },
+      }),
+    ];
+
+    const allScopes = buildHomeProjectScopes({
+      projects,
+      environmentId: null,
+      projectGroupingMode: "repository",
+    });
+    expect(allScopes.map((scope) => scope.title).sort()).toEqual([
+      "alice/weavewing",
+      "bob/weavewing",
+    ]);
+
+    const macScopes = buildHomeProjectScopes({
+      projects,
+      environmentId: macId,
+      projectGroupingMode: "repository",
+    });
+    expect(macScopes.map((scope) => scope.title)).toEqual(["weavewing"]);
+  });
+
+  it("derives archive state from in-scope checkouts so an archived local copy does not force an owner prefix", () => {
+    const laptopId = EnvironmentId.make("env-laptop");
+    const linuxId = EnvironmentId.make("env-linux");
+    const aliceRepo = {
+      canonicalKey: "github.com/alice/weavewing",
+      displayName: "alice/weavewing",
+      owner: "alice",
+      name: "weavewing",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/alice/weavewing.git",
+      },
+    };
+    const bobRepo = {
+      canonicalKey: "github.com/bob/weavewing",
+      displayName: "bob/weavewing",
+      owner: "bob",
+      name: "weavewing",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/bob/weavewing.git",
+      },
+    };
+    const projects = [
+      makeProject({
+        environmentId: laptopId,
+        id: ProjectId.make("alice-laptop-archived"),
+        title: "weavewing",
+        workspaceRoot: "/Users/alex/code/alice-weavewing",
+        repositoryIdentity: aliceRepo,
+        archivedAt: "2026-12-01T00:00:00.000Z",
+      }),
+      makeProject({
+        environmentId: linuxId,
+        id: ProjectId.make("alice-linux-active"),
+        title: "weavewing",
+        workspaceRoot: "/home/devbox/code/alice-weavewing",
+        repositoryIdentity: aliceRepo,
+        archivedAt: null,
+      }),
+      makeProject({
+        environmentId: laptopId,
+        id: ProjectId.make("bob-laptop-active"),
+        title: "weavewing",
+        workspaceRoot: "/Users/alex/code/bob-weavewing",
+        repositoryIdentity: bobRepo,
+        archivedAt: null,
+      }),
+    ];
+
+    const laptopScopes = buildHomeProjectScopes({
+      projects,
+      environmentId: laptopId,
+      projectGroupingMode: "repository",
+    });
+    const aliceScope = laptopScopes.find((scope) => scope.key === "github.com/alice/weavewing");
+    const bobScope = laptopScopes.find((scope) => scope.key === "github.com/bob/weavewing");
+    expect(aliceScope?.archived).toBe(true);
+    expect(bobScope?.archived).toBe(false);
+    expect(bobScope?.title).toBe("weavewing");
   });
 });

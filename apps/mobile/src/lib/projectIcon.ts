@@ -81,13 +81,15 @@ export type ProjectChipIcon = { readonly kind: "favicon"; readonly uri: string }
 export function resolveProjectChipIcon(
   project: {
     readonly title: string;
+    readonly hasCustomTitle?: boolean | undefined;
+    readonly isScratch?: boolean | undefined;
     readonly workspaceRoot: string;
     readonly projectIcon?: ProjectIconOverride | null;
   } | null,
-  scratchWorkspaceRoot: string | null | undefined,
+  scratchConfig: Parameters<typeof isScratchProject>[1],
   faviconUrl: () => string | null,
 ): ProjectChipIcon | null {
-  if (!project || isScratchProject(project, scratchWorkspaceRoot)) return null;
+  if (!project || isScratchProject(project, scratchConfig)) return null;
   const glyph = resolveProjectIconGlyph(project.projectIcon, project.title);
   if (glyph) return glyph;
   const url = faviconUrl();

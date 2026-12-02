@@ -18,10 +18,8 @@ import { useThreadRunningTerminalCount } from "../../state/terminal";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { PresentedEnvironmentProject } from "../home/homeThreadList";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -369,7 +367,7 @@ const DRAFT_TASK_MENU_ACTIONS: MenuAction[] = [
 export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props: {
   readonly pendingTask: PendingNewTask;
   readonly selected?: boolean;
-  readonly project: EnvironmentProject | null;
+  readonly project: PresentedEnvironmentProject | null;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
@@ -430,12 +428,16 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         {props.project ? (
           <View className="justify-center" style={{ height: titleLineHeight }}>
             <ProjectFavicon
-              environmentId={pendingTask.environmentId}
-              faviconPath={props.project.faviconPath}
-              projectIcon={props.project.projectIcon}
+              environmentId={props.project.icon?.environmentId ?? pendingTask.environmentId}
+              faviconPath={
+                props.project.icon ? props.project.icon.faviconPath : props.project.faviconPath
+              }
+              projectIcon={
+                props.project.icon ? props.project.icon.projectIcon : props.project.projectIcon
+              }
               size={projectIconSize}
-              projectTitle={props.project.title}
-              workspaceRoot={props.project.workspaceRoot}
+              projectTitle={props.project.icon?.title ?? props.project.title}
+              workspaceRoot={props.project.icon?.workspaceRoot ?? props.project.workspaceRoot}
             />
           </View>
         ) : null}
@@ -602,7 +604,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
   readonly snoozePresetMinute: string;
-  readonly project: EnvironmentProject | null;
+  readonly project: PresentedEnvironmentProject | null;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -1584,7 +1586,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
 type ThreadRowSources = {
   readonly thread: EnvironmentThreadShell;
-  readonly project: EnvironmentProject | null;
+  readonly project: PresentedEnvironmentProject | null;
   readonly providers: readonly ThreadListProvider[] | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -1978,12 +1980,12 @@ function ThreadRowMetadata({
     <>
       {project ? (
         <ProjectFavicon
-          environmentId={thread.environmentId}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
+          environmentId={project.icon?.environmentId ?? thread.environmentId}
+          faviconPath={project.icon ? project.icon.faviconPath : project.faviconPath}
+          projectIcon={project.icon ? project.icon.projectIcon : project.projectIcon}
           size={machineIconSize}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
+          projectTitle={project.icon?.title ?? project.title}
+          workspaceRoot={project.icon?.workspaceRoot ?? project.workspaceRoot}
         />
       ) : null}
     </>

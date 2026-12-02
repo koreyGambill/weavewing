@@ -1,5 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
 import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
@@ -54,16 +56,32 @@ function connectedSettingsTargets(environments: readonly EnvironmentPresentation
 function settingsProjectGroups(
   projects: Parameters<typeof buildProjectGroups>[0]["projects"],
   groupingMode: Parameters<typeof buildProjectGroups>[0]["settings"]["sidebarProjectGroupingMode"],
+  environments: readonly EnvironmentPresentation[],
 ) {
+  const configsById = new Map(
+    environments.flatMap((entry) =>
+      entry.serverConfig ? [[entry.environmentId, entry.serverConfig] as const] : [],
+    ),
+  );
+  const cacheKey = `${groupingMode}:${environments
+    .map(
+      (entry) =>
+        `${entry.environmentId}=${deriveEnvironmentHomeDirectory(entry.serverConfig) ?? ""}`,
+    )
+    .join("|")}`;
   let byMode = groupsCache.get(projects);
   if (!byMode) groupsCache.set(projects, (byMode = new Map()));
-  let groups = byMode.get(groupingMode);
+  let groups = byMode.get(cacheKey);
   if (!groups) {
     groups = buildProjectGroups({
       projects,
+      scratchLabel: (project) =>
+        scratchProjectFolderLabel(project, configsById.get(project.environmentId)),
+      resolveHomeDirectory: (environmentId) =>
+        deriveEnvironmentHomeDirectory(configsById.get(environmentId)),
       settings: { sidebarProjectGroupingMode: groupingMode, sidebarProjectGroupingOverrides: {} },
     });
-    byMode.set(groupingMode, groups);
+    byMode.set(cacheKey, groups);
   }
   return groups;
 }
@@ -130,7 +148,7 @@ export function useSettingsEnvironmentFilter() {
   const projects = useProjects();
   const groupingSettings = useMobileProjectGroupingSettings();
   const groupingMode = groupingSettings.sidebarProjectGroupingMode;
-  const projectGroups = settingsProjectGroups(projects, groupingMode);
+  const projectGroups = settingsProjectGroups(projects, groupingMode, environments);
   const availableTargets = connectedSettingsTargets(environments);
   const selectedTargets = useMemo(
     () =>
@@ -173,6 +191,7 @@ export function useSettingsEnvironmentFilter() {
           projectGroups: settingsProjectGroups(
             appAtomRegistry.get(environmentProjects.projectsAtom),
             currentGrouping.sidebarProjectGroupingMode,
+            currentEnvironments,
           ),
           selectedProjectKey: getSelectedProjectKey(),
         };

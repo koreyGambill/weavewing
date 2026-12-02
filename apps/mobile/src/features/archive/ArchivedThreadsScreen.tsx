@@ -27,7 +27,14 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  buildHomeProjectScopes,
+  buildPresentedProjectByKey,
+  type PresentedEnvironmentProject,
+} from "../home/homeThreadList";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
@@ -126,7 +133,7 @@ type ArchivedThreadListItem =
       readonly key: string;
       readonly environmentLabel: string | null;
       readonly environmentMachine: EnvironmentMachineKind;
-      readonly project: EnvironmentProject;
+      readonly project: PresentedEnvironmentProject;
     }
   | {
       readonly kind: "thread";
@@ -140,17 +147,21 @@ type ArchivedThreadListItem =
 function ProjectGroupLabel(props: {
   readonly environmentLabel: string | null;
   readonly environmentMachine: EnvironmentMachineKind;
-  readonly project: EnvironmentProject;
+  readonly project: PresentedEnvironmentProject;
 }) {
   return (
     <View className="flex-row items-center gap-2.5 px-1 pb-2">
       <ProjectFavicon
-        environmentId={props.project.environmentId}
-        faviconPath={props.project.faviconPath}
-        projectIcon={props.project.projectIcon}
-        projectTitle={props.project.title}
+        environmentId={props.project.icon?.environmentId ?? props.project.environmentId}
+        faviconPath={
+          props.project.icon ? props.project.icon.faviconPath : props.project.faviconPath
+        }
+        projectIcon={
+          props.project.icon ? props.project.icon.projectIcon : props.project.projectIcon
+        }
+        projectTitle={props.project.icon?.title ?? props.project.title}
         size={18}
-        workspaceRoot={props.project.workspaceRoot}
+        workspaceRoot={props.project.icon?.workspaceRoot ?? props.project.workspaceRoot}
       />
       <Text
         className="flex-1 text-xs font-t3-medium tracking-[0.5px] uppercase text-foreground-muted"
@@ -334,11 +345,35 @@ export function ArchivedThreadsScreen(props: {
       ),
     [props.environments],
   );
+  const activeProjects = useProjects();
+  const groupingSettings = useMobileProjectGroupingSettings();
   const serverConfigs = useServerConfigs();
+  const presentedProjectByKey = useMemo(() => {
+    const mergedByKey = new Map<string, EnvironmentProject>();
+    for (const project of activeProjects) {
+      mergedByKey.set(scopedProjectKey(project.environmentId, project.id), project);
+    }
+    for (const group of props.groups) {
+      const key = scopedProjectKey(group.project.environmentId, group.project.id);
+      if (!mergedByKey.has(key)) mergedByKey.set(key, group.project);
+    }
+    const merged = [...mergedByKey.values()];
+    const scopes = buildHomeProjectScopes({
+      projects: merged,
+      environmentId: null,
+      projectGroupingMode: groupingSettings.sidebarProjectGroupingMode,
+      serverConfigs,
+    });
+    return buildPresentedProjectByKey(scopes, merged);
+  }, [activeProjects, groupingSettings.sidebarProjectGroupingMode, props.groups, serverConfigs]);
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
     for (const group of props.groups) {
       const environmentLabel = environmentLabelsById.get(group.project.environmentId) ?? null;
+      const presentedProject =
+        presentedProjectByKey.get(
+          scopedProjectKey(group.project.environmentId, group.project.id),
+        ) ?? group.project;
       items.push({
         kind: "project",
         key: `${group.key}:project`,
@@ -346,7 +381,7 @@ export function ArchivedThreadsScreen(props: {
         environmentMachine: resolveEnvironmentMachineKind(
           serverConfigs.get(group.project.environmentId) ?? null,
         ),
-        project: group.project,
+        project: presentedProject,
       });
 
       group.threads.forEach((thread, index) => {
@@ -361,7 +396,7 @@ export function ArchivedThreadsScreen(props: {
       });
     }
     return items;
-  }, [environmentLabelsById, props.groups, serverConfigs]);
+  }, [environmentLabelsById, presentedProjectByKey, props.groups, serverConfigs]);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();

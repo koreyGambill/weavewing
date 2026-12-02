@@ -98,7 +98,7 @@ import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/th
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
-import { useProjects } from "../../state/entities";
+import { useProjectPresentation, useProjects } from "../../state/entities";
 import {
   projectThreadContentPresentation,
   threadSyncStatusLabel,
@@ -626,8 +626,15 @@ function ThreadRouteContent(
       : null;
   const parentThread = useThreadShell(parentRef);
   const parentTitle = parentThread?.title ?? delegatedFrom?.title;
+  const selectedProjectPresentation = useProjectPresentation(
+    selectedThreadProject
+      ? { environmentId: selectedThreadProject.environmentId, projectId: selectedThreadProject.id }
+      : null,
+  );
+  const selectedProjectDisplayName =
+    selectedProjectPresentation?.label ?? selectedThreadProject?.title;
   const threadContext = [
-    selectedThreadProject?.title ?? null,
+    selectedProjectDisplayName ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
@@ -712,7 +719,7 @@ function ThreadRouteContent(
           <ThreadFileNavigatorPane
             cwd={selectedThreadCwd}
             environmentId={selectedThread.environmentId}
-            projectName={selectedThreadProject?.title ?? "Files"}
+            projectName={selectedProjectDisplayName ?? "Files"}
             selectedPath={null}
             onSelectFile={(path) =>
               closeInspectorSheet
@@ -960,7 +967,7 @@ function ThreadRouteContent(
           draftId: restoredNewTaskDraftKey(creation.messageId),
           environmentId: String(creation.environmentId),
           projectId: String(creation.creation.projectId),
-          ...(selectedThreadProject ? { title: selectedThreadProject.title } : {}),
+          ...(selectedProjectDisplayName ? { title: selectedProjectDisplayName } : {}),
         },
       }),
     );
@@ -1113,7 +1120,7 @@ function ThreadRouteContent(
               thread={selectedThread}
               title={selectedThread.title}
               hasSavedThread={selectedThreadDetailRef !== null}
-              projectName={selectedThreadProject?.title}
+              projectName={selectedProjectDisplayName}
               computerName={selectedEnvironmentConnection?.environmentLabel}
               parentChat={
                 parentTitle

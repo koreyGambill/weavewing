@@ -6,6 +6,7 @@ import { Platform, ScrollView } from "react-native";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { environmentProjects } from "../../state/projects";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { buildHomeProjectScopes, sortHomeProjectScopes } from "../home/homeThreadList";
@@ -71,6 +72,7 @@ const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode)
         projects: get(environmentProjects.projectsAtom),
         environmentId: null,
         projectGroupingMode: mode,
+        serverConfigs: get(environmentServerConfigsAtom),
       }),
       threads: get(environmentThreadShells.threadShellsAtom),
       pendingTasks: [],

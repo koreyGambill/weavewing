@@ -2,7 +2,12 @@ import {
   buildProjectGroups,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
+  resolveVisibleProjectGroupLabels,
+  type HomeDirectoryResolver,
+  type ProjectGroupIcon,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -14,6 +19,7 @@ import {
 import type {
   EnvironmentId,
   ScopedProjectRef,
+  ServerConfig,
   SidebarProjectGroupingMode,
   SidebarProjectSortOrder,
 } from "@t3tools/contracts";
@@ -28,11 +34,41 @@ export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
 export interface HomeProjectScope {
   readonly key: string;
   readonly title: string;
+  readonly icon: ProjectGroupIcon;
   readonly representative: EnvironmentProject;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
   readonly pinned: boolean;
+  readonly pinnedAt: string | null;
   readonly archived: boolean;
+}
+
+export type PresentedEnvironmentProject = EnvironmentProject & {
+  readonly icon?: ProjectGroupIcon;
+};
+
+/** Projects raw per-machine projects through their logical scope presentation. */
+export function buildPresentedProjectByKey(
+  scopes: ReadonlyArray<HomeProjectScope>,
+  projects: ReadonlyArray<EnvironmentProject>,
+): Map<string, PresentedEnvironmentProject> {
+  const byKey = new Map<string, PresentedEnvironmentProject>();
+  for (const project of projects) {
+    byKey.set(scopedProjectKey(project.environmentId, project.id), project);
+  }
+  for (const scope of scopes) {
+    for (const project of scope.projects) {
+      byKey.set(scopedProjectKey(project.environmentId, project.id), {
+        ...project,
+        title: scope.title,
+        faviconPath: scope.icon.faviconPath,
+        projectIcon: scope.icon.projectIcon,
+        pinnedAt: scope.pinnedAt,
+        icon: scope.icon,
+      });
+    }
+  }
+  return byKey;
 }
 
 function getProjectSortTimestamp(
@@ -50,26 +86,79 @@ export function buildHomeProjectScopes(input: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly environmentId: EnvironmentId | null;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
+  readonly serverConfigs?: ReadonlyMap<EnvironmentId, ServerConfig>;
+  readonly resolveHomeDirectory?: HomeDirectoryResolver;
 }): ReadonlyArray<HomeProjectScope> {
-  const projects = input.projects.filter(
-    (project) => input.environmentId === null || project.environmentId === input.environmentId,
-  );
-  return buildProjectGroups({
-    projects,
+  const resolveHomeDirectory =
+    input.resolveHomeDirectory ??
+    (input.serverConfigs
+      ? (environmentId: EnvironmentId) =>
+          deriveEnvironmentHomeDirectory(input.serverConfigs?.get(environmentId))
+      : undefined);
+  const scratchLabel = input.serverConfigs
+    ? (project: EnvironmentProject) =>
+        scratchProjectFolderLabel(project, input.serverConfigs?.get(project.environmentId))
+    : undefined;
+  const scopedEntries = buildProjectGroups({
+    projects: input.projects,
     groupScratchProjects: true,
+    ...(scratchLabel ? { scratchLabel } : {}),
+    ...(resolveHomeDirectory ? { resolveHomeDirectory } : {}),
     settings: {
       sidebarProjectGroupingMode: input.projectGroupingMode,
       sidebarProjectGroupingOverrides: {},
     },
-  }).map((group) => {
+  }).flatMap((group) => {
+    const members =
+      input.environmentId === null
+        ? group.members
+        : group.members.filter((member) => member.project.environmentId === input.environmentId);
+    if (members.length === 0) return [];
+    const representative =
+      members.find(
+        (member) =>
+          member.project.environmentId === group.representative.environmentId &&
+          member.project.id === group.representative.id,
+      )?.project ?? members[0]!.project;
+    return [
+      {
+        allMembers: group.members.map((member) => member.project),
+        scope: {
+          key: group.key,
+          title: group.label,
+          icon: group.icon,
+          representative,
+          projects: members.map((member) => member.project),
+          projectRefs:
+            input.environmentId === null
+              ? group.memberProjectRefs
+              : group.memberProjectRefs.filter((ref) => ref.environmentId === input.environmentId),
+          pinned: group.pinned,
+          pinnedAt: group.pinnedAt,
+          archived: members.every((member) => member.project.archivedAt != null),
+        } satisfies HomeProjectScope,
+      },
+    ];
+  });
+  if (input.environmentId === null) {
+    return scopedEntries.map((entry) => entry.scope);
+  }
+  const visibleLabels = resolveVisibleProjectGroupLabels(
+    scopedEntries.map((entry) => ({
+      key: entry.scope.key,
+      label: entry.scope.title,
+      representative: entry.scope.representative,
+      members: entry.allMembers,
+      archived: entry.scope.archived,
+    })),
+  );
+  return scopedEntries.map((entry, index) => {
+    const title = visibleLabels[index] ?? entry.scope.title;
+    if (title === entry.scope.title) return entry.scope;
     return {
-      key: group.key,
-      title: group.label,
-      representative: group.representative,
-      projects: group.members.map((member) => member.project),
-      projectRefs: group.memberProjectRefs,
-      pinned: group.pinned,
-      archived: group.archived,
+      ...entry.scope,
+      title,
+      icon: { ...entry.scope.icon, title },
     };
   });
 }

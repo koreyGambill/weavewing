@@ -45,16 +45,25 @@ function makeProject(
 }
 
 function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScope {
+  const representative = projects[0]!;
   return {
     key: "github.com/t3tools/t3code",
     title: "T3 Code",
-    representative: projects[0]!,
+    icon: {
+      environmentId: representative.environmentId,
+      workspaceRoot: representative.workspaceRoot,
+      title: "T3 Code",
+      faviconPath: representative.faviconPath ?? null,
+      projectIcon: representative.projectIcon ?? null,
+    },
+    representative,
     projects,
     projectRefs: projects.map((project) => ({
       environmentId: project.environmentId,
       projectId: project.id,
     })),
     pinned: false,
+    pinnedAt: null,
     archived: false,
   };
 }

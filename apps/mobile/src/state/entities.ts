@@ -35,6 +35,18 @@ import { projectFaviconUrlAtom } from "./assets";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import {
+  buildProjectGroups,
+  buildProjectPresentationByRef,
+  type ProjectGroupPresentation,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
+import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
+import { mobilePreferencesAtom } from "./preferences";
+import {
+  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
+  resolveMobileProjectGroupingSettings,
+} from "./project-grouping.logic";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
@@ -99,6 +111,26 @@ const decodeThreadChipTargets = Schema.decodeUnknownSync(
   ),
 );
 
+export const projectPresentationByRefAtom = Atom.make((get) => {
+  const projects = get(environmentProjects.projectsAtom);
+  const serverConfigs = get(environmentServerConfigsAtom);
+  const preferencesResult = get(mobilePreferencesAtom);
+  const groupingSettings = AsyncResult.isSuccess(preferencesResult)
+    ? resolveMobileProjectGroupingSettings(preferencesResult.value)
+    : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
+  return buildProjectPresentationByRef(
+    buildProjectGroups({
+      projects,
+      groupScratchProjects: true,
+      scratchLabel: (project) =>
+        scratchProjectFolderLabel(project, serverConfigs.get(project.environmentId)),
+      resolveHomeDirectory: (environmentId) =>
+        deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
+      settings: groupingSettings,
+    }),
+  );
+}).pipe(Atom.withLabel("mobile-project-presentation-by-ref"));
+
 const threadProjectChipIconAtom = Atom.family((key: string) => {
   const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
   return Atom.make((get): string | null => {
@@ -122,16 +154,29 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
           }),
         )
       : null;
+    const presentation = project
+      ? get(projectPresentationByRefAtom).get(`${project.environmentId}:${project.id}`)
+      : undefined;
+    const presentedProject =
+      project && presentation
+        ? {
+            ...project,
+            title: presentation.label,
+            faviconPath: presentation.icon.faviconPath,
+            projectIcon: presentation.icon.projectIcon,
+          }
+        : project;
+    const iconSource = presentation?.icon ?? project;
     const icon = resolveProjectChipIcon(
-      project,
-      get(serverEnvironment.configValueAtom(ref.environmentId))?.scratchWorkspaceRoot,
+      presentedProject,
+      get(serverEnvironment.configValueAtom(ref.environmentId)),
       () =>
-        project
+        iconSource
           ? get(
               projectFaviconUrlAtom({
-                environmentId: ref.environmentId,
-                cwd: project.workspaceRoot,
-                faviconPath: project.faviconPath,
+                environmentId: iconSource.environmentId,
+                cwd: iconSource.workspaceRoot,
+                faviconPath: iconSource.faviconPath,
               }),
             )
           : null,
@@ -211,6 +256,14 @@ export function useNavigationThreadShells(): ReadonlyArray<EnvironmentThreadShel
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
   return useAtomValue(ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref));
+}
+
+export function useProjectPresentation(
+  ref: ScopedProjectRef | null,
+): ProjectGroupPresentation | null {
+  const byRef = useAtomValue(projectPresentationByRefAtom);
+  if (ref === null) return null;
+  return byRef.get(`${ref.environmentId}:${ref.projectId}`) ?? null;
 }
 
 export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {

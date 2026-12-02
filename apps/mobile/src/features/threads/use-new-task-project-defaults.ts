@@ -21,8 +21,7 @@ import { environmentSession } from "../../state/session";
  */
 export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
   const serverConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
-  const isScratch =
-    project !== null && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
+  const isScratch = project !== null && isScratchProject(project, serverConfig);
   const hasWorkspace = project !== null && project.workspaceRoot !== "";
   const fileAccessSession = useEnvironmentQuery(
     hasWorkspace ? environmentSession.sessionStateAtom(project.environmentId) : null,

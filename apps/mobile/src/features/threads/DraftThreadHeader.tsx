@@ -8,6 +8,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { useProjectPresentation } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -22,6 +23,11 @@ export function DraftThreadHeader(props: {
 }) {
   const navigation = useNavigation();
   const environmentId = props.thread.environmentId;
+  const projectPresentation = useProjectPresentation({
+    environmentId: props.project.environmentId,
+    projectId: props.project.id,
+  });
+  const projectDisplayName = projectPresentation?.label ?? props.project.title;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const status = useEnvironmentQuery(
@@ -38,7 +44,7 @@ export function DraftThreadHeader(props: {
     navigation.navigate("NewTaskFiles", {
       environmentId,
       cwd: props.cwd,
-      projectName: props.project.title,
+      projectName: projectDisplayName,
     });
   };
   const requiresThread = () =>
@@ -48,6 +54,7 @@ export function DraftThreadHeader(props: {
       thread={props.thread}
       draft
       title="New thread"
+      projectName={projectDisplayName}
       hasThreadCwd={props.cwd !== null}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}

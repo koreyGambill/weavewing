@@ -1,4 +1,4 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { PresentedEnvironmentProject } from "../home/homeThreadList";
 import {
   foldSearchQuery,
   PALETTE_SECONDARY_LIMIT,
@@ -15,7 +15,7 @@ import {
 export interface CommandPaletteItem {
   readonly key: string;
   readonly kind: "action" | "project" | "thread";
-  readonly project?: EnvironmentProject;
+  readonly project?: PresentedEnvironmentProject;
   readonly title: string;
   readonly detail?: string;
   readonly searchTerms: ReadonlyArray<string>;

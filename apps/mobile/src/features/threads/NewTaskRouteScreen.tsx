@@ -183,7 +183,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const listScopes = pickableProjectGroups(projectScopes).filter(
     (scope) =>
       !scope.projects.every((project) =>
-        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
+        isScratchProject(project, serverConfigs.get(project.environmentId)),
       ),
   );
   const visibleScopes = filterProjectScopes(listScopes, searchText);
@@ -519,12 +519,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       onPress={() => void selectProject(selectionTarget)}
                       leading={
                         <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
+                          environmentId={scope.icon.environmentId}
+                          faviconPath={scope.icon.faviconPath}
+                          projectIcon={scope.icon.projectIcon}
                           size={24}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
+                          projectTitle={scope.icon.title}
+                          workspaceRoot={scope.icon.workspaceRoot}
                         />
                       }
                     />
@@ -544,12 +544,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     >
                       <View className="h-7 w-7 items-center justify-center">
                         <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
+                          environmentId={scope.icon.environmentId}
+                          faviconPath={scope.icon.faviconPath}
+                          projectIcon={scope.icon.projectIcon}
                           size={20}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
+                          projectTitle={scope.icon.title}
+                          workspaceRoot={scope.icon.workspaceRoot}
                         />
                       </View>
                       <View className="min-w-0 flex-1">

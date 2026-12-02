@@ -77,6 +77,8 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { buildHomeProjectScopes, buildPresentedProjectByKey } from "../home/homeThreadList";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -140,12 +142,24 @@ function PaletteRow(props: {
       <View className="w-7 items-center">
         {props.item.project ? (
           <ProjectFavicon
-            environmentId={props.item.project.environmentId}
-            faviconPath={props.item.project.faviconPath}
-            projectIcon={props.item.project.projectIcon}
-            projectTitle={props.item.project.title}
+            environmentId={
+              props.item.project.icon?.environmentId ?? props.item.project.environmentId
+            }
+            faviconPath={
+              props.item.project.icon
+                ? props.item.project.icon.faviconPath
+                : props.item.project.faviconPath
+            }
+            projectIcon={
+              props.item.project.icon
+                ? props.item.project.icon.projectIcon
+                : props.item.project.projectIcon
+            }
+            projectTitle={props.item.project.icon?.title ?? props.item.project.title}
             size={20}
-            workspaceRoot={props.item.project.workspaceRoot}
+            workspaceRoot={
+              props.item.project.icon?.workspaceRoot ?? props.item.project.workspaceRoot
+            }
           />
         ) : (
           <SymbolView
@@ -285,6 +299,16 @@ export function CommandPalette(props: {
     },
   );
   const serverConfigs = useServerConfigs();
+  const groupingSettings = useMobileProjectGroupingSettings();
+  const presentedProjectByKey = useMemo(() => {
+    const scopes = buildHomeProjectScopes({
+      projects,
+      environmentId: null,
+      projectGroupingMode: groupingSettings.sidebarProjectGroupingMode,
+      serverConfigs,
+    });
+    return buildPresentedProjectByKey(scopes, projects);
+  }, [groupingSettings.sidebarProjectGroupingMode, projects, serverConfigs]);
   const startTriage = useStartTriage();
   const newTaskFlow = useNewTaskFlow();
   const draftEnvironmentId =
@@ -375,11 +399,10 @@ export function CommandPalette(props: {
         run: () => void startTriage(triageEnvironmentId),
       });
     }
-    const projectByKey = new Map(
-      projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
-    );
     const activeProject = activeThread
-      ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
+      ? presentedProjectByKey.get(
+          scopedProjectKey(activeThread.environmentId, activeThread.projectId),
+        )
       : null;
     if (activeProject) {
       actions.unshift({
@@ -427,7 +450,12 @@ export function CommandPalette(props: {
         })),
       );
     }
-    const openProjects = projects.filter((project) => project.archivedAt == null);
+    const openProjects = projects
+      .filter((project) => project.archivedAt == null)
+      .map(
+        (project) =>
+          presentedProjectByKey.get(scopedProjectKey(project.environmentId, project.id)) ?? project,
+      );
     const projectItems: CommandPaletteItem[] = [
       ...openProjects.filter((project) => project.pinnedAt != null),
       ...openProjects.filter((project) => project.pinnedAt == null),
@@ -462,7 +490,9 @@ export function CommandPalette(props: {
           ),
       )
       .map((thread) => {
-        const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
+        const project = presentedProjectByKey.get(
+          scopedProjectKey(thread.environmentId, thread.projectId),
+        );
         const environment =
           savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
         return {
@@ -502,6 +532,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     navigation,
+    presentedProjectByKey,
     projects,
     runCommand,
     savedConnectionsById,
