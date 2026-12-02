@@ -34,6 +34,7 @@ import {
   planUsagePriceSave,
   readUsagePriceEnvironment,
   usagePriceDraft,
+  usagePriceAlias,
   usagePriceEditBlock,
   usagePriceEnvironmentId,
   USAGE_PRICE_FIELDS,
@@ -87,7 +88,7 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
   const [chosenId, setChosenId] = useState<EnvironmentId | null>(() =>
     requestedId ? EnvironmentId.make(requestedId) : null,
   );
-  const initialId = chosenId ?? usagePriceEnvironmentId(environmentIds, null, null);
+  const initialId = usagePriceEnvironmentId(environmentIds, chosenId, null);
   const [editor, setEditor] = useState<Editor | null>(() => {
     if (!initialModel || initialId === null) return null;
     const host = presentations.get(initialId);
@@ -206,19 +207,22 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
     });
   }
 
-  const mappedModels = Object.keys(aliases ?? {}).sort();
+  const mappedModels = new Map(
+    Object.keys(aliases ?? {})
+      .sort()
+      .flatMap((model) => {
+        const mapped = usagePriceAlias(aliases, model);
+        return mapped === undefined ? [] : [[model, mapped] as const];
+      }),
+  );
   const customModels = Object.keys(prices ?? {})
-    .filter((model) => !aliases || !Object.hasOwn(aliases, model))
+    .filter((model) => !mappedModels.has(model))
     .sort();
   const editedModel = editor?.base?.model ?? editor?.draft.model.trim() ?? "";
-  const mapping = aliases && Object.hasOwn(aliases, editedModel) ? aliases[editedModel] : undefined;
   const formBlock =
     environment === null
       ? "This environment is no longer available."
-      : (usagePriceEditBlock(environment, editedModel) ??
-        (mapping === undefined
-          ? null
-          : `Uses ${mapping}'s price. Change the mapping on web or desktop.`));
+      : usagePriceEditBlock(environment, editedModel);
 
   return (
     <SettingsScreen title="Model prices">
@@ -232,12 +236,14 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {environmentIds.length === 0 && editor === null ? (
+        {environmentIds.length === 0 && editor === null && environmentId === null ? (
           <Text className="py-16 text-center text-base text-foreground-muted">
             Connect an environment to set model prices.
           </Text>
         ) : null}
-        {environmentIds.length > 1 && editor === null ? (
+        {editor === null &&
+        (environmentIds.length > 1 ||
+          (environmentId !== null && environment === null && environmentIds.length > 0)) ? (
           <SettingsSection title="Environment">
             {environmentIds.map((id, index) => (
               <ListChoiceRow
@@ -279,9 +285,11 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
             onRemove={remove}
           />
         ) : environment === null || environmentId === null ? (
-          environmentIds.length > 1 ? (
+          environmentId !== null || environmentIds.length > 1 ? (
             <Text className="text-base text-foreground-muted">
-              Choose the environment whose prices you want to change.
+              {environmentId !== null
+                ? "This environment is unavailable. Reconnect it or choose another environment."
+                : "Choose the environment whose prices you want to change."}
             </Text>
           ) : null
         ) : (
@@ -317,21 +325,21 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
                   />
                 );
               }),
-              ...mappedModels.map((model) => (
+              ...Array.from(mappedModels, ([model, mapped]) => (
                 <View key={`mapped:${model}`} accessible>
                   <ListRowLayout
                     label={model}
                     description={
                       prices && Object.hasOwn(prices, model)
-                        ? `Uses ${aliases![model]}'s price. Stored override is unused: ${describeUsagePrice(prices[model]!)}.`
-                        : `Uses ${aliases![model]}'s price. Change mappings on web or desktop.`
+                        ? `Uses ${mapped}'s price. Stored override is unused: ${describeUsagePrice(prices[model]!)}.`
+                        : `Uses ${mapped}'s price. Change mappings on web or desktop.`
                     }
                   />
                 </View>
               )),
               environment.settings !== null &&
               customModels.length === 0 &&
-              mappedModels.length === 0 ? (
+              mappedModels.size === 0 ? (
                 <Text key="empty" textRole="footnote" className="px-4 py-3 text-foreground-muted">
                   No custom prices yet. Usage prices models with its built-in rates.
                 </Text>

@@ -9,6 +9,7 @@ import {
   planUsagePriceSave,
   readUsagePriceEnvironment,
   usagePriceAccess,
+  usagePriceAlias,
   usagePriceDraft,
   usagePriceEditBlock,
   usagePriceEnvironmentId,
@@ -45,7 +46,40 @@ it("keeps the draft on its original host when that host disappears", () => {
   expect(usagePriceEnvironmentId([remaining], original, { environmentId: original })).toBe(
     original,
   );
-  expect(usagePriceEnvironmentId([remaining], original, null)).toBe(remaining);
+  expect(usagePriceEnvironmentId([remaining], original, null)).toBe(original);
+  expect(usagePriceEnvironmentId([remaining], null, null)).toBe(remaining);
+});
+
+it("uses the terminal alias and ignores cycles including paths into a cycle", () => {
+  const aliases = { a: "b", b: "a", recent: "a", alias: "older", older: "priced" };
+  expect(usagePriceAlias(aliases, "alias")).toBe("priced");
+  expect(usagePriceAlias(aliases, "a")).toBeUndefined();
+  expect(usagePriceAlias(aliases, "recent")).toBeUndefined();
+});
+
+it("keeps dotted model IDs separate when matching a per-model policy lock", () => {
+  const environment: UsagePriceEnvironment = {
+    ...ready,
+    policy: { organization: "Example Corp.", lockedSettings: ["usagePriceOverrides.model"] },
+  };
+  expect(usagePriceEditBlock(environment, "model")).toMatch(/managed by/);
+  expect(usagePriceEditBlock(environment, "model.v2")).toBeNull();
+});
+
+it("refuses removal when the model was mapped after confirmation opened", () => {
+  expect(
+    planUsagePriceRemoval({
+      environment: {
+        ...ready,
+        settings: {
+          usagePriceOverrides: { "local-llm": local },
+          usageModelAliases: { "local-llm": "claude-sonnet" },
+        },
+      },
+      model: "local-llm",
+      price: local,
+    }),
+  ).toMatchObject({ error: expect.stringMatching(/mapped to claude-sonnet/) });
 });
 
 describe("parseUsagePriceDraft", () => {

@@ -1,5 +1,4 @@
 import {
-  isManagedSettingPath,
   sessionGrantsScope,
   AuthSettingsWriteScope,
   UsageModelPriceOverride,
@@ -134,7 +133,8 @@ export function usagePriceEditBlock(
   if (environment.policy?.lockedSettings.includes("usagePriceOverrides")) {
     return `Managed by ${environment.policy.organization}.`;
   }
-  return model === undefined ? null : managedModelBlock(environment, model);
+  if (model === undefined) return null;
+  return managedModelBlock(environment, model) ?? mappedModelBlock(environment, model);
 }
 
 export function usagePriceEnvironmentId(
@@ -143,19 +143,50 @@ export function usagePriceEnvironmentId(
   editor: { readonly environmentId: EnvironmentId } | null,
 ): EnvironmentId | null {
   if (editor !== null) return editor.environmentId;
-  if (chosen !== null && available.includes(chosen)) return chosen;
+  if (chosen !== null) return chosen;
   return available.length === 1 ? available[0]! : null;
 }
 
 function managedModelBlock(environment: UsagePriceEnvironment, model: string) {
-  return environment.policy !== undefined &&
-    isManagedSettingPath(environment.policy, `usagePriceOverrides.${model}`)
-    ? `${model}'s price is managed by ${environment.policy.organization}.`
-    : null;
+  const policy = environment.policy;
+  const path = `usagePriceOverrides.${model}`;
+  const locked = policy?.lockedSettings;
+  if (
+    policy &&
+    (locked?.includes(path) ||
+      USAGE_PRICE_FIELDS.some((field) => locked?.includes(`${path}.${field.key}`)))
+  ) {
+    return `${model}'s price is managed by ${policy.organization}.`;
+  }
+  return null;
 }
 
 function own<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** Usage follows aliases to the final model and ignores any path that reaches a cycle. */
+export function usagePriceAlias(
+  aliases: Readonly<Record<string, string>> | undefined,
+  model: string,
+): string | undefined {
+  const visited = new Set<string>();
+  let current = model;
+  let next = own(aliases, current);
+  while (next !== undefined) {
+    if (visited.has(current)) return undefined;
+    visited.add(current);
+    current = next;
+    next = own(aliases, current);
+  }
+  return current === model ? undefined : current;
+}
+
+function mappedModelBlock(environment: UsagePriceEnvironment, model: string) {
+  const alias = usagePriceAlias(environment.settings?.usageModelAliases, model);
+  return alias === undefined
+    ? null
+    : `${model} is mapped to ${alias}, so it uses that model's price. Change the mapping on web or desktop first.`;
 }
 
 export function sameUsagePrice(
@@ -186,14 +217,8 @@ export function planUsagePriceSave(input: {
   );
   if ("error" in parsed) return parsed;
   const { model, price } = parsed;
-  const managed = managedModelBlock(environment, model);
-  if (managed !== null) return { error: managed };
-  const alias = own(environment.settings?.usageModelAliases, model);
-  if (alias !== undefined) {
-    return {
-      error: `${model} is mapped to ${alias}, so it uses that model's price. Change the mapping on web or desktop first.`,
-    };
-  }
+  const modelBlock = managedModelBlock(environment, model) ?? mappedModelBlock(environment, model);
+  if (modelBlock !== null) return { error: modelBlock };
   const current = own(environment.settings?.usagePriceOverrides, model);
   if (base === null) {
     if (current !== undefined) {
