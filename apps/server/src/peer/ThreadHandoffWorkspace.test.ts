@@ -1570,6 +1570,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         [{ threadId, number: 7, url: linkedPullRequest.url }],
       );
       assert.deepStrictEqual(moved.continuation!.records, {
+        sha256: moved.continuation!.records!.sha256,
         questions: 2,
         openQuestions: 1,
         checklistItems: 2,
@@ -1596,6 +1597,35 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const drafted = (yield* workspace.get({ threadId })).questions.find(({ id }) => id === "Q2");
       assert.deepStrictEqual(drafted?.answer?.chosenOptionIds, ["web"]);
       assert.strictEqual(drafted?.state, "open");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when the destination holds older records than it sends", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        loseReceipts: 1,
+      });
+      yield* seedRecords(laptopSide);
+      yield* laptopSide.move().pipe(Effect.flip);
+      // The destination took the records; the source then asks one more question.
+      yield* laptopSide.workspace.questionAsk({
+        threadId: sourceThreadId,
+        questions: [{ prompt: "Ship it today?" }],
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.include(moved.continuation!.notice ?? "", "did not confirm it holds this thread's");
+      const arrived = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+        threadId: moved.targetThreadId,
+      });
+      assert.deepStrictEqual(
+        arrived.questions.map(({ id }) => id),
+        ["Q1", "Q2"],
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

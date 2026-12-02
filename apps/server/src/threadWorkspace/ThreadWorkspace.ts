@@ -108,13 +108,13 @@ export class ThreadWorkspace extends Context.Service<
     /**
      * Gives a thread whose workspace was never written the questions, checklist and artifacts
      * another machine carried for it, keeping their ids, so Q-numbers and task refs continue.
-     * Writes nothing and returns false once the workspace holds anything, so a repeated delivery
-     * never duplicates them.
+     * `same` means the workspace already holds exactly these records, as an earlier delivery left
+     * them; `different` means it holds anything else, which is left as it is.
      */
     readonly adopt: (input: {
       readonly threadId: ThreadId;
       readonly records: CarriedRecords;
-    }) => Effect.Effect<boolean, ThreadWorkspaceError>;
+    }) => Effect.Effect<"adopted" | "same" | "different", ThreadWorkspaceError>;
     readonly trackMessage: (
       input: ThreadTrackMessageInput,
     ) => Effect.Effect<TrackedAsk, ThreadWorkspaceError>;
@@ -1124,16 +1124,7 @@ const make = Effect.gen(function* () {
       if (problem !== null) return yield* invalid(problem);
       yield* requireThread(threadId);
       const current = yield* load(threadId);
-      if (
-        current.revision !== 0 ||
-        current.questions.length > 0 ||
-        current.items.length > 0 ||
-        current.artifacts.length > 0
-      ) {
-        return false;
-      }
-      yield* write({
-        ...current,
+      const carried = {
         questions: records.questions,
         artifacts: records.artifacts,
         summaryNotes: records.summaryNotes,
@@ -1142,10 +1133,31 @@ const make = Effect.gen(function* () {
           items: records.items,
           ...(records.lastTaskRef === undefined ? {} : { lastTaskRef: records.lastTaskRef }),
         }),
+      };
+      const held = {
+        questions: current.questions,
+        artifacts: current.artifacts,
+        summaryNotes: current.summaryNotes,
+        childPreamble: current.childPreamble,
+        items: current.items,
+        ...(current.lastTaskRef === undefined ? {} : { lastTaskRef: current.lastTaskRef }),
+      };
+      if (current.revision === 1 && NodeUtil.isDeepStrictEqual(held, carried)) return "same";
+      if (
+        current.revision !== 0 ||
+        current.questions.length > 0 ||
+        current.items.length > 0 ||
+        current.artifacts.length > 0
+      ) {
+        return "different";
+      }
+      yield* write({
+        ...current,
+        ...carried,
         revision: 1,
         updatedAt: DateTime.formatIso(yield* DateTime.now),
       });
-      return true;
+      return "adopted";
     }, lock.withPermit),
     recordTrackedMessages,
     requeueTrackedMessage: Effect.fn("ThreadWorkspace.requeueTrackedMessage")(function* (

@@ -1022,6 +1022,43 @@ it.effect(
 const choice = (id: string, label: string) => ({ id, label });
 const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.flip);
 
+it.effect("adopts carried records once, recognizes a repeat, and keeps anything else", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const carried = {
+      questions: [
+        {
+          id: "Q1",
+          prompt: "Collapse the interim agent messages?",
+          options: [{ ...choice("yes", "Collapse them"), description: "" }],
+          recommendedOptionIds: [],
+          multiSelect: false,
+          state: "open" as const,
+          createdAt: "2026-12-01T10:00:00.000Z",
+          closedAt: null,
+          answer: null,
+          answeredBy: null,
+          replacedBy: null,
+        },
+      ],
+      items: [],
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+    };
+    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("adopted");
+    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("same");
+    const other = { ...carried, questions: [{ ...carried.questions[0]!, prompt: "Other?" }] };
+    expect(yield* h.service.adopt({ threadId, records: other })).toBe("different");
+    // The next question asked here follows the carried ones.
+    const asked = yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
+    expect(asked.questions.map((question) => [question.id, question.prompt])).toEqual([
+      ["Q1", "Collapse the interim agent messages?"],
+      ["Q2", "Ship it?"],
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("asks a task with the task answers ahead of the agent's own", () =>
   Effect.gen(function* () {
     const h = yield* harness();

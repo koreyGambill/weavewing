@@ -4625,8 +4625,13 @@ export const ThreadHandoffRecords = Schema.Struct({
 });
 export type ThreadHandoffRecords = typeof ThreadHandoffRecords.Type;
 
-/** How many of each record the destination thread holds from a handoff. */
+/**
+ * How many of each record the destination thread holds from a handoff, and the sha256 of the
+ * records JSON they came from. The destination answers only for records it saved, or found saved
+ * from that same JSON, so the source archives only when the digest is the one it sent.
+ */
 export const ThreadHandoffRecordsReceipt = Schema.Struct({
+  sha256: TrimmedNonEmptyString,
   questions: NonNegativeInt,
   openQuestions: NonNegativeInt,
   checklistItems: NonNegativeInt,

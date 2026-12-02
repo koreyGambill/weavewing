@@ -260,7 +260,7 @@ const layerFor = (options?: {
         // A thread with no records and no other Xwing environments.
         Layer.mock(ThreadWorkspace.ThreadWorkspace)({
           get: ({ threadId }) => Effect.succeed(ThreadWorkspace.emptyWorkspace(threadId)),
-          adopt: () => Effect.succeed(true),
+          adopt: () => Effect.succeed("adopted" as const),
         }),
         Layer.mock(ThreadNotes.ThreadNotes)({
           get: ({ threadId }) =>
@@ -435,6 +435,9 @@ it.effect("archives only after the linked server accepts the conversation", () =
   const archives: OrchestrationV2ServerCommand[] = [];
   const uploads: Array<{ readonly url: string; readonly bytes: Uint8Array }> = [];
   let reachable = false;
+  // The digest the destination answers for, as one holding older records from an earlier
+  // delivery would differ.
+  let holds: "sent" | "older" = "older";
   const remoteThread = ThreadId.make("arrived");
   const conversation = {
     title: source.title,
@@ -493,7 +496,26 @@ it.effect("archives only after the linked server accepts the conversation", () =
             message: "Destination unavailable.",
           });
         expect(request.success).toBe(ThreadTransferTarget);
-        return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
+        const sent = NodeZlib.zstdDecompressSync(
+          uploads.findLast(({ url }) => url === `http://laptop.test${recordsLink.relativeUrl}`)!
+            .bytes,
+        );
+        return {
+          sequence: 1,
+          targetThreadId: remoteThread,
+          records: {
+            sha256:
+              holds === "sent"
+                ? NodeCrypto.createHash("sha256").update(sent).digest("hex")
+                : "0".repeat(64),
+            questions: 0,
+            openQuestions: 0,
+            checklistItems: 0,
+            artifacts: 0,
+            notes: false,
+            pullRequests: 0,
+          },
+        } as typeof request.success.Type;
       }),
   });
   return Effect.gen(function* () {
@@ -513,6 +535,12 @@ it.effect("archives only after the linked server accepts the conversation", () =
     expect(archives).toEqual([]);
 
     reachable = true;
+    const older = yield* handoff.move(request);
+    expect(older.continuation?.sourceArchived).toBe(false);
+    expect(older.continuation?.notice).toContain("did not confirm it holds this thread's");
+    expect(archives).toEqual([]);
+
+    holds = "sent";
     expect(yield* handoff.move(request)).toEqual({
       sequence: 1,
       targetThreadId: remoteThread,
@@ -522,6 +550,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
         threadId: remoteThread,
         sourceArchived: true,
         workspace: null,
+        records: expect.objectContaining({ questions: 0 }),
         notice: "Only the conversation moved. This thread's files stay on this machine.",
       },
     });

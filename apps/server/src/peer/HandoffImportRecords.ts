@@ -75,8 +75,6 @@ const HandoffImportRecord = Schema.Struct({
       problem: Schema.NullOr(Schema.String),
     }),
   ),
-  /** The thread's records once imported, so a retry never imports them again. */
-  records: Schema.optionalKey(ThreadHandoffRecordsReceipt),
   /**
    * What landed of each sibling environment sent, once the checkout is bound and they were
    * rebuilt, so a retry never rebuilds them in a second environment.
@@ -89,6 +87,9 @@ export type HandoffImportRecord = typeof HandoffImportRecord.Type;
 const RecordJson = Schema.fromJsonString(HandoffImportRecord);
 const decodeRecord = Schema.decodeUnknownOption(RecordJson);
 const encodeRecord = Schema.encodeSync(RecordJson);
+const ReceiptJson = Schema.fromJsonString(ThreadHandoffRecordsReceipt);
+const decodeReceipt = Schema.decodeUnknownOption(ReceiptJson);
+const encodeReceipt = Schema.encodeSync(ReceiptJson);
 
 /**
  * The workspace a destination imported for a handed-off thread, and what it applied. A record
@@ -105,6 +106,17 @@ export class HandoffImportRecords extends Context.Service<
       threadId: ThreadId,
       record: HandoffImportRecord,
     ) => Effect.Effect<void, PlatformError.PlatformError>;
+    /**
+     * The thread's records a handoff imported, with the digest of what was accepted, whether or
+     * not a workspace came with them. Written once they are all saved, and never replaced.
+     */
+    readonly readRecords: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ThreadHandoffRecordsReceipt | null, PlatformError.PlatformError>;
+    readonly writeRecords: (
+      threadId: ThreadId,
+      receipt: ThreadHandoffRecordsReceipt,
+    ) => Effect.Effect<void, PlatformError.PlatformError>;
   }
 >()("t3/peer/HandoffImportRecords") {}
 
@@ -113,37 +125,59 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.join(config.stateDir, "handoff-imports");
-  const fileOf = (threadId: ThreadId) =>
-    path.join(directory, `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`);
+  const fileOf = (threadId: ThreadId, suffix: string) =>
+    path.join(
+      directory,
+      `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}${suffix}.json`,
+    );
+
+  const readText = Effect.fn("HandoffImportRecords.readText")(function* (file: string) {
+    const text = yield* fileSystem.readFileString(file).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeedNone,
+      ),
+    );
+    return Option.getOrNull(text);
+  });
+
+  // Written whole and renamed into place, so a reader sees the old file or the new one.
+  const writeText = Effect.fn("HandoffImportRecords.writeText")(function* (
+    file: string,
+    text: string,
+  ) {
+    yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    const partial = `${file}.${NodeCrypto.randomBytes(6).toString("hex")}.part`;
+    yield* fileSystem
+      .writeFileString(partial, text, { mode: 0o600 })
+      .pipe(
+        Effect.andThen(fileSystem.rename(partial, file)),
+        Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
+      );
+  });
 
   const read: HandoffImportRecords["Service"]["read"] = Effect.fn("HandoffImportRecords.read")(
     function* (threadId) {
-      const text = yield* fileSystem.readFileString(fileOf(threadId)).pipe(
-        Effect.asSome,
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.succeedNone,
-        ),
-      );
-      return Option.isNone(text) ? null : Option.getOrNull(decodeRecord(text.value));
+      const text = yield* readText(fileOf(threadId, ""));
+      return text === null ? null : Option.getOrNull(decodeRecord(text));
     },
   );
 
-  const write: HandoffImportRecords["Service"]["write"] = Effect.fn("HandoffImportRecords.write")(
-    function* (threadId, record) {
-      yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
-      const file = fileOf(threadId);
-      const partial = `${file}.${NodeCrypto.randomBytes(6).toString("hex")}.part`;
-      yield* fileSystem
-        .writeFileString(partial, encodeRecord(record), { mode: 0o600 })
-        .pipe(
-          Effect.andThen(fileSystem.rename(partial, file)),
-          Effect.ensuring(fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
-        );
-    },
-  );
+  const write: HandoffImportRecords["Service"]["write"] = (threadId, record) =>
+    writeText(fileOf(threadId, ""), encodeRecord(record));
 
-  return HandoffImportRecords.of({ read, write });
+  const readRecords: HandoffImportRecords["Service"]["readRecords"] = Effect.fn(
+    "HandoffImportRecords.readRecords",
+  )(function* (threadId) {
+    const text = yield* readText(fileOf(threadId, ".records"));
+    return text === null ? null : Option.getOrNull(decodeReceipt(text));
+  });
+
+  const writeRecords: HandoffImportRecords["Service"]["writeRecords"] = (threadId, receipt) =>
+    writeText(fileOf(threadId, ".records"), encodeReceipt(receipt));
+
+  return HandoffImportRecords.of({ read, write, readRecords, writeRecords });
 });
 
 export const layer = Layer.effect(HandoffImportRecords, make);

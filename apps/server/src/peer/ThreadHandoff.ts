@@ -364,6 +364,12 @@ function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords
   };
 }
 
+/** Records as the destination checked them, with the sha256 of the JSON they arrived as. */
+interface IncomingRecords {
+  readonly records: ThreadHandoffRecords;
+  readonly sha256: string;
+}
+
 /** The part of the records a thread's workspace holds. */
 const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.CarriedRecords => ({
   questions: records.questions,
@@ -376,8 +382,12 @@ const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.Carrie
   }),
 });
 
-function recordsReceiptOf(records: ThreadHandoffRecords): ThreadHandoffRecordsReceipt {
+function recordsReceiptOf(
+  records: ThreadHandoffRecords,
+  sha256: string,
+): ThreadHandoffRecordsReceipt {
   return {
+    sha256,
     questions: records.questions.length,
     openQuestions: records.questions.filter(
       (question) => question.state === "open" || question.state === "deferred",
@@ -465,7 +475,6 @@ function ownEnvironments(thread: OrchestrationV2AppThread) {
 /** Why a destination's receipt does not cover the workspace sent, or null when it does. */
 function uncovered(
   sent: ThreadHandoffWorkspace,
-  sentRecords: boolean,
   landed: typeof ThreadTransferTarget.Type,
   label: string,
 ): string | null {
@@ -477,9 +486,6 @@ function uncovered(
   }
   if (sent.evidence !== undefined && landed.evidence === undefined) {
     return `${label} did not confirm it received the evidence folders, so this thread stays here.`;
-  }
-  if (sentRecords && landed.records === undefined) {
-    return `${label} did not confirm it received this thread's questions, checklist and other records, so this thread stays here.`;
   }
   return null;
 }
@@ -1084,10 +1090,10 @@ const make = Effect.gen(function* () {
       );
 
   /**
-   * The thread's records, packed in this call's scope: its question cards, checklist, artifacts,
-   * notes and linked pull requests, read after any stop so they are its last.
+   * The JSON of the thread's records as they travel, and its sha256: its question cards,
+   * checklist, artifacts, notes and linked pull requests.
    */
-  const packRecords = Effect.fn("ThreadHandoff.packRecords")(function* (
+  const recordsJson = Effect.fn("ThreadHandoff.recordsJson")(function* (
     thread: OrchestrationV2AppThread,
   ) {
     const unreadable = (what: string) => () =>
@@ -1127,7 +1133,17 @@ const make = Effect.gen(function* () {
         `This thread's questions, checklist, artifacts and notes hold more than ${RECORDS_MAX_BYTES / (1024 * 1024)} MiB, too much to hand off.`,
       );
     }
-    return yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
+    const hash = yield* digest.digest(Digest.sha256, json).pipe(Effect.mapError(unavailable));
+    return { json, sha256: Hex.encode(hash) };
+  });
+
+  /** The thread's records packed in this call's scope, read after any stop so they are its last. */
+  const packRecords = Effect.fn("ThreadHandoff.packRecords")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const { json, sha256 } = yield* recordsJson(thread);
+    const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
+    return { packed, sha256 };
   });
 
   /** Uploads one packed blob of the conversation through the link the destination issued. */
@@ -1578,14 +1594,20 @@ const make = Effect.gen(function* () {
             history,
           });
           // The messages and records travel as blobs, so their size never rides in a tool call.
-          const packedConversation = inline
+          const packedRecords = inline
             ? null
-            : {
-                history: yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable)),
-                records: yield* packRecords(thread).pipe(
-                  Effect.mapError((error) => (stopped ? afterStop(error) : error)),
-                ),
-              };
+            : yield* packRecords(thread).pipe(
+                Effect.mapError((error) => (stopped ? afterStop(error) : error)),
+              );
+          const packedConversation =
+            packedRecords === null
+              ? null
+              : {
+                  history: yield* blobs
+                    .pack(Stream.succeed(json))
+                    .pipe(Effect.mapError(unavailable)),
+                  records: packedRecords.packed,
+                };
           const ask = (workspace?: typeof ThreadHandoffWorkspaceRequest.Type) =>
             peer.call({
               ...receiver,
@@ -1672,8 +1694,12 @@ const make = Effect.gen(function* () {
               success: ThreadTransferTarget,
             })
             .pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
-          const problem =
-            sent === null ? null : uncovered(sent, sentConversation !== null, landed, label);
+          // Only records the destination saved from exactly what was sent let this thread go.
+          const recordsProblem =
+            packedRecords === null || landed.records?.sha256 === packedRecords.sha256
+              ? null
+              : `${label} did not confirm it holds this thread's question cards, checklist and other records as they are here, so this thread stays here.`;
+          const problem = (sent === null ? null : uncovered(sent, landed, label)) ?? recordsProblem;
           const target = {
             environmentId: input.destination,
             threadId: landed.targetThreadId,
@@ -1796,7 +1822,11 @@ const make = Effect.gen(function* () {
   ) {
     if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
     const file = yield* takeBlob(input.recordsBlob, "thread's records", RECORDS_MAX_BYTES);
-    const json = yield* fileSystem.readFileString(file).pipe(Effect.mapError(unavailable));
+    const bytes = yield* fileSystem.readFile(file).pipe(Effect.mapError(unavailable));
+    const sha256 = Hex.encode(
+      yield* digest.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable)),
+    );
+    const json = new TextDecoder().decode(bytes);
     const records = withoutMessageRefs(
       yield* decodeRecords(json).pipe(
         Effect.mapError(() =>
@@ -1810,37 +1840,49 @@ const make = Effect.gen(function* () {
         `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
       );
     }
-    return records;
+    return { records, sha256 } satisfies IncomingRecords;
   });
 
   /**
-   * Gives a thread its carried records through each store's own create path. Each store takes
-   * them only while it holds nothing for the thread, so a repeated delivery adds nothing.
+   * Gives a thread its carried records through each store's own create path, and answers for
+   * what the thread holds: the receipt of the records it accepted first, whatever digest they
+   * had, or null when its stores hold other data than these records. A store that already holds
+   * exactly these records, as an earlier delivery cut short left them, counts as saved.
    */
   const importRecords = Effect.fn("ThreadHandoff.importRecords")(function* (
     threadId: ThreadId,
-    records: ThreadHandoffRecords,
+    incoming: IncomingRecords,
   ) {
     const failed = () =>
       new OrchestratorMcpFailure({
         code: "orchestration_error",
         message: "The thread's records could not be saved on the destination. Try again.",
       });
-    yield* workspaces
-      .adopt({ threadId, records: carriedWorkspace(records) })
+    const accepted = yield* records.readRecords(threadId).pipe(Effect.mapError(failed));
+    if (accepted !== null) return accepted;
+    const carried = incoming.records;
+    const notOurs = (store: string) =>
+      Effect.logWarning("thread-handoff.records-not-saved", { threadId, store }).pipe(
+        Effect.as(null),
+      );
+    const adopted = yield* workspaces
+      .adopt({ threadId, records: carriedWorkspace(carried) })
       .pipe(Effect.mapError(failed));
-    if (records.notes.trim() !== "") {
+    if (adopted === "different") return yield* notOurs("workspace");
+    if (carried.notes.trim() !== "") {
       const note = yield* notes.get({ threadId }).pipe(Effect.mapError(failed));
       if (note.revision === null) {
         yield* notes
-          .save({ threadId, expectedRevision: null, text: records.notes, includeThreadId: true })
+          .save({ threadId, expectedRevision: null, text: carried.notes, includeThreadId: true })
           .pipe(Effect.mapError(failed));
+      } else if (note.text !== carried.notes) {
+        return yield* notOurs("notes");
       }
     }
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     const linked = shell === null ? [] : threadPullRequestsOf(shell);
     let dropped = 0;
-    for (const pullRequest of records.pullRequests) {
+    for (const pullRequest of carried.pullRequests) {
       // The URL is what a person opens, so it must name the pull request the link claims.
       const target = yield* resolveTarget({ url: pullRequest.url }, undefined).pipe(Effect.option);
       if (Option.isNone(target) || !threadPullRequestKeysEqual(target.value, pullRequest)) {
@@ -1866,11 +1908,13 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(failed));
     }
-    return {
-      ...recordsReceiptOf(records),
-      pullRequests: records.pullRequests.length - dropped,
+    const receipt: ThreadHandoffRecordsReceipt = {
+      ...recordsReceiptOf(carried, incoming.sha256),
+      pullRequests: carried.pullRequests.length - dropped,
       ...(dropped > 0 && { droppedPullRequests: dropped }),
     };
+    yield* records.writeRecords(threadId, receipt).pipe(Effect.mapError(failed));
+    return receipt;
   });
 
   /** Whether this link already imported the conversation, or the model a new import uses. */
@@ -2572,7 +2616,7 @@ const make = Effect.gen(function* () {
     readonly workspace: ThreadHandoffWorkspace;
     readonly target: { readonly repositoryPath: string; readonly remote: string };
     /** The thread's carried records, or null when none were sent. */
-    readonly records: ThreadHandoffRecords | null;
+    readonly records: IncomingRecords | null;
   }) {
     const { conversation, threadId, workspace, target, origin } = input;
     const sentNative = workspace.nativeSession;
@@ -2630,23 +2674,19 @@ const make = Effect.gen(function* () {
      * What the receipt says of an import: its checkout, evidence, records and sibling
      * environments, and the session, where one an earlier attempt bound counts, sent or not.
      */
+    let recordsReceipt: ThreadHandoffRecordsReceipt | null = null;
+    /** Imports the carried records once the thread exists; their own record makes it once. */
+    const withRecords = Effect.fn("ThreadHandoff.withRecords")(function* () {
+      if (input.records !== null) recordsReceipt = yield* importRecords(threadId, input.records);
+    });
     const receiptOf = (next: HandoffImportRecords.HandoffImportRecord) => ({
       ...(next.receipt !== undefined && { workspace: next.receipt }),
       ...(next.evidence !== undefined && { evidence: next.evidence }),
-      ...(next.records !== undefined && { records: next.records }),
+      ...(recordsReceipt !== null && { records: recordsReceipt }),
       ...(next.siblings !== undefined && { siblings: next.siblings }),
       ...(sentNative === undefined && next.nativeSession === undefined
         ? {}
         : { nativeSession: next.nativeSession?.receipt ?? null }),
-    });
-    /** Imports the carried records once; the record keeps their receipt for every retry. */
-    const withRecords = Effect.fn("ThreadHandoff.withRecords")(function* (
-      next: HandoffImportRecords.HandoffImportRecord,
-    ) {
-      if (next.records !== undefined || input.records === null) return next;
-      const withReceipt = { ...next, records: yield* importRecords(threadId, input.records) };
-      yield* records.write(threadId, withReceipt).pipe(Effect.mapError(unavailable));
-      return withReceipt;
     });
     /**
      * Rebuilds the sibling environments sent, each in a new Xwing environment, once the thread's
@@ -2711,7 +2751,7 @@ const make = Effect.gen(function* () {
     const noticeFor = (
       next: Pick<
         HandoffImportRecords.HandoffImportRecord,
-        "plan" | "receipt" | "nativeSession" | "records" | "siblings"
+        "plan" | "receipt" | "nativeSession" | "siblings"
       >,
       evidence: ThreadHandoffEvidenceReceipt | undefined,
       evidenceProblem: string | null,
@@ -2724,7 +2764,7 @@ const make = Effect.gen(function* () {
         plan: next.plan,
         evidence,
         evidenceProblem,
-        records: next.records,
+        records: recordsReceipt ?? undefined,
         siblings: next.siblings ?? [],
         otherEnvironments: workspace.otherEnvironments ?? [],
         nativeRestored: next.nativeSession?.receipt?.driver ?? null,
@@ -2734,9 +2774,8 @@ const make = Effect.gen(function* () {
     const publishBound = Effect.fn("ThreadHandoff.publishBound")(function* (
       boundCheckout: HandoffImportRecords.HandoffImportRecord,
     ) {
-      const bound = yield* withSiblings(
-        yield* withNativeSession(yield* withRecords(boundCheckout)),
-      );
+      yield* withRecords();
+      const bound = yield* withSiblings(yield* withNativeSession(boundCheckout));
       const staged = yield* stageEvidence(workspace);
       const published = yield* publishEvidence(workspace, staged);
       const notice = noticeFor(bound, published.receipt, published.problem);
@@ -2754,6 +2793,7 @@ const make = Effect.gen(function* () {
 
     if (record !== null && samePayload && record.stage === "complete") {
       // A lost answer: replay what the first attempt applied.
+      yield* withRecords();
       if (record.notice !== null) yield* writeNotice(threadId, noticeOrdinal, record.notice);
       return receiptOf(record);
     }
@@ -2854,7 +2894,6 @@ const make = Effect.gen(function* () {
         environmentMarker: launchMarker,
       },
       stage: "imported",
-      ...(record?.records !== undefined && { records: record.records }),
       notice: record?.notice ?? null,
     };
     // The record owns everything written from here on, so a retry finds it.
@@ -2862,7 +2901,7 @@ const make = Effect.gen(function* () {
     if (input.created !== null) {
       yield* createThread({ ...input, ...input.created, branch: plan.checkout.branch });
     }
-    const withThreadRecords = yield* withRecords(imported);
+    yield* withRecords();
     const launched = yield* worktrees
       .launchIntoXwingEnvironment({
         threadId,
@@ -2880,7 +2919,7 @@ const make = Effect.gen(function* () {
     if (launched._tag === "Failure") {
       // Nothing bound, so no evidence is published and a later payload may still import.
       const failed = {
-        ...withThreadRecords,
+        ...imported,
         receipt: {
           branch: plan.checkout.branch,
           worktreePath: null,
@@ -2891,7 +2930,7 @@ const make = Effect.gen(function* () {
       return yield* finish({ ...failed, notice: noticeFor(failed, undefined, null) });
     }
     const checkout: HandoffImportRecords.HandoffImportRecord = {
-      ...withThreadRecords,
+      ...imported,
       stage: "bound",
       receipt: {
         branch: launched.success.branch,
@@ -2944,6 +2983,9 @@ const make = Effect.gen(function* () {
           if (workspace === undefined || target === null) {
             if (created !== null) yield* createThread({ ...common, ...created, branch: null });
             const imported = carried === null ? null : yield* importRecords(threadId, carried);
+            if (carried !== null && imported === null) {
+              yield* Effect.logWarning("thread-handoff.records-not-acknowledged", { threadId });
+            }
             return {
               targetThreadId: threadId,
               sequence: yield* latest,
