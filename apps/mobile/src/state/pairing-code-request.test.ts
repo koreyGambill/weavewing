@@ -16,9 +16,8 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { issuePairingCode } from "./pairing-code-request";
 
-it.effect.each([false, true])(
-  "sends only on the confirmed transport (replaced: %s)",
-  function* (replaced) {
+it.effect.each([false, true])("sends only on the confirmed transport (replaced: %s)", (replaced) =>
+  Effect.gen(function* () {
     const target = new RelayConnectionTarget({
       environmentId: EnvironmentId.make("fixture-environment"),
       label: "Fixture",
@@ -78,5 +77,5 @@ it.effect.each([false, true])(
 
     expect(Exit.isSuccess(result)).toBe(!replaced);
     expect(posts).toEqual(replaced ? [] : ["POST https://confirmed.example.test"]);
-  },
+  }),
 );
