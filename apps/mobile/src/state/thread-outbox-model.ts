@@ -13,6 +13,7 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
+  OrchestrationV2ContextCarry,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -60,6 +61,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
+  contextCarry: Schema.optional(OrchestrationV2ContextCarry),
   refreshSideChatContext: Schema.optional(Schema.Boolean),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
@@ -98,6 +100,8 @@ export interface QueuedThreadMessage {
   readonly compactBeforeSend?: boolean;
   /** Starts a new provider session (`/clear`). */
   readonly freshContext?: boolean;
+  /** What a provider switch carries; absent means the whole conversation. */
+  readonly contextCarry?: OrchestrationV2ContextCarry;
   /** Carries the side-chat tree's newest context ("Get newest context"). */
   readonly refreshSideChatContext?: boolean;
   readonly creation?: QueuedThreadCreation;

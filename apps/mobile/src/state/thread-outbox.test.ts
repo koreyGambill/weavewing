@@ -331,10 +331,15 @@ describe("thread outbox", () => {
       interactionMode: "plan",
       dispatchMode: "queue",
       compactBeforeSend: true,
+      contextCarry: { mode: "recent", tokens: 64_000 },
     } satisfies QueuedThreadMessage;
 
     expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(selectedMessage))).toEqual(
       selectedMessage,
+    );
+    // An entry saved before sends had a carry choice delivers the whole conversation.
+    expect(decodeQueuedThreadMessage({ ...legacyMessage, schemaVersion: 3 })).not.toHaveProperty(
+      "contextCarry",
     );
     expect(
       resolveQueuedThreadSettings(legacyMessage, {

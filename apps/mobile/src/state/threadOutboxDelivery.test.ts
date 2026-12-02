@@ -770,6 +770,26 @@ describe("thread outbox recovery rollback", () => {
     ).toEqual({ message: "rejected", messageId: message.messageId });
   });
 
+  it("restores a rejected message's context carry choice into the saved thread draft", async () => {
+    const message = {
+      ...queuedMessage({ messageId: "message-carry-restore", text: "carry this" }),
+      contextCarry: { mode: "recent", tokens: 64_000 },
+    } satisfies QueuedThreadMessage;
+    const threadKey = `${message.environmentId}:${message.threadId}`;
+    await harness.manager.enqueue(message);
+
+    await expect(restoreRejectedQueuedMessage(message, "rejected")).resolves.toBe("restored");
+
+    expect(composerDrafts.getComposerDraftSnapshot(threadKey).contextCarry).toEqual(
+      message.contextCarry,
+    );
+    const saved = JSON.parse(await new harness.draftFile.File().text());
+    expect(composerDrafts.decodePersistedComposerState(saved).drafts[threadKey]).toMatchObject({
+      text: "carry this",
+      contextCarry: message.contextCarry,
+    });
+  });
+
   it("leaves no error when the restored text is resent before recovery finishes", async () => {
     const message = queuedMessage({ messageId: "message-resent", text: "resend me" });
     const threadKey = `${message.environmentId}:${message.threadId}`;

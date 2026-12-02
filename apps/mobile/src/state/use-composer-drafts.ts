@@ -7,6 +7,7 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ForwardCompatibleArray,
   OrchestrationMessageContext,
+  OrchestrationV2ContextCarry,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProjectId as ProjectIdSchema,
   ProviderInteractionMode as ProviderInteractionModeSchema,
@@ -470,6 +471,8 @@ export interface ComposerDraft {
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
   readonly freshContext?: boolean;
+  /** What the next send's provider switch carries; absent means the whole conversation. */
+  readonly contextCarry?: OrchestrationV2ContextCarry;
   /** "Get newest context" armed this side chat: its next eligible message carries the parent's newest context. */
   readonly sideChatRefresh?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
@@ -509,6 +512,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
+  | "contextCarry"
   | "sideChatRefresh"
   | "workspaceSelection"
   | "project"
@@ -544,6 +548,7 @@ const ComposerDraftSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
+  contextCarry: Schema.optional(OrchestrationV2ContextCarry),
   sideChatRefresh: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
@@ -725,6 +730,7 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
+    draft.contextCarry === undefined &&
     draft.sideChatRefresh !== true &&
     draft.workspaceSelection === undefined
   );
@@ -1940,6 +1946,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
+    a.contextCarry === b.contextCarry &&
     a.sideChatRefresh === b.sideChatRefresh &&
     a.workspaceSelection === b.workspaceSelection
   );
@@ -1971,6 +1978,7 @@ export function undoComposerDraftMergeState(
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
+      | "contextCarry"
       | "sideChatRefresh"
       | "workspaceSelection",
   >(
@@ -1993,6 +2001,7 @@ export function undoComposerDraftMergeState(
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
+    contextCarry: undoSetting("contextCarry"),
     sideChatRefresh: undoSetting("sideChatRefresh"),
     workspaceSelection: undoSetting("workspaceSelection"),
   };
@@ -2244,7 +2253,12 @@ export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUplo
 
 type ComposerDraftSettings = Pick<
   ComposerDraft,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext" | "sideChatRefresh"
+  | "modelSelection"
+  | "runtimeMode"
+  | "interactionMode"
+  | "freshContext"
+  | "contextCarry"
+  | "sideChatRefresh"
 >;
 const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
@@ -2255,6 +2269,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
       freshContext: draft.freshContext,
+      contextCarry: draft.contextCarry,
       sideChatRefresh: draft.sideChatRefresh,
     };
   }).pipe(
@@ -2264,6 +2279,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
         a.freshContext === b.freshContext &&
+        a.contextCarry === b.contextCarry &&
         a.sideChatRefresh === b.sideChatRefresh,
     ),
   ),

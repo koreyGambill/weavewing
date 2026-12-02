@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
     text: "Existing draft",
     attachments: [] as { id: string }[],
     sideChatRefresh: undefined as boolean | undefined,
+    contextCarry: undefined as QueuedThreadMessage["contextCarry"],
   },
   confirm: vi.fn(async () => true),
   remove: vi.fn(async () => true),
@@ -44,7 +45,7 @@ vi.mock("./use-composer-drafts", () => ({
       attachments: [...state.draft.attachments, ...message.attachments],
     };
   },
-  updateComposerDraftSettings: (_key: string, settings: { sideChatRefresh?: boolean }) => {
+  updateComposerDraftSettings: (_key: string, settings: Partial<typeof state.draft>) => {
     state.draft = { ...state.draft, ...settings };
   },
   flushComposerDrafts: state.flush,
@@ -76,7 +77,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.dispatching = null;
   state.held = {};
-  state.draft = { text: "Existing draft", attachments: [], sideChatRefresh: undefined };
+  state.draft = {
+    text: "Existing draft",
+    attachments: [],
+    sideChatRefresh: undefined,
+    contextCarry: undefined,
+  };
   state.confirm.mockResolvedValue(true);
   state.remove.mockResolvedValue(true);
   state.flush.mockResolvedValue(undefined);
@@ -92,9 +98,16 @@ describe("editing a pending message", () => {
       expect(state.draft.text).toBe("Existing draft\n\nQueued task");
       expect(state.draft.attachments).toEqual(message.attachments);
       expect(state.draft.sideChatRefresh).toBe(true);
+      expect(state.draft.contextCarry).toEqual({ mode: "recent", tokens: 64_000 });
       return true;
     });
-    expect(await editPendingThreadMessage({ ...message, refreshSideChatContext: true })).toBe(true);
+    expect(
+      await editPendingThreadMessage({
+        ...message,
+        refreshSideChatContext: true,
+        contextCarry: { mode: "recent", tokens: 64_000 },
+      }),
+    ).toBe(true);
     expect(state.held).toEqual({});
   });
   it("does not reclaim a message already being dispatched", async () => {
