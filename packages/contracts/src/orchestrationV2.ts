@@ -5187,6 +5187,11 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
      * the transfer again with `workspace: "skip"` moves the conversation alone.
      */
     conversationOnly: Schema.optionalKey(Schema.String),
+    /**
+     * Set when a send was refused because the carry it asked for cannot fit the model it switches
+     * to. Nothing was created, so the client keeps the message to choose another carry.
+     */
+    carryRefused: Schema.optionalKey(Schema.Literal("whole_does_not_fit")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

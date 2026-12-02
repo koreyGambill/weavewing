@@ -66,6 +66,7 @@ import * as Orchestrator from "../Orchestrator.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
 import { projectThreadProjectionForWire } from "../WireProjection.ts";
+import { isWholeCarryRefusal, userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
@@ -129,6 +130,8 @@ function makeTestAdapter(input: {
   readonly failResumeOnce?: Ref.Ref<boolean>;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
+  /** A window the adapter knows without a session, as Claude's catalog does. */
+  readonly adapterContextWindow?: number;
   readonly maxPromptChars?: number;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
   readonly tokenUsageByRunOrdinal?: Readonly<
@@ -166,6 +169,9 @@ function makeTestAdapter(input: {
   return {
     instanceId: input.instanceId,
     driver: input.driver,
+    ...(input.adapterContextWindow === undefined
+      ? {}
+      : { getModelContextWindow: () => input.adapterContextWindow }),
     getCapabilities: () => Effect.succeed(input.capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
@@ -1040,6 +1046,10 @@ describe("context carry on a provider switch", () => {
     readonly codexWindow: number;
     readonly sends: ReadonlyArray<OrchestrationV2ContextCarry | undefined>;
     readonly queueFirstSwitch?: boolean;
+    /** The new provider's adapter knows its window without a session. */
+    readonly windowKnownAtDispatch?: boolean;
+    /** The first switch is expected to be refused at dispatch. */
+    readonly expectRefusal?: boolean;
     /** The provider the sends after the first one pick; the new one by default. */
     readonly laterSendsTo?: ModelSelection;
   }) {
@@ -1075,6 +1085,9 @@ describe("context carry on a provider switch", () => {
         responseByRunOrdinal: {},
         capturedTurns,
         getModelContextWindow: () => input.codexWindow,
+        ...(input.windowKnownAtDispatch === true
+          ? { adapterContextWindow: input.codexWindow }
+          : {}),
       }),
     ]);
     return yield* Effect.gen(function* () {
@@ -1124,6 +1137,7 @@ describe("context carry on a provider switch", () => {
       }
       yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
       const [firstSwitch, ...laterSwitches] = input.sends;
+      let refusal: unknown;
       if (input.queueFirstSwitch === true) {
         yield* Deferred.await(lastClaudeStarted);
         yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch, true);
@@ -1134,7 +1148,9 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
-        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        const first = dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        if (input.expectRefusal === true) refusal = yield* Effect.flip(first);
+        else yield* first;
       }
       yield* settle;
       for (const [index, carry] of laterSwitches.entries()) {
@@ -1142,6 +1158,7 @@ describe("context carry on a provider switch", () => {
         yield* settle;
       }
       return {
+        refusal,
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1267,6 +1284,53 @@ describe("context carry on a provider switch", () => {
           "too little context for a provider handoff",
         );
       }),
+  );
+
+  it.live("refuses a whole send whose conversation certainly cannot fit, and creates nothing", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "whole-refused",
+        codexWindow: 32_000,
+        windowKnownAtDispatch: true,
+        expectRefusal: true,
+        sends: [{ mode: "whole" }],
+      });
+      const error = result.refusal;
+      assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
+      assert.equal(error.commandId, CommandId.make("context-carry:Switch 1"));
+      assert.isTrue(isWholeCarryRefusal(error));
+      assert.match(
+        userFacingDispatchErrorMessage(error) ?? "",
+        /^The whole conversation \(~\d+k tokens\) doesn't fit this model's ~\d+k of room\. Choose Messages first or Recent, then send again\.$/,
+      );
+      // Nothing was created: the thread keeps its six Claude runs and holds no switch record.
+      assert.lengthOf(result.projection.runs, 6);
+      assert.isFalse(result.projection.contextHandoffs.some((handoff) => handoff.history?.carry));
+      assert.lengthOf(result.codexTurns, 0);
+    }),
+  );
+
+  it.live.each([
+    { label: "Messages first", carry: { mode: "messages" }, window: 32_000, queued: false },
+    {
+      label: "whole that fits the known window",
+      carry: { mode: "whole" },
+      window: 1_000_000,
+      queued: false,
+    },
+    { label: "a queued whole", carry: { mode: "whole" }, window: 32_000, queued: true },
+  ] as const)("never refuses $label at send", ({ carry, window, queued }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `not-refused-${carry.mode}-${window}${queued ? "-queued" : ""}`,
+        codexWindow: window,
+        windowKnownAtDispatch: true,
+        sends: [carry],
+        queueFirstSwitch: queued,
+      });
+      assert.equal(latestRunOf(result.projection).status, "completed");
+      assert.lengthOf(result.codexTurns, 1);
+    }),
   );
 
   it.live("hands a fell-back switch's turn to the provider after it", () =>

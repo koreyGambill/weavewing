@@ -139,6 +139,17 @@ function collectErrorMessages(value: unknown, seen: Set<unknown>): ReadonlyArray
   return message === undefined ? nested : [message, ...nested];
 }
 
+/** Whether a failed dispatch was a whole carry refused for size, anywhere in its causes. */
+export function isWholeCarryRefusal(value: unknown, seen = new Set<unknown>()): boolean {
+  if (!Predicate.isObject(value) || seen.has(value)) return false;
+  seen.add(value);
+  return (
+    value._tag === "WholeCarryDoesNotFitError" ||
+    isWholeCarryRefusal(value.cause, seen) ||
+    isWholeCarryRefusal(value.error, seen)
+  );
+}
+
 export function userFacingDispatchErrorMessage(cause: unknown): string | undefined {
   const messages = collectErrorMessages(cause, new Set()).filter(
     (message, index, allMessages) =>

@@ -6291,6 +6291,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
     ...(offersContextRewind ? { offersContextRewind: "tool_calls" as const } : {}),
+    getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
     getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),

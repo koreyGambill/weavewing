@@ -1,4 +1,5 @@
 import {
+  type ChatAttachment,
   type EnvironmentId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextCarry,
@@ -6,6 +7,7 @@ import {
   type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2HandoffCarry,
   type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -21,7 +23,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { handoffCoverage, historicalMessage } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  handoffBudget,
+  handoffCoverage,
+  historicalMessage,
+  historyCost,
+  selectHistory,
+} from "@t3tools/provider-core/server/handoffBudget";
+import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
@@ -325,6 +334,50 @@ export function handoffItemCarry(handoff: OrchestrationV2ContextHandoff): {
       ),
     },
   };
+}
+
+/** A send that asked for the whole conversation, which cannot fit the model it switches to. */
+export class WholeCarryDoesNotFitError extends Schema.TaggedError<WholeCarryDoesNotFitError>()(
+  "WholeCarryDoesNotFitError",
+  { estimatedTokens: Schema.Number, roomTokens: Schema.Number },
+) {
+  override get message() {
+    return `The whole conversation (~${formatContextWindowTokens(this.estimatedTokens)} tokens) doesn't fit this model's ~${formatContextWindowTokens(this.roomTokens)} of room. Choose Messages first or Recent, then send again.`;
+  }
+}
+
+/**
+ * What the whole conversation costs and the most room its switch can have, when even that room
+ * cannot hold it; undefined when it may fit. Selection and budgeting are turn start's own, with
+ * the largest window, no native context and only the request, so turn start never finds more room.
+ */
+export function wholeCarryOverflow(input: {
+  readonly threadId: ThreadId;
+  readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly request: { readonly text: string; readonly attachments: ReadonlyArray<ChatAttachment> };
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly modelContextWindow: number;
+}): { readonly estimatedTokens: number; readonly roomTokens: number } | undefined {
+  const messages = input.items.flatMap((item) => historicalMessage(item, null) ?? []);
+  const coverage = handoffCoverage(input);
+  const roomTokens = handoffBudget({
+    prompt: input.request.text,
+    attachments: input.request.attachments,
+    providerThread: { ...input.providerThread, contextUsage: null },
+    nativeContextEstimate: 0,
+    modelContextWindow: input.modelContextWindow,
+  });
+  const selected = selectHistory({
+    messages,
+    coverage,
+    omittedItems: 0,
+    omittedItemIds: [],
+    budget: roomTokens,
+  });
+  return selected.messages.length === messages.length
+    ? undefined
+    : { estimatedTokens: historyCost(messages, coverage), roomTokens };
 }
 
 /** Handoff source items as they read now, in source order, each with its run's current status. */
