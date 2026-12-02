@@ -2,7 +2,7 @@ import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contr
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
-import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";

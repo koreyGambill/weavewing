@@ -3,9 +3,8 @@ import {
   type ContextWindowSnapshot,
 } from "@t3tools/client-runtime/state/context-window";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { formatUsd } from "@t3tools/shared/usageFormat";
+import { formatContextWindowTokens, formatUsd } from "@t3tools/shared/usageFormat";
 
-import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
