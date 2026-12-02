@@ -64,7 +64,7 @@ export function ContextCarryMenu(props: {
               render={
                 <Button
                   variant="outline"
-                  size="micro"
+                  size="micro-touch"
                   aria-label={`Context to hand off: ${label}`}
                   className="min-w-32 justify-between"
                 />
