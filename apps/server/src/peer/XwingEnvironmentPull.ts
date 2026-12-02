@@ -159,12 +159,9 @@ export class XwingEnvironmentPull extends Context.Service<
       origin: OrchestrationV2LinkOrigin,
     ) => Effect.Effect<XwingEnvironmentCapture, OrchestratorMcpFailure>;
     /**
-     * Captures every repository of the active environment at `<environmentsRoot>/<folder>`,
-     * without touching its checkouts, for a handoff to carry: each packed bundle, and whether it
-     * holds unpushed commits or uncommitted edits. The environment is found by its folder, never
-     * by a name, and a checkout whose real path or Git top level leaves `environmentsRoot` is
-     * skipped with a problem. Null when no environment lives there. The bundles stay in the
-     * caller's scope.
+     * Captures, untouched, each repository of the environment in `<environmentsRoot>/<folder>`
+     * for a handoff: its bundle, kept in the caller's scope, and whether it holds work. A checkout
+     * whose real path or Git top level leaves `environmentsRoot` is skipped. Null when none is there.
      */
     readonly collect: (input: {
       readonly environmentsRoot: string;
