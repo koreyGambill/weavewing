@@ -1252,7 +1252,7 @@ describe("context carry on a provider switch", () => {
       window: 1_000_000,
     },
   ] as const)(
-    "delivers a $label carry to the receiving provider",
+    "delivers history to the receiving provider with carry: $label",
     ({ label, carry, mode, window }) =>
       Effect.gen(function* () {
         const result = yield* runCarry({ name: label, codexWindow: window, sends: [carry] });
