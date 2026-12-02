@@ -7,6 +7,7 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import {
+  handoffCarryFailed,
   latestExecutedRun,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
@@ -8491,11 +8492,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
+      // The command read leaves out handoff items; a failed carry is the source run's own.
+      const carryFailed =
+        source?.status === "failed" &&
+        limited?.class !== "usage_limit" &&
+        handoffCarryFailed(
+          source,
+          (yield* projectionStore
+            .getThreadRecords(command.threadId, ["turnItems"], {
+              turnItemTypes: ["handoff"],
+              turnItemRunIds: [source.id],
+            })
+            .pipe(mapDispatchError(command))).turnItems,
+        );
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          !(source.status === "failed" && limited?.class === "usage_limit")) ||
+          !(source.status === "failed" && limited?.class === "usage_limit") &&
+          !carryFailed) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         source.ordinal <= (projection.thread.contextRewind?.runOrdinal ?? 0) ||
         projection.thread.archivedAt !== null ||

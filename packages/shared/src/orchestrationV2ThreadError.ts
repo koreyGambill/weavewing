@@ -37,6 +37,28 @@ export function latestRootProviderFailure(
   return latest?.failure ?? null;
 }
 
+type HandoffTurnItem = Extract<OrchestrationV2TurnItem, { type: "handoff" }>;
+type CarryScanTurnItem =
+  | Pick<HandoffTurnItem, "type" | "runId" | "carry">
+  | { readonly type: Exclude<OrchestrationV2TurnItem["type"], "handoff"> };
+
+/**
+ * Whether a failed run stopped before its provider started because its provider switch's carry
+ * failed. Nothing reached the new provider, so Resume sends the run's own message with a new carry.
+ */
+export function handoffCarryFailed(
+  run: Pick<OrchestrationV2Run, "id" | "status"> | null,
+  turnItems: ReadonlyArray<CarryScanTurnItem>,
+): boolean {
+  return (
+    run?.status === "failed" &&
+    turnItems.some(
+      (item) =>
+        item.type === "handoff" && item.runId === run.id && item.carry?.failure !== undefined,
+    )
+  );
+}
+
 export function threadErrorSummary(
   failure: OrchestrationV2ProviderFailure | null,
   sessionError: string | null,

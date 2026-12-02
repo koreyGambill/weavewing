@@ -1037,6 +1037,8 @@ describe("context carry on a provider switch", () => {
     readonly codexWindow: number;
     readonly sends: ReadonlyArray<OrchestrationV2ContextCarry | undefined>;
     readonly queueFirstSwitch?: boolean;
+    /** Resumes the first switch's run with this carry instead of sending another message. */
+    readonly resumeWith?: OrchestrationV2ContextCarry;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -1080,6 +1082,7 @@ describe("context carry on a provider switch", () => {
         modelSelection: ModelSelection,
         contextCarry?: OrchestrationV2ContextCarry,
         queue = false,
+        attachments: ReadonlyArray<ChatAttachment> = [],
       ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
@@ -1087,7 +1090,7 @@ describe("context carry on a provider switch", () => {
           threadId: carryThreadId,
           messageId: MessageId.make(`context-carry:${prompt}`),
           text: prompt,
-          attachments: [],
+          attachments,
           modelSelection,
           origin: { kind: "user" },
           createdBy: "user",
@@ -1129,7 +1132,13 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
-        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        yield* dispatch(
+          "Switch 1",
+          CODEX_MODEL_SELECTION,
+          firstSwitch,
+          false,
+          input.resumeWith === undefined ? [] : [carryAttachment],
+        );
       }
       yield* settle;
       const afterFirst = yield* orchestrator.getThreadProjection(carryThreadId);
@@ -1139,6 +1148,24 @@ describe("context carry on a provider switch", () => {
       const closedAfterFirst = yield* Ref.get(closedSessions);
       for (const [index, carry] of laterSwitches.entries()) {
         yield* dispatch(`Switch ${index + 2}`, CODEX_MODEL_SELECTION, carry);
+        yield* settle;
+      }
+      if (input.resumeWith !== undefined) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("context-carry:resume"),
+          threadId: carryThreadId,
+          messageId: MessageId.make("context-carry:resume"),
+          text: "",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          origin: { kind: "system", event: "manual continuation" },
+          createdBy: "user",
+          creationSource: "web",
+          manualContinuationOfRunId: afterFirst.runs.at(-1)!.id,
+          dispatchMode: { type: "start_immediately" },
+          contextCarry: input.resumeWith,
+        });
         yield* settle;
       }
       return {
@@ -1164,6 +1191,13 @@ describe("context carry on a provider switch", () => {
       ),
     );
   });
+  const carryAttachment: ChatAttachment = {
+    type: "image",
+    id: "context-carry-image",
+    name: "diagram.png",
+    mimeType: "image/png",
+    sizeBytes: 1_000,
+  };
   const handoffOf = (projection: OrchestrationV2ThreadProjection) => {
     const [record] = projection.contextHandoffs.filter(
       (handoff) => handoff.history?.carry !== undefined,
@@ -1239,6 +1273,30 @@ describe("context carry on a provider switch", () => {
         );
         assert.deepEqual(handoffOf(result.projection).record.history?.carry, { mode: "messages" });
       }),
+  );
+
+  it.live("resumes a send whose whole carry did not fit with another carry, sending it once", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "whole-then-resume",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        resumeWith: { mode: "messages" },
+      });
+      const failedRun = result.afterFirst.runs.at(-1)!;
+      assert.equal(handoffOf(result.afterFirst).carry?.failure, "does_not_fit");
+      const resumed = result.projection.runs.at(-1)!;
+      assert.equal(resumed.manualContinuationOfRunId, failedRun.id);
+      assert.equal(resumed.status, "completed");
+      assert.deepEqual(resumed.contextCarry, { mode: "messages" });
+      // The new provider gets the stopped message and its attachment once, after the history.
+      assert.lengthOf(result.codexTurns, 1);
+      const [turn] = result.codexTurns;
+      assert.include(turn?.text, "Request 1\n");
+      assert.match(turn?.text ?? "", /User message:\nSwitch 1/);
+      assert.deepEqual(turn?.attachments, [carryAttachment]);
+      assert.equal(assertCountsMatchDelivery(result.projection).mode, "messages");
+    }),
   );
 
   it.live.each([
