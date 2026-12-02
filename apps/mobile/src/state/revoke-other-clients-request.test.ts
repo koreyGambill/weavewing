@@ -16,7 +16,11 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { revokeOtherClientsOnTransport } from "./revoke-other-clients-request";
 
-it.effect.each([false, true])("sends only on the confirmed transport (replaced: %s)", (replaced) =>
+it.effect.each([
+  { name: "direct bearer connection", replaced: false, dpop: false },
+  { name: "replaced transport", replaced: true, dpop: false },
+  { name: "T3 Connect session that can rotate", replaced: false, dpop: true },
+])("sends only on a confirmed direct session: $name", ({ replaced, dpop }) =>
   Effect.gen(function* () {
     const target = new RelayConnectionTarget({
       environmentId: EnvironmentId.make("fixture-environment"),
@@ -27,7 +31,9 @@ it.effect.each([false, true])("sends only on the confirmed transport (replaced: 
       label: target.label,
       httpBaseUrl: "https://confirmed.example.test",
       socketUrl: "wss://confirmed.example.test/ws",
-      httpAuthorization: { _tag: "Bearer", token: "fixture-token" },
+      httpAuthorization: dpop
+        ? { _tag: "Dpop", accessToken: "fixture-token", expiresAtEpochMs: 60_000 }
+        : { _tag: "Bearer", token: "fixture-token" },
       target,
     };
     const confirmed = {} as RpcSession;
@@ -54,6 +60,7 @@ it.effect.each([false, true])("sends only on the confirmed transport (replaced: 
       disconnect: Effect.void,
       retryNow: Effect.void,
     } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    const shouldInterrupt = replaced || dpop;
     const result = yield* revokeOtherClientsOnTransport({ transport: confirmed }).pipe(
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(HttpClient.HttpClient, client),
@@ -61,11 +68,11 @@ it.effect.each([false, true])("sends only on the confirmed transport (replaced: 
     );
 
     expect(Exit.isSuccess(result) ? result.value : "interrupted").toBe(
-      replaced ? "interrupted" : 2,
+      shouldInterrupt ? "interrupted" : 2,
     );
-    expect(Exit.isFailure(result) && Exit.hasInterrupts(result)).toBe(replaced);
+    expect(Exit.isFailure(result) && Exit.hasInterrupts(result)).toBe(shouldInterrupt);
     expect(posts).toEqual(
-      replaced ? [] : ["POST https://confirmed.example.test/api/auth/clients/revoke-others"],
+      shouldInterrupt ? [] : ["POST https://confirmed.example.test/api/auth/clients/revoke-others"],
     );
   }),
 );

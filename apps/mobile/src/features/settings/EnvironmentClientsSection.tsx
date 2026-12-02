@@ -43,7 +43,7 @@ import {
   clientSessionExpiry,
   environmentClientsView,
   environmentPairingLinkRows,
-  hasOtherClients,
+  canSignOutOtherClients,
   isUnusedPairingLink,
   msUntilNextPairingLinkExpiry,
   pairingLinksExpiredThrough,
@@ -54,6 +54,7 @@ export function EnvironmentClientsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly connected: boolean;
+  readonly requireConnectDeviceApproval?: boolean | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const focused = useIsFocused();
@@ -70,6 +71,7 @@ export function EnvironmentClientsSection(props: {
         environmentId={props.environmentId}
         environmentLabel={props.environmentLabel}
         toggle={toggle}
+        requireConnectDeviceApproval={props.requireConnectDeviceApproval}
       />
     );
   }
@@ -114,6 +116,7 @@ interface AccessListProps {
   readonly environmentLabel: string;
   readonly access: EnvironmentAccessRead;
   readonly canRevoke: boolean;
+  readonly requireConnectDeviceApproval?: boolean | undefined;
 }
 
 /** One access read shared by both lists while the section is open. */
@@ -121,6 +124,7 @@ function EnvironmentAccess(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly toggle: ReactNode;
+  readonly requireConnectDeviceApproval?: boolean | undefined;
 }) {
   const access = useEnvironmentAccess(props.environmentId);
   const canRevoke = useAtomValue(
@@ -132,6 +136,7 @@ function EnvironmentAccess(props: {
     environmentLabel: props.environmentLabel,
     access,
     canRevoke,
+    requireConnectDeviceApproval: props.requireConnectDeviceApproval,
   };
   return (
     <>
@@ -262,18 +267,23 @@ function EnvironmentClients(props: AccessListProps) {
     });
 
   const { transport } = access;
-  // Ends every other session and Connect trust on the environment, keeping this device's.
+  const approvalMessage =
+    props.requireConnectDeviceApproval === true
+      ? "Device approval is on. Other T3 Connect devices need approval to sign in again."
+      : props.requireConnectDeviceApproval === false
+        ? "Device approval is off. T3 Connect devices can sign in again on their own. To prevent that, turn on Require approval for new devices on the host first."
+        : "Check Require approval for new devices on the host. T3 Connect devices can sign in again on their own when approval is off.";
   const requestSignOut =
     props.canRevoke && transport !== null
       ? () =>
           confirmRevoke({
             title: "Sign out everyone else?",
-            message: `Every other client is signed out of ${props.environmentLabel}. This device stays signed in. Other trusted T3 Connect devices lose trust, and their pending approvals are canceled.\n\nOrdinary unused pairing links still work. A T3 Connect device can sign in again on its own unless Require approval for new devices is on.`,
+            message: `Every other client is signed out of ${props.environmentLabel}. This device stays signed in. Other T3 Connect devices lose trust. Pending requests from other devices are canceled.\n\nOrdinary unused pairing links still work. ${approvalMessage}`,
             confirmText: "Sign out",
             target: () => {
               if (!grantsAccessWrite(registry.get(sessionStateAtom))) return undefined;
               const latest = registry.get(access.atom);
-              return latest._tag === "Success" && hasOtherClients(latest.value)
+              return latest._tag === "Success" && canSignOutOtherClients(latest.value)
                 ? EVERYONE_ELSE
                 : undefined;
             },
@@ -329,7 +339,7 @@ function EnvironmentClients(props: AccessListProps) {
           ) : null}
           {requestSignOut &&
           access.result._tag === "Success" &&
-          hasOtherClients(access.result.value) ? (
+          canSignOutOtherClients(access.result.value) ? (
             <SettingsActionRow
               label="Sign out everyone else…"
               tone="danger"

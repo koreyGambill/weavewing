@@ -671,10 +671,10 @@ links it has handed out, and what it reaches elsewhere. With full access to a
 server, remove a device or link there, or revoke an unused pairing link to
 prevent new pairings. On mobile, open an environment, choose **Show clients and
 links** under **Clients with access**, and tap **Revoke** on another client; it must
-pair again to reconnect. **Sign out everyone else…** below the list ends every
-other session on that server and keeps your current phone session signed in.
-It removes trust for other T3 Connect devices and cancels their pending
-approvals. While **Require approval for new devices** is off, a T3 Connect
+pair again to reconnect. On a direct bearer connection, **Sign out everyone
+else…** below the list ends every other session on that server and keeps
+your current phone session signed in. It removes trust for other T3 Connect
+devices. Pending Connect requests from other devices are canceled. While **Require approval for new devices** is off, a T3 Connect
 device can sign straight back in. Ordinary unused pairing links keep working.
 The **Unused pairing links** list shows each link's permissions and age, and
 **Revoke** there stops new pairings with that link. Manage new T3 Connect requests

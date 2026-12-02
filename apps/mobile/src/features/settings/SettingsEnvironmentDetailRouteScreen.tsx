@@ -210,6 +210,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               environmentId={environmentId}
               environmentLabel={environment.environmentLabel}
               connected={connected}
+              requireConnectDeviceApproval={config?.settings.requireConnectDeviceApproval}
             />
             {outdated ? (
               <OutdatedServerUpdateSection

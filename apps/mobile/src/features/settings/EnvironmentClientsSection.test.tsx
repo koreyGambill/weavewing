@@ -593,7 +593,7 @@ it("always confirms signing everyone else out, says what it leaves open, and sen
   expect(canceled.message).toContain("Fixture host");
   expect(canceled.message).toContain("This device stays signed in");
   expect(canceled.message).toContain("unused pairing links still work");
-  expect(canceled.message).toContain("unless Require approval for new devices is on");
+  expect(canceled.message).toContain("Check Require approval for new devices on the host");
   await act(() => {
     canceled.onCancel?.();
     canceled.onConfirm();

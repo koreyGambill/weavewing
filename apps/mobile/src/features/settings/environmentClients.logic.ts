@@ -103,18 +103,19 @@ function clientLabel(session: AuthClientSession): string {
   return name && platform ? `${name} on ${platform}` : (name ?? platform ?? "Unnamed client");
 }
 
-/**
- * Whether signing out everyone else would reach someone besides this device: another session,
- * or a trusted T3 Connect device that cannot be this one.
- */
-export function hasOtherClients(snapshot: AuthAccessSnapshot): boolean {
-  if (snapshot.clientSessions.some((session) => !session.current)) return true;
-  const trustedDevices = snapshot.connectDevices?.length ?? 0;
-  const current = snapshot.clientSessions.find((session) => session.current);
-  // The server keeps this device's own T3 Connect key, which only a DPoP session holds, and the
-  // list does not say which key that is.
-  const ownKeyMayBeListed = current === undefined || current.method === "dpop-access-token";
-  return trustedDevices > (ownKeyMayBeListed ? 1 : 0);
+export function canSignOutOtherClients(snapshot: AuthAccessSnapshot): boolean {
+  // Bulk revoke keeps one session, while a T3 Connect socket can depend on several renewed sessions.
+  if (
+    !snapshot.clientSessions.some(
+      (session) => session.current && session.method === "bearer-access-token",
+    )
+  ) {
+    return false;
+  }
+  return (
+    snapshot.clientSessions.some((session) => !session.current) ||
+    (snapshot.connectDevices?.length ?? 0) > 0
+  );
 }
 
 export function clientSessionExpiry(expiresAtMs: number, nowMs: number) {

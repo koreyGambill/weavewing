@@ -17,7 +17,7 @@ import {
   clientSessionExpiry,
   environmentClientsView,
   environmentPairingLinkRows,
-  hasOtherClients,
+  canSignOutOtherClients,
   msUntilNextPairingLinkExpiry,
   pairingLinksExpiredThrough,
 } from "./environmentClients.logic";
@@ -136,7 +136,7 @@ describe("environmentClientsView", () => {
   });
 });
 
-describe("hasOtherClients", () => {
+describe("canSignOutOtherClients", () => {
   const current = session({ current: true });
   const connectCurrent = session({ current: true, method: "dpop-access-token" });
   const device = (proofKeyThumbprint: string): AuthConnectDevice => ({
@@ -149,11 +149,22 @@ describe("hasOtherClients", () => {
     ["another session", [current, session()], undefined, true],
     ["a trusted Connect device while this one is not on Connect", [current], [device("a")], true],
     ["this Connect device's own key", [connectCurrent], [device("a")], false],
-    ["a second trusted Connect key", [connectCurrent], [device("a"), device("b")], true],
+    [
+      "a second trusted Connect key while this device uses Connect",
+      [connectCurrent],
+      [device("a"), device("b")],
+      false,
+    ],
+    [
+      "another session while this device uses Connect",
+      [connectCurrent, session()],
+      undefined,
+      false,
+    ],
     ["one key with no current session listed", [], [device("a")], false],
-  ] as const)("reports others for %s: %s", (_name, clientSessions, connectDevices, expected) => {
+  ] as const)("offers bulk sign-out for %s", (_name, clientSessions, connectDevices, expected) => {
     expect(
-      hasOtherClients({
+      canSignOutOtherClients({
         pairingLinks: [],
         clientSessions,
         ...(connectDevices ? { connectDevices } : {}),
