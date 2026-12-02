@@ -124,8 +124,8 @@ leaves that run out of retry and recovery history.
 
 `resolvePendingHandoff` in `packages/client-runtime/src/handoff.ts` shows the pending row for a
 provider switch, and derives the queued source from actual delivery order
-(`queuedRunsInDeliveryOrder`) because queued runs execute in `queuePosition` order before the next
-send.
+(`queuedRunsInDeliveryOrder`) and the server's inheritance predicate (`followsCurrentConversation`)
+because queued runs execute in `queuePosition` order before the next send.
 
 The `handoff` turn item is what clients read, because the wire drops a record's `history` and
 `delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems`. When the run

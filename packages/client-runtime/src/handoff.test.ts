@@ -235,6 +235,78 @@ describe("pending context handoff", () => {
     });
   });
 
+  it("ignores queued monitor notifications that inherit the active provider in either queue order", () => {
+    const switchToB = {
+      ...projection.runs[0]!,
+      ...run("queued-switch-b", 2, to, "destination"),
+      status: "queued" as const,
+      startedAt: null,
+      requestedAt: DateTime.makeUnsafe("2026-10-11T00:01:00Z"),
+      userMessageId: MessageId.make("msg-switch-b"),
+    };
+    const monitorWakeOnA = {
+      ...projection.runs[0]!,
+      ...run("queued-monitor-a", 3, from, "source"),
+      status: "queued" as const,
+      startedAt: null,
+      requestedAt: DateTime.makeUnsafe("2026-10-11T00:02:00Z"),
+      userMessageId: MessageId.make("msg-monitor-a"),
+    };
+    const messages = [
+      { id: MessageId.make("msg-switch-b"), createdBy: "user", creationSource: "web" },
+      {
+        id: MessageId.make("msg-monitor-a"),
+        createdBy: "system",
+        creationSource: "system",
+        notification: {
+          source: { kind: "monitor" as const, monitorId: "mon-1" },
+          outcome: "updated" as const,
+          summary: "Monitor fired",
+        },
+      },
+    ];
+
+    // Order 1: explicit switch A -> B queued first, then a monitor wake saved on A.
+    const switchThenMonitor = {
+      ...projection,
+      messages,
+      runs: [
+        ...projection.runs,
+        { ...switchToB, queuePosition: 1 },
+        { ...monitorWakeOnA, queuePosition: 2 },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolvePendingHandoff(switchThenMonitor, { instanceId: from, model: "source" }, [])).toEqual(
+      {
+        from: [{ instanceId: to, model: "destination" }],
+        to: { instanceId: from, model: "source" },
+      },
+    );
+    expect(
+      resolvePendingHandoff(switchThenMonitor, { instanceId: to, model: "destination" }, []),
+    ).toBeNull();
+
+    // Order 2: monitor wake saved on A queued first, then explicit switch A -> B.
+    const monitorThenSwitch = {
+      ...projection,
+      messages,
+      runs: [
+        ...projection.runs,
+        { ...switchToB, queuePosition: 2 },
+        { ...monitorWakeOnA, queuePosition: 1 },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolvePendingHandoff(monitorThenSwitch, { instanceId: from, model: "source" }, [])).toEqual(
+      {
+        from: [{ instanceId: to, model: "destination" }],
+        to: { instanceId: from, model: "source" },
+      },
+    );
+    expect(
+      resolvePendingHandoff(monitorThenSwitch, { instanceId: to, model: "destination" }, []),
+    ).toBeNull();
+  });
+
   it("appears on selection, updates the destination, and disappears on returning", () => {
     expect(resolvePendingHandoff(projection, { instanceId: to, model: "first" }, [])).toEqual({
       from: [{ instanceId: from, model: "source" }],

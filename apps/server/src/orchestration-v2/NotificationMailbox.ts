@@ -1,23 +1,11 @@
 import {
   latestProviderTurnForAttempt,
   type MessageId,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { isBufferedProviderNotification } from "@t3tools/shared/queuedRunOrder";
 
-export function isBufferedProviderNotification(
-  message: Pick<
-    OrchestrationV2ConversationMessage,
-    "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
-  >,
-): boolean {
-  return (
-    message.createdBy === "agent" &&
-    message.creationSource === "provider" &&
-    message.notification !== undefined &&
-    message.delegatedCompletion === undefined
-  );
-}
+export { isBufferedProviderNotification };
 
 /**
  * Whether Stop holds a queued run carrying this message. Stop cancels a buffered notification

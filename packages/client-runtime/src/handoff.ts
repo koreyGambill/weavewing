@@ -12,7 +12,10 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "@t3tools/shared/queuedRunOrder";
+import {
+  followsCurrentConversation,
+  queuedRunsInDeliveryOrder,
+} from "@t3tools/shared/queuedRunOrder";
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 
 import { isReasoningSelect } from "./modelTraits.ts";
@@ -35,13 +38,14 @@ export function resolvePendingHandoff(
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
   // Queued runs execute in delivery order before the next send, so the last queued run that picks
-  // a model is the source; automatic completions and follow-thread turns inherit whatever ran
-  // before them. Otherwise the latest started run (or starting handoff run) is the source.
-  const lastQueued = queuedRunsInDeliveryOrder(projection).findLast((run) => {
-    if (isAutomaticCompletionRun(projection, run)) return false;
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-    return message?.followsThreadSelection !== true;
-  });
+  // a model is the source; runs that follow the current conversation inherit whatever ran before
+  // them. Otherwise the latest started run (or starting handoff run) is the source.
+  const lastQueued = queuedRunsInDeliveryOrder(projection).findLast(
+    (run) =>
+      !followsCurrentConversation(
+        projection.messages.find((candidate) => candidate.id === run.userMessageId),
+      ),
+  );
   const from =
     lastQueued?.modelSelection ??
     projection.runs.findLast(

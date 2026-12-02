@@ -216,7 +216,11 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { providerSessionHasBackgroundWork } from "./providerBackgroundWork.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  followsCurrentConversation,
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -1185,27 +1189,6 @@ function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
-}
-
-// Delegated completions, monitor notifications and unpinned scheduled deliveries never choose a
-// model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
-function followsCurrentConversation(
-  message:
-    | Pick<
-        OrchestrationV2ConversationMessage,
-        | "createdBy"
-        | "creationSource"
-        | "notification"
-        | "delegatedCompletion"
-        | "followsThreadSelection"
-      >
-    | undefined,
-): boolean {
-  return (
-    message?.delegatedCompletion !== undefined ||
-    message?.followsThreadSelection === true ||
-    (message?.notification?.source.kind === "monitor" && !isBufferedProviderNotification(message))
-  );
 }
 
 function queuedRunModelSelection(
