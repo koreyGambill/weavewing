@@ -81,7 +81,9 @@ const harness = vi.hoisted(() => ({
   scheduleUnusedAttachmentCleanup: vi.fn(),
   mergeComposerDraftContent: vi.fn(async (_key: string, _patch: unknown) => {}),
   appendComposerDraftAttachments: vi.fn(),
-  enqueueThreadOutboxMessage: vi.fn(async () => {}),
+  enqueueThreadOutboxMessage: vi.fn(
+    async (_input?: { readonly messageId: MessageId; readonly text: string }) => {},
+  ),
   openLinkedThread: vi.fn(),
   stageThreadContextInDraft: vi.fn(async () => true),
   dialogAlert: vi.fn(),
@@ -415,6 +417,11 @@ vi.mock("../../state/use-composer-drafts", () => {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import {
+  setThreadComposerError,
+  threadComposerErrorsAtom,
+} from "../../state/thread-composer-error";
+import { mergeComposerDraftContent } from "../../state/use-composer-drafts";
 import { InlineSideChatGroup } from "./InlineSideChat";
 
 const ENV_ID = EnvironmentId.make("env-1");
@@ -1153,5 +1160,75 @@ describe("InlineSideChat", () => {
       'textarea[aria-label="Custom answer for Notes"]',
     );
     expect(customField?.value).toBe("Keep left rail");
+  });
+
+  it("surfaces outbox delivery rejection errors inline and preserves them across collapse and reopen", async () => {
+    const child = makeShell("side-1", { title: "Model branch" });
+    const childThreadKey = scopedThreadKey(ENV_ID, child.id);
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    harness.enqueueThreadOutboxMessage.mockImplementation(
+      async (input: { readonly messageId: MessageId; readonly text: string }) => {
+        harness.outboxByThreadKey = {
+          [childThreadKey]: [
+            {
+              messageId: input.messageId,
+              text: input.text,
+              attachments: [],
+            },
+          ],
+        };
+      },
+    );
+
+    using view = renderHarness([child]);
+    const toggle = view.byAriaLabelIncludes("Toggle side chat Model branch");
+    await view.click(toggle);
+
+    view.type("Reply in side chat Model branch", "Try the deprecated model");
+    await view.click(view.byAriaLabel("Send reply in Model branch"));
+
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledTimes(1);
+    expect(view.text()).toContain("Queued");
+    expect(view.text()).toContain("Try the deprecated model");
+
+    // Simulate outbox delivery rejecting the saved reply: removes queued row, restores draft, records shared error.
+    await act(async () => {
+      harness.outboxByThreadKey = {};
+      setThreadComposerError(
+        childThreadKey,
+        "Selected model is no longer available.",
+        MessageId.make("msg-queued-1"),
+      );
+      await mergeComposerDraftContent(childThreadKey, {
+        text: "Try the deprecated model",
+      });
+    });
+
+    expect(view.text()).not.toContain("Queued");
+    const replyInput = view.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Reply in side chat Model branch"]',
+    );
+    expect(replyInput?.value).toBe("Try the deprecated model");
+    expect(view.text()).toContain("Selected model is no longer available.");
+
+    // Collapse and reopen: delivery error and restored draft remain visible inline.
+    await view.click(toggle);
+    await view.click(toggle);
+
+    expect(view.text()).toContain("Selected model is no longer available.");
+    const reopenedInput = view.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Reply in side chat Model branch"]',
+    );
+    expect(reopenedInput?.value).toBe("Try the deprecated model");
+
+    // Dismissing the inline error clears the shared composer error state.
+    await view.click(view.byAriaLabel("Dismiss error in Model branch"));
+    expect(view.text()).not.toContain("Selected model is no longer available.");
+    expect(harness.atomRegistry?.get(threadComposerErrorsAtom)[childThreadKey]).toBeUndefined();
   });
 });

@@ -55,6 +55,11 @@ import {
 import { useEnvironmentServerConfig, useSideChats } from "../../state/entities";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import {
+  clearThreadComposerError,
+  setThreadComposerError,
+  threadComposerErrorsAtom,
+} from "../../state/thread-composer-error";
 import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";
 import { threadSubmissionAtom } from "../../state/thread-submission";
 import {
@@ -307,7 +312,7 @@ function InlineSideChatConversation(props: {
   });
 
   const [sending, setSending] = useState(false);
-  const [replyError, setReplyError] = useState<string | null>(null);
+  const composerError = useAtomValue(threadComposerErrorsAtom)[childThreadKey]?.message ?? null;
 
   const localItems =
     detail === null ? [] : detail.visibleTurnItems.filter((row) => row.visibility !== "inherited");
@@ -472,7 +477,7 @@ function InlineSideChatConversation(props: {
 
     const metadata = makeQueuedMessageMetadata();
     setSending(true);
-    setReplyError(null);
+    clearThreadComposerError(childThreadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId,
       threadId: child.id,
@@ -505,7 +510,10 @@ function InlineSideChatConversation(props: {
         });
         appendComposerDraftAttachments(childThreadKey, attachments, { restore: true });
         if (refreshSideChatContext) setSideChatRefreshArmed(childThreadKey, true);
-        setReplyError(error instanceof Error ? error.message : "Could not send reply.");
+        setThreadComposerError(
+          childThreadKey,
+          error instanceof Error ? error.message : "Failed to save the queued message.",
+        );
       },
     );
   };
@@ -849,10 +857,25 @@ function InlineSideChatConversation(props: {
               onPress={() => handleSendReply()}
             />
           </View>
-          {replyError !== null ? (
-            <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
-              {replyError}
-            </Text>
+          {composerError !== null ? (
+            <View className="flex-row items-start gap-2 rounded-xl border border-danger-border bg-danger px-2.5 py-2">
+              <Text
+                selectable
+                accessibilityRole="alert"
+                className="min-w-0 flex-1 font-sans text-xs text-danger-foreground"
+              >
+                {composerError}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Dismiss error in ${child.title}`}
+                onPress={() => clearThreadComposerError(childThreadKey)}
+                hitSlop={10}
+                className="min-h-6 min-w-6 items-center justify-center active:opacity-60"
+              >
+                <SymbolView name="xmark" size={12} tintColorClassName="accent-danger-foreground" />
+              </Pressable>
+            </View>
           ) : null}
         </View>
       ) : (
