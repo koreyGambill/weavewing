@@ -14,6 +14,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeMode,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -50,6 +51,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     modelSelection: ModelSelection,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-session.apply-runtime-mode"),
+    providerSessionId: ProviderSessionId,
+    providerThreadId: ProviderThreadId,
+    runtimeMode: RuntimeMode,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-thread-title"),
@@ -179,6 +186,7 @@ const RETIRED_EFFECT_TYPES = [
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-model-selection",
+  "provider-session.apply-runtime-mode",
   "provider-session.apply-thread-title",
   "provider-turn.start",
   "provider-turn.interrupt",

@@ -13,6 +13,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
@@ -90,6 +91,16 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterV2Error
   >;
+  /**
+   * Best effort: a provider that cannot change a running turn's mode, or fails to, applies it
+   * from the next turn, and pending approvals the raised mode covers are answered regardless.
+   */
+  readonly applyRuntimeMode: (input: {
+    readonly threadId: ThreadId;
+    readonly providerSessionId: ProviderSessionId;
+    readonly providerThreadId: ProviderThreadId;
+    readonly runtimeMode: RuntimeMode;
+  }) => Effect.Effect<void>;
   /** Best effort: a provider thread that is no longer live picks the title up when its next turn starts. */
   readonly applyThreadTitle: (input: {
     readonly threadId: ThreadId;
@@ -270,6 +281,36 @@ export const layer: Layer.Layer<
             modelSelection: input.modelSelection,
           });
         },
+      ),
+      applyRuntimeMode: Effect.fn("ProviderTurnControlService.applyRuntimeMode")(
+        function* (input) {
+          const { providerThread, providerTurn } = yield* projections.getRunningTurnContext(
+            input.threadId,
+          );
+          if (
+            providerThread?.id !== input.providerThreadId ||
+            providerThread.providerSessionId !== input.providerSessionId ||
+            providerTurn === undefined
+          ) {
+            return;
+          }
+          const session = yield* sessions.get(input.providerSessionId);
+          if (Option.isNone(session) || session.value.applyRuntimeMode === undefined) return;
+          yield* session.value.applyRuntimeMode({
+            providerThread,
+            runtimeMode: input.runtimeMode,
+          });
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.live-runtime-mode-failed", {
+                threadId: input.threadId,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+            ),
+          ),
       ),
       applyThreadTitle: Effect.fn("ProviderTurnControlService.applyThreadTitle")(function* (input) {
         const { thread, providerThreads } = yield* projections.getThreadRecords(input.threadId, [

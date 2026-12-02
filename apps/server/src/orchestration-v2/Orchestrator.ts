@@ -140,6 +140,7 @@ import {
   isNativeMaintenanceCommand,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
+import { requestsApprovedByRaisedRuntimeMode } from "./RaisedRuntimeModeApprovals.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
@@ -6290,6 +6291,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             } satisfies PendingOrchestrationEffectV2,
           ]);
         }
+      }
+    }
+
+    if (command.type === "thread.runtime-mode.set" && updatedThread.runtimeMode !== thread.runtimeMode) {
+      const projection = yield* loadProjectionForCommand(
+        command,
+        ["runs", "nodes", "runtimeRequests"],
+        { runtimeRequestStatuses: ["pending"], turnItemTypes: [] },
+      );
+      for (const request of requestsApprovedByRaisedRuntimeMode({
+        thread: updatedThread,
+        runs: projection.runs,
+        nodes: projection.nodes,
+        runtimeRequests: projection.runtimeRequests,
+      })) {
+        yield* dispatchRuntimeRequestRespond(
+          {
+            type: "runtime-request.respond",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            requestId: request.id,
+            decision: "accept",
+          },
+          events,
+          effects,
+        );
+      }
+      const { providerThread, providerTurn } = yield* projectionStore
+        .getRunningTurnContext(command.threadId)
+        .pipe(mapDispatchError(command));
+      const providerSessionId = providerThread?.providerSessionId;
+      if (providerThread !== undefined && providerTurn !== undefined && providerSessionId) {
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:provider-session.apply-runtime-mode`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: {
+              type: "provider-session.apply-runtime-mode",
+              providerSessionId,
+              providerThreadId: providerThread.id,
+              runtimeMode: command.runtimeMode,
+            },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
       }
     }
 

@@ -149,6 +149,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRequestKind,
+  type RuntimeMode,
   type ProviderUserInputAnswers,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -3959,6 +3960,13 @@ function claudeBypassAvailability(
       settings.disableAutoMode === "disable" || settings.permissions?.disableAutoMode === "disable",
   };
 }
+
+const CLAUDE_PERMISSION_MODE_BY_RUNTIME_MODE: Record<RuntimeMode, PermissionMode> = {
+  "approval-required": "default",
+  "auto-accept-edits": "acceptEdits",
+  auto: "auto",
+  "full-access": "bypassPermissions",
+};
 
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
@@ -15084,6 +15092,44 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* applySelectionLive(live, selection).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration-v2.claude-live-selection-failed", { cause }),
+              ),
+            );
+          }),
+          applyRuntimeMode: Effect.fn("ClaudeAdapterV2.applyRuntimeMode")(function* ({
+            providerThread,
+            runtimeMode,
+          }) {
+            const live = yield* Ref.get(queryContext);
+            if (
+              live === null ||
+              live.stopping ||
+              live.nativeThreadId !== providerThread.nativeThreadRef?.nativeId ||
+              live.permissionMode === "plan"
+            ) {
+              return;
+            }
+            const permissionMode = CLAUDE_PERMISSION_MODE_BY_RUNTIME_MODE[runtimeMode];
+            // A process opened without the permission callback has nowhere to ask, so a mode
+            // that asks waits for the next turn.
+            if (
+              permissionMode === live.permissionMode ||
+              (permissionMode !== "bypassPermissions" &&
+                !live.queryPolicy.installPermissionCallback)
+            ) {
+              return;
+            }
+            // Bypass needs a launch flag a narrower process lacks; the server's approvals cover it.
+            yield* live.query.setPermissionMode(permissionMode).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  live.permissionMode = permissionMode;
+                }),
+              ),
+              Effect.catch((cause) =>
+                Effect.logWarning("orchestration-v2.claude-live-runtime-mode-failed", {
+                  runtimeMode,
+                  cause,
+                }),
               ),
             );
           }),
