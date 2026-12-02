@@ -331,15 +331,16 @@ Weavewing holds each Xwing environment a thread works in, so Xwing's automatic c
 A thread holds its environment until it settles, and a delegated task holds its environment while
 the task runs. Settling, deleting or moving the thread usually releases the hold within seconds,
 and reopening the thread holds the environment again. A pass about every five minutes repairs any
-hold a change missed; while Xwing cannot be reached, those passes come less often. Xwing counts the
+hold a change missed. While Xwing cannot be reached, a failed pass is retried after a delay that
+grows from a few seconds up to five minutes, and changes wait for the next retry. Xwing counts the
 release as activity, so it archives the environment only after it has been idle for its
 `maintenance.archive_after_days` setting from then.
 
-Archiving removes an environment's installed dependencies, such as `node_modules`, and the
-`.t3/setup-done` marker that setup leaves. Restoring it, from **Restore environment** or when a
+Archiving removes an environment's installed dependencies, such as `node_modules`, and the marker
+files the repository's install command declares, such as Weavewing's own `.t3/setup-done`. Restoring it, from **Restore environment** or when a
 thread next runs there, brings back the checkouts but not those files, so the environment needs its
 setup run again. An agent whose project instructions check for that marker runs setup when it is
-missing; you can also run the project's setup action again from the thread.
+missing; when the project has a setup action configured, you can also run it again from the thread.
 
 ## Fast worktree checkout on macOS
 
