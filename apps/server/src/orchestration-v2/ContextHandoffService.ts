@@ -1,15 +1,11 @@
 import {
-  type ChatAttachment,
-  ContextHandoffId,
   type EnvironmentId,
-  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextCarry,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2HandoffCarry,
   type OrchestrationV2HistoricalMessage,
-  type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -25,18 +21,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import {
-  handoffBudget,
-  handoffCoverage,
-  historicalMessage,
-  historyCost,
-  selectHistory,
-} from "@t3tools/provider-core/server/handoffBudget";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
+import { handoffCoverage, historicalMessage } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import { deliverContextHandoffs, handoffDeliveryCoverage } from "./ContextHandoffDelivery.ts";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -339,172 +326,6 @@ export function handoffItemCarry(handoff: OrchestrationV2ContextHandoff): {
     },
   };
 }
-
-/** A send that asked for the whole conversation, which cannot fit the model it switches to. */
-export class WholeCarryDoesNotFitError extends Schema.TaggedError<WholeCarryDoesNotFitError>()(
-  "WholeCarryDoesNotFitError",
-  { estimatedTokens: Schema.Number, roomTokens: Schema.Number },
-) {
-  override get message() {
-    return `The whole conversation (~${formatContextWindowTokens(this.estimatedTokens)} tokens) doesn't fit this model's ~${formatContextWindowTokens(this.roomTokens)} of room. Choose Messages first or Recent, then send again.`;
-  }
-}
-
-const PREFLIGHT_HANDOFF_ID = ContextHandoffId.make("context-handoff:preflight");
-const PREFLIGHT_RUN_ID = RunId.make("run:preflight");
-
-/**
- * What the whole conversation costs and the most room its switch can have, when even that room
- * cannot hold it; undefined when it may fit. Uses turn start's own framing and delivery selection
- * with the cheapest eligible coverage envelope, largest window and no native context, so no
- * smaller turn-start budget can fit what preflight refuses.
- */
-export const wholeCarryOverflow = Effect.fn("orchestrationV2.contextHandoff.wholeCarryOverflow")(
-  function* (input: {
-    readonly threadId: ThreadId;
-    readonly strategy: Extract<
-      OrchestrationV2ContextHandoff["strategy"],
-      "delta_since_target_last_seen" | "full_thread_summary"
-    >;
-    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>;
-    readonly projectionStore?: Pick<ProjectionStoreV2Shape, "getHandoffSourceItems">;
-    readonly receivingEnvironmentId: EnvironmentId | null;
-    readonly alreadyDeliveredItemIds?: ReadonlySet<string>;
-    readonly request: {
-      readonly text: string;
-      readonly attachments: ReadonlyArray<ChatAttachment>;
-      readonly context?: OrchestrationMessageContext | undefined;
-    };
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly modelContextWindow: number;
-  }) {
-    const sources = historySources(input.items);
-    if (sources.length === 0) return undefined;
-    const coverage = handoffCoverage({
-      threadId: input.threadId,
-      coveredRunOrdinals: input.coveredRunOrdinals,
-      items: input.items,
-    });
-    const handoff: OrchestrationV2ContextHandoff = {
-      id: PREFLIGHT_HANDOFF_ID,
-      transferId: null,
-      threadId: input.threadId,
-      targetRunId: PREFLIGHT_RUN_ID,
-      fromProviderThreadIds: [],
-      toProviderThreadId: input.providerThread.id,
-      coveredRunOrdinals: input.coveredRunOrdinals,
-      strategy: input.strategy,
-      status: "ready",
-      summaryMessageId: null,
-      summaryText: coverage,
-      history: {
-        sources,
-        coverage,
-        omittedItems: 0,
-        carry: { mode: "whole" },
-      },
-      createdByProviderInstanceId: null,
-      createdAt: input.providerThread.createdAt,
-      updatedAt: input.providerThread.updatedAt,
-    };
-    const prompt = projectComposerContextForProvider({
-      text: input.request.text,
-      records: input.request.context?.records ?? [],
-    });
-    const budgetProviderThread = { ...input.providerThread, contextUsage: null };
-    const roomTokens = handoffBudget({
-      prompt,
-      attachments: input.request.attachments,
-      providerThread: budgetProviderThread,
-      nativeContextEstimate: 0,
-      modelContextWindow: input.modelContextWindow,
-    });
-    const alreadyDeliveredItemIds = input.alreadyDeliveredItemIds ?? new Set<string>();
-    const runStatusById = new Map(input.runs.map((run) => [run.id, run.status]));
-    const read = new Map<string, OrchestrationV2HistoricalMessage>();
-    const crossThreadWanted = new Map<ThreadId, Array<TurnItemId>>();
-    for (const item of input.items) {
-      const message = historicalMessage(item, input.receivingEnvironmentId);
-      if (message === null) continue;
-      if (
-        item.threadId !== input.threadId &&
-        item.runId !== null &&
-        input.projectionStore !== undefined
-      ) {
-        const list = crossThreadWanted.get(item.threadId) ?? [];
-        list.push(item.id);
-        crossThreadWanted.set(item.threadId, list);
-        continue;
-      }
-      const runStatus = item.runId === null ? undefined : runStatusById.get(item.runId);
-      read.set(item.id, runStatus === undefined ? message : { ...message, runStatus });
-    }
-    if (crossThreadWanted.size > 0 && input.projectionStore !== undefined) {
-      const crossThreadSources: ReadonlyArray<OrchestrationV2ContextHandoffSource> = Array.from(
-        crossThreadWanted,
-        ([threadId, itemIds]) => ({ threadId, itemIds }),
-      );
-      for (const message of yield* readHandoffSources(
-        input.projectionStore,
-        input.receivingEnvironmentId,
-        crossThreadSources,
-      )) {
-        read.set(message.itemId, message);
-      }
-    }
-    const readMessages = sources.flatMap((source) =>
-      source.itemIds.flatMap((itemId) => {
-        const message = read.get(itemId);
-        return message === undefined ? [] : [message];
-      }),
-    );
-    let reportedCarry: OrchestrationV2HandoffCarry | undefined;
-    const budgetExceeded = yield* deliverContextHandoffs({
-      handoffs: [handoff],
-      providerThread: budgetProviderThread,
-      budget: roomTokens,
-      readSources: (requested) =>
-        Effect.succeed(
-          requested.flatMap((source) =>
-            source.itemIds.flatMap((itemId) => {
-              const message = read.get(itemId);
-              return message === undefined ? [] : [message];
-            }),
-          ),
-        ),
-      alreadyDeliveredItemIds,
-      carry: { mode: "whole" },
-      coverageMode: "cheapest",
-      reportCarry: (_, carry) =>
-        Effect.sync(() => {
-          reportedCarry = carry;
-        }),
-      persist: () => Effect.void,
-    }).pipe(
-      Effect.flatMap((result) => result.delivered),
-      Effect.as(false),
-      Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(true) }),
-    );
-    if (!budgetExceeded && reportedCarry?.fellBack !== true) return undefined;
-    const messages = readMessages.filter((message) => !alreadyDeliveredItemIds.has(message.itemId));
-    const deliveryCoverage = handoffDeliveryCoverage({
-      handoffs: [handoff],
-      appThreadId: input.providerThread.appThreadId,
-      budget: roomTokens,
-      coverageMode: "cheapest",
-    });
-    const whole = selectHistory({
-      messages,
-      coverage: deliveryCoverage,
-      omittedItems: 0,
-      omittedItemIds: [],
-      budget: Number.POSITIVE_INFINITY,
-    });
-    return { estimatedTokens: historyCost(whole.messages, whole.context), roomTokens };
-  },
-);
 
 /** Handoff source items as they read now, in source order, each with its run's current status. */
 export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.readHandoffSources")(

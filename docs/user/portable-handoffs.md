@@ -51,11 +51,7 @@ how much of the conversation goes with your next message:
   would be left out, because it does not fit the receiving model's context window or can no longer
   be read, the message still goes, carrying the conversation the way **Messages first** does, and
   that turn's handoff row says "Whole didn't fit · carried messages first" in red with what it left
-  out. When Weavewing can tell before sending that the whole conversation cannot fit the new model,
-  as it can for Claude, it does not send: the message stays in the composer, an error gives the
-  conversation's size and the model's room, and you choose another option on the pending row. A
-  message queued behind a running turn is never refused this way; it carries messages first if
-  whole does not fit when its turn starts.
+  out.
 - **Messages first** keeps the latest request and answer and the original request, then recent
   requests, answers and plans, and only then activity, as much as fits. It leaves items out rather
   than failing; a turn fails only when even the handoff's description of what it carries does not

@@ -143,11 +143,8 @@ import {
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
-import { deliveredItemIds } from "./ContextHandoffDelivery.ts";
 import {
   ContextHandoffServiceV2,
-  WholeCarryDoesNotFitError,
-  wholeCarryOverflow,
   handoffItemCarry,
   readForkHistoryItems,
   restoreArchivedRunsForFork,
@@ -10512,60 +10509,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           strategy: providerSwitchNeedsFullContext ? "full_thread_summary" : "delta_context",
         }),
       );
-    }
-    // Refused only when certain: with a window the adapter knows, which sessions never exceed. A
-    // merge-back delivered with the switch can repeat items turn start would skip, so it is not
-    // checked. Queued sends returned above and fall back at turn start instead.
-    if (
-      isProviderSwitch &&
-      command.contextCarry?.mode === "whole" &&
-      !requiresFullProviderSwitchContext &&
-      needsProviderSwitchHandoff
-    ) {
-      const receivingWindow = adapter.getModelContextWindow?.(modelSelection);
-      if (receivingWindow !== undefined) {
-        const targetNativeId = ensuredProviderThread.nativeThreadRef?.nativeId;
-        const settledTargetHandoffs =
-          targetNativeId == null
-            ? []
-            : (yield* projectionStore
-                .getThreadRecords(command.threadId, ["contextHandoffs"])
-                .pipe(mapDispatchError(command))).contextHandoffs.filter(
-                (handoff) =>
-                  handoff.toProviderThreadId === ensuredProviderThread.id &&
-                  handoff.delivery?.nativeThreadId === targetNativeId &&
-                  handoff.delivery?.status !== "pending",
-              );
-        const wholeOverflow = yield* wholeCarryOverflow({
-          threadId: command.threadId,
-          strategy: providerSwitchNeedsFullContext
-            ? "full_thread_summary"
-            : "delta_since_target_last_seen",
-          coveredRunOrdinals: {
-            from: providerSwitchCoveredRuns[0]!.ordinal,
-            to: providerSwitchCoveredRuns.at(-1)!.ordinal,
-          },
-          items: providerSwitchItems,
-          runs: projection.runs,
-          projectionStore,
-          receivingEnvironmentId: yield* environmentIdentity.getEnvironmentId,
-          alreadyDeliveredItemIds: new Set(settledTargetHandoffs.flatMap(deliveredItemIds)),
-          request: {
-            text: dispatchText,
-            attachments: command.attachments,
-            context: command.context,
-          },
-          providerThread: ensuredProviderThread,
-          modelContextWindow: receivingWindow,
-        }).pipe(mapDispatchError(command));
-        if (wholeOverflow !== undefined) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: new WholeCarryDoesNotFitError(wholeOverflow),
-          });
-        }
-      }
     }
     const providerSwitchTransferId = !needsProviderSwitchHandoff
       ? null

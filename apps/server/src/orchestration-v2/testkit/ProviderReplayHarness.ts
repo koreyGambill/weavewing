@@ -291,10 +291,6 @@ export function layerWithRegistry<Error>(
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2Shape,
     ) => ProjectionStore.ProjectionStoreV2Shape;
-    readonly wrapIdAllocator?: (
-      allocator: IdAllocator.IdAllocatorV2Shape,
-    ) => IdAllocator.IdAllocatorV2Shape;
-    readonly environmentId?: EnvironmentId;
     readonly managedPolicy?: ManagedPolicyDocument;
   } = {},
 ): Layer.Layer<
@@ -340,16 +336,6 @@ export function layerWithRegistry<Error>(
   ).pipe(Layer.orDie);
   const layerEffectOutboxProvided = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
   const wrapProjectionStore = options.wrapProjectionStore;
-  const wrapIdAllocator = options.wrapIdAllocator;
-  const layerIdAllocator =
-    wrapIdAllocator === undefined
-      ? IdAllocator.layer
-      : Layer.effect(
-          IdAllocator.IdAllocatorV2,
-          Effect.gen(function* () {
-            return wrapIdAllocator(yield* IdAllocator.IdAllocatorV2);
-          }),
-        ).pipe(Layer.provide(IdAllocator.layer));
   const layerProjectionStore =
     wrapProjectionStore === undefined
       ? ProjectionStore.layer
@@ -384,7 +370,7 @@ export function layerWithRegistry<Error>(
         }),
         layerStores,
         layerEventSinkProvided,
-        layerIdAllocator,
+        IdAllocator.layer,
         ThreadCommandExecutor.layer,
         GitVcsDriver.layer.pipe(
           Layer.provide(layerServerConfig),
@@ -403,21 +389,19 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerCheckpointStore, layerIdAllocator, layerStores)),
+    Layer.provide(Layer.mergeAll(layerCheckpointStore, IdAllocator.layer, layerStores)),
   );
   const layerEnvironmentIdentity = Layer.succeed(ServerEnvironmentIdentity, {
-    getEnvironmentId: Effect.succeed(
-      options.environmentId ?? EnvironmentId.make("environment:replay"),
-    ),
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay")),
   });
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
-    Layer.provide(Layer.merge(layerIdAllocator, layerEnvironmentIdentity)),
+    Layer.provide(Layer.merge(IdAllocator.layer, layerEnvironmentIdentity)),
   );
   const layerPersistence = Layer.mergeAll(
     layerStores,
     layerEventSinkProvided,
     layerCommandReceiptStoreProvided,
-    layerIdAllocator,
+    IdAllocator.layer,
     layerProviderEventIngestorProvided,
   );
   const layerCommandOutputHubProvided = CommandOutputRecorder.layer.pipe(
@@ -431,7 +415,7 @@ export function layerWithRegistry<Error>(
         layerCommandOutputHubProvided,
         layerProvidedRegistry,
         layerEventSinkProvided,
-        layerIdAllocator,
+        IdAllocator.layer,
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
         layerProviderEventIngestorProvided,
@@ -450,7 +434,7 @@ export function layerWithRegistry<Error>(
         PreviewAgentActivity.layer,
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
-        layerIdAllocator,
+        IdAllocator.layer,
         layerProviderEventIngestorProvided,
         layerServerSettings,
         layerStores,
@@ -468,7 +452,7 @@ export function layerWithRegistry<Error>(
         layerEnvironmentIdentity,
         layerContextHandoffServiceProvided,
         layerEventSinkProvided,
-        layerIdAllocator,
+        IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -504,7 +488,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
-        layerIdAllocator,
+        IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,
         ThreadCommandExecutor.layer,
@@ -519,7 +503,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
-        layerIdAllocator,
+        IdAllocator.layer,
         ThreadCommandExecutor.layer,
         layerStores,
       ),
@@ -577,7 +561,7 @@ export function layerWithRegistry<Error>(
             Layer.mergeAll(
               layerContinuationRequests,
               layerThreadManagementProvided,
-              layerIdAllocator,
+              IdAllocator.layer,
             ),
           ),
         )

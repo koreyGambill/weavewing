@@ -955,9 +955,9 @@ export type OrchestrationV2ThreadLaunchRequestWorkspaceStrategy =
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
 /**
- * What a provider switch hands the new provider. `whole` sends every item, refuses at send when
- * certain it cannot fit, and falls back to `messages` at turn start otherwise. `messages` keeps
- * messages before tool output (the default when omitted); `summary` and `recent` carry those forms.
+ * What a provider switch hands the new provider. `whole` sends every item and falls back to
+ * `messages` at turn start if anything cannot fit; `messages` keeps messages before tool output
+ * (the default when omitted); `summary` and `recent` carry those forms.
  */
 export const OrchestrationV2ContextCarry = Schema.Union([
   Schema.Struct({ mode: Schema.Literal("whole") }),

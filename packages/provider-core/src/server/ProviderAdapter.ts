@@ -942,11 +942,6 @@ export class ProviderAdapterV2 extends Context.Service<
      * `tool_calls` cuts back a chosen number of tool calls; `turn` removes the whole provider turn.
      */
     readonly offersContextRewind?: "tool_calls" | "turn";
-    /**
-     * A model's context window when the adapter knows it without a session, as from a catalog.
-     * A session never reports a larger one, so dispatch can rely on it as an upper bound.
-     */
-    readonly getModelContextWindow?: (modelSelection: ModelSelection) => number | undefined;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

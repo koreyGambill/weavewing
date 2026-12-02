@@ -8,15 +8,11 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
-  ComposerContextId,
-  EnvironmentId,
   type ChatAttachment,
-  type ComposerContextRecord,
   EventId,
   MessageId,
   type ModelSelection,
   NodeId,
-  type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2DomainEvent,
@@ -34,10 +30,8 @@ import {
   ThreadId,
   type ThreadToolOverrides,
   TurnItemId,
-  type TurnOrigin,
   ProviderDriverKind,
 } from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -64,7 +58,6 @@ import {
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
-import { WholeCarryDoesNotFitError } from "../ContextHandoffService.ts";
 import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
@@ -73,7 +66,6 @@ import * as Orchestrator from "../Orchestrator.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
 import { projectThreadProjectionForWire } from "../WireProjection.ts";
-import { userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
@@ -137,9 +129,6 @@ function makeTestAdapter(input: {
   readonly failResumeOnce?: Ref.Ref<boolean>;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
-  /** A window the adapter knows without a session, as Claude's catalog does. */
-  readonly adapterContextWindow?: number;
-  readonly onAdapterContextWindowRead?: () => void;
   readonly maxPromptChars?: number;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
   readonly tokenUsageByRunOrdinal?: Readonly<
@@ -177,14 +166,6 @@ function makeTestAdapter(input: {
   return {
     instanceId: input.instanceId,
     driver: input.driver,
-    ...(input.adapterContextWindow === undefined
-      ? {}
-      : {
-          getModelContextWindow: () => {
-            input.onAdapterContextWindowRead?.();
-            return input.adapterContextWindow;
-          },
-        }),
     getCapabilities: () => Effect.succeed(input.capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
@@ -1059,34 +1040,10 @@ describe("context carry on a provider switch", () => {
     readonly codexWindow: number;
     readonly sends: ReadonlyArray<OrchestrationV2ContextCarry | undefined>;
     readonly queueFirstSwitch?: boolean;
-    /** The new provider's adapter knows its window without a session. */
-    readonly windowKnownAtDispatch?: boolean;
-    /** The first switch is expected to be refused at dispatch. */
-    readonly expectRefusal?: boolean;
-    /** Optional text and composer context for the first switching send. */
-    readonly firstSwitchMessage?: {
-      readonly text: string;
-      readonly context?: OrchestrationMessageContext;
-    };
-    /** Override the receiving server environment id for same-environment origin tests. */
-    readonly environmentId?: EnvironmentId;
-    /** Override per-turn reply body length for boundary budget tests. */
-    readonly answerLength?: number;
-    /** Override the origin attached to the six Claude history requests. */
-    readonly historyOrigin?: TurnOrigin;
     /** The provider the sends after the first one pick; the new one by default. */
     readonly laterSendsTo?: ModelSelection;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
-    const runAnswers =
-      input.answerLength === undefined
-        ? answers
-        : Object.fromEntries(
-            [1, 2, 3, 4, 5, 6].map((run) => [
-              run,
-              `ANSWER-${run} ${"a".repeat(input.answerLength!)}`,
-            ]),
-          );
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1098,7 +1055,7 @@ describe("context carry on a provider switch", () => {
         driver: CLAUDE_DRIVER,
         capabilities: ClaudeProviderCapabilitiesV2,
         modelSelection: CLAUDE_MODEL_SELECTION,
-        responseByRunOrdinal: runAnswers,
+        responseByRunOrdinal: answers,
         capturedTurns,
         backgroundWork,
         closedSessions,
@@ -1118,9 +1075,6 @@ describe("context carry on a provider switch", () => {
         responseByRunOrdinal: {},
         capturedTurns,
         getModelContextWindow: () => input.codexWindow,
-        ...(input.windowKnownAtDispatch === true
-          ? { adapterContextWindow: input.codexWindow }
-          : {}),
       }),
     ]);
     return yield* Effect.gen(function* () {
@@ -1131,29 +1085,21 @@ describe("context carry on a provider switch", () => {
         modelSelection: ModelSelection,
         contextCarry?: OrchestrationV2ContextCarry,
         queue = false,
-        options?: {
-          readonly id?: string;
-          readonly context?: OrchestrationMessageContext;
-          readonly origin?: TurnOrigin;
-        },
-      ) => {
-        const key = options?.id ?? prompt;
-        return orchestrator.dispatch({
+      ) =>
+        orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`context-carry:${key}`),
+          commandId: CommandId.make(`context-carry:${prompt}`),
           threadId: carryThreadId,
-          messageId: MessageId.make(`context-carry:${key}`),
+          messageId: MessageId.make(`context-carry:${prompt}`),
           text: prompt,
-          ...(options?.context === undefined ? {} : { context: options.context }),
           attachments: [],
           modelSelection,
-          origin: options?.origin ?? { kind: "user" },
+          origin: { kind: "user" },
           createdBy: "user",
           creationSource: "web",
           dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
           ...(contextCarry === undefined ? {} : { contextCarry }),
         });
-      };
       const settle = Effect.gen(function* () {
         yield* waitForIdle(carryThreadId);
         yield* worker.drain();
@@ -1172,15 +1118,12 @@ describe("context carry on a provider switch", () => {
         createdBy: "user",
         creationSource: "web",
       });
-      const historyOptions =
-        input.historyOrigin === undefined ? undefined : { origin: input.historyOrigin };
       for (const run of [1, 2, 3, 4, 5]) {
-        yield* dispatch(`Request ${run}`, CLAUDE_MODEL_SELECTION, undefined, false, historyOptions);
+        yield* dispatch(`Request ${run}`, CLAUDE_MODEL_SELECTION);
         yield* settle;
       }
-      yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION, undefined, false, historyOptions);
+      yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
       const [firstSwitch, ...laterSwitches] = input.sends;
-      let refusal: unknown;
       if (input.queueFirstSwitch === true) {
         yield* Deferred.await(lastClaudeStarted);
         yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch, true);
@@ -1191,22 +1134,7 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
-        const first = dispatch(
-          input.firstSwitchMessage?.text ?? "Switch 1",
-          CODEX_MODEL_SELECTION,
-          firstSwitch,
-          false,
-          input.firstSwitchMessage === undefined
-            ? undefined
-            : {
-                id: "Switch 1",
-                ...(input.firstSwitchMessage.context === undefined
-                  ? {}
-                  : { context: input.firstSwitchMessage.context }),
-              },
-        );
-        if (input.expectRefusal === true) refusal = yield* Effect.flip(first);
-        else yield* first;
+        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
       }
       yield* settle;
       for (const [index, carry] of laterSwitches.entries()) {
@@ -1214,7 +1142,6 @@ describe("context carry on a provider switch", () => {
         yield* settle;
       }
       return {
-        refusal,
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1233,7 +1160,6 @@ describe("context carry on a provider switch", () => {
             },
           },
           layerRegistry,
-          input.environmentId === undefined ? undefined : { environmentId: input.environmentId },
         ),
       ),
     );
@@ -1340,386 +1266,6 @@ describe("context carry on a provider switch", () => {
           error?.type === "error" ? error.failure.message : "",
           "too little context for a provider handoff",
         );
-      }),
-  );
-
-  it.live("refuses a whole send whose conversation certainly cannot fit, and creates nothing", () =>
-    Effect.gen(function* () {
-      const result = yield* runCarry({
-        name: "whole-refused",
-        codexWindow: 32_000,
-        windowKnownAtDispatch: true,
-        expectRefusal: true,
-        sends: [{ mode: "whole" }],
-      });
-      const error = result.refusal;
-      assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
-      assert.equal(error.commandId, CommandId.make("context-carry:Switch 1"));
-      assert.instanceOf(error.cause, WholeCarryDoesNotFitError);
-      assert.match(
-        userFacingDispatchErrorMessage(error) ?? "",
-        /^The whole conversation \(~\d+k tokens\) doesn't fit this model's ~\d+k of room\. Choose Messages first or Recent, then send again\.$/,
-      );
-      // Nothing was created: the thread keeps its six Claude runs and holds no switch record.
-      assert.lengthOf(result.projection.runs, 6);
-      assert.isFalse(result.projection.contextHandoffs.some((handoff) => handoff.history?.carry));
-      assert.lengthOf(result.codexTurns, 0);
-    }),
-  );
-
-  it.live(
-    "skips handoff scans on ordinary sends and avoids ID allocations and source rereads in whole-carry preflight",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("context-carry-preflight-work");
-        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        let codexWindow = 32_000;
-        let windowReads = 0;
-        let contextHandoffReads = 0;
-        let handoffSourceReads = 0;
-        let transferIdAllocations = 0;
-        let handoffIdAllocations = 0;
-        const resetCounts = () => {
-          windowReads = 0;
-          contextHandoffReads = 0;
-          handoffSourceReads = 0;
-          transferIdAllocations = 0;
-          handoffIdAllocations = 0;
-        };
-        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-          makeTestAdapter({
-            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilitiesV2,
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            responseByRunOrdinal: answers,
-            capturedTurns,
-            adapterContextWindow: 200_000,
-            onAdapterContextWindowRead: () => {
-              windowReads += 1;
-            },
-          }),
-          makeTestAdapter({
-            instanceId: CODEX_MODEL_SELECTION.instanceId,
-            driver: CODEX_DRIVER,
-            capabilities: CodexProviderCapabilitiesV2,
-            modelSelection: CODEX_MODEL_SELECTION,
-            responseByRunOrdinal: {},
-            capturedTurns,
-            getModelContextWindow: () => codexWindow,
-            adapterContextWindow: 32_000,
-            onAdapterContextWindowRead: () => {
-              windowReads += 1;
-            },
-          }),
-        ]);
-        // Override Codex's adapter window dynamically so one thread can exercise refusal then admit.
-        const dynamicRegistry = Layer.effect(
-          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-          Effect.gen(function* () {
-            const base = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
-            return {
-              ...base,
-              get: (instanceId) =>
-                base.get(instanceId).pipe(
-                  Effect.map((adapter) =>
-                    instanceId === CODEX_MODEL_SELECTION.instanceId
-                      ? {
-                          ...adapter,
-                          getModelContextWindow: () => {
-                            windowReads += 1;
-                            return codexWindow;
-                          },
-                        }
-                      : adapter,
-                  ),
-                ),
-            };
-          }),
-        ).pipe(Layer.provide(layerRegistry));
-        yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          const send = (
-            id: string,
-            text: string,
-            modelSelection: ModelSelection,
-            contextCarry?: OrchestrationV2ContextCarry,
-          ) =>
-            orchestrator.dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make(`preflight-work:${id}`),
-              threadId: carryThreadId,
-              messageId: MessageId.make(`preflight-work:${id}`),
-              text,
-              attachments: [],
-              modelSelection,
-              origin: { kind: "user" },
-              createdBy: "user",
-              creationSource: "web",
-              dispatchMode: { type: "start_immediately" },
-              ...(contextCarry === undefined ? {} : { contextCarry }),
-            });
-          const settle = Effect.gen(function* () {
-            yield* waitForIdle(carryThreadId);
-            yield* worker.drain();
-          });
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make("preflight-work:create"),
-            threadId: carryThreadId,
-            projectId,
-            title: "Preflight work",
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdBy: "user",
-            creationSource: "web",
-          });
-          // Establish a native Claude thread, then verify an ordinary send does no handoff work.
-          for (const run of [1, 2, 3, 4, 5]) {
-            yield* send(`run-${run}`, `Request ${run}`, CLAUDE_MODEL_SELECTION);
-            yield* settle;
-          }
-          resetCounts();
-          yield* send("run-6", "Request 6", CLAUDE_MODEL_SELECTION);
-          assert.deepEqual(
-            {
-              windowReads,
-              contextHandoffReads,
-              handoffSourceReads,
-              transferIdAllocations,
-              handoffIdAllocations,
-            },
-            {
-              windowReads: 0,
-              contextHandoffReads: 0,
-              handoffSourceReads: 0,
-              transferIdAllocations: 0,
-              handoffIdAllocations: 0,
-            },
-          );
-          yield* settle;
-
-          // Refused whole switch must not allocate transfer/handoff IDs or reread source rows.
-          resetCounts();
-          const refused = yield* Effect.flip(
-            send("switch-refused", "Switch refused", CODEX_MODEL_SELECTION, { mode: "whole" }),
-          );
-          assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
-          assert.instanceOf(refused.cause, WholeCarryDoesNotFitError);
-          assert.deepEqual(
-            {
-              windowReads,
-              handoffSourceReads,
-              transferIdAllocations,
-              handoffIdAllocations,
-            },
-            {
-              windowReads: 1,
-              handoffSourceReads: 0,
-              transferIdAllocations: 0,
-              handoffIdAllocations: 0,
-            },
-          );
-
-          // Eligible whole switch must evaluate preflight in memory without rereading source rows.
-          codexWindow = 1_000_000;
-          resetCounts();
-          yield* send("switch-admitted", "Switch admitted", CODEX_MODEL_SELECTION, {
-            mode: "whole",
-          });
-          assert.deepEqual(
-            {
-              windowReads,
-              handoffSourceReads,
-              transferIdAllocations,
-              handoffIdAllocations,
-            },
-            {
-              windowReads: 1,
-              handoffSourceReads: 0,
-              transferIdAllocations: 1,
-              handoffIdAllocations: 1,
-            },
-          );
-          yield* settle;
-          const projection = yield* orchestrator.getThreadProjection(carryThreadId);
-          assert.equal(latestRunOf(projection).status, "completed");
-          assert.equal(assertCountsMatchDelivery(projection).omittedItems, 0);
-
-          // Returning to Claude (existing native thread) with Messages first must skip preflight scans.
-          resetCounts();
-          yield* send("switch-back-messages", "Switch back", CLAUDE_MODEL_SELECTION, {
-            mode: "messages",
-          });
-          assert.deepEqual(
-            {
-              windowReads,
-              contextHandoffReads,
-              handoffSourceReads,
-            },
-            {
-              windowReads: 0,
-              contextHandoffReads: 0,
-              handoffSourceReads: 0,
-            },
-          );
-          yield* settle;
-        }).pipe(
-          Effect.provide(
-            ProviderReplayHarness.layerWithRegistry(
-              {
-                name: "context-carry-preflight-work",
-                runtimePolicyOverride: {
-                  cwd,
-                  approvalPolicy: "never",
-                  sandboxPolicy: { type: "readOnly" },
-                },
-              },
-              dynamicRegistry,
-              {
-                wrapProjectionStore: (store) => ({
-                  ...store,
-                  getThreadRecords: (threadId, fields, filter) => {
-                    if (fields.includes("contextHandoffs")) contextHandoffReads += 1;
-                    return store.getThreadRecords(threadId, fields, filter);
-                  },
-                  getHandoffSourceItems: (threadId, itemIds) => {
-                    handoffSourceReads += 1;
-                    return store.getHandoffSourceItems(threadId, itemIds);
-                  },
-                }),
-                wrapIdAllocator: (allocator) => ({
-                  ...allocator,
-                  allocate: {
-                    ...allocator.allocate,
-                    contextTransfer: (input) => {
-                      transferIdAllocations += 1;
-                      return allocator.allocate.contextTransfer(input);
-                    },
-                    contextHandoff: (input) => {
-                      handoffIdAllocations += 1;
-                      return allocator.allocate.contextHandoff(input);
-                    },
-                  },
-                }),
-              },
-            ),
-          ),
-        );
-      }),
-  );
-
-  it.live.each([
-    { label: "Messages first", carry: { mode: "messages" }, window: 32_000, queued: false },
-    {
-      label: "whole that fits the known window",
-      carry: { mode: "whole" },
-      window: 1_000_000,
-      queued: false,
-    },
-    { label: "a queued whole", carry: { mode: "whole" }, window: 32_000, queued: true },
-  ] as const)("never refuses $label at send", ({ carry, window, queued }) =>
-    Effect.gen(function* () {
-      const result = yield* runCarry({
-        name: `not-refused-${carry.mode}-${window}${queued ? "-queued" : ""}`,
-        codexWindow: window,
-        windowKnownAtDispatch: true,
-        sends: [carry],
-        queueFirstSwitch: queued,
-      });
-      assert.equal(latestRunOf(result.projection).status, "completed");
-      assert.lengthOf(result.codexTurns, 1);
-    }),
-  );
-
-  it.live(
-    "allows a near-limit whole send when provider projection shrinks repeated context references",
-    () =>
-      Effect.gen(function* () {
-        const reference: ComposerContextRecord = {
-          version: 1,
-          kind: "waiting-item",
-          contextId: ComposerContextId.make("waiting-item_q3"),
-          label: "Q3 · discuss · Retry backoff cap",
-          itemKind: "question",
-          key: "question/q3",
-          ref: "Q3",
-          title: "Retry backoff cap",
-        };
-        // Repeated references inflate the raw prompt past the 40k window, while projection
-        // collapses them to one short About line so the whole history fits.
-        const rawPrompt = `${Array.from({ length: 300 }, () => formatComposerContextReference(reference)).join(" ")} Switch 1`;
-        const result = yield* runCarry({
-          name: "whole-shrinking-prompt-near-limit",
-          codexWindow: 40_000,
-          windowKnownAtDispatch: true,
-          sends: [{ mode: "whole" }],
-          firstSwitchMessage: {
-            text: rawPrompt,
-            context: { version: 1, records: [reference] },
-          },
-        });
-        const switched = latestRunOf(result.projection);
-        assert.equal(switched.status, "completed");
-        assert.lengthOf(result.codexTurns, 1);
-        assert.include(result.codexTurns[0]!.text, "About Q3 (question): Retry backoff cap");
-        const carry = assertCountsMatchDelivery(result.projection);
-        assert.equal(carry.mode, "whole");
-        assert.equal(carry.omittedItems, 0);
-      }),
-  );
-
-  it.live(
-    "admits a whole send whose same-environment history fits delivery, and falls back when turn-start framing crosses the boundary",
-    () =>
-      Effect.gen(function* () {
-        const envId = EnvironmentId.make("environment:26cb64fc-f61f-4bf3-af35-11024567fa20");
-        const sameEnvOrigin: TurnOrigin = {
-          kind: "thread",
-          event: "message",
-          title: "Peer",
-          threadId: ThreadId.make("thread:peer"),
-          environmentId: envId,
-        };
-        // Probe 1: delivery drops the matching environment attribute so all 12 items fit in 32k;
-        // preflight must use the same rendering and admit rather than refusing.
-        const fits = yield* runCarry({
-          name: "whole-same-env-fits",
-          codexWindow: 32_000,
-          windowKnownAtDispatch: true,
-          environmentId: envId,
-          answerLength: 6_703,
-          historyOrigin: sameEnvOrigin,
-          sends: [{ mode: "whole" }],
-        });
-        assert.equal(latestRunOf(fits.projection).status, "completed");
-        assert.lengthOf(fits.codexTurns, 1);
-        const fitsCarry = assertCountsMatchDelivery(fits.projection);
-        assert.equal(fitsCarry.mode, "whole");
-        assert.equal(fitsCarry.omittedItems, 0);
-
-        // Probe 2: at the exact boundary where history + coverage fits preflight's bare prompt
-        // budget (E + 3) but turn start's inline prompt framing (~6 tokens) crosses it (E - 3),
-        // preflight admits and turn start falls back to Messages first.
-        const boundaryWindow = fitsCarry.estimatedTokens! * 2 + 14;
-        const boundary = yield* runCarry({
-          name: "whole-boundary-prompt-framing-fallback",
-          codexWindow: boundaryWindow,
-          windowKnownAtDispatch: true,
-          environmentId: envId,
-          answerLength: 6_703,
-          historyOrigin: sameEnvOrigin,
-          sends: [{ mode: "whole" }],
-        });
-        assert.equal(latestRunOf(boundary.projection).status, "completed");
-        assert.lengthOf(boundary.codexTurns, 1);
-        const { carry: boundaryCarry } = handoffOf(boundary.projection);
-        assert.deepInclude(boundaryCarry, { mode: "whole", fellBack: true });
-        assert.isAbove(boundaryCarry?.omittedItems ?? 0, 0);
       }),
   );
 

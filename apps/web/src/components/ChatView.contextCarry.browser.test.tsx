@@ -23,7 +23,6 @@ import {
   ENVIRONMENT_ID,
   dispatchedCommands,
   installFakeEnvironment,
-  rejectPendingCommand,
   runningRun,
   threadWithHistory,
   type FakeDriver,
@@ -172,43 +171,6 @@ it("offers the carry on a switching pick, sends the chosen one, and sends whole 
   );
   // A sent choice is spent; the next switch starts from the whole conversation again.
   await expect.element(carryControl("Whole conversation")).toBeVisible();
-});
-
-it("keeps a whole send the server refused in the composer, with the choice to make again", async () => {
-  const thread = codexThread("thread-carry-refused");
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    contextCarry: true,
-    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
-    holdCommand: (command) => command.type === "message.dispatch",
-  });
-  const { app } = await renderThread(thread.id);
-  await using _app = app;
-  await expect.element(page.getByText("Answer 0 for thread-carry-refused.")).toBeVisible();
-  await pickClaude();
-  await send("Carry all of it");
-  await vi.waitFor(() =>
-    expect(sentCarries()).toContainEqual({
-      text: "Carry all of it",
-      contextCarry: { mode: "whole" },
-    }),
-  );
-  const refusal =
-    "The whole conversation (~212k tokens) doesn't fit this model's ~150k of room. Choose Messages first or Recent, then send again.";
-  await rejectPendingCommand(refusal);
-  await expect.element(page.getByText(refusal)).toBeVisible();
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Carry all of it");
-  await carryControl("Whole conversation").click();
-  await page.getByRole("menuitemradio", { name: /^Messages first/ }).click();
-  await expect.element(carryControl("Messages first")).toBeVisible();
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
-    expect(sentCarries().at(-1)).toEqual({
-      text: "Carry all of it",
-      contextCarry: { mode: "messages" },
-    }),
-  );
 });
 
 it("says a send for another provider queues until the running turn ends", async () => {
