@@ -13,6 +13,7 @@ import {
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
+import { handoffCarryFailed, latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
@@ -34,19 +35,19 @@ export function resolvePendingHandoff(
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
   // A run its carry stopped delivered nothing, so it is not the source and its switch is pending.
-  const carryStopped = new Set(
-    projection.visibleTurnItems.flatMap(({ item }) =>
-      item.type === "handoff" && item.carry?.failure !== undefined ? [item.runId] : [],
-    ),
-  );
-  // A queued run runs before the next send, so that send switches from it. The handoff row is
-  // committed before the provider starts, so a starting handoff run is the source too.
+  const items = projection.visibleTurnItems.map(({ item }) => item);
+  const stopped = (run: ThreadStructure["runs"][number]) => handoffCarryFailed(run, items);
+  // A queued run runs before the next send, so that send switches from it, except behind a
+  // stopped switch: Resume runs ahead of the queue held there. The handoff row is committed
+  // before the provider starts, so a starting handoff run is the source too.
+  const latest = latestExecutedRun(projection.runs);
+  const queuedRunsFirst = latest === null || !stopped(latest);
   const from = projection.runs.findLast(
     (run) =>
       run.status !== "rolled_back" &&
-      !carryStopped.has(run.id) &&
+      !stopped(run) &&
       (run.startedAt !== null ||
-        run.status === "queued" ||
+        (queuedRunsFirst && run.status === "queued") ||
         (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;

@@ -227,6 +227,24 @@ describe("pending context handoff", () => {
     expect(deriveResumableRunId(delivered, null)).toBeNull();
     // Choosing the old provider again needs no handoff.
     expect(resolvePendingHandoff(once, { instanceId: from, model: "source" }, [])).toBeNull();
+    // The queue holds behind a stopped switch and Resume runs ahead of it, so a held send for
+    // the same provider leaves the choice showing.
+    const held = {
+      ...once,
+      runs: [
+        ...once.runs,
+        {
+          ...run("held", 9, to, "destination"),
+          status: "queued",
+          queueHeld: true,
+          startedAt: null,
+          completedAt: null,
+          contextHandoffId: null,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolvePendingHandoff(held, selection, [])).toEqual(pending);
+    expect(deriveResumableRunId(held, null)).toBe(RunId.make("first"));
   });
 
   it("appears on selection, updates the destination, and disappears on returning", () => {
