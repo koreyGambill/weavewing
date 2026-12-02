@@ -19,16 +19,15 @@ export const issuePairingCode = Effect.fn("mobile.issuePairingCode")(function* (
     method: "POST",
     url: (urls) => urls.pairingCredential(),
     timeoutMs: 8_000,
-    request: ({ client, headers }) =>
-      Effect.gen(function* () {
-        // The helper can renew authorization before dispatch. Recheck the route at the POST.
-        const current = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
-        const transport = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
-        const state = yield* SubscriptionRef.get(supervisor.state);
-        if (state.phase !== "connected" || current !== prepared || transport !== input.transport) {
-          return yield* Effect.interrupt;
-        }
-        return yield* client.pairingCredential({ headers, payload: { scopes: input.scopes } });
-      }),
+    request: Effect.fn("mobile.dispatchPairingCode")(function* ({ client, headers }) {
+      // The helper can renew authorization before dispatch. Recheck the route at the POST.
+      const current = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
+      const transport = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
+      const state = yield* SubscriptionRef.get(supervisor.state);
+      if (state.phase !== "connected" || current !== prepared || transport !== input.transport) {
+        return yield* Effect.interrupt;
+      }
+      return yield* client.pairingCredential({ headers, payload: { scopes: input.scopes } });
+    }),
   });
 });
