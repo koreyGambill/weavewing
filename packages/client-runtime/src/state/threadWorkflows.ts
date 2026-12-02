@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 
+import { sendWaitsForProviderSwitch } from "./composerDispatch.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 
 type Projection = ThreadStructure;
@@ -37,6 +38,8 @@ export interface QueuedThreadRun {
   readonly message?: Message;
   /** Delivers a Bring back when it starts, so it cannot steer into the current turn. */
   readonly bringsBack: boolean;
+  /** Picks another provider than the active run, so it starts only when that run ends. */
+  readonly switchesProvider: boolean;
 }
 
 export interface ThreadQueueWorkflowState {
@@ -285,6 +288,10 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
           transfer.targetRunId === run.id &&
           transfer.status === "pending",
       ),
+      switchesProvider: sendWaitsForProviderSwitch({
+        activeProviderInstanceId: activeRun?.providerInstanceId,
+        selection: run.modelSelection,
+      }),
     };
   });
 

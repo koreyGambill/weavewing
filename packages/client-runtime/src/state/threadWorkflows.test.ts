@@ -77,16 +77,24 @@ describe("thread workflows", () => {
           id: "active",
           status: "running",
           providerThreadId: "provider-thread",
+          providerInstanceId: "codex",
           activeAttemptId: "attempt-active",
           ordinal: 1,
         },
-        { id: "later", status: "queued", userMessageId: "message-later", ordinal: 3 },
+        {
+          id: "later",
+          status: "queued",
+          userMessageId: "message-later",
+          ordinal: 3,
+          modelSelection: { instanceId: "codex", model: "gpt" },
+        },
         {
           id: "first",
           status: "queued",
           userMessageId: "message-first",
           ordinal: 2,
           queuePosition: 1,
+          modelSelection: { instanceId: "claude", model: "opus" },
         },
       ],
       messages: [
@@ -128,9 +136,11 @@ describe("thread workflows", () => {
       ],
     } as never);
 
-    expect(state.queuedRuns.map(({ run, text }) => [run.id, text])).toEqual([
-      ["first", "First"],
-      ["later", "Later"],
+    expect(
+      state.queuedRuns.map(({ run, text, switchesProvider }) => [run.id, text, switchesProvider]),
+    ).toEqual([
+      ["first", "First", true],
+      ["later", "Later", false],
     ]);
     expect(state.queuedRuns.map(({ attachments }) => attachments.map(({ id }) => id))).toEqual([
       ["attachment-first"],
