@@ -13,7 +13,6 @@ import {
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
-import { handoffCarryFailed, latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
@@ -34,20 +33,13 @@ export function resolvePendingHandoff(
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
-  // A run its carry stopped delivered nothing, so it is not the source and its switch is pending.
-  const items = projection.visibleTurnItems.map(({ item }) => item);
-  const stopped = (run: ThreadStructure["runs"][number]) => handoffCarryFailed(run, items);
-  // A queued run runs before the next send, so that send switches from it, except behind a
-  // stopped switch: Resume runs ahead of the queue held there. The handoff row is committed
-  // before the provider starts, so a starting handoff run is the source too.
-  const latest = latestExecutedRun(projection.runs);
-  const queuedRunsFirst = latest === null || !stopped(latest);
+  // A queued run runs before the next send, so that send switches from it. The handoff row is
+  // committed before the provider starts, so a starting handoff run is the source too.
   const from = projection.runs.findLast(
     (run) =>
       run.status !== "rolled_back" &&
-      !stopped(run) &&
       (run.startedAt !== null ||
-        (queuedRunsFirst && run.status === "queued") ||
+        run.status === "queued" ||
         (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
@@ -160,7 +152,7 @@ export const CONTEXT_CARRY_CHOICES = [
   {
     mode: "whole",
     label: "Whole conversation",
-    detail: "Every saved message and command result. Stops if anything is left out.",
+    detail: "Every saved message and command result. Says so if anything is left out.",
   },
   {
     mode: "messages",
@@ -195,7 +187,8 @@ export function contextCarryLabel(carry: OrchestrationV2ContextCarry | undefined
 
 /**
  * The parts of a handoff row's carry line, which clients join with " · ". Null for an item without
- * `carry`, from an older server or record, so the row renders as it did before.
+ * `carry`, from an older server or record, so the row renders as it did before. A carry that fell
+ * back says so first, and clients show that row in their danger tone.
  *
  * @example
  * describeHandoffCarry(item)?.join(" · "); // "Last 32k tokens · 58 of 214 items · left out 156 older items"
@@ -207,14 +200,6 @@ export function describeHandoffCarry(
   if (carry === undefined) return null;
   const covered = countOf(carry.coveredItems, "item");
   const omitted = carry.omittedItems ?? 0;
-  if (carry.failure === "summary_failed") return ["Summary failed", "choose again, then Resume"];
-  if (carry.failure === "does_not_fit") {
-    return [
-      "Did not fit",
-      ...(omitted > 0 ? [`would leave out ${omitted} of ${covered}`] : []),
-      "choose Messages first or Recent, then Resume",
-    ];
-  }
   if (carry.mode === "summary" && item.status === "running") return [`Summarizing ${covered}…`];
   const label =
     carry.mode === "recent"
@@ -224,14 +209,16 @@ export function describeHandoffCarry(
       : contextCarryLabel({ mode: carry.mode });
   const toolItems = carry.omittedToolItems ?? 0;
   const leftOut =
-    carry.mode === "recent"
+    carry.mode === "recent" && carry.fellBack !== true
       ? [`left out ${countOf(omitted, "older item")}`]
       : [
           ...(toolItems > 0 ? [`left out ${countOf(toolItems, "tool result")}`] : []),
           ...(omitted > toolItems ? [`left out ${countOf(omitted - toolItems, "message")}`] : []),
         ];
   return [
-    label,
+    ...(carry.fellBack === true
+      ? [`${carry.mode === "whole" ? "Whole" : label} didn't fit`, "carried messages first"]
+      : [label]),
     ...(omitted === 0 ? [covered] : [`${carry.coveredItems - omitted} of ${covered}`, ...leftOut]),
     ...(carry.estimatedTokens === undefined
       ? []

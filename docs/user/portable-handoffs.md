@@ -49,18 +49,13 @@ how much of the conversation goes with your next message:
 
 - **Whole conversation**, the default, sends every saved message and command result. If any of it
   would be left out, because it does not fit the receiving model's context window or can no longer
-  be read, your message is not sent to the new provider and the queue waits. That message's handoff
-  row says "Did not fit" and how many items would be left out, whichever the reason, and the
-  pending row returns. Choose **Messages first**
-  or **Recent** there, then press **Resume** with an empty composer: the stopped message and its
-  attachments go to the new provider once, with any messages queued into the same turn, and the
-  resumed turn gets its own handoff row saying what it carried. Sending a new message instead, to
-  any provider, hands off the conversation with that message, and the stopped one stays unsent and
-  is not handed off.
+  be read, the message still goes, carrying the conversation the way **Messages first** does, and
+  that turn's handoff row says "Whole didn't fit · carried messages first" in red with what it left
+  out.
 - **Messages first** keeps the latest request and answer and the original request, then recent
   requests, answers and plans, and only then activity, as much as fits. It leaves items out rather
-  than stopping, and fails only when even its description of the handoff does not fit, as any
-  handoff does.
+  than failing; a turn fails only when even the handoff's description of what it carries does not
+  fit, which can happen with any choice.
 - **Recent** sends the newest part of the conversation up to the size you pick, with nothing missing
   inside it, and leaves out everything older.
 

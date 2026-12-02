@@ -58,15 +58,18 @@ const CARRY_STATES: ReadonlyArray<
   ["completed", { mode: "recent", recentTokens: 32_000, ...covered, omittedItems: 156 }, false],
   ["running", { mode: "summary", ...covered }, false],
   ["completed", { mode: "summary", ...covered, omittedItems: 0, estimatedTokens: 1_200 }, false],
-  ["failed", { mode: "whole", ...covered, failure: "does_not_fit" }, true],
-  ["failed", { mode: "summary", ...covered, failure: "summary_failed" }, true],
+  [
+    "completed",
+    { mode: "whole", ...covered, omittedItems: 40, omittedToolItems: 40, fellBack: true },
+    true,
+  ],
 ];
 
-it("shows what a handoff carried under its row, in danger tone when it failed", async () => {
+it("shows what a handoff carried under its row, in danger tone when it fell back", async () => {
   await using screen = await render(row(handoffItem("completed")));
   await expect.element(screen.getByText("Context handoff")).toBeVisible();
   // An item from an older server keeps the single-line row.
-  expect(screen.container.textContent).not.toMatch(/items|Did not fit/);
+  expect(screen.container.textContent).not.toMatch(/items|didn't fit/);
 
   for (const [status, carry, danger] of CARRY_STATES) {
     const item = handoffItem(status, carry);

@@ -1,12 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  ContextHandoffId,
-  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
-  RunId,
-  TurnItemId,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -29,9 +25,7 @@ import {
   installFakeEnvironment,
   runningRun,
   threadWithHistory,
-  userItem,
   type FakeDriver,
-  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
@@ -176,102 +170,6 @@ it("offers the carry on a switching pick, sends the chosen one, and sends whole 
   );
   // A sent choice is spent; the next switch starts from the whole conversation again.
   await expect.element(carryControl("Whole conversation")).toBeVisible();
-});
-
-/**
- * The state the server leaves when a whole carry does not fit: the thread is on Claude, and the
- * switch's run failed after starting, with its handoff item completed and naming the failure.
- */
-function threadAfterFailedCarry(name: string): FakeThread {
-  const thread = codexThread(name);
-  const runId = RunId.make(`${name}-switch`);
-  const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-4-6" };
-  const [codexRun] = thread.runs;
-  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
-  return {
-    ...thread,
-    modelSelection: claude,
-    runs: [
-      codexRun!,
-      {
-        ...codexRun!,
-        id: runId,
-        ordinal: 2,
-        providerInstanceId: claude.instanceId,
-        modelSelection: claude,
-        userMessageId: MessageId.make(`${name}-switch-user`),
-        status: "failed",
-        contextHandoffId: ContextHandoffId.make(`${name}-handoff`),
-        contextCarry: { mode: "whole" },
-      },
-    ],
-    items: [
-      ...thread.items,
-      userItem(thread.id, runId, `${name}-switch-user`, 2, "Switch and keep going"),
-      {
-        id: TurnItemId.make(`${name}-handoff-item`),
-        threadId: thread.id,
-        runId,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 3,
-        status: "completed",
-        title: null,
-        startedAt: at,
-        completedAt: at,
-        updatedAt: at,
-        type: "handoff",
-        contextHandoffId: ContextHandoffId.make(`${name}-handoff`),
-        fromProviderThreadIds: [ProviderThreadId.make(`provider-${name}`)],
-        toProviderThreadId: ProviderThreadId.make(`provider-${name}-claude`),
-        fromProviderInstanceIds: [CODEX],
-        toProviderInstanceId: claude.instanceId,
-        strategy: "full_thread_summary",
-        carry: { mode: "whole", coveredItems: 2, failure: "does_not_fit" },
-      },
-    ],
-  };
-}
-
-it("returns the pending row after a whole carry did not fit and resumes with the new choice", async () => {
-  const thread = threadAfterFailedCarry("thread-carry-failed");
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    contextCarry: true,
-    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
-  });
-  const { app } = await renderThread(thread.id);
-  await using _app = app;
-  await expect
-    .element(page.getByText("Did not fit · choose Messages first or Recent, then Resume"))
-    .toBeVisible();
-  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
-
-  await carryControl("Whole conversation").click();
-  await page.getByRole("menuitemradio", { name: /^Messages first/ }).click();
-  await page.getByRole("button", { name: "Resume thread" }).click();
-  await vi.waitFor(() =>
-    expect(
-      dispatchedCommands().flatMap((command) =>
-        command.type === "message.dispatch"
-          ? [
-              {
-                manualContinuationOfRunId: command.manualContinuationOfRunId,
-                contextCarry: command.contextCarry,
-              },
-            ]
-          : [],
-      ),
-    ).toEqual([
-      {
-        manualContinuationOfRunId: RunId.make("thread-carry-failed-switch"),
-        contextCarry: { mode: "messages" },
-      },
-    ]),
-  );
 });
 
 it("says a send for another provider queues until the running turn ends", async () => {

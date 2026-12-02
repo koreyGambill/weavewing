@@ -5,7 +5,6 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   CONTEXT_CARRY_CHOICES,
@@ -16,7 +15,6 @@ import {
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
-import { deriveResumableRunId } from "./state/threadExecution.ts";
 
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");
@@ -165,86 +163,6 @@ describe("pending context handoff", () => {
     });
     // Another message for the queued provider joins its run, which already switches.
     expect(resolvePendingHandoff(queued, { instanceId: to, model: "destination" }, [])).toBeNull();
-  });
-
-  it("returns after each stopped switch, with Resume for the latest, until a run delivers", () => {
-    // The state ProviderSwitch.integration.test.ts leaves: each run that tried the switch has its
-    // own handoff row, completed, and a run its carry stopped counts as started and failed.
-    const selection = { instanceId: to, model: "destination" };
-    const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 2, 16, 23, second));
-    const attempt = (id: string, ordinal: number, failed: boolean) => ({
-      run: {
-        ...run(id, ordinal, to, "destination"),
-        status: failed ? "failed" : "completed",
-        startedAt: at(ordinal * 2),
-        completedAt: at(ordinal * 2 + 1),
-        contextHandoffId: ContextHandoffId.make("handoff"),
-      },
-      items: [
-        { type: "user_message", runId: RunId.make(id), status: "completed" },
-        {
-          type: "handoff",
-          runId: RunId.make(id),
-          status: "completed",
-          fromProviderInstanceIds: [from],
-          toProviderInstanceId: to,
-          carry: {
-            mode: "whole",
-            coveredItems: 12,
-            ...(failed ? { failure: "does_not_fit" } : {}),
-          },
-        },
-      ],
-    });
-    const thread = (...attempts: ReadonlyArray<ReturnType<typeof attempt>>) => {
-      const turnItems = attempts.flatMap((entry) => entry.items);
-      return {
-        runs: [
-          {
-            ...run("source", 6, from, "source"),
-            status: "completed",
-            startedAt: at(1),
-            completedAt: at(2),
-            contextHandoffId: null,
-          },
-          ...attempts.map((entry) => entry.run),
-        ],
-        turnItems,
-        visibleTurnItems: turnItems.map((item) => ({ item })),
-      } as unknown as OrchestrationV2ThreadProjection;
-    };
-    const pending = { from: [{ instanceId: from, model: "source" }], to: selection };
-
-    const once = thread(attempt("first", 7, true));
-    expect(resolvePendingHandoff(once, selection, [])).toEqual(pending);
-    expect(deriveResumableRunId(once, null)).toBe(RunId.make("first"));
-    const twice = thread(attempt("first", 7, true), attempt("second", 8, true));
-    expect(resolvePendingHandoff(twice, selection, [])).toEqual(pending);
-    expect(deriveResumableRunId(twice, null)).toBe(RunId.make("second"));
-    // A later run that delivers has its own row; the stopped rows stay as they were.
-    const delivered = thread(attempt("first", 7, true), attempt("resumed", 8, false));
-    expect(resolvePendingHandoff(delivered, selection, [])).toBeNull();
-    expect(deriveResumableRunId(delivered, null)).toBeNull();
-    // Choosing the old provider again needs no handoff.
-    expect(resolvePendingHandoff(once, { instanceId: from, model: "source" }, [])).toBeNull();
-    // The queue holds behind a stopped switch and Resume runs ahead of it, so a held send for
-    // the same provider leaves the choice showing.
-    const held = {
-      ...once,
-      runs: [
-        ...once.runs,
-        {
-          ...run("held", 9, to, "destination"),
-          status: "queued",
-          queueHeld: true,
-          startedAt: null,
-          completedAt: null,
-          contextHandoffId: null,
-        },
-      ],
-    } as unknown as OrchestrationV2ThreadProjection;
-    expect(resolvePendingHandoff(held, selection, [])).toEqual(pending);
-    expect(deriveResumableRunId(held, null)).toBe(RunId.make("first"));
   });
 
   it("appears on selection, updates the destination, and disappears on returning", () => {
@@ -431,28 +349,23 @@ describe("handoff carry line shared by web and mobile", () => {
       "Summary · 214 items · ~1.2k tokens",
     ],
     [
-      "a whole conversation that did not fit",
-      "failed",
-      { mode: "whole", ...covered, failure: "does_not_fit" },
-      "Did not fit · choose Messages first or Recent, then Resume",
-    ],
-    [
-      "a whole conversation that would leave items out",
+      "a whole conversation that fell back to messages first",
       "completed",
-      { mode: "whole", ...covered, omittedItems: 40, failure: "does_not_fit" },
-      "Did not fit · would leave out 40 of 214 items · choose Messages first or Recent, then Resume",
+      {
+        mode: "whole",
+        ...covered,
+        omittedItems: 40,
+        omittedToolItems: 39,
+        estimatedTokens: 120_000,
+        fellBack: true,
+      },
+      "Whole didn't fit · carried messages first · 174 of 214 items · left out 39 tool results · left out 1 message · ~120k tokens",
     ],
     [
       "messages first with everything and its estimate",
       "completed",
       { mode: "messages", coveredItems: 6, omittedItems: 0, estimatedTokens: 2_100 },
       "Messages first · 6 items · ~2.1k tokens",
-    ],
-    [
-      "a summary that failed",
-      "failed",
-      { mode: "summary", ...covered, failure: "summary_failed" },
-      "Summary failed · choose again, then Resume",
     ],
   ] as const)("describes %s", (_state, status, carry, expected) => {
     expect(describeHandoffCarry({ status, carry })?.join(" · ") ?? null).toBe(expected);

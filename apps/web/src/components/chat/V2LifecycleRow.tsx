@@ -104,7 +104,7 @@ export function V2LifecycleRow(props: {
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
-        failed={item.status === "failed" || item.carry?.failure !== undefined}
+        failed={item.status === "failed" || item.carry?.fellBack === true}
         caption={handoffCarryLine(item)}
       />
     );
@@ -717,7 +717,7 @@ function handoffCarryLine(item: Extract<OrchestrationV2TurnItem, { type: "handof
             tabIndex={0}
             className={cn(
               "rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              carry.failure === undefined && "opacity-70",
+              carry.fellBack !== true && "opacity-70",
             )}
           />
         }

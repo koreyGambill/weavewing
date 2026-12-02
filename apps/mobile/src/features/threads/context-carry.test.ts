@@ -53,20 +53,20 @@ describe("context carry choice", () => {
 });
 
 describe("committed handoff carry line", () => {
-  // The text comes from client-runtime's describeHandoffCarry; mobile adds whether it failed.
-  it("marks a carry that stopped its run as failed", () => {
+  // The text comes from client-runtime's describeHandoffCarry; mobile adds whether it fell back.
+  it("marks a carry that fell back to messages first", () => {
     expect(handoffCarryLine({ status: "completed", carry: undefined })).toBeNull();
     expect(
       handoffCarryLine({
         status: "completed",
         carry: { mode: "whole", coveredItems: 214, omittedItems: 0, estimatedTokens: 61_000 },
       }),
-    ).toEqual({ text: "Whole conversation · 214 items · ~61k tokens", failed: false });
+    ).toEqual({ text: "Whole conversation · 214 items · ~61k tokens", fellBack: false });
     expect(
       handoffCarryLine({
         status: "completed",
-        carry: { mode: "whole", coveredItems: 214, omittedItems: 40, failure: "does_not_fit" },
-      })?.failed,
+        carry: { mode: "whole", coveredItems: 214, omittedItems: 40, fellBack: true },
+      })?.fellBack,
     ).toBe(true);
   });
 });
