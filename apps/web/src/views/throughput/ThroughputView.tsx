@@ -282,7 +282,10 @@ function ThroughputSections({
               first="24 h ago"
               last="now"
               periodLabel={(bucket) =>
-                new Date(bucket.startAt).toLocaleTimeString([], { hour: "numeric" })
+                new Date(bucket.startAt).toLocaleTimeString([], {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })
               }
             />
             <p className="text-sm">

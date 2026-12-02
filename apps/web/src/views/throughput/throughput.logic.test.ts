@@ -94,16 +94,28 @@ describe("waitedOverFiveMinutes", () => {
     truncated: false,
   };
 
-  it("shows the share of admitted jobs and warns only above the threshold", () => {
+  it("names the wait-reporting denominator and warns only above the threshold", () => {
     expect(waitedOverFiveMinutes(gates)).toEqual({
       value: "190",
-      note: "21% of admitted jobs",
+      note: "21% of 900 jobs reporting a wait",
       alert: true,
     });
+    expect(waitedOverFiveMinutes({ ...gates, waitSamples: 500, waitedOver5Min: 100 })).toEqual({
+      value: "100",
+      note: "20% of 500 jobs reporting a wait",
+      alert: true,
+    });
+    expect(waitedOverFiveMinutes({ ...gates, waitSamples: 1, waitedOver5Min: 0 })).toEqual({
+      value: "0",
+      note: "0% of 1 job reporting a wait",
+      alert: false,
+    });
     expect(waitedOverFiveMinutes({ ...gates, waitedOver5Min: 45 }).alert).toBe(false);
-    expect(waitedOverFiveMinutes({ ...gates, waitSamples: 0, waitedOver5Min: 0 }).alert).toBe(
-      false,
-    );
+    expect(waitedOverFiveMinutes({ ...gates, waitSamples: 0, waitedOver5Min: 0 })).toEqual({
+      value: "0",
+      note: "no waits reported",
+      alert: false,
+    });
   });
 });
 

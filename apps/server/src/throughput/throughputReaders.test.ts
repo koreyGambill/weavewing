@@ -349,6 +349,19 @@ describe("landings from the reflog", () => {
     expect(landings?.perHour.every((bucket) => bucket.count === 0)).toBe(true);
     expect(bucketLandings("", NOW)).toBeNull();
   });
+
+  it("covers the full 24 hours ending at now, including updates from 23 to 24 hours ago", () => {
+    const reflog = [
+      `origin/main@{${Math.floor((NOW - 24 * HOUR - 5 * MINUTE) / 1000)}}\tupdate by push`,
+      `origin/main@{${Math.floor((NOW - 23 * HOUR - 45 * MINUTE) / 1000)}}\tupdate by push`,
+      `origin/main@{${Math.floor((NOW - 10 * MINUTE) / 1000)}}\tupdate by push`,
+    ].join("\n");
+    const landings = bucketLandings(reflog, NOW);
+    expect(landings?.perHour).toHaveLength(24);
+    expect(landings?.perHour.reduce((sum, bucket) => sum + (bucket.count ?? 0), 0)).toBe(2);
+    expect(landings?.perHour[0]).toEqual({ startAt: NOW - 24 * HOUR, count: 1 });
+    expect(landings?.perHour.at(-1)).toEqual({ startAt: NOW - HOUR, count: 1 });
+  });
 });
 
 describe("the controller's log", () => {

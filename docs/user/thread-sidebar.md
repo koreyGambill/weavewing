@@ -239,7 +239,7 @@ is marked stale. A section whose source is missing, unreadable or too slow says
 - **Admitted jobs**: from Sparkwing's admission journal (`sparkwing daemon events`)
   for the last 24 hours, read at most once a minute: how many jobs it admitted, the
   median and 90th-percentile wait of those that reported one, how many waited over 5
-  minutes and what share of admitted jobs that is (marked when over 10%), and the run
+  minutes and what share of jobs reporting a wait that is (marked when over 10%), and the run
   time from admission to the lease's release. These are jobs, not runs or changes.
   A cut-off or malformed journal reads as not measured, and when the journal holds
   more records than one read takes the section says how many hours it covers.

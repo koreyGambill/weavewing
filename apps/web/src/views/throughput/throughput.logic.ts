@@ -60,15 +60,19 @@ export function landingsNote(landings: ThroughputLandings): string {
     : counted;
 }
 
-/** Above this share of admitted jobs, long waits are drawn as a warning. */
+/** Above this share of jobs reporting a wait, long waits are drawn as a warning. */
 const WAITED_ALERT_SHARE = 0.1;
 
 /** Jobs that waited over five minutes, as a count and a share of those that reported a wait. */
 export function waitedOverFiveMinutes(gates: ThroughputGates) {
   const share = gates.waitSamples > 0 ? gates.waitedOver5Min / gates.waitSamples : null;
+  const jobs = gates.waitSamples === 1 ? "job" : "jobs";
   return {
     value: String(gates.waitedOver5Min),
-    note: share === null ? "no waits reported" : `${percent(share)} of admitted jobs`,
+    note:
+      share === null
+        ? "no waits reported"
+        : `${percent(share)} of ${gates.waitSamples} ${jobs} reporting a wait`,
     alert: share !== null && share > WAITED_ALERT_SHARE,
   };
 }

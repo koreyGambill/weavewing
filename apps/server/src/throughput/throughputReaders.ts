@@ -356,7 +356,7 @@ export function bucketLandings(
     updates.push({ at, origin: reflogOrigin(match[2] ?? "") });
   }
   if (updates.length === 0) return null;
-  const firstHour = Math.floor(now / HOUR_MS) * HOUR_MS - 23 * HOUR_MS;
+  const firstHour = now - 24 * HOUR_MS;
   const dayStarts = Array.from({ length: 15 }, (_, index) => localDayStart(now, index - 13));
   const windowStart = Math.min(firstHour, dayStarts[0] ?? firstHour);
   const measuredSince = Math.max(windowStart, Math.min(...updates.map((update) => update.at)));
