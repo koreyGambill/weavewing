@@ -33,7 +33,6 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as MessageSummaryService from "./MessageSummaryService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { deliverEvidencePrompt } from "../evidence/EvidencePromptDelivery.ts";
 
@@ -117,7 +116,6 @@ export const layerExecutor: Layer.Layer<
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
   | ServerSettings.ServerSettingsService
-  | DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds
   | SqlClient.SqlClient
 > = Layer.effect(
   OrchestrationEffectExecutorV2,
@@ -135,7 +133,6 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
     const evidencePromptServices = yield* Effect.context<
       | SqlClient.SqlClient
       | ThreadManagementService.ThreadManagementService
@@ -762,27 +759,6 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
-          case "development-environment.release-holds":
-            return holds
-              .releaseThread({
-                xwingEnvironmentId: effect.request.xwingEnvironmentId,
-                threadId: effect.threadId,
-              })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
-              );
-          case "development-environment.register-hold":
-            return holds.registerThread({
-              xwingEnvironmentId: effect.request.xwingEnvironmentId,
-              threadId: effect.threadId,
-            });
         }
       }),
     });

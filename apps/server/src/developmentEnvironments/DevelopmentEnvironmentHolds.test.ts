@@ -13,7 +13,6 @@ const ID = XwingEnvironmentId.make("c838284042dc51de");
 const binding = {
   xwingEnvironmentId: ID,
   threadId: "thread-1",
-  period: "cmd-1",
   title: "Work",
 };
 
@@ -85,7 +84,7 @@ const retain = <A, E>(commit: Effect.Effect<A, E>, keepOnFailure = false) =>
     holds.retain(binding, commit, { keepOnFailure }),
   );
 
-const key = DevelopmentEnvironmentHolds.holdKey(binding);
+const key = DevelopmentEnvironmentHolds.holdKey(binding.threadId);
 
 it.effect.each([
   {
@@ -103,7 +102,7 @@ it.effect.each([
     calls: [`register ${key}`, `release ${key}`],
   },
   {
-    case: "a replayed binding that fails keeps the earlier hold",
+    case: "a failed binding keeps a hold the thread already had",
     registered: "unchanged",
     fails: true,
     keepOnFailure: false,
@@ -144,20 +143,10 @@ it.effect("does not bind when Xwing cannot register the hold", () =>
   }),
 );
 
-it("keys each binding period separately and maps keys back to their thread", () => {
-  const first = DevelopmentEnvironmentHolds.holdKey({
-    threadId: "thread-1",
-    period: "cmd-1",
-  });
-  const second = DevelopmentEnvironmentHolds.holdKey({
-    threadId: "thread-1",
-    period: "cmd-2",
-  });
-  assert.notEqual(first, second);
-  assert.match(first, /^[A-Za-z0-9][A-Za-z0-9._:@/+=-]{0,127}$/);
-  assert.equal(
-    DevelopmentEnvironmentHolds.holdThread(second, ["thread-2", "thread-1"]),
-    "thread-1",
-  );
-  assert.isNull(DevelopmentEnvironmentHolds.holdThread(second, ["thread-2"]));
+it("keys each thread once and maps keys back to their thread", () => {
+  const key = DevelopmentEnvironmentHolds.holdKey("thread-1");
+  assert.notEqual(key, DevelopmentEnvironmentHolds.holdKey("thread-2"));
+  assert.match(key, /^[A-Za-z0-9][A-Za-z0-9._:@/+=-]{0,127}$/);
+  assert.equal(DevelopmentEnvironmentHolds.holdThread(key, ["thread-2", "thread-1"]), "thread-1");
+  assert.isNull(DevelopmentEnvironmentHolds.holdThread(key, ["thread-2"]));
 });

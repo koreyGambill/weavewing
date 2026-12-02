@@ -18,6 +18,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 import { type WorktreeOwnership, WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
@@ -95,6 +96,11 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
       readonly checkoutPath: string;
       readonly branch: string | null;
     }) => Effect.Effect<void, DevelopmentEnvironmentCheckoutRecoveryError>;
+    /**
+     * Whether a `recover` restored the environment without reinstalling its dependencies since
+     * the last call, so the next turn there can tell the user once.
+     */
+    readonly takeInstallFailure: (xwingEnvironmentId: string) => Effect.Effect<boolean>;
   }
 >()("t3/developmentEnvironments/DevelopmentEnvironmentCheckouts") {}
 
@@ -137,6 +143,8 @@ export const makeGitCheckoutLookup = Effect.gen(function* () {
 const makeXwing = Effect.gen(function* () {
   const xwing = yield* XwingEnvironments.XwingEnvironments;
   const operations = yield* XwingOperations.XwingOperations;
+  const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
+  const installFailures = new Set<string>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { canonical, repositoryOf } = yield* makeGitCheckoutLookup;
@@ -309,12 +317,17 @@ const makeXwing = Effect.gen(function* () {
         );
     const id = decodeXwingEnvironmentId(input.xwingEnvironmentId);
     if (Option.isNone(id)) return yield* refused("environment-missing");
+    // An environment can turn active while its restore still reinstalls dependencies.
+    yield* holds.awaitRestore(id.value);
     const environment = (yield* xwing.list().pipe(Effect.catch(refusedFrom("not-restored")))).find(
       (entry) => entry.id === id.value,
     );
     if (environment === undefined) return yield* refused("environment-missing");
     if (environment.status === "archived") {
-      yield* operations.restore({ id: id.value }).pipe(Effect.catch(refusedFrom("not-restored")));
+      const restored = yield* holds
+        .restore(id.value)
+        .pipe(Effect.catch(refusedFrom("not-restored")));
+      if (restored.installFailed) installFailures.add(id.value);
     }
     const target = { xwingEnvironmentId: id.value, workspaceRoot: input.workspaceRoot };
     const { branch } = input;
@@ -336,7 +349,17 @@ const makeXwing = Effect.gen(function* () {
     }
   });
 
-  return DevelopmentEnvironmentCheckouts.of({ resolve, list, listAll, recover });
+  const takeInstallFailure: DevelopmentEnvironmentCheckouts["Service"]["takeInstallFailure"] = (
+    xwingEnvironmentId,
+  ) => Effect.sync(() => installFailures.delete(xwingEnvironmentId));
+
+  return DevelopmentEnvironmentCheckouts.of({
+    resolve,
+    list,
+    listAll,
+    recover,
+    takeInstallFailure,
+  });
 });
 
 /** Resolves checkouts through this machine's Xwing CLI. */

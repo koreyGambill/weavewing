@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
+import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -72,6 +73,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   const checkouts = yield* Effect.serviceOption(
     DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
   );
+  const holds = yield* Effect.serviceOption(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds);
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
   // An empty folder, only directly inside the No project's own root, lets the thread run again.
@@ -190,7 +192,11 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       environment: NonNullable<WorktreeThread["developmentEnvironment"]>,
     ) {
       if (Option.isNone(checkouts)) return;
-      if (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) return;
+      if (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) {
+        // A restore puts the checkout back before it reinstalls the dependencies.
+        if (Option.isSome(holds)) yield* holds.value.awaitRestore(environment.xwingEnvironmentId);
+        return;
+      }
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),

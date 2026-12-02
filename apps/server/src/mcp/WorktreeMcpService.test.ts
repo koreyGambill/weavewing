@@ -992,10 +992,9 @@ describe("t3_worktree_handoff under worktreeProvider xwing", () => {
         code: "operation_failed",
         message: expect.stringContaining("Unable to re-point the thread at the Xwing environment"),
       });
-      const [binding] = harness.dispatch.mock.calls[0]! as [Record<string, unknown>];
       expect(harness.discardLaunch).toHaveBeenCalledWith({
         xwingEnvironmentId,
-        hold: { threadId, period: binding.commandId },
+        holdThreadId: threadId,
         newBranch,
       });
       expect(harness.steps.at(-1)).toBe("discard");

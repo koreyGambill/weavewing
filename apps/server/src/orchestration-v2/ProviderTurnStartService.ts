@@ -3,6 +3,7 @@ import { renderTurnOriginText } from "@t3tools/provider-core/server/turnOriginTe
 import { t3WaitingContext } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as EvidenceService from "../evidence/EvidenceService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
+import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
@@ -11,6 +12,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import {
   CommandId,
   latestProviderTurnForAttempt,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextTransfer,
@@ -262,6 +264,52 @@ export const layer: Layer.Layer<
       ),
     );
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
+    const checkouts = yield* Effect.serviceOption(
+      DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
+    );
+    // A restore that brought the checkout back without its dependencies still lets the turn run.
+    const reportInstallFailure = Effect.fn("ProviderTurnStartService.reportInstallFailure")(
+      function* (thread: OrchestrationV2AppThread, runId: RunId) {
+        const environment = thread.developmentEnvironment;
+        if (environment == null || Option.isNone(checkouts)) return;
+        if (!(yield* checkouts.value.takeInstallFailure(environment.xwingEnvironmentId))) return;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: thread.id }),
+              type: "turn-item.updated",
+              threadId: thread.id,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.runSignalTurnItem({ runId, signal: "install-failed" }),
+                threadId: thread.id,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                // EventSink allocates the real position, after the run's existing items.
+                ordinal: 0,
+                status: "completed",
+                title: "Dependencies not reinstalled",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "system_notice",
+                level: "warning",
+                message: `Xwing restored the ${environment.name} environment, but reinstalling its dependencies failed. Run the project's install command in it.`,
+              },
+            },
+          ],
+        });
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not report a failed dependency install", { cause }),
+      ),
+    );
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -774,6 +822,7 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      yield* reportInstallFailure(projection.thread, run.id);
       const selectInheritedBackgroundItems = (
         current: ProjectionStore.ProjectionRuntimeRecoveryState,
       ): ReturnType<typeof RunExecutionService.selectInheritedBackgroundTurnItems> =>

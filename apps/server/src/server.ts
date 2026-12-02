@@ -644,6 +644,7 @@ const layerDevelopmentEnvironmentHolds = DevelopmentEnvironmentHolds.layer.pipe(
 // Turn start, rollback and terminal recovery bring back a bound thread's checkout through it.
 const layerDevelopmentEnvironmentCheckouts = DevelopmentEnvironmentCheckouts.layerXwing.pipe(
   Layer.provide(layerXwingOperations),
+  Layer.provide(layerDevelopmentEnvironmentHolds),
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(

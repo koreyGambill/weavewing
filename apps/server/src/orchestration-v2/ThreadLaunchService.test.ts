@@ -1535,10 +1535,7 @@ it.effect.each(["named", "worktreeProvider"] as const)(
         [
           [
             "0123abcd",
-            DevelopmentEnvironmentHolds.holdKey({
-              threadId: "thread:launch:xwing-request",
-              period: "command:launch:xwing-request",
-            }),
+            DevelopmentEnvironmentHolds.holdKey("thread:launch:xwing-request"),
           ],
         ],
       );
@@ -1587,7 +1584,7 @@ it.effect("removes the Xwing environment it made when the launch is not accepted
     assert.deepEqual(intake.discarded, [
       {
         xwingEnvironmentId: XwingEnvironmentId.make("0123abcd"),
-        hold: { threadId: "thread:launch:xwing-request", period: "command:launch:xwing-request" },
+        holdThreadId: "thread:launch:xwing-request",
         // Xwing keeps branches, so the branch this launch created goes with the environment.
         newBranch: { sourcePath: "/repo", name: "t3/new-branch", tip: "0123abcd" },
       },

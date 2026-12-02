@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   XwingEnvironmentId,
   XwingEnvironmentNotFoundError,
   type XwingEnvironmentDetail,
@@ -18,7 +19,10 @@ import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DevelopmentEnvironmentCheckouts from "./DevelopmentEnvironmentCheckouts.ts";
+import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 
 const environmentId = XwingEnvironmentId.make("0123abcd");
 
@@ -65,6 +69,7 @@ const resolveWith = (
       DevelopmentEnvironmentCheckouts.layerXwing.pipe(
         Layer.provide(Layer.mock(XwingEnvironments.XwingEnvironments)({ inspect })),
         Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
+        Layer.provide(Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({})),
       ),
     ),
   );
@@ -265,6 +270,7 @@ it.effect("lists active present checkouts of the project's repository from the c
               }),
             ),
             Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
+            Layer.provide(Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({})),
           ),
         ),
       );
@@ -305,6 +311,13 @@ it.effect.each([
     label: "restores an archived environment",
     status: "archived",
     attached: true,
+    calls: ["restore"],
+  },
+  {
+    label: "restores an archived environment whose install failed, for the next turn to report",
+    status: "archived",
+    attached: true,
+    installFailed: true,
     calls: ["restore"],
   },
   {
@@ -373,19 +386,36 @@ it.effect.each([
         present: false,
       })),
     });
+    const installFailed = "installFailed" in row;
     const recover = Effect.flatMap(
       DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
       (checkouts) =>
-        checkouts.recover({
-          xwingEnvironmentId: environmentId,
-          repositorySource: project,
-          workspaceRoot: project,
-          checkoutPath,
-          branch,
-        }),
+        checkouts
+          .recover({
+            xwingEnvironmentId: environmentId,
+            repositorySource: project,
+            workspaceRoot: project,
+            checkoutPath,
+            branch,
+          })
+          .pipe(
+            Effect.andThen(
+              Effect.all([
+                checkouts.takeInstallFailure(environmentId),
+                checkouts.takeInstallFailure(environmentId),
+              ]),
+            ),
+          ),
     ).pipe(
       Effect.provide(
         DevelopmentEnvironmentCheckouts.layerXwing.pipe(
+          Layer.provide(DevelopmentEnvironmentHolds.layer),
+          Layer.provide(
+            Layer.mock(ServerEnvironmentIdentity)({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
+            }),
+          ),
+          Layer.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
           Layer.provide(
             Layer.mock(XwingEnvironments.XwingEnvironments)({
               list: () => Effect.succeed(status === "absent" ? [] : [summary()]),
@@ -407,7 +437,12 @@ it.effect.each([
                   yield* fileSystem
                     .makeDirectory(restoredPath, { recursive: true })
                     .pipe(Effect.orDie);
-                  return { environmentId, outcome: "restored", rootPath: `${root}/envs/12` };
+                  return {
+                    environmentId,
+                    outcome: "restored",
+                    rootPath: `${root}/envs/12`,
+                    ...(installFailed ? { installFailed: true } : {}),
+                  };
                 }),
               attachRepository: (input) =>
                 Effect.gen(function* () {
@@ -433,6 +468,8 @@ it.effect.each([
     if (!("refused" in row)) {
       assert.isTrue(Result.isSuccess(result));
       assert.isTrue(yield* fileSystem.exists(checkoutPath));
+      // Reported once, to the next turn.
+      if (Result.isSuccess(result)) assert.deepEqual(result.success, [installFailed, false]);
       return;
     }
     assert.isTrue(Result.isFailure(result));
@@ -496,6 +533,7 @@ it.effect("lists every active environment's present checkouts, of any repository
             }),
           ),
           Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
+          Layer.provide(Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({})),
           Layer.provide(GitVcsDriver.layer),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "xwing-list-all-" })),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

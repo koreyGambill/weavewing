@@ -367,7 +367,6 @@ const make = Effect.gen(function* () {
             baseIsCommit: true,
           }),
         ).pipe(asOperationFailed("Unable to create the Xwing environment"));
-        const hold = { threadId: input.threadId, period: input.launchKey };
         // Only a failure proven to precede the binding's commit may remove the environment.
         let bindAttempted = false;
         let bindRefused = false;
@@ -441,7 +440,7 @@ const make = Effect.gen(function* () {
                 return environmentLifecycle
                   .discardLaunch({
                     xwingEnvironmentId: prepared.xwingEnvironmentId,
-                    hold,
+                    holdThreadId: input.threadId,
                     newBranch: prepared.newBranch,
                   })
                   .pipe(Effect.andThen(Effect.failCause(cause)));

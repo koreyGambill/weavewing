@@ -122,7 +122,8 @@ export class DevelopmentEnvironmentLifecycle extends Context.Service<
      */
     readonly discardLaunch: (input: {
       readonly xwingEnvironmentId: XwingEnvironmentId;
-      readonly hold: { readonly threadId: string; readonly period: string };
+      /** The thread id the launch's hold was registered under. */
+      readonly holdThreadId: string;
       readonly newBranch?: LaunchBranch | undefined;
     }) => Effect.Effect<void>;
   }
@@ -628,16 +629,11 @@ const make = Effect.gen(function* () {
   const restore: DevelopmentEnvironmentLifecycle["Service"]["restore"] = Effect.fn(
     "DevelopmentEnvironmentLifecycle.restore",
   )(function* (input) {
-    return yield* holds.exclusive(
-      input.xwingEnvironmentId,
-      operations
-        .restore({ id: input.xwingEnvironmentId })
-        .pipe(
-          Effect.catch((error) =>
-            Effect.flip(sanitized("restore", input.xwingEnvironmentId)(error)),
-          ),
-        ),
-    );
+    return yield* holds
+      .restore(input.xwingEnvironmentId)
+      .pipe(
+        Effect.catch((error) => Effect.flip(sanitized("restore", input.xwingEnvironmentId)(error))),
+      );
   });
 
   const gitStdout = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
@@ -784,7 +780,7 @@ const make = Effect.gen(function* () {
     const owner = yield* holds.owner;
     yield* holds.exclusive(
       id,
-      operations.releaseHold({ id, owner, key: holdKey(input.hold) }).pipe(
+      operations.releaseHold({ id, owner, key: holdKey(input.holdThreadId) }).pipe(
         Effect.andThen(operations.delete({ id, confirmId: id })),
         Effect.andThen(
           input.newBranch === undefined ? Effect.void : deleteLaunchBranch(input.newBranch),

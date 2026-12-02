@@ -200,9 +200,9 @@ const make = Effect.gen(function* () {
     holds.retain(
       {
         xwingEnvironmentId: binding.xwingEnvironmentId,
-        // A launch without a thread id gets one at creation; its hold names the command instead.
+        // A launch without a thread id gets one at creation, so its hold names the command until
+        // reconcile moves it to the thread.
         threadId: binding.threadId ?? binding.commandId,
-        period: binding.commandId,
         title: binding.title,
       },
       launch,
@@ -423,7 +423,7 @@ const make = Effect.gen(function* () {
       developmentEnvironment: target.developmentEnvironment,
       ...(projectId === undefined ? {} : { projectId }),
     });
-    // A new binding commits holding its own period's key; a failed dispatch releases it.
+    // A new binding commits holding its environment; a failed dispatch releases a hold it created.
     const dispatched = yield* target.developmentEnvironment !== null &&
     (current?.xwingEnvironmentId !== target.developmentEnvironment.xwingEnvironmentId ||
       current.checkoutPath !== target.developmentEnvironment.checkoutPath)
@@ -431,7 +431,6 @@ const make = Effect.gen(function* () {
           {
             xwingEnvironmentId: target.developmentEnvironment.xwingEnvironmentId,
             threadId: input.threadId,
-            period: input.commandId,
             title: thread.title,
           },
           dispatch,

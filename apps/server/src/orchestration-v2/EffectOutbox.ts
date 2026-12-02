@@ -16,7 +16,6 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  XwingEnvironmentId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -143,16 +142,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     reason: Schema.optional(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("message-summary.generate"), messageId: MessageId }),
-  // Releases this server's holds on the environment that name the effect's thread.
-  Schema.Struct({
-    type: Schema.Literal("development-environment.release-holds"),
-    xwingEnvironmentId: XwingEnvironmentId,
-  }),
-  // Registers the effect's thread's hold on the environment if the thread should hold it now.
-  Schema.Struct({
-    type: Schema.Literal("development-environment.register-hold"),
-    xwingEnvironmentId: XwingEnvironmentId,
-  }),
   /** Sends the done prompt whose claim committed with this effect; the message id makes it once. */
   Schema.Struct({
     type: Schema.Literal("evidence-prompt.deliver"),
@@ -176,8 +165,6 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-title.generate",
   "delegated-tasks.stop",
   "message-summary.generate",
-  "development-environment.release-holds",
-  "development-environment.register-hold",
   "evidence-prompt.deliver",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 

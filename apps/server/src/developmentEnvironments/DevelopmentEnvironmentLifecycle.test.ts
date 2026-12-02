@@ -243,8 +243,8 @@ const hold = (owner: string, key: string, label = "work"): XwingHold => ({
   updatedAt: "now",
 });
 
-const bindingHold = (threadId: string, period: string) =>
-  hold(OWNER, DevelopmentEnvironmentHolds.holdKey({ threadId, period }), `T3 Code: ${threadId}`);
+const bindingHold = (threadId: string) =>
+  hold(OWNER, DevelopmentEnvironmentHolds.holdKey(threadId), `T3 Code: ${threadId}`);
 
 const records = (fixture: ThreadFixture) =>
   ({
@@ -573,11 +573,10 @@ describe("DevelopmentEnvironmentLifecycle", () => {
   it.effect(
     "releases the hold and deletes the environment of a launch that was not accepted",
     () => {
-      const binding = { threadId: "thread-discard", period: "command-discard" };
-      const xwing = makeXwing({ holds: [bindingHold(binding.threadId, binding.period)] });
+      const xwing = makeXwing({ holds: [bindingHold("thread-discard")] });
       return Effect.gen(function* () {
         const service = yield* lifecycle;
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, hold: binding });
+        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId: "thread-discard" });
         assert.deepEqual(xwing.state.holds, []);
         assert.isTrue(xwing.state.deleted);
       }).pipe(Effect.provide(makeLayer({ xwing })));
@@ -643,13 +642,13 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         baseIsCommit: true,
         branch,
       });
-      const hold = { threadId: "thread-retry", period: "command-retry" };
+      const holdThreadId = "thread-retry";
       return Effect.gen(function* () {
         const service = yield* lifecycle;
         const first = yield* service.prepareLaunch(launchOn("retry-1", "feature/retry"));
         assert.equal(first.newBranch?.name, "feature/retry");
         assert.equal(first.newBranch?.tip, repository.localHead);
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, hold, newBranch: first.newBranch });
+        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId, newBranch: first.newBranch });
         assert.isNull(branchTip("feature/retry"));
 
         // The same name works again, and a branch that gained commits is kept.
@@ -667,7 +666,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         assert.notEqual(worked, repository.localHead);
         yield* service.discardLaunch({
           xwingEnvironmentId: ID,
-          hold,
+          holdThreadId,
           newBranch: retried.newBranch,
         });
         assert.equal(branchTip("feature/retry"), worked);
@@ -675,7 +674,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         // A branch still checked out somewhere is kept.
         const inUse = yield* service.prepareLaunch(launchOn("retry-3", "feature/in-use"));
         removeOnDelete = [];
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, hold, newBranch: inUse.newBranch });
+        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId, newBranch: inUse.newBranch });
         assert.equal(branchTip("feature/in-use"), repository.localHead);
 
         // A commit made while Xwing attached the branch keeps it.
@@ -685,7 +684,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         assert.equal(hooked.newBranch?.tip, repository.localHead);
         const committed = branchTip("feature/hooked");
         assert.notEqual(committed, repository.localHead);
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, hold, newBranch: hooked.newBranch });
+        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId, newBranch: hooked.newBranch });
         assert.equal(branchTip("feature/hooked"), committed);
 
         // A ref base can resolve differently inside Xwing, so its new branch is never reported,
@@ -717,7 +716,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
   it.effect("names every thread, schedule and hold that keeps the environment", () => {
     const xwing = makeXwing({
       dirty: true,
-      holds: [bindingHold("idle", "select-1"), hold("sparkwing", "job-9", "CI job")],
+      holds: [bindingHold("idle"), hold("sparkwing", "job-9", "CI job")],
     });
     const threads: ReadonlyArray<ThreadFixture> = [
       { id: "unsettled", worktreePath: `${ROOT}/app` },
@@ -820,7 +819,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
     "%s after the last thread settled, releasing only this server's holds",
     (action) => {
       const xwing = makeXwing({
-        holds: [bindingHold("idle", "select-1"), bindingHold("gone", "launch-1")],
+        holds: [bindingHold("idle"), bindingHold("gone")],
       });
       return Effect.gen(function* () {
         const service = yield* lifecycle;
@@ -864,7 +863,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
   );
 
   it.effect("refuses a confirmation once a newer binding holds the environment", () => {
-    const xwing = makeXwing({ holds: [bindingHold("idle", "select-1")] });
+    const xwing = makeXwing({ holds: [bindingHold("idle")] });
     return Effect.gen(function* () {
       const service = yield* lifecycle;
       const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
@@ -877,9 +876,8 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         .retain(
           {
             xwingEnvironmentId: ID,
-            threadId: "idle",
-            period: "select-2",
-            title: "idle",
+            threadId: "newer",
+            title: "newer",
           },
           Deferred.succeed(committing, undefined).pipe(Effect.andThen(Deferred.await(finish))),
         )
@@ -901,14 +899,8 @@ describe("DevelopmentEnvironmentLifecycle", () => {
       assert.deepEqual(
         xwing.state.holds.map((held) => held.key),
         [
-          DevelopmentEnvironmentHolds.holdKey({
-            threadId: "idle",
-            period: "select-1",
-          }),
-          DevelopmentEnvironmentHolds.holdKey({
-            threadId: "idle",
-            period: "select-2",
-          }),
+          DevelopmentEnvironmentHolds.holdKey("idle"),
+          DevelopmentEnvironmentHolds.holdKey("newer"),
         ],
       );
       assert.notInclude(xwing.state.calls.join("\n"), "release");
@@ -930,7 +922,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
     const xwing = makeXwing({
       dirty,
       holds: [
-        bindingHold("idle", "select-1"),
+        bindingHold("idle"),
         ...(foreign ? [hold("t3-server-other", "thread-x", "Other T3")] : []),
       ],
     });
@@ -962,8 +954,8 @@ describe("DevelopmentEnvironmentLifecycle", () => {
   });
 
   it.effect("restores released holds when Xwing refuses the deletion and hides its output", () => {
-    const xwing = makeXwing({ holds: [bindingHold("idle", "select-1")] });
-    const key = DevelopmentEnvironmentHolds.holdKey({ threadId: "idle", period: "select-1" });
+    const xwing = makeXwing({ holds: [bindingHold("idle")] });
+    const key = DevelopmentEnvironmentHolds.holdKey("idle");
     return Effect.gen(function* () {
       const service = yield* lifecycle;
       const assessment = yield* service.assessCleanup({ xwingEnvironmentId: ID });

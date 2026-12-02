@@ -855,7 +855,7 @@ export interface ProjectionStoreV2Shape {
    * binding was selected, since each finished task released its hold.
    */
   readonly listDevelopmentEnvironmentHoldBindings: (filter?: {
-    readonly threadId?: ThreadId | undefined;
+    readonly xwingEnvironmentId?: string | undefined;
   }) => Effect.Effect<
     ReadonlyArray<{
       readonly threadId: ThreadId;
@@ -6512,9 +6512,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             json_extract(thread.payload_json, '$.developmentEnvironment.selectedAt') AS selected_at
           FROM orchestration_v2_projection_threads AS thread
           WHERE thread.deleted_at IS NULL
-            AND (${filter?.threadId ?? null} IS NULL OR thread.thread_id = ${filter?.threadId ?? null})
         ) AS bound
         WHERE environment_id IS NOT NULL
+          AND (${filter?.xwingEnvironmentId ?? null} IS NULL
+            OR environment_id = ${filter?.xwingEnvironmentId ?? null})
           AND NOT EXISTS (
             SELECT 1 FROM json_each(bound.payload_json, '$.unlinkedDevelopmentEnvironmentIds')
             WHERE value = environment_id

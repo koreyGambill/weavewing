@@ -1611,7 +1611,7 @@ const make = Effect.gen(function* () {
       const discard = prepared.created
         ? environmentLifecycle.discardLaunch({
             xwingEnvironmentId: prepared.xwingEnvironmentId,
-            hold: { threadId: input.childThreadId, period: input.commandId },
+            holdThreadId: input.childThreadId,
             newBranch: prepared.newBranch,
           })
         : Effect.void;

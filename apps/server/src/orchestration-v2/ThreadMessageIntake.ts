@@ -402,10 +402,7 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
       launchWasNotAccepted(error)
         ? lifecycle.discardLaunch({
             xwingEnvironmentId: prepared.xwingEnvironmentId,
-            hold: {
-              threadId: request.threadId ?? request.commandId,
-              period: request.commandId,
-            },
+            holdThreadId: request.threadId ?? request.commandId,
             newBranch: prepared.newBranch,
           })
         : Effect.void,

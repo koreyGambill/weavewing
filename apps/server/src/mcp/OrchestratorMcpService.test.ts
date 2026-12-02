@@ -2991,30 +2991,29 @@ describe("OrchestratorMcpService provider resolution", () => {
           if (outcome === "no-checkout") {
             assert.deepEqual(commands, []);
             assert.deepEqual(
-              discarded.map((entry) => (entry as { hold: { threadId: string } }).hold.threadId),
+              discarded.map((entry) => (entry as { holdThreadId: string }).holdThreadId),
               [launchKey],
             );
             return;
           }
           assert.equal(command?.type, "delegated_task.request");
           if (command?.type !== "delegated_task.request") return;
-          const hold = {
-            threadId: IdAllocator.derive.delegatedTaskThread({ commandId: command.commandId }),
-            period: command.commandId,
-          };
+          const holdThreadId = IdAllocator.derive.delegatedTaskThread({
+            commandId: command.commandId,
+          });
           // The environment is named for the child thread the orchestrator will create.
-          assert.equal(launchKey, hold.threadId);
+          assert.equal(launchKey, holdThreadId);
           assert.deepEqual(command.workspaceStrategy, {
             type: "existing_worktree",
             worktreePath: "/xwing/envs/7/repo",
             branch: "t3code/build-it",
           });
           assert.deepEqual(command.developmentEnvironment, checkout);
-          assert.deepEqual(holds, [DevelopmentEnvironmentHolds.holdKey(hold)]);
+          assert.deepEqual(holds, [DevelopmentEnvironmentHolds.holdKey(holdThreadId)]);
           assert.deepEqual(
             discarded,
             (outcome === "rejected" && options.reused !== true) || outcome === "parent-stopping"
-              ? [{ xwingEnvironmentId, hold, newBranch }]
+              ? [{ xwingEnvironmentId, holdThreadId, newBranch }]
               : [],
           );
         }).pipe(

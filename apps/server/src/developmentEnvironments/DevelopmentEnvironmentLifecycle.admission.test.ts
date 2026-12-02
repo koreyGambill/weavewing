@@ -56,7 +56,7 @@ it.effect.each([
     const threadId = ThreadId.make("cleanup-admission");
     const serverId = EnvironmentId.make("cleanup-admission-server");
     const owner = Holds.holdOwner(serverId);
-    const key = Holds.holdKey({ threadId, period: "original-binding" });
+    const key = Holds.holdKey(threadId);
     const released = yield* Deferred.make<void>();
     const resumeDelete = yield* Deferred.make<void>();
     let held = true;

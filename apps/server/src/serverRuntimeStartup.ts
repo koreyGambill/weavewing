@@ -589,11 +589,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     // a change made during that pass is rebuilt too.
     yield* forkParked(waitingItems.follow);
     yield* runStartupPhase("waiting-items.reconcile", waitingItems.reconcile).pipe(forkParked);
-    // A bound thread without its hold would leave its environment to Xwing's automatic cleanup.
-    yield* runStartupPhase(
-      "development-environment-holds.reconcile",
-      developmentEnvironmentHolds.reconcile,
-    ).pipe(forkParked);
+    // Keeps Xwing's holds on the environments threads use, so its automatic cleanup skips them.
+    yield* forkParked(developmentEnvironmentHolds.follow(orchestrator.streamDomainEvents));
     yield* forkParked(threadWorkspace.followQuestionDeliveries);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.

@@ -92,7 +92,6 @@ import {
   sameWaitingAnswers,
   waitingMirror,
   waitingTotalWithAnswers,
-  XwingEnvironmentId,
 } from "@t3tools/contracts";
 import { claudeMcpServerRule } from "@t3tools/shared/mcpApp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -888,26 +887,6 @@ function delegatedTasksStopEffect(command: {
       ...(command.reason === undefined ? {} : { reason: command.reason }),
     },
   };
-}
-
-/**
- * Settling a bound thread releases its environment hold, and reopening it registers the hold
- * again. A delegated child's hold follows its tasks instead.
- */
-function settlementHoldEffects(
-  commandId: CommandId,
-  before: OrchestrationV2AppThread,
-  after: OrchestrationV2AppThread,
-): ReadonlyArray<PendingOrchestrationEffectV2> {
-  const environment = after.developmentEnvironment;
-  if (environment == null || after.lineage.relationshipToParent === "subagent") return [];
-  if ((before.settledAt === null) === (after.settledAt === null)) return [];
-  const xwingEnvironmentId = XwingEnvironmentId.make(environment.xwingEnvironmentId);
-  const request =
-    after.settledAt === null
-      ? { type: "development-environment.register-hold" as const, xwingEnvironmentId }
-      : { type: "development-environment.release-holds" as const, xwingEnvironmentId };
-  return [{ id: `effect:${commandId}:${request.type}`, commandId, threadId: after.id, request }];
 }
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
@@ -6244,10 +6223,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
-    yield* Ref.update(effects, (existing) => [
-      ...existing,
-      ...settlementHoldEffects(command.commandId, thread, updatedThread),
-    ]);
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
@@ -8712,10 +8687,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: thread,
       });
-      yield* Ref.update(effects, (existing) => [
-        ...existing,
-        ...settlementHoldEffects(command.commandId, projection.thread, thread),
-      ]);
       projection = applyToProjection(projection, event);
     }
     // Notifications and completion messages can continue work while the row is snoozed.
@@ -16915,26 +16886,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             ]),
       ];
-      const childEnvironment = childControls.thread.developmentEnvironment;
-      yield* writeSystemEvents(
-        completionEvents,
-        childEnvironment == null
-          ? []
-          : [
-              {
-                id: `effect:development-environment.release-holds:${task.id}`,
-                commandId: CommandId.make(
-                  `command:development-environment.release-holds:${task.id}`,
-                ),
-                threadId: childThreadId,
-                request: {
-                  type: "development-environment.release-holds",
-                  xwingEnvironmentId: XwingEnvironmentId.make(childEnvironment.xwingEnvironmentId),
-                },
-              },
-            ],
-        { updateDelegatedCompletionOnly: true },
-      );
+      yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
