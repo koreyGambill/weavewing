@@ -16,7 +16,7 @@ const MAX_RESULTS = 10;
 const MAX_SESSIONS = 256;
 // Keep direct + accumulated searched tool schemas well under Antigravity's ~52 KB total budget,
 // leaving headroom for wire-level annotations/outputSchema metadata and user skills.
-export const MAX_LISTED_BYTES = 32_000;
+const MAX_LISTED_BYTES = 32_000;
 const DEFAULT_TOOL_BYTES = 1_500;
 
 export interface ListedTool {
