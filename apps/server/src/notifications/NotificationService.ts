@@ -232,7 +232,9 @@ const make = Effect.gen(function* () {
   const publish = Effect.fn("NotificationService.publish")(function* (
     items: ReadonlyArray<Notification>,
     countsChanged = false,
-    legacyItems = items.filter((item) => item.source.kind !== "bookmark"),
+    legacyItems: ReadonlyArray<Notification> = items.filter(
+      (item) => item.source.kind !== "bookmark",
+    ),
   ) {
     const visible = items.filter((item) => isDelivered(item.verification));
     const legacyVisible = legacyItems.filter((item) => isDelivered(item.verification));

@@ -18,7 +18,9 @@ it.effect("adds the search index without rejecting existing or new malformed ite
           '{"messageId":"visible"}')
     `;
 
-    assert.deepStrictEqual(yield* runMigrations(), [[118, "TurnItemSearchMessageIndex"]]);
+    assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 118 }), [
+      [118, "TurnItemSearchMessageIndex"],
+    ]);
     yield* sql`
       UPDATE orchestration_v2_projection_turn_items SET payload_json = '{still bad'
       WHERE turn_item_id = 'valid'

@@ -7,7 +7,6 @@ import {
   BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
   EnvironmentHttpApi,
   EventId,
-  MessageId,
   OrchestrationV2AppThread,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
