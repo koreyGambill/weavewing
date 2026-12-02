@@ -8361,6 +8361,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "This server can't carry a summary to another provider yet. Choose another way to carry the conversation.",
       });
     }
+    // Below this, the handoff's own description of what it left out can outgrow the stretch.
+    if (command.contextCarry?.mode === "recent" && command.contextCarry.tokens < 4_000) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Carry at least 4,000 recent tokens to another provider.",
+      });
+    }
     // A compacted thread reads every run and turn item, but attempts, nodes, messages and provider
     // turns only for its recent runs and the runs this command names. An idle compaction reads
     // in full: its busy check below looks for a delegated result's message under any old run.

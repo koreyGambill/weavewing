@@ -75,8 +75,9 @@ such as one from an older client, `t3_thread_send`, a scheduled task or a delega
 record takes it: a folder move on the same provider stores none and carries messages first. A
 peer import's `v1_import` history reaches its first send through `prepareLegacyImport`, which
 stores no carry, so a machine move carries messages first whatever the send names.
-`message.dispatch` rejects `summary` until the server can write one, and the `contextCarry`
-capability covers only `whole`, `messages` and `recent`.
+`message.dispatch` rejects `summary` until the server can write one, and `recent` below 4,000
+tokens, where the record's coverage text could outgrow the stretch. The `contextCarry` capability
+covers only `whole`, `messages` and `recent`.
 
 Delivery applies the delivering run's `run.contextCarry` when any pending record stores a carry,
 and keeps messages first otherwise, so fork, merge-back, rewind-summary, side-chat and imported

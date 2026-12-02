@@ -1441,16 +1441,23 @@ describe("context carry on a provider switch", () => {
     }),
   );
 
-  it.live("rejects a summary carry at the command", () =>
+  it.live.each([
+    { label: "a summary", carry: { mode: "summary" }, reason: "summary" },
+    {
+      label: "a recent stretch under 4k tokens",
+      carry: { mode: "recent", tokens: 1_000 },
+      reason: "4,000",
+    },
+  ] as const)("rejects $label at the command", ({ label, carry, reason }) =>
     Effect.gen(function* () {
       const error = yield* runCarry({
-        name: "summary",
+        name: `rejected-${label}`,
         codexWindow: 1_000_000,
-        sends: [{ mode: "summary" }],
+        sends: [carry],
       }).pipe(Effect.flip);
       assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
       assert.equal(error.commandId, CommandId.make("context-carry:Switch 1"));
-      assert.include(String(error.cause), "summary");
+      assert.include(String(error.cause), reason);
     }),
   );
 });
