@@ -16,6 +16,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -64,6 +66,8 @@ export const probeTimeout = (origin: string) =>
  * dropped within this long of Tailscale no longer listing it.
  */
 const TAILNET_MEMBERSHIP_TTL = Duration.seconds(10);
+/** How long the last listing stands in when Tailscale cannot be read at all. */
+const TAILNET_LAST_LISTING_GRACE = Duration.hours(1);
 /**
  * How long a listing waits on a link's addresses, and again on ports near them
  * when none answers. A real call still gives a waking peer `probeTimeout`.
@@ -277,14 +281,33 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const tailscale = yield* TailscaleClient.TailscaleClient;
-  // Read only for a 100.x address, shared by links and calls; a failed read confirms none.
+  // Read only for a 100.x address, shared by links and calls. A stopped Tailscale confirms
+  // none, but a read that fails (WSL interop can stall for seconds under load) keeps the
+  // last answer for a while rather than dropping every tailnet link.
+  const lastListing = yield* Ref.make<{
+    readonly at: number;
+    readonly addresses: ReadonlySet<string>;
+  } | null>(null);
   const tailnetAddresses = yield* Effect.cachedWithTTL(
     tailscale.peers.pipe(
       Effect.map(
         ({ running, self, peers }): ReadonlySet<string> =>
           new Set(running ? [self, ...peers].flatMap((node) => node?.tailnetAddresses ?? []) : []),
       ),
-      Effect.orElseSucceed((): ReadonlySet<string> => new Set()),
+      Effect.tap((addresses) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((at) => Ref.set(lastListing, { at, addresses })),
+        ),
+      ),
+      Effect.catch(() =>
+        Effect.all([Ref.get(lastListing), Clock.currentTimeMillis]).pipe(
+          Effect.map(([last, now]): ReadonlySet<string> =>
+            last !== null && now - last.at <= Duration.toMillis(TAILNET_LAST_LISTING_GRACE)
+              ? last.addresses
+              : new Set(),
+          ),
+        ),
+      ),
     ),
     TAILNET_MEMBERSHIP_TTL,
   );

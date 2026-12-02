@@ -942,11 +942,17 @@ it.effect(
         });
         const peersRead = yield* Ref.make(0);
         const running = yield* Ref.make(true);
+        const unreadable = yield* Ref.make(false);
         const tailscale = TailscaleClient.TailscaleClient.of({
           whois: () => Effect.succeed(null),
           // `tailscale down` still lists the last netmap's nodes.
           peers: Ref.update(peersRead, (count) => count + 1).pipe(
-            Effect.andThen(Ref.get(running)),
+            Effect.andThen(Ref.get(unreadable)),
+            Effect.flatMap((stalled) =>
+              stalled
+                ? Effect.fail(new TailscaleClient.TailscaleUnavailableError({ cause: "stalled" }))
+                : Ref.get(running),
+            ),
             Effect.map((up) => ({
               running: up,
               self: node(["100.67.211.34", "fd7a:115c:a1e0::1"]),
@@ -985,6 +991,26 @@ it.effect(
         // Both links read Tailscale once between them.
         expect(yield* Ref.get(peersRead)).toBe(1);
 
+        // A Tailscale that cannot be read (WSL interop stalls under load) keeps the last
+        // listing for a while instead of dropping every tailnet address.
+        yield* Ref.set(unreadable, true);
+        yield* TestClock.adjust("1 minute");
+        const relink = (alternateUrls: ReadonlyArray<string>) =>
+          b.auth
+            .issuePairingCredential()
+            .pipe(
+              Effect.flatMap(({ credential }) =>
+                known.link({ url: b.url, alternateUrls, pairingCode: credential, access: "auto" }),
+              ),
+            );
+        expect(yield* relink(["http://100.101.102.103:3773"])).toMatchObject({
+          urls: [new URL(b.url).origin, "http://100.101.102.103:3773"],
+        });
+        yield* TestClock.adjust("2 hours");
+        const expired = yield* relink(["http://100.101.102.103:3773"]).pipe(Effect.flip);
+        expect(expired.message).toContain("plain http");
+        yield* Ref.set(unreadable, false);
+
         // Once Tailscale is down, another network may route that address:
         // a call never sends the token there.
         const sql = Context.get(knownContext, SqlClient.SqlClient);
@@ -993,7 +1019,7 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         const dropped = yield* known.resolve(box.environmentId).pipe(Effect.flip);
         expect(dropped.message).toContain("Tailscale no longer lists");
-        expect(yield* Ref.get(peersRead)).toBe(2);
+        expect(yield* Ref.get(peersRead)).toBe(4);
 
         // Without Tailscale here, no 100.x address is known to be on a tailnet.
         const absent = yield* makeA(laptop);
