@@ -452,7 +452,10 @@ handoff is refused with the reason for each. The thread's own records go with
 the messages: its question cards, answered and open, with their Q-numbers, its
 checklist, every version of its artifacts, its notes, and the pull requests
 linked to it, as links. Open questions stay open on the destination, where you
-answer them as before. Attachments and turn checkpoints stay on the source
+answer them as before. A link whose URL names a different pull request than it
+claims stays behind, and the destination says how many. The thread stays open
+on the source when its records change while they are sent, or when the
+destination already holds other records for it. Attachments and turn checkpoints stay on the source
 machine. A thread with more than 12,500 messages, more than 16 MiB of message
 text, more than 64 MiB of tool output or more than 64 MiB of records is too
 large to hand off.
@@ -517,9 +520,10 @@ Over a link paired with full access, the thread's work goes with it:
   are left out.
 
   The session goes only while its provider process is not running on the
-  source, so it travels once that process has ended on its own or the thread
-  was stopped. A session over 100 MiB, or with a file over 64 MiB, stays behind,
-  as do one whose provider session is still open, one with a rollback or rewind
+  source. When no turn is running, the handoff closes the process the provider
+  keeps open between turns, as Claude Code does, then carries the session. A
+  session over 100 MiB, or with a file over 64 MiB, stays behind, as do one
+  whose provider process another thread is using, one with a rollback or rewind
   it has not taken yet, one that changes while its files are sent, and a forked
   Codex session. A rewind's summary of the turns it removed always goes with the
   message text. When the session
@@ -541,10 +545,13 @@ your own linked machine and lands in that machine's provider folder. Untick
   `git -C <path>` and `env -C <path>`), goes too when it holds unpushed commits
   or uncommitted edits. Each lands in a new Xwing environment of its own on the
   destination, rebuilt as an Xwing pull would, and no thread is bound to it. The
-  source environment is left exactly as it was. A handoff carries at most 10
-  such environments and refuses a thread with more. One that fails to land does
-  not stop the handoff: the destination thread says why, and it stays on the
-  source.
+  source environment is left exactly as it was. Only environments inside
+  `~/.xwing/envs` count, and a checkout that links out of that folder stays
+  behind. A handoff carries at most 10 such environments, each with work in at
+  most 20 repositories, and refuses a thread with more before it stops anything.
+  When one does not arrive or land, the destination keeps everything else and
+  says why, and the thread stays open on the source; continuing it again
+  finishes the rest.
 
 The destination thread's notice lists what came: the branch and where it is
 checked out, each other environment and its new path, how many evidence files,
