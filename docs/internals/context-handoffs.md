@@ -84,14 +84,18 @@ and keeps messages first otherwise, so fork, merge-back, rewind-summary, side-ch
 records deliver as they did before carries existed:
 
 - `messages` uses `selectHistory`: the latest request, the latest answer and the first request,
-  then conversation newest first, then tool output newest first. It never fails for size.
+  then conversation newest first, then tool output newest first. It omits items rather than
+  failing, but like every carry it fails with `ContextHandoffBudgetError`, and a generic error row,
+  when the coverage envelope alone exceeds the budget.
 - `recent` uses `selectRecentHistory` within the smaller of the budget and its `tokens`: the newest
   unbroken stretch of items, so nothing inside it is missing, and every older item is omitted.
 - `whole` uses `selectHistory` and fails with `ContextHandoffDoesNotFitError` when the switch's
   records would not deliver everything they cover: items left out for size, items no longer
-  readable, omissions a record already holds, or legacy summary text left out. Records delivered
-  beside the switch, such as a merge-back, do not count. The provider turn never starts. Dynamic
-  tool items are never in a handoff's sources, so no carry sends them.
+  readable, or omissions a record already holds. Records delivered beside the switch, such as a
+  merge-back, do not count toward those, but any pending record's legacy summary text (a record
+  with no `history`) that the budget leaves out also stops `whole`. The provider turn never starts.
+  The row's `carry` records only counts, so a client cannot tell size from unreadable items; both
+  read "Did not fit". Dynamic tool items are never in a handoff's sources, so no carry sends them.
 
 The carry, its outcome and its failure belong to the run that tried the delivery. That run reports
 once, totalled over its switch records, on its own `handoff` turn item: the item the orchestrator
@@ -106,17 +110,20 @@ own carry. A `whole` switch leaves the outgoing session up, busy or idle, so a s
 changes nothing there; an idle one is released by its idle timeout.
 
 The stopped run's message never reached a provider. `handoffCarryFailed` in
-`@t3tools/shared/orchestrationV2ThreadError` marks a failed run whose own `handoff` item has a carry
-`failure`. `startNextQueuedRun` holds the queue behind it, as behind other runs that wait for the
-user, so a queued send cannot take the record. Manual continuation accepts such a run, reading its
-`handoff` items because the command read leaves them out, and clients offer Resume by the same rule
-in `deriveResumableRunId`. The continuation sends the stopped message and attachments as its request
-(`unsentManualContinuationSource`), and turn start leaves that run and every carry-stopped run out
-of retry history, so the request arrives once and a newly typed send never carries a stopped one.
+`@t3tools/shared/orchestrationV2ThreadError` is the one rule: a failed run whose own `handoff` item
+has a carry `failure`. On the server, `readCarryStoppedRunIds` in `ContextHandoffService.ts` reads
+the handoff items of the failed runs it is given and applies that rule, and every consumer asks it:
+retry history and recovery history at turn start, switch history when a send or a queued run
+switches providers, the queue hold in `startNextQueuedRun`, and manual continuation's check. None
+of them treats a stopped request as delivered or waiting, so it never travels as history. Resume
+sends the stopped run's whole input, every message it batched in order
+(`unsentManualContinuationSource` and its `inputMessageIds`), once as its request.
 
+Clients use the same rule. `deriveResumableRunId` offers Resume for such a run, and
 `resolvePendingHandoff` in `packages/client-runtime/src/handoff.ts` shows the pending row for a
 provider switch, skips every run its carry stopped, and switches from a queued run because it runs
-before the next send.
+before the next send, except while the latest run is a stopped one: Resume runs ahead of the queue
+held behind it, so the row offers the choice again.
 
 The `handoff` turn item is what clients read, because the wire drops a record's `history` and
 `delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems`. When the run
