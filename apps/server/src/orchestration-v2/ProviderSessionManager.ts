@@ -315,6 +315,8 @@ interface LiveSessionEntry {
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
   readonly openedWithLinkedEnvironments: boolean | null | undefined;
+  /** A session that cannot switch modes in place keeps this one until it is reopened. */
+  readonly openedRuntimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
   readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
@@ -2329,21 +2331,29 @@ export const layerWithOptions = (
       });
 
       /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      const releaseForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.releaseForLinkedEnvironments",
-      )(function* (entry: LiveSessionEntry) {
+      /** Releases an idle session whose launch settings no longer match, so the next open starts a fresh one. */
+      const releaseStaleSession = Effect.fn("ProviderSessionManager.releaseStaleSession")(function* (
+        entry: LiveSessionEntry,
+        runtimeMode: LiveSessionEntry["openedRuntimeMode"],
+      ) {
         if (
           entry.supportsMultipleProviderThreads ||
           entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
           entry.busyTurns.size > 0
         ) {
           return;
         }
-        const linkedEnvironments = yield* readLinkedEnvironments;
+        const runtimeModeChanged =
+          !entry.runtime.providerSession.capabilities.sessions.supportsRuntimeModeSwitchInSession &&
+          entry.openedRuntimeMode !== runtimeMode;
+        const linkedEnvironments =
+          runtimeModeChanged || entry.openedWithLinkedEnvironments === undefined
+            ? undefined
+            : yield* readLinkedEnvironments;
         if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
+          !runtimeModeChanged &&
+          (typeof linkedEnvironments !== "boolean" ||
+            linkedEnvironments === entry.openedWithLinkedEnvironments)
         ) {
           return;
         }
@@ -2383,7 +2393,9 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail: runtimeModeChanged
+            ? "Runtime mode changed; reopening the provider session."
+            : "Linked environments changed; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
@@ -3170,7 +3182,9 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              if (live !== undefined) {
+                yield* releaseStaleSession(live, input.runtimePolicy.runtimeMode);
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
@@ -3287,6 +3301,7 @@ export const layerWithOptions = (
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
+                openedRuntimeMode: input.runtimePolicy.runtimeMode,
                 linkedEnvironmentsByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined

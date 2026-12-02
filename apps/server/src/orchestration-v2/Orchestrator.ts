@@ -6424,7 +6424,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
-    if (liveSessions.length > 0) {
+    // A runtime mode change keeps its session so a running turn finishes; the next turn start
+    // reopens a session that cannot switch modes in place.
+    if (liveSessions.length > 0 && command.type !== "thread.runtime-mode.set") {
       yield* Effect.forEach(
         liveSessions,
         (session) =>
@@ -6449,9 +6451,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : command.type === "thread.metadata.update" ||
                           command.type === "thread.workspace.select"
                         ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : "Provider or model selection changed.",
+                        : "Provider or model selection changed.",
               },
             });
             const pendingEffect = {
@@ -6469,9 +6469,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : command.type === "thread.metadata.update" ||
                           command.type === "thread.workspace.select"
                         ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : "Provider or model selection changed.",
+                        : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },

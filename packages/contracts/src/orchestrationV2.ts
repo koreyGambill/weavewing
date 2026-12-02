@@ -1014,6 +1014,8 @@ export const OrchestrationV2Run = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   /** What this run's provider switch carries; absent means messages. */
   contextCarry: Schema.optional(OrchestrationV2ContextCarry),
+  /** The thread's runtime mode when the provider turn started; runs from before it was recorded have none. */
+  runtimeMode: Schema.optional(RuntimeMode),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 

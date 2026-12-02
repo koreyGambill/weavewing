@@ -2073,6 +2073,7 @@ export const layer: Layer.Layer<
         ...run,
         status: "running",
         startedAt: run.startedAt ?? now,
+        runtimeMode: projection.thread.runtimeMode,
       };
       const sideChatContextBefore =
         automaticRefresh !== undefined
