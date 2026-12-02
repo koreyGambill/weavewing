@@ -205,7 +205,6 @@ export function PairingCodeIssuer(props: {
       currentGrant.value !== code.grant ||
       now >= code.expiresAtMs ||
       currentAccess._tag !== "Success" ||
-      currentAccess.waiting ||
       !currentAccess.value.pairingLinks.some(
         (link) => link.id === code.id && isUnusedPairingLink(link, now),
       )
@@ -244,7 +243,7 @@ export function PairingCodeIssuer(props: {
             accessibilityLabel="Copy pairing code"
             icon="doc.on.doc"
             tone="primary"
-            disabled={!issued.listed || access.result.waiting}
+            disabled={!issued.listed}
             onPress={() => void copy(issued)}
           />
           <Button label="Done" tone="secondary" onPress={close} />
