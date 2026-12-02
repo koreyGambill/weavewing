@@ -115,16 +115,6 @@ export class ProjectSetupScriptUnsupportedShellError extends Schema.TaggedError<
   }
 }
 
-/** A setup script the thread waited for exited without success. */
-export class ProjectSetupScriptExitedError extends Schema.TaggedError<ProjectSetupScriptExitedError>()(
-  "ProjectSetupScriptExitedError",
-  { scriptName: Schema.String, exitCode: Schema.NullOr(Schema.Number) },
-) {
-  override get message(): string {
-    return `Setup script '${this.scriptName}' exited with ${this.exitCode ?? "no exit code"}.`;
-  }
-}
-
 export const ProjectSetupScriptRunnerError = Schema.Union([
   ProjectSetupScriptOperationError,
   ProjectSetupScriptProjectNotFoundError,
@@ -140,22 +130,6 @@ export class ProjectSetupScriptRunner extends Context.Service<
     ) => Effect.Effect<ProjectSetupScriptRunnerResult, ProjectSetupScriptRunnerError>;
   }
 >()("t3/project/ProjectSetupScriptRunner") {}
-
-/**
- * Runs the project's setup script in a thread's checkout and, unless the script is async, waits
- * for it the way a launch does. Fails when a script the thread waits for exits without success.
- */
-export const runSetupAndWait = Effect.fn("ProjectSetupScriptRunner.runSetupAndWait")(function* (
-  runner: ProjectSetupScriptRunner["Service"],
-  input: ProjectSetupScriptRunnerInput,
-) {
-  const setup = yield* runner.runForThread({ ...input, observeCompletion: {} });
-  if (setup.status !== "started" || setup.async || setup.completion === undefined) return;
-  const { exitCode } = yield* setup.completion;
-  if (exitCode !== 0) {
-    return yield* new ProjectSetupScriptExitedError({ scriptName: setup.scriptName, exitCode });
-  }
-});
 
 /** @public */
 // Random per-run tokens prevent script output from spoofing completion.

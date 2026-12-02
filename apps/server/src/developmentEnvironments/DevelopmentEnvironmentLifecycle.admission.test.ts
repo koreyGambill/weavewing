@@ -33,7 +33,6 @@ import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionMan
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -166,7 +165,6 @@ it.effect.each([
       Layer.mock(ScheduledTaskService.ScheduledTaskService)({
         list: () => Effect.succeed({ tasks: [] }),
       }),
-      Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
       Layer.mock(ProjectService.ProjectService)({
         getById: () => Effect.succeed(Option.some({ workspaceRoot: `${root}/app` }) as never),
       }),

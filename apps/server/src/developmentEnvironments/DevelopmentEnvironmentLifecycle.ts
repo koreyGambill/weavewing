@@ -43,7 +43,6 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { providerSessionHasBackgroundWork } from "../orchestration-v2/providerBackgroundWork.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -192,7 +191,6 @@ const make = Effect.gen(function* () {
   const terminals = yield* TerminalManager.TerminalManager;
   const schedules = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
-  const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
 
@@ -631,62 +629,12 @@ const make = Effect.gen(function* () {
   const restore: DevelopmentEnvironmentLifecycle["Service"]["restore"] = Effect.fn(
     "DevelopmentEnvironmentLifecycle.restore",
   )(function* (input) {
-    const restored = yield* holds.exclusive(
+    return yield* holds.exclusive(
       input.xwingEnvironmentId,
-      operations
-        .restore({ id: input.xwingEnvironmentId })
-        .pipe(
-          Effect.catch((error) =>
-            Effect.flip(sanitized("restore", input.xwingEnvironmentId)(error)),
-          ),
-        ),
-    );
-    if (restored.outcome === "restored") {
-      yield* holds.requestReconcile;
-      yield* setUpRestoredCheckouts(input.xwingEnvironmentId);
-    }
-    return restored;
-  });
-
-  // Archiving drops dependencies, so each checkout a thread works in runs the project's setup
-  // script again, after the environment's lock is released. Its workspace lease makes turns there
-  // wait for it as they wait during a recovery; a failure shows in the setup script's terminal.
-  const setUpRestoredCheckouts = Effect.fn(
-    "DevelopmentEnvironmentLifecycle.setUpRestoredCheckouts",
-  )(function* (xwingEnvironmentId: XwingEnvironmentId) {
-    const usage = yield* projections
-      .listDevelopmentEnvironmentUsage({ xwingEnvironmentId })
-      .pipe(Effect.orElseSucceed(() => []));
-    const byCheckout = new Map<string, (typeof usage)[number]>();
-    for (const row of usage) {
-      if (row.current && !byCheckout.has(row.checkoutPath)) byCheckout.set(row.checkoutPath, row);
-    }
-    yield* Effect.forEach(
-      byCheckout.values(),
-      (row) =>
-        Effect.gen(function* () {
-          const project = Option.getOrUndefined(yield* projects.getById(row.projectId));
-          if (project === undefined) return;
-          yield* withWorkspaceLease(
-            path.resolve(row.checkoutPath),
-            ProjectSetupScriptRunner.runSetupAndWait(setupScripts, {
-              threadId: row.threadId,
-              projectId: project.id,
-              projectCwd: project.workspaceRoot,
-              worktreePath: row.checkoutPath,
-              project: {
-                id: project.id,
-                workspaceRoot: project.workspaceRoot,
-                scripts: project.scripts,
-              },
-            }),
-          );
-        }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("A restored checkout's setup script did not succeed", cause),
-          ),
-        ),
-      { discard: true },
+      operations.restore({ id: input.xwingEnvironmentId }).pipe(
+        Effect.catch((error) => Effect.flip(sanitized("restore", input.xwingEnvironmentId)(error))),
+        Effect.tap(() => holds.requestReconcile),
+      ),
     );
   });
 

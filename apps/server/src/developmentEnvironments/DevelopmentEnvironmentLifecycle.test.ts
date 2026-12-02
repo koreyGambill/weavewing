@@ -34,12 +34,10 @@ import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 import * as DevelopmentEnvironmentLifecycle from "./DevelopmentEnvironmentLifecycle.ts";
@@ -203,12 +201,6 @@ const makeXwing = (initial: { readonly dirty?: boolean; readonly holds?: Array<X
           result: "released" as const,
         };
       }),
-    restore: () =>
-      Effect.sync(() => {
-        state.calls.push("restore");
-        state.archived = false;
-        return { environmentId: ID, outcome: "restored" as const, rootPath: ROOT };
-      }),
     archive: () =>
       Effect.suspend(() => {
         state.calls.push("archive");
@@ -332,7 +324,6 @@ const makeLayer = (input: {
   readonly schedules?: ReadonlyArray<ScheduledTask>;
   readonly git?: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly workspaceRoot?: string;
-  readonly setupScripts?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
 }) => {
   const threads = new Map((input.threads ?? []).map((thread) => [thread.id, thread]));
   const holds = DevelopmentEnvironmentHolds.layer.pipe(
@@ -420,9 +411,6 @@ const makeLayer = (input: {
                   })),
                 })) as never,
             ),
-        }),
-        Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
-          runForThread: input.setupScripts ?? (() => Effect.succeed({ status: "no-script" })),
         }),
         input.xwing.operations,
         NodeServices.layer,
@@ -973,64 +961,6 @@ describe("DevelopmentEnvironmentLifecycle", () => {
       ),
     );
   });
-
-  it.effect.each([0, 1])(
-    "restoring runs the setup script of each checkout a thread uses while turns there wait (exit %s)",
-    (exitCode) =>
-      Effect.gen(function* () {
-        const xwing = makeXwing({});
-        const started = yield* Deferred.make<void>();
-        const finish = yield* Deferred.make<void>();
-        const runs: Array<string> = [];
-        const order: Array<string> = [];
-        yield* Effect.gen(function* () {
-          const service = yield* lifecycle;
-          const restoring = yield* service
-            .restore({ xwingEnvironmentId: ID })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(started);
-          // A turn in the checkout takes the same workspace lease before it starts.
-          const turn = yield* withWorkspaceLease(
-            `${ROOT}/app`,
-            Effect.sync(() => order.push("turn")),
-          ).pipe(Effect.forkChild({ startImmediately: true }));
-          order.push("setup ends");
-          yield* Deferred.succeed(finish, undefined);
-          const restored = yield* Fiber.join(restoring);
-          yield* Fiber.join(turn);
-
-          // A failed setup script shows in its terminal; the environment is still restored.
-          assert.equal(restored.outcome, "restored");
-          assert.deepEqual(runs, [`thread-a ${ROOT}/app`]);
-          assert.deepEqual(order, ["setup ends", "turn"]);
-          assert.deepEqual(xwing.state.calls, ["restore"]);
-        }).pipe(
-          Effect.provide(
-            makeLayer({
-              xwing,
-              usage: [usage("thread-a", true), usage("thread-b", true), usage("thread-c", false)],
-              setupScripts: (input) =>
-                Effect.sync(() => {
-                  runs.push(`${input.threadId} ${input.worktreePath}`);
-                  return {
-                    status: "started" as const,
-                    scriptId: "setup",
-                    scriptName: "Setup",
-                    scriptCommand: "pnpm install",
-                    terminalId: "setup-setup",
-                    cwd: input.worktreePath,
-                    async: false,
-                    completion: Deferred.succeed(started, undefined).pipe(
-                      Effect.andThen(Deferred.await(finish)),
-                      Effect.as({ exitCode, durationMs: 1 }),
-                    ),
-                  };
-                }),
-            }),
-          ),
-        );
-      }),
-  );
 
   it.effect("restores released holds when Xwing refuses the deletion and hides its output", () => {
     const xwing = makeXwing({ holds: [bindingHold("idle")] });

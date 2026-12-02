@@ -19,7 +19,6 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentCheckouts from "./DevelopmentEnvironmentCheckouts.ts";
-import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 
 const environmentId = XwingEnvironmentId.make("0123abcd");
 
@@ -66,7 +65,6 @@ const resolveWith = (
       DevelopmentEnvironmentCheckouts.layerXwing.pipe(
         Layer.provide(Layer.mock(XwingEnvironments.XwingEnvironments)({ inspect })),
         Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
-        Layer.provide(Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({})),
       ),
     ),
   );
@@ -267,7 +265,6 @@ it.effect("lists active present checkouts of the project's repository from the c
               }),
             ),
             Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
-            Layer.provide(Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({})),
           ),
         ),
       );
@@ -376,7 +373,6 @@ it.effect.each([
         present: false,
       })),
     });
-    let reconcileRequests = 0;
     const recover = Effect.flatMap(
       DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
       (checkouts) =>
@@ -390,13 +386,6 @@ it.effect.each([
     ).pipe(
       Effect.provide(
         DevelopmentEnvironmentCheckouts.layerXwing.pipe(
-          Layer.provide(
-            Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({
-              requestReconcile: Effect.sync(() => {
-                reconcileRequests += 1;
-              }),
-            }),
-          ),
           Layer.provide(
             Layer.mock(XwingEnvironments.XwingEnvironments)({
               list: () => Effect.succeed(status === "absent" ? [] : [summary()]),
@@ -444,10 +433,6 @@ it.effect.each([
     if (!("refused" in row)) {
       assert.isTrue(Result.isSuccess(result));
       assert.isTrue(yield* fileSystem.exists(checkoutPath));
-      // A restore needs setting up again and may let a thread hold the environment again.
-      const restored = row.status === "archived";
-      if (Result.isSuccess(result)) assert.deepEqual(result.success, { restored });
-      assert.equal(reconcileRequests, restored ? 1 : 0);
       return;
     }
     assert.isTrue(Result.isFailure(result));
@@ -511,7 +496,6 @@ it.effect("lists every active environment's present checkouts, of any repository
             }),
           ),
           Layer.provide(Layer.mock(XwingOperations.XwingOperations)({})),
-          Layer.provide(Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({})),
           Layer.provide(GitVcsDriver.layer),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "xwing-list-all-" })),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

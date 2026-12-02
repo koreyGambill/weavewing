@@ -18,7 +18,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 import { type WorktreeOwnership, WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
@@ -88,7 +87,6 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
      * Brings back a bound thread's missing checkout through Xwing: restores an archived
      * environment, and re-adds the repository on `branch` when an active one lacks its checkout.
      * Succeeds only when the checkout is back at `checkoutPath`; never moves the thread.
-     * `restored` says the environment was archived, so its dependencies need setting up again.
      */
     readonly recover: (input: {
       readonly xwingEnvironmentId: string;
@@ -96,10 +94,7 @@ export class DevelopmentEnvironmentCheckouts extends Context.Service<
       readonly workspaceRoot: string;
       readonly checkoutPath: string;
       readonly branch: string | null;
-    }) => Effect.Effect<
-      { readonly restored: boolean },
-      DevelopmentEnvironmentCheckoutRecoveryError
-    >;
+    }) => Effect.Effect<void, DevelopmentEnvironmentCheckoutRecoveryError>;
   }
 >()("t3/developmentEnvironments/DevelopmentEnvironmentCheckouts") {}
 
@@ -142,7 +137,6 @@ export const makeGitCheckoutLookup = Effect.gen(function* () {
 const makeXwing = Effect.gen(function* () {
   const xwing = yield* XwingEnvironments.XwingEnvironments;
   const operations = yield* XwingOperations.XwingOperations;
-  const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { canonical, repositoryOf } = yield* makeGitCheckoutLookup;
@@ -319,10 +313,8 @@ const makeXwing = Effect.gen(function* () {
       (entry) => entry.id === id.value,
     );
     if (environment === undefined) return yield* refused("environment-missing");
-    const restored = environment.status === "archived";
-    if (restored) {
+    if (environment.status === "archived") {
       yield* operations.restore({ id: id.value }).pipe(Effect.catch(refusedFrom("not-restored")));
-      yield* holds.requestReconcile;
     }
     const target = { xwingEnvironmentId: id.value, workspaceRoot: input.workspaceRoot };
     const { branch } = input;
@@ -342,7 +334,6 @@ const makeXwing = Effect.gen(function* () {
     if (path.resolve(recovered.checkoutPath) !== path.resolve(input.checkoutPath)) {
       return yield* refused("checkout-moved");
     }
-    return { restored };
   });
 
   return DevelopmentEnvironmentCheckouts.of({ resolve, list, listAll, recover });
