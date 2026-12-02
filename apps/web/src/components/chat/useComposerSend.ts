@@ -1204,10 +1204,10 @@ export function useComposerSend(input: ComposerSendInput) {
     // A message sent while approvals are pending redirects the agent. They are declined only
     // here, after everything above has accepted the send, so local commands and rejected
     // drafts leave them alone. After navigating away during an upload, the shown approvals
-    // are another thread's, so this send leaves them alone too. A send for another provider
-    // waits for the run, so the run keeps its approvals.
+    // are another thread's, so this send leaves them alone too.
     const approvalsToDecline =
       currentRouteThreadKeyRef.current === routeThreadKey &&
+      // A send for another provider queues behind the run, so the run keeps its approvals.
       !sendWaitsForProviderSwitch({
         activeProviderInstanceId: activeThread.providerInstanceId,
         selection: ctxSelectedModelSelection,
