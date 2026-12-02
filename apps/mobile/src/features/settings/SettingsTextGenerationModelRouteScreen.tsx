@@ -1,5 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -13,6 +13,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
 import { groupByProvider } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { SettingsRow } from "./components/SettingsRow";
@@ -24,12 +25,18 @@ import {
   textGenerationModelChoices,
   textGenerationModelState,
   textGenerationModelValue,
+  textGenerationWorkspaceScans,
   type TextGenerationModelPick,
 } from "./text-generation-model";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 import { useSettingsWriter } from "./useSettingsWriter";
 
 const SAME_AS_THREAD_LABEL = "Same as the thread";
+
+function CheckoutModelCatalogScan(props: Parameters<typeof providerWorkspaceSnapshotRefresh>[0]) {
+  useAtomMount(providerWorkspaceSnapshotRefresh(props));
+  return null;
+}
 
 type Item =
   | { readonly kind: "header"; readonly key: string; readonly label: string }
@@ -85,6 +92,8 @@ export function SettingsTextGenerationModelRouteScreen({
   const state = textGenerationModelState(targets, choices, catalog);
   const managed = managedSettingReason(targets, ...TEXT_GENERATION_MODEL_KEYS);
   const disabled = saving || !canWriteSettings || managed !== undefined;
+  const checkoutScans = textGenerationWorkspaceScans(targets, catalog);
+  const awaitingCheckoutModels = checkoutScans.some((scan) => !scan.ready);
   const needle = query.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(needle);
 
@@ -128,7 +137,7 @@ export function SettingsTextGenerationModelRouteScreen({
     });
   }
   // A saved model no target can run stays visible so the row never claims another value.
-  if (state.kind === "model" && !state.available && matches(state.label)) {
+  if (state.kind === "model" && state.available === false && matches(state.label)) {
     items.push(
       { kind: "header", key: "saved-header", label: "Saved" },
       {
@@ -172,74 +181,90 @@ export function SettingsTextGenerationModelRouteScreen({
     managed,
     canWriteSettings ? null : "This connection can’t change settings on every selected target.",
     state.kind === "mixed" ? "The selected targets use different models." : null,
-    choices.length === 0 ? "No installed provider can write text on every selected target." : null,
+    awaitingCheckoutModels
+      ? "OpenCode models appear after the selected checkouts finish discovery."
+      : choices.length === 0
+        ? "No installed provider can write text on every selected target."
+        : null,
     targets.length > 1 ? "Only models every selected target can run are listed." : null,
     "Text generators from Providers can be chosen on web or desktop.",
   ].filter((note): note is string => Boolean(note));
 
   return (
-    <PullRequestSearchSheet
-      title="Text generation model"
-      placeholder="Find a model"
-      closeAccessibilityLabel="Close text generation model"
-      clearAccessibilityLabel="Clear model search"
-      query={query}
-      onQueryChange={setQuery}
-    >
-      {({ paddingBottom }) => (
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          data={items}
-          keyExtractor={(item) => item.key}
-          getItemType={(item) => item.kind}
-          extraData={{ disabled, count: items.length }}
-          estimatedItemSize={56}
-          recycleItems
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
-          ListHeaderComponent={
-            <Text className="pb-3 text-xs text-foreground-muted">{notes.join(" ")}</Text>
-          }
-          renderItem={({ item }) =>
-            item.kind === "header" ? (
-              <Text className="px-4 pb-2 pt-5 text-sm font-t3-medium text-foreground-muted">
-                {item.label}
-              </Text>
-            ) : (
-              <View
-                className={cn(
-                  "overflow-hidden",
-                  item.first && "rounded-t-2xl",
-                  item.last && "rounded-b-2xl",
-                )}
-              >
-                <ListChoiceRow
-                  label={item.label}
-                  {...(item.description ? { description: item.description } : {})}
-                  selected={item.selected}
-                  separated={!item.first}
-                  disabled={disabled || item.pick === null}
-                  onPress={() => {
-                    if (item.pick) save(item.pick);
-                  }}
-                />
-              </View>
-            )
-          }
-          ListEmptyComponent={
-            <EmptyState
-              title="No models match"
-              detail="Try another model or provider name."
-              variant="plain"
+    <>
+      {canWriteSettings && managed === undefined
+        ? checkoutScans.map(({ environmentId, instanceId, cwd }) => (
+            <CheckoutModelCatalogScan
+              key={JSON.stringify([environmentId, instanceId, cwd])}
+              environmentId={environmentId}
+              instanceId={instanceId}
+              cwd={cwd}
             />
-          }
-        />
-      )}
-    </PullRequestSearchSheet>
+          ))
+        : null}
+      <PullRequestSearchSheet
+        title="Text generation model"
+        placeholder="Find a model"
+        closeAccessibilityLabel="Close text generation model"
+        clearAccessibilityLabel="Clear model search"
+        query={query}
+        onQueryChange={setQuery}
+      >
+        {({ paddingBottom }) => (
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            data={items}
+            keyExtractor={(item) => item.key}
+            getItemType={(item) => item.kind}
+            extraData={{ disabled, count: items.length }}
+            estimatedItemSize={56}
+            recycleItems
+            className="flex-1"
+            contentInsetAdjustmentBehavior="automatic"
+            automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
+            ListHeaderComponent={
+              <Text className="pb-3 text-xs text-foreground-muted">{notes.join(" ")}</Text>
+            }
+            renderItem={({ item }) =>
+              item.kind === "header" ? (
+                <Text className="px-4 pb-2 pt-5 text-sm font-t3-medium text-foreground-muted">
+                  {item.label}
+                </Text>
+              ) : (
+                <View
+                  className={cn(
+                    "overflow-hidden",
+                    item.first && "rounded-t-2xl",
+                    item.last && "rounded-b-2xl",
+                  )}
+                >
+                  <ListChoiceRow
+                    label={item.label}
+                    {...(item.description ? { description: item.description } : {})}
+                    selected={item.selected}
+                    separated={!item.first}
+                    disabled={disabled || item.pick === null}
+                    onPress={() => {
+                      if (item.pick) save(item.pick);
+                    }}
+                  />
+                </View>
+              )
+            }
+            ListEmptyComponent={
+              <EmptyState
+                title="No models match"
+                detail="Try another model or provider name."
+                variant="plain"
+              />
+            }
+          />
+        )}
+      </PullRequestSearchSheet>
+    </>
   );
 }

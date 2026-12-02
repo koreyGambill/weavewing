@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -92,14 +93,15 @@ export function SettingsEnvironmentFilterProvider(props: {
 }) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId> | null>(null);
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
-  // Written only by selectProject, so it can keep a key that the close reset below cleared.
-  // Its one reader, a project removal that finishes after Settings closed, then clears an
-  // already empty selection, which is harmless.
   const currentProjectKey = useRef<string | null>(null);
   if (!props.open && (selectedIds !== null || selectedProjectKey !== null)) {
     setSelectedIds(null);
     setSelectedProjectKey(null);
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the selection read by native handlers when Settings closes
+  useLayoutEffect(() => {
+    if (!props.open) currentProjectKey.current = null;
+  }, [props.open]);
   const selectProject = (projectKey: string | null) => {
     currentProjectKey.current = projectKey;
     setSelectedProjectKey(projectKey);

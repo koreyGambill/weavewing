@@ -1,11 +1,14 @@
 import {
   DEFAULT_TEXT_GENERATION_MODEL_SELECTION,
   type EnvironmentId,
+  isManagedDriverAllowed,
   isProviderAvailable,
   isProviderTextGenerationCapable,
+  resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   type ModelSelection,
   type ServerConfig,
+  type ServerProvider,
   type ServerSettingsPatch,
   textGeneratorForSelection,
 } from "@t3tools/contracts";
@@ -45,8 +48,43 @@ export type TextGenerationModelState =
       readonly kind: "model";
       readonly selection: ModelSelection;
       readonly label: string;
-      readonly available: boolean;
+      readonly available: boolean | null;
     };
+
+function hasCheckoutModelCatalog(provider: ServerProvider, cwd: string): boolean {
+  const snapshot = provider.workspaceSnapshots?.find((entry) => entry.cwd === cwd);
+  return snapshot !== undefined && snapshot.modelsPending !== true;
+}
+
+/** OpenCode can discover models per checkout. Scan only eligible instances on on-demand hosts. */
+export function textGenerationWorkspaceScans(
+  targets: readonly ScopedMobileSettingsTarget[],
+  catalog: ProviderCatalog,
+) {
+  return targets.flatMap(({ environment, projectId, settings, workspaceRoot: cwd }) => {
+    const { environmentId } = environment;
+    const config = catalog.get(environmentId);
+    if (!cwd || !config?.environment.capabilities.providerWorkspaceSnapshotsOnDemand) return [];
+    return config.providers
+      .filter(
+        (provider) =>
+          provider.driver === "opencode" &&
+          provider.installed &&
+          provider.auth.status !== "unauthenticated" &&
+          isProviderAvailable(provider) &&
+          isProviderTextGenerationCapable(provider) &&
+          isManagedDriverAllowed(config.managedPolicy, provider.driver) &&
+          resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId) &&
+          textGeneratorForSelection(settings, provider.instanceId) === undefined,
+      )
+      .map((provider) => ({
+        environmentId,
+        instanceId: provider.instanceId,
+        cwd,
+        ready: hasCheckoutModelCatalog(provider, cwd),
+      }));
+  });
+}
 
 function textGenerationChoicesFor(
   target: ScopedMobileSettingsTarget,
@@ -66,6 +104,12 @@ function textGenerationChoicesFor(
       provider !== undefined &&
       isProviderAvailable(provider) &&
       isProviderTextGenerationCapable(provider) &&
+      !(
+        target.workspaceRoot &&
+        config.environment.capabilities.providerWorkspaceSnapshotsOnDemand &&
+        provider.driver === "opencode" &&
+        !hasCheckoutModelCatalog(provider, target.workspaceRoot)
+      ) &&
       provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
         false
     );
@@ -155,14 +199,20 @@ export function textGenerationModelState(
     label: choice
       ? `${choice.label} · ${choice.providerLabel}`
       : savedSelectionLabel(first, selection, catalog),
-    available: choice !== undefined,
+    available: choice
+      ? true
+      : textGenerationWorkspaceScans(targets, catalog).some(
+            (scan) => scan.instanceId === selection.instanceId && !scan.ready,
+          )
+        ? null
+        : false,
   };
 }
 
 export function textGenerationModelValue(state: TextGenerationModelState): string {
   if (state.kind === "thread") return "Same as the thread";
   if (state.kind === "mixed") return "Mixed";
-  return state.available ? state.label : `${state.label} (unavailable)`;
+  return state.available === false ? `${state.label} (unavailable)` : state.label;
 }
 
 export type TextGenerationModelPick =
@@ -215,7 +265,7 @@ export function planTextGenerationModelSave(input: {
     ) {
       return {
         error:
-          "This project cannot follow the thread with its current provider settings. Choose an available model or use the project defaults.",
+          "The default text generation provider is turned off for this project. Same as the thread would inherit the environment’s model. Choose an available project model.",
       };
     }
     return {

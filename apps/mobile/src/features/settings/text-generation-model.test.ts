@@ -28,6 +28,7 @@ const secondId = "second" as EnvironmentId;
 const project = "project" as ProjectId;
 const codex = ProviderInstanceId.make("codex");
 const claude = ProviderInstanceId.make("claudeAgent");
+const opencode = ProviderInstanceId.make("opencode");
 
 type ModelFixture = {
   readonly slug: string;
@@ -114,19 +115,53 @@ const explicit = (selection: ModelSelection): Partial<ServerSettings> => ({
 });
 
 describe("text generation model choices", () => {
-  it("offers the checkout catalog when a provider has workspace-specific models", () => {
+  it("waits for checkout model discovery before offering an OpenCode model", () => {
     const workspaceRoot = "/fixture/checkout";
-    const checkoutModel = provider("codex", "codex", ["checkout-model"]).models[0];
-    const target = environment(firstId, [
-      provider("codex", "codex", ["machine-model"], {
-        workspaceSnapshots: [{ cwd: workspaceRoot, models: [checkoutModel] }],
-      }),
+    const checkoutModel = provider("opencode", "opencode", ["checkout-model"]).models[0];
+    const targetFor = (extra: Record<string, unknown>) =>
+      environment(firstId, [provider("opencode", "opencode", ["machine-model"], extra)], {
+        providerInstances: {
+          ...DEFAULT_SERVER_SETTINGS.providerInstances,
+          [opencode]: {
+            ...DEFAULT_SERVER_SETTINGS.providerInstances[opencode]!,
+            enabled: true,
+          },
+        },
+      });
+    const scoped = (target: SettingsTarget) =>
+      resolveMobileSettingsTargets(
+        [target],
+        [{ environmentId: firstId, id: project, workspaceRoot }],
+      );
+    const catalog = (targets: ReturnType<typeof scoped>) =>
+      new Map(
+        [...catalogOf(targets)].map(([id, config]) => [
+          id,
+          {
+            ...config,
+            environment: {
+              ...config.environment,
+              capabilities: {
+                ...config.environment.capabilities,
+                providerWorkspaceSnapshotsOnDemand: true,
+              },
+            },
+          },
+        ]),
+      );
+    const choices = (target: SettingsTarget) => {
+      const targets = scoped(target);
+      return textGenerationModelChoices(targets, catalog(targets)).map((option) => option.key);
+    };
+    const pending = { cwd: workspaceRoot, models: [checkoutModel], modelsPending: true };
+    expect(choices(targetFor({}))).toEqual([]);
+    expect(choices(targetFor({ workspaceSnapshots: [pending] }))).toEqual([]);
+    expect(
+      choices(targetFor({ workspaceSnapshots: [{ ...pending, modelsPending: false }] })),
+    ).toEqual(["opencode:checkout-model"]);
+    expect(choices(targetFor({ workspaceSnapshots: [{ cwd: workspaceRoot }] }))).toEqual([
+      "opencode:machine-model",
     ]);
-    const scoped = resolveMobileSettingsTargets(
-      [target],
-      [{ environmentId: firstId, id: project, workspaceRoot }],
-    );
-    expect(choicesFor(scoped).map((option) => option.key)).toEqual(["codex:checkout-model"]);
   });
 
   it("offers only models every selected environment lists on the same instance and driver", () => {
