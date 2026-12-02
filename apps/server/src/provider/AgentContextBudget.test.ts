@@ -21,6 +21,7 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolExposure from "../mcp/McpToolExposure.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
@@ -201,4 +202,52 @@ it.effect("agent context matches the committed budget", () =>
       "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
     ).toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+// Antigravity 1.5.22 packs the smallest MCP schemas first up to ~52 KB in a real profile
+// (dropping larger tools like schedule_task/delegate_task when eager). Deferred loading must
+// keep both the initial set and a worst-case 10-tool search batch well below that cap.
+it.effect("deferred MCP tool sets stay within Antigravity's eager schema budget", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const exposure = McpToolExposure.make(
+      () =>
+        mcp.tools
+          .filter(seenByAgents)
+          .map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+      () => Effect.void,
+    );
+    const serializedByName = new Map(
+      mcp.tools.filter(seenByAgents).map(({ tool }) => [
+        tool.name,
+        utf8Bytes(
+          JSON.stringify({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          }),
+        ),
+      ]),
+    );
+    const directBytes = [...serializedByName.entries()]
+      .filter(([name]) => exposure.isListed("budget-probe", name))
+      .reduce((total, [, bytes]) => total + bytes, 0);
+    const largestDeferred = [...serializedByName.entries()]
+      .filter(([name]) => !exposure.isListed("budget-probe", name))
+      .map(([, bytes]) => bytes)
+      .toSorted((left, right) => right - left);
+
+    expect(directBytes).toBeLessThan(16_000);
+    expect(largestDeferred[0] ?? 0).toBeLessThan(12_000);
+    const worstCaseBatchBytes =
+      directBytes + largestDeferred.slice(0, 10).reduce((total, bytes) => total + bytes, 0);
+    expect(worstCaseBatchBytes).toBeLessThan(48_000);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(McpHttpServer.layerTools, McpHttpServer.layerToolSearch).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(toolHandlerServices),
+      ),
+    ),
+  ),
 );

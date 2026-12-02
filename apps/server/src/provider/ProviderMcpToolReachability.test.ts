@@ -1,0 +1,838 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeStream from "node:stream";
+
+import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { AcpRegistryAdapterV2Driver } from "@t3tools/provider-acp-registry/server";
+import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import { makeAcpRegistryAdapterV2 } from "@t3tools/provider-acp-registry/testing";
+import {
+  AcpProviderCapabilitiesV2,
+  makeAcpAdapterV2,
+  type AcpAdapterV2RuntimeInput,
+} from "@t3tools/provider-acp/server/adapter";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { makeAcpMcpOverAcpBridge } from "@t3tools/provider-acp/server/mcpOverAcpBridge";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeCursorAgentOptions } from "@t3tools/provider-cursor/testing";
+import { FxDriver } from "@t3tools/provider-fx/server";
+import { makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
+import { GrokDriver } from "@t3tools/provider-grok/server";
+import { makeGrokAdapterV2 } from "@t3tools/provider-grok/testing";
+import { KiroDriver } from "@t3tools/provider-kiro/server";
+import { makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { HttpBody, HttpClient, HttpRouter, HttpServer } from "effect/http";
+
+import { AssetSigner } from "../assets/AssetSigner.ts";
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { ServerConfig } from "../config.ts";
+import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
+import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
+import { DeviceService } from "../device/DeviceService.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { EnvironmentThemeService } from "../environmentTheme.ts";
+import { EvidenceService } from "../evidence/EvidenceService.ts";
+import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { runAcpMcpStdioBridge } from "../mcp/AcpMcpStdioBridge.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpToolCatalog from "../mcp/McpToolCatalog.ts";
+import * as McpToolExposure from "../mcp/McpToolExposure.ts";
+import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
+import { MonitoringDialogue } from "../monitoring/MonitoringDialogue.ts";
+import { NotificationService } from "../notifications/NotificationService.ts";
+import { makeAntigravityAdapterV2 } from "../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import {
+  CLAUDE_PROVIDER,
+  makeClaudeQueryOptions,
+} from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
+import { XwingEnvironmentPull } from "../peer/XwingEnvironmentPull.ts";
+import { PreviewManager } from "../preview/Manager.ts";
+import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts";
+import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
+import { PullRequestService } from "../pullRequest/PullRequestService.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
+import { ReviewArtifacts } from "../reviewArtifacts/ReviewArtifacts.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { SecretRequests } from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
+import { StatusSources } from "../statusSources/StatusSources.ts";
+import * as Terminal from "../terminal/Manager.ts";
+import * as ContextRecords from "../threadInsights/ContextRecords.ts";
+import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { VcsProcess } from "../vcs/VcsProcess.ts";
+import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
+import { DocumentText } from "./DocumentText.ts";
+import { ProviderRegistry } from "./ProviderRegistry.ts";
+
+const environmentId = EnvironmentId.make("environment-tool-reachability");
+const decodeAcpRegistrySettings = Schema.decodeUnknownEffect(
+  AcpRegistryAdapterV2Driver.configSchema,
+);
+const ALL_TEST_CAPABILITIES: ReadonlyArray<McpInvocationContext.McpCapability> = [
+  "preview",
+  "orchestration",
+  "worktree",
+  "device",
+  "terminal",
+  "pull-requests",
+  "questions",
+  "context-rewind",
+  "context-rewind-turn",
+];
+
+const ANTIGRAVITY_SAFE_DIRECT_BYTES = 16_000;
+
+const ACP_DRIVERS = new Set(["antigravity", "acpRegistry", "kiro", "grok", "fx"]);
+const NON_ACP_DRIVERS = new Set(["codex", "claudeAgent", "cursor", "pi", "opencode", "muse"]);
+
+const toolHandlerServices = Layer.mergeAll(
+  Layer.mock(MonitoringDialogue)({}),
+  Layer.mock(XwingEnvironmentPull)({}),
+  Layer.mock(NotificationService)({}),
+  Layer.mock(EvidenceService)({}),
+  Layer.mock(AssetSigner)({}),
+  Layer.mock(DeviceService)({}),
+  Layer.mock(DocumentText)({}),
+  Layer.mock(EnvironmentThemeService)({}),
+  Layer.mock(GitVcsDriver)({}),
+  Layer.mock(VcsProcess)({}),
+  Layer.mock(GitWorkflowService)({}),
+  Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
+  Layer.mock(DevelopmentEnvironments.DevelopmentEnvironments)({}),
+  Layer.mock(DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle)({}),
+  Layer.mock(OrchestratorV2)({}),
+  Layer.mock(PeerForwarding)({}),
+  Layer.mock(PeerLinkRequests)({}),
+  Layer.mock(PeerLinks)({}),
+  Layer.mock(PreviewAutomationBroker)({}),
+  Layer.mock(PreviewBrowser)({}),
+  Layer.mock(PreviewManager)({}),
+  Layer.mock(ProjectCloneTracker)({}),
+  Layer.mock(ProjectService)({}),
+  Layer.mock(ProjectSetupScriptRunner)({}),
+  Layer.mock(ProviderAdapterRegistryV2)({}),
+  Layer.mock(ProviderRegistry)({}),
+  Layer.mock(PullRequestReviewGuideService)({}),
+  Layer.mock(PullRequestService)({}),
+  Layer.mock(RemoteDelegation)({}),
+  Layer.mock(ReviewArtifacts)({}),
+  Layer.mock(ThreadWorkspace)({}),
+  Layer.mock(ThreadMarks)({}),
+  Layer.mock(ScheduledTaskService)({}),
+  Layer.mock(StatusSources)({}),
+  Layer.mock(HostResources)({}),
+  Layer.mock(SecretRequests)({}),
+  ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-mcp-reachability-" }),
+  Layer.mock(ServerEnvironment)({}),
+  Layer.mock(ServerSecretStore)({}),
+  ServerSettings.layerTest(),
+  Layer.mock(SourceControlRepositoryService)({}),
+  Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(Terminal.TerminalManager)({}),
+  Layer.mock(ThreadManagementService)({}),
+  Layer.mock(ThreadSearch)({}),
+  Layer.mock(ContextRecords.ContextRecords)({}),
+  Layer.mock(VcsStatusBroadcaster)({}),
+).pipe(
+  Layer.provideMerge(
+    TestProviderHost.layer().pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
+  ),
+);
+
+type CapturedMcpRuntimeInput = Partial<
+  Pick<AcpAdapterV2RuntimeInput, "mcpServers" | "httpMcpServers" | "acpMcpServers">
+>;
+
+function makeCapturingRuntime(captured: Array<CapturedMcpRuntimeInput>) {
+  return (input: CapturedMcpRuntimeInput) =>
+    Effect.sync(() => {
+      captured.push(input);
+      return {
+        handleRequestPermission: () => Effect.void,
+        handleElicitation: () => Effect.void,
+        handleMcpConnect: () => Effect.void,
+        handleMcpMessage: () => Effect.void,
+        handleMcpDisconnect: () => Effect.void,
+        handleMcpNotification: () => Effect.void,
+        handleReadTextFile: () => Effect.void,
+        handleWriteTextFile: () => Effect.void,
+        handleCreateTerminal: () => Effect.void,
+        handleTerminalOutput: () => Effect.void,
+        handleTerminalWaitForExit: () => Effect.void,
+        handleTerminalKill: () => Effect.void,
+        handleTerminalRelease: () => Effect.void,
+        handleSessionUpdate: () => Effect.void,
+        handleElicitationComplete: () => Effect.void,
+        handleUnknownExtRequest: () => Effect.void,
+        handleUnknownExtNotification: () => Effect.void,
+        handleExtRequest: () => Effect.void,
+        handleExtNotification: () => Effect.void,
+        initialize: () =>
+          Effect.succeed({
+            protocolVersion: 1,
+            agentCapabilities: { mcpCapabilities: { http: true } },
+          }),
+        authenticate: () => Effect.void,
+        start: () =>
+          Effect.succeed({
+            sessionId: "captured-session",
+            initializeResult: {
+              protocolVersion: 1,
+              agentCapabilities: { mcpCapabilities: { http: true } },
+            },
+            sessionSetupResult: {
+              sessionId: "captured-session",
+              configOptions: [
+                {
+                  id: "model",
+                  name: "Model",
+                  type: "select" as const,
+                  currentValue: "default",
+                  options: [{ value: "default", name: "Default" }],
+                },
+                {
+                  id: "mode",
+                  name: "Mode",
+                  type: "select" as const,
+                  currentValue: "ask",
+                  options: [{ value: "ask", name: "Ask" }],
+                },
+              ],
+              modes: { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }] },
+              models: null,
+            },
+            modelConfigId: "model",
+          }),
+        getEvents: () => Stream.empty,
+        drainEvents: Effect.void,
+        getModeState: Effect.succeed({
+          currentModeId: "ask",
+          availableModes: [{ id: "ask", name: "Ask" }],
+        }),
+        getConfigOptions: Effect.succeed([
+          {
+            id: "model",
+            name: "Model",
+            type: "select" as const,
+            currentValue: "default",
+            options: [{ value: "default", name: "Default" }],
+          },
+          {
+            id: "mode",
+            name: "Mode",
+            type: "select" as const,
+            currentValue: "ask",
+            options: [{ value: "ask", name: "Ask" }],
+          },
+        ]),
+        configOptionChanges: Stream.empty,
+        setMode: () => Effect.succeed({}),
+        setModel: () => Effect.void,
+        setSessionModel: () => Effect.succeed({}),
+        setConfigOption: () => Effect.succeed({ configOptions: [] }),
+        prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+        cancel: Effect.void,
+        loadSession: () => Effect.die("unused"),
+        resumeSession: () => Effect.die("unused"),
+        forkSession: () => Effect.die("unused"),
+        closeSession: () => Effect.succeed({}),
+        deleteSession: () => Effect.succeed({}),
+        listSessions: () => Effect.succeed({ sessions: [] }),
+        listProviders: Effect.succeed({ providers: [] }),
+        setProvider: () => Effect.succeed({}),
+        disableProvider: () => Effect.succeed({}),
+        logout: Effect.succeed({}),
+        request: () => Effect.succeed({}),
+        extRequest: () => Effect.succeed(null),
+        extNotification: () => Effect.void,
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+    });
+}
+
+it("every registered provider driver is covered for T3 MCP tool reachability", () => {
+  const builtInKinds = BUILT_IN_DRIVERS.map((driver) => String(driver.driverKind)).toSorted();
+  const coveredKinds = [...ACP_DRIVERS, ...NON_ACP_DRIVERS].toSorted();
+  expect(builtInKinds).toEqual(coveredKinds);
+});
+
+it.effect(
+  "every ACP flavor defers T3 tools by default and every provider can reach every T3 tool",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>();
+        const registerScope = (token: string, provider: string) => {
+          scopes.set(token, {
+            environmentId,
+            requestNamespace: token,
+            thread: {
+              threadId: ThreadId.make(`thread-${token}`),
+              providerSessionId: token,
+              providerInstanceId: ProviderInstanceId.make(provider),
+            },
+            client: undefined,
+            capabilities: new Set(ALL_TEST_CAPABILITIES),
+            issuedAt: 1,
+          });
+        };
+
+        const mcpRegistryLayer = Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+          resolve: (token) => Effect.succeed(scopes.get(token)),
+        });
+
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(McpHttpServer.layerTools, McpHttpServer.layerToolSearch),
+        ).pipe(
+          Layer.provide(mcpRegistryLayer),
+          Layer.provide(McpToolCatalog.layer),
+          Layer.provide(toolHandlerServices),
+        );
+
+        const appContext = yield* HttpRouter.serve(serverLayer, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.build);
+        const httpClient = yield* HttpClient.HttpClient.pipe(Effect.provide(appContext));
+
+        const rpcSession = (token: string, extraHeaders: Record<string, string>) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+              ...extraHeaders,
+            };
+            const init = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "initialize",
+                  params: {
+                    protocolVersion: "2025-06-18",
+                    capabilities: {},
+                    clientInfo: { name: "reachability-probe", version: "1.0.0" },
+                  },
+                }),
+                "application/json",
+              ),
+            });
+            const sessionId = init.headers["mcp-session-id"]!;
+            let nextId = 2;
+            const call = (method: string, params: object) =>
+              Effect.gen(function* () {
+                const id = nextId++;
+                const response = yield* httpClient.post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": sessionId,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.text(
+                    JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+                    "application/json",
+                  ),
+                });
+                const text = yield* response.text;
+                const messages = text
+                  .split("\n")
+                  .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+                  .map(
+                    (line) => JSON.parse(line.replace(/^data: /u, "")) as Record<string, unknown>,
+                  );
+                return {
+                  messages,
+                  reply: messages.find((message) => message.id === id) as {
+                    result?: {
+                      tools?: ReadonlyArray<{
+                        name: string;
+                        description?: string;
+                        inputSchema?: unknown;
+                      }>;
+                      structuredContent?: unknown;
+                    };
+                  },
+                };
+              });
+            return { call };
+          });
+
+        // Query the full set of tools an eager HTTP client (Claude Code, Codex, Cursor, OpenCode,
+        // Muse) lists from the real McpHttpServer for this session's capabilities and settings.
+        registerScope("eager-http", "claudeAgent");
+        const eager = yield* rpcSession("eager-http", {});
+        const eagerToolList = (yield* eager.call("tools/list", {})).reply.result?.tools ?? [];
+        const eagerNames = eagerToolList.map((tool) => tool.name);
+        expect(eagerNames.length).toBeGreaterThanOrEqual(80);
+        // Include the five largest tools Antigravity dropped when exposed eagerly.
+        for (const largeTool of [
+          "schedule_task",
+          "t3_thread_launch",
+          "delegate_task",
+          "t3_thread_transfer",
+          "t3_thread_send",
+        ]) {
+          expect(eagerNames).toContain(largeTool);
+        }
+
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const captureFlavor = <E, R>(
+          name: string,
+          makeAdapter: (
+            captured: Array<CapturedMcpRuntimeInput>,
+          ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], E, R>,
+        ) =>
+          Effect.gen(function* () {
+            const captured: Array<CapturedMcpRuntimeInput> = [];
+            const threadId = ThreadId.make(`thread-acp-${name}`);
+            yield* mcpSessions.set({
+              environmentId,
+              threadId,
+              providerSessionId: `session-${name}`,
+              providerInstanceId: ProviderInstanceId.make(name),
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: `Bearer token-${name}`,
+              browserToolsAvailable: true,
+              tools: {
+                fingerprint: "test-tools",
+                servers: [
+                  {
+                    name: "user-http",
+                    transport: { type: "http", url: "http://127.0.0.1:9999/mcp", headers: [] },
+                  },
+                ],
+                disabledSkills: [],
+              },
+            });
+            const adapter = yield* makeAdapter(captured);
+            const modelSelection = {
+              instanceId: ProviderInstanceId.make(name),
+              model: "default",
+            };
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              cwd: process.cwd(),
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            });
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const session = yield* adapter.openSession({
+                  threadId,
+                  providerSessionId: ProviderSessionId.make(`provider-session-${name}`),
+                  modelSelection,
+                  runtimePolicy,
+                });
+                yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+              }),
+            );
+            return captured[0]!;
+          });
+
+        const acpRegistryCatalogMock = Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+          resolve: () => Effect.die("makeRuntime bypassed"),
+        });
+
+        const antigravityInput = yield* captureFlavor("antigravity", (captured) =>
+          makeAntigravityAdapterV2({
+            instanceId: ProviderInstanceId.make("antigravity"),
+            selfInvocation,
+            makeRuntime: makeCapturingRuntime(captured),
+            withProcess: (_stop, task) => task,
+            defaultModel: Effect.undefined,
+          }),
+        );
+        const copilotSettings = yield* decodeAcpRegistrySettings({
+          source: "registry",
+          agentId: "github-copilot-cli",
+        });
+        const copilotInput = yield* captureFlavor("copilot", (captured) =>
+          makeAcpRegistryAdapterV2({
+            instanceId: ProviderInstanceId.make("copilot"),
+            selfInvocation,
+            settings: copilotSettings,
+            environment: {},
+            makeRuntime: makeCapturingRuntime(captured),
+          }).pipe(Effect.provide(acpRegistryCatalogMock)),
+        );
+        const commandCodeSettings = yield* decodeAcpRegistrySettings({
+          source: "local",
+          commandPath: "/usr/local/bin/cmdc",
+          commandArgs: ["acp"],
+        });
+        const commandCodeInput = yield* captureFlavor("command-code", (captured) =>
+          makeAcpRegistryAdapterV2({
+            instanceId: ProviderInstanceId.make("command-code"),
+            selfInvocation,
+            settings: commandCodeSettings,
+            environment: {},
+            makeRuntime: makeCapturingRuntime(captured),
+          }).pipe(Effect.provide(acpRegistryCatalogMock)),
+        );
+        const geminiSettings = yield* decodeAcpRegistrySettings({
+          source: "registry",
+          agentId: "gemini",
+        });
+        const geminiInput = yield* captureFlavor("gemini", (captured) =>
+          makeAcpRegistryAdapterV2({
+            instanceId: ProviderInstanceId.make("gemini"),
+            selfInvocation,
+            settings: geminiSettings,
+            environment: {},
+            makeRuntime: makeCapturingRuntime(captured),
+          }).pipe(Effect.provide(acpRegistryCatalogMock)),
+        );
+        const kiroInput = yield* captureFlavor("kiro", (captured) =>
+          makeKiroAdapterV2({
+            instanceId: ProviderInstanceId.make("kiro"),
+            selfInvocation,
+            settings: { ...KiroDriver.defaultConfig(), binaryPath: "kiro-cli" },
+            environment: {},
+            makeRuntime: makeCapturingRuntime(captured),
+          }),
+        );
+        const grokInput = yield* captureFlavor("grok", (captured) =>
+          makeGrokAdapterV2({
+            instanceId: ProviderInstanceId.make("grok"),
+            selfInvocation,
+            settings: { ...GrokDriver.defaultConfig(), binaryPath: "grok" },
+            environment: {},
+            hostPlatform: "darwin",
+            makeRuntime: makeCapturingRuntime(captured),
+          }),
+        );
+        const fxInput = yield* captureFlavor("fx", (captured) =>
+          makeFxAdapterV2({
+            instanceId: ProviderInstanceId.make("fx"),
+            selfInvocation,
+            settings: { ...FxDriver.defaultConfig(), binaryPath: "fx" },
+            environment: {},
+            makeRuntime: makeCapturingRuntime(captured),
+          }),
+        );
+
+        // Every ACP flavor enables deferred tool exposure across its configured transports
+        // and keeps user MCP servers separate from t3-code's HTTP headers.
+        for (const [label, input, expectsHttp] of [
+          ["antigravity", antigravityInput, true],
+          ["copilot", copilotInput, true],
+          ["command-code", commandCodeInput, true],
+          ["gemini", geminiInput, false],
+          ["kiro", kiroInput, false],
+          ["grok", grokInput, false],
+          ["fx", fxInput, false],
+        ] as const) {
+          const stdioT3 = input.mcpServers?.find((server) => server.name === "t3-code");
+          expect(stdioT3 && "args" in stdioT3 ? stdioT3.args : [], `${label} stdio args`).toContain(
+            "--defer-tools",
+          );
+          if (expectsHttp) {
+            const httpT3 = input.httpMcpServers?.find((server) => server.name === "t3-code");
+            expect(
+              httpT3 && "headers" in httpT3 ? httpT3.headers : [],
+              `${label} http headers`,
+            ).toEqual([
+              { name: "Authorization", value: `Bearer token-${label}` },
+              { name: MCP_TOOL_EXPOSURE_HEADER, value: "deferred" },
+            ]);
+          }
+        }
+
+        // Verify the explicit opt-out still works for a flavor proven to need eager tools.
+        const eagerOptOut = yield* captureFlavor("eager-opt-out", (captured) =>
+          makeAcpAdapterV2({
+            instanceId: ProviderInstanceId.make("eager-opt-out"),
+            selfInvocation,
+            flavor: {
+              driver: ProviderDriverKind.make("antigravity"),
+              capabilities: AcpProviderCapabilitiesV2,
+              mcpOverHttp: true,
+              deferMcpTools: false,
+              makeRuntime: makeCapturingRuntime(captured),
+            },
+          }),
+        );
+        const eagerHttp = eagerOptOut.httpMcpServers?.find((server) => server.name === "t3-code");
+        expect(eagerHttp && "headers" in eagerHttp ? eagerHttp.headers : []).toEqual([
+          { name: "Authorization", value: "Bearer token-eager-opt-out" },
+        ]);
+        const eagerStdio = eagerOptOut.mcpServers?.find((server) => server.name === "t3-code");
+        expect(eagerStdio && "args" in eagerStdio ? eagerStdio.args : []).not.toContain(
+          "--defer-tools",
+        );
+
+        // Deferred HTTP session (Antigravity / Copilot / Command Code): small initial payload,
+        // and every T3 tool becomes listed via tool_search + notifications/tools/list_changed.
+        registerScope("deferred-http", "antigravity");
+        const deferred = yield* rpcSession("deferred-http", {
+          [MCP_TOOL_EXPOSURE_HEADER]: "deferred",
+        });
+        const initialList = yield* deferred.call("tools/list", {});
+        const initialTools = initialList.reply.result?.tools ?? [];
+        const initialNames = initialTools.map((tool) => tool.name).toSorted();
+        expect(initialNames).toEqual([
+          "delegate_task",
+          "orchestrator_capabilities",
+          "task_status",
+          McpToolExposure.TOOL_SEARCH,
+        ]);
+        expect(Buffer.byteLength(JSON.stringify(initialTools), "utf8")).toBeLessThan(
+          ANTIGRAVITY_SAFE_DIRECT_BYTES,
+        );
+
+        for (const target of [
+          "schedule_task",
+          "t3_thread_launch",
+          "t3_thread_transfer",
+          "t3_thread_send",
+        ]) {
+          const searchResult = yield* deferred.call("tools/call", {
+            name: McpToolExposure.TOOL_SEARCH,
+            arguments: { query: target },
+          });
+          expect(
+            searchResult.messages.some(
+              (message) => message.method === "notifications/tools/list_changed",
+            ),
+            `list_changed after searching ${target}`,
+          ).toBe(true);
+        }
+        const afterSearch = yield* deferred.call("tools/list", {});
+        const afterNames = (afterSearch.reply.result?.tools ?? []).map((tool) => tool.name);
+        for (const target of [
+          "delegate_task",
+          "schedule_task",
+          "t3_thread_launch",
+          "t3_thread_transfer",
+          "t3_thread_send",
+        ]) {
+          expect(afterNames).toContain(target);
+        }
+
+        // Verify every T3 tool an eager client sees is reachable either directly or via tool_search.
+        registerScope("deferred-all", "antigravity");
+        const deferredAll = yield* rpcSession("deferred-all", {
+          [MCP_TOOL_EXPOSURE_HEADER]: "deferred",
+        });
+        const listedAll = new Set(
+          ((yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? []).map(
+            (tool) => tool.name,
+          ),
+        );
+        for (const toolName of eagerNames) {
+          if (listedAll.has(toolName)) continue;
+          const searched = yield* deferredAll.call("tools/call", {
+            name: McpToolExposure.TOOL_SEARCH,
+            arguments: { query: toolName },
+          });
+          const returned = (
+            searched.reply.result?.structuredContent as {
+              tools?: ReadonlyArray<{ name: string }>;
+            }
+          )?.tools;
+          expect(
+            returned?.some((entry) => entry.name === toolName),
+            `tool_search did not find ${toolName}`,
+          ).toBe(true);
+        }
+        const finalListed = new Set(
+          ((yield* deferredAll.call("tools/list", {})).reply.result?.tools ?? []).map(
+            (tool) => tool.name,
+          ),
+        );
+        for (const toolName of eagerNames) {
+          expect(finalListed.has(toolName), `${toolName} missing after tool_search`).toBe(true);
+        }
+
+        // Verify the stdio bridge and MCP-over-ACP bridge also expose deferred tools & list_changed
+        // against the real McpHttpServer over HTTP.
+        const { address } = yield* HttpServer.HttpServer.pipe(Effect.provide(appContext));
+        if (!("port" in address)) {
+          return yield* Effect.die("Expected a TCP address for the test MCP HTTP server.");
+        }
+        const liveMcpUrl = `http://127.0.0.1:${address.port}/mcp`;
+
+        registerScope("deferred-stdio", "kiro");
+        const stdioInput = new NodeStream.PassThrough();
+        const stdioOutput: Array<string> = [];
+        const stdioFiber = yield* runAcpMcpStdioBridge({
+          endpoint: liveMcpUrl,
+          authorization: "Bearer deferred-stdio",
+          deferMcpTools: true,
+          input: stdioInput,
+          output: { write: (chunk) => stdioOutput.push(chunk) },
+        }).pipe(Effect.forkChild);
+        stdioInput.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stdio-probe", version: "1.0.0" } } })}\n`,
+        );
+        stdioInput.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`,
+        );
+        stdioInput.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "tool_search", arguments: { query: "schedule_task" } } })}\n`,
+        );
+        stdioInput.end();
+        yield* Fiber.join(stdioFiber);
+        const stdioMessages = stdioOutput.map(
+          (line) =>
+            JSON.parse(line) as {
+              id?: number;
+              method?: string;
+              result?: { tools?: Array<{ name: string }> };
+            },
+        );
+        expect(
+          stdioMessages
+            .find((message) => message.id === 2)
+            ?.result?.tools?.map((tool) => tool.name)
+            .toSorted(),
+        ).toEqual(["delegate_task", "orchestrator_capabilities", "task_status", "tool_search"]);
+        expect(
+          stdioMessages.some((message) => message.method === "notifications/tools/list_changed"),
+        ).toBe(true);
+
+        registerScope("deferred-acp-tunnel", "copilot");
+        const tunnelNotifications: Array<unknown> = [];
+        const tunnel = yield* makeAcpMcpOverAcpBridge({
+          endpoint: liveMcpUrl,
+          authorization: "Bearer deferred-acp-tunnel",
+          deferMcpTools: true,
+          allocateConnectionId: Effect.succeed("conn-1"),
+        });
+        const { connectionId } = yield* tunnel.connect({ serverId: "t3-code" });
+        yield* tunnel.message({
+          connectionId,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "acp-tunnel-probe", version: "1.0.0" },
+          },
+        });
+        const tunnelInitial = (yield* tunnel.message({
+          connectionId,
+          method: "tools/list",
+          params: {},
+        })) as { tools: ReadonlyArray<{ name: string }> };
+        expect(tunnelInitial.tools.map((tool) => tool.name).toSorted()).toEqual([
+          "delegate_task",
+          "orchestrator_capabilities",
+          "task_status",
+          "tool_search",
+        ]);
+        yield* tunnel.message(
+          {
+            connectionId,
+            method: "tools/call",
+            params: { name: "tool_search", arguments: { query: "schedule_task" } },
+          },
+          (notification) =>
+            Effect.sync(() => {
+              tunnelNotifications.push(notification);
+            }),
+        );
+        expect(tunnelNotifications).toContainEqual({
+          connectionId,
+          method: "notifications/tools/list_changed",
+          params: {},
+        });
+        const tunnelAfter = (yield* tunnel.message({
+          connectionId,
+          method: "tools/list",
+          params: {},
+        })) as { tools: ReadonlyArray<{ name: string }> };
+        expect(tunnelAfter.tools.map((tool) => tool.name)).toContain("schedule_task");
+        yield* tunnel.dispose;
+
+        // Non-ACP eager HTTP providers (Claude Code, Codex, Cursor, OpenCode, Muse) receive every
+        // T3 tool directly from McpHttpServer (with Claude/Codex using their native tool search).
+        const claudeOptions = makeClaudeQueryOptions({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
+            model: "claude-opus-5-5",
+          },
+          nativeThreadId: "reachability-claude",
+          resume: false,
+          cwd: null,
+          mcpServers: {
+            "t3-code": {
+              type: "http",
+              url: "http://127.0.0.1/mcp",
+              headers: { Authorization: "Bearer eager-http" },
+            },
+          },
+        });
+        expect(claudeOptions.mcpServers?.["t3-code"]).toBeDefined();
+        const cursorOptions = makeCursorAgentOptions({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("cursor"),
+            model: "default",
+          },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            cwd: process.cwd(),
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+          threadId: ThreadId.make("thread-cursor"),
+          mcpSession: {
+            environmentId,
+            threadId: ThreadId.make("thread-cursor"),
+            providerSessionId: "session-cursor",
+            providerInstanceId: ProviderInstanceId.make("cursor"),
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer eager-http",
+            browserToolsAvailable: true,
+          },
+          platform: "darwin",
+        });
+        expect(cursorOptions.mcpServers?.["t3-code"]).toBeDefined();
+      }),
+    ).pipe(Effect.provide(toolHandlerServices)),
+);
