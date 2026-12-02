@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { DEFAULT_WEBHOOK_PROMPT } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   EnvironmentId,
   AuthOrchestrationReadScope,
@@ -25,6 +26,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     alert: vi.fn(),
     selection: vi.fn(),
     search: vi.fn(),
+    threadLinkMetadata: vi.fn(),
     archive: vi.fn(),
     archivedThreads: [] as ReadonlyArray<{
       id: ThreadId;
@@ -126,6 +128,12 @@ vi.mock("../../state/threads", () => ({
   environmentThreadShells: {
     quietThreadShellAtom: ({ threadId }: { threadId: ThreadId }) =>
       Atom.make(mocks.thread?.id === threadId ? mocks.thread : null),
+  },
+}));
+vi.mock("../../state/orchestration", () => ({
+  orchestrationEnvironment: {
+    threadLinkMetadata: (input: unknown) =>
+      mocks.threadLinkMetadata(input) ?? Atom.make(AsyncResult.success({})),
   },
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
@@ -351,6 +359,7 @@ beforeEach(() => {
   mocks.selectedProjectKey = null;
   mocks.runInputs = [];
   mocks.search.mockReset();
+  mocks.threadLinkMetadata.mockReset();
   mocks.archive.mockReset();
   mocks.archivedThreads = [];
   mocks.selection.mockReset();
@@ -1376,6 +1385,69 @@ describe("review settings", () => {
         prompt: "Read-only review",
         schedule: { type: "webhook" },
         agent: { type: "review" },
+      });
+    });
+
+    it("keeps the default webhook prompt when switching a review back to an agent", async () => {
+      startNewTask();
+      act(() => {
+        updateScheduledTaskEditor(
+          (current) => current && { ...current, draft: { ...current.draft, prompt: "" } },
+          null,
+        );
+      });
+      act(() => button("Select Reviews threads").click());
+      act(() => button("On webhook").click());
+      act(() => button("Select Runs an agent").click());
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      const input = mocks.upsert.mock.lastCall?.[0].input;
+      expect(input).toMatchObject({
+        prompt: DEFAULT_WEBHOOK_PROMPT,
+        schedule: { type: "webhook" },
+      });
+      expect(input).not.toHaveProperty("agent");
+    });
+
+    it("saves an older review target after the picker releases its search result", async () => {
+      const threadId = ThreadId.make("older-target");
+      const projectId = ProjectId.make("project");
+      mocks.thread = {
+        id: threadId,
+        title: "Older target",
+        projectId,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      };
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview(fillRule));
+      act(() =>
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ScheduledTaskReviewThreadPickerRouteScreen />
+          </RegistryContext.Provider>,
+        ),
+      );
+      act(() => button("Older target").click());
+      mocks.thread = null;
+      mocks.threadLinkMetadata.mockReturnValue(
+        Atom.make(AsyncResult.success({ [threadId]: { title: "Older target", projectId } })),
+      );
+      act(() =>
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <SettingsScheduledTaskEditRouteScreen />
+          </RegistryContext.Provider>,
+        ),
+      );
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      expect(mocks.threadLinkMetadata).toHaveBeenLastCalledWith({
+        environmentId: "environment",
+        input: { threadIds: [threadId] },
+      });
+      expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+        agent: { targets: { threadIds: [threadId] } },
       });
     });
   });

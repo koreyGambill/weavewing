@@ -82,6 +82,7 @@ import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentation";
@@ -823,11 +824,10 @@ function ReviewSettingsFields(props: {
   readonly onChangeKind?: (kind: ReviewSettingsDraft["saved"]["kind"]) => void;
   readonly taskProjectId: ProjectId | null;
   readonly threadEventTrigger: boolean;
-  readonly targetThreads: ReadonlyArray<{
-    readonly id: ThreadId;
-    readonly projectId: ProjectId;
-    readonly title: string;
-  }>;
+  readonly targetThreads: ReadonlyMap<
+    ThreadId,
+    { readonly projectId: ProjectId; readonly title: string }
+  >;
   readonly disabled: boolean;
   readonly unavailableMessage: string | null;
   readonly onChange: (update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) => void;
@@ -1014,7 +1014,7 @@ function ReviewSettingsFields(props: {
           }}
         />
         {review.threadIds.map((threadId) => {
-          const thread = props.targetThreads.find((row) => row.id === threadId);
+          const thread = props.targetThreads.get(threadId);
           return (
             <EventThreadRow
               key={threadId}
@@ -1459,7 +1459,29 @@ function TaskForm({
       ? environmentId
       : null,
   );
-  const reviewTargetThreads = [...reviewThreadShells, ...archivedReviewThreads.threads];
+  const reviewTargetThreads = new Map<
+    ThreadId,
+    { readonly projectId: ProjectId; readonly title: string }
+  >(archivedReviewThreads.threads.map((thread) => [thread.id, thread]));
+  for (const thread of reviewThreadShells) reviewTargetThreads.set(thread.id, thread);
+  const missingReviewTargets =
+    draft.task === null && !environmentUnavailable && canReadThreads
+      ? (draft.review?.threadIds ?? []).filter((id) => !reviewTargetThreads.has(id))
+      : [];
+  // Search results may leave the shell when the picker closes.
+  const reviewTargetMetadata = useEnvironmentQuery(
+    missingReviewTargets.length > 0
+      ? orchestrationEnvironment.threadLinkMetadata({
+          environmentId,
+          input: { threadIds: missingReviewTargets },
+        })
+      : null,
+  );
+  for (const id of missingReviewTargets) {
+    const thread = reviewTargetMetadata.data?.[id];
+    if (thread?.projectId != null)
+      reviewTargetThreads.set(id, { title: thread.title, projectId: thread.projectId });
+  }
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1498,9 +1520,7 @@ function TaskForm({
     setDraft((current) => ({
       ...current,
       prompt:
-        mode === "webhook" && !current.review && !current.prompt.trim()
-          ? DEFAULT_WEBHOOK_PROMPT
-          : current.prompt,
+        mode === "webhook" && !current.prompt.trim() ? DEFAULT_WEBHOOK_PROMPT : current.prompt,
       schedule: {
         ...current.schedule,
         mode,
@@ -1687,13 +1707,14 @@ function TaskForm({
       if (
         draft.projectId !== null &&
         agent.targets.threadIds.some(
-          (id) =>
-            reviewTargetThreads.find((thread) => thread.id === id)?.projectId !== draft.projectId,
+          (id) => reviewTargetThreads.get(id)?.projectId !== draft.projectId,
         )
       ) {
         Dialog.alert(
           "Review targets unavailable",
-          "Choose target threads in this task's project, or remove the unavailable selections.",
+          reviewTargetMetadata.isPending
+            ? "Wait for the selected threads to load, then try again."
+            : "Choose target threads in this task's project, or remove the unavailable selections.",
         );
         return;
       }
