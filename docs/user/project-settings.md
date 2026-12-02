@@ -317,16 +317,28 @@ are, and cleanup covers both the default folder and the custom one.
 agent or pull request asks for its own checkout. **T3 worktrees** is the default. **Xwing
 environments** gives each new isolated thread its own Xwing environment instead, and the composer
 offers **Xwing environment** in place of **New worktree**. Delegated tasks with worktree isolation
-and worktree handoffs get an Xwing environment too; a delegated task's environment is held while
-the task runs. Pull request review guides read the pull request in a temporary checkout that is
-removed when the guide is written. A thread whose Xwing environment was archived gets its checkout
-back when it next runs or rewinds; if the environment was deleted, the thread stays put and the
-message names the branch its work is on. **Off** keeps every thread in an existing checkout. Under
+and worktree handoffs get an Xwing environment too. Pull request review guides read the pull
+request in a temporary checkout that is removed when the guide is written. A thread whose Xwing
+environment was archived gets its checkout back when it next runs or rewinds; if the environment
+was deleted, the thread stays put and the message names the branch its work is on. **Off** keeps every thread in an existing checkout. Under
 either of those, the server refuses anything else that would create a T3 worktree, including pull
 request checkouts in a worktree and scheduled tasks that start in a new worktree; under **Off** it
 also refuses delegated worktree isolation, worktree handoffs and review guides. The refusal names
 the setting. You can edit or pause a saved task while
 keeping its worktree settings. To run it, choose an existing checkout or re-enable T3 worktrees.
+
+Weavewing holds each Xwing environment a thread works in, so Xwing's automatic cleanup skips it.
+A thread holds its environment until it settles, and a delegated task holds its environment while
+the task runs. Settling, deleting or moving the thread releases the hold within seconds, or within
+five minutes if Xwing could not be reached, and reopening the thread holds the environment again.
+Xwing counts the release as activity, so it archives the environment only after it has been idle
+for its `maintenance.archive_after_days` setting from then.
+
+Restoring an archived environment, from **Restore environment** or when a thread next runs there,
+reinstalls the dependencies that archiving dropped, and the thread waits until that finishes. If
+the reinstall fails, the environment is still restored: the restore button shows a warning, a
+thread that restored it on its own shows a warning in its next turn, and you run the project's
+install command in the environment yourself.
 
 ## Fast worktree checkout on macOS
 
