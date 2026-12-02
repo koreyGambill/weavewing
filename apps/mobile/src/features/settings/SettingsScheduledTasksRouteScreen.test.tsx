@@ -40,7 +40,11 @@ const { Children, mocks } = vi.hoisted(() => ({
     navigation: { isFocused: () => false, addListener: () => () => {} },
     runInputs: [] as unknown[],
     selectedProjectKey: null as string | null,
-    capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
+    capabilities: {} as {
+      automations?: boolean;
+      automationRunHistory?: boolean;
+      eventTriggers?: boolean;
+    },
     config: null as { environment: { capabilities: object; platform: object } } | null,
     thread: null as {
       id: ThreadId;
@@ -627,6 +631,65 @@ describe("scheduled task batched edits", () => {
   });
 });
 
+describe("event trigger creation", () => {
+  function startNewTask() {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    mocks.capabilities = { eventTriggers: true };
+    mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
+    act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+  }
+
+  it("creates a trigger that follows the run project and the chosen kind", async () => {
+    startNewTask();
+    act(() => button("Event").click());
+    act(() => lastButton("Select When a thread settles").click());
+    act(() => button("Select Moved project").click());
+    await act(async () => button("Create task").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        projectId: "moved",
+        schedule: { type: "event", event: "thread_settled", projectId: "moved" },
+      }),
+    });
+    expect(mocks.upsert.mock.calls[0]?.[0].input).not.toHaveProperty("id");
+  });
+
+  it("offers Event only where the environment runs event triggers", async () => {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+    const offersEvent = () =>
+      Array.from(container.querySelectorAll("button")).some(
+        (element) => element.textContent === "Event",
+      );
+    expect(offersEvent()).toBe(false);
+    startNewTask();
+    expect(offersEvent()).toBe(true);
+    act(() => button("Event").click());
+    mocks.capabilities = {};
+    await act(async () => button("Create task").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Event triggers are not available here",
+      expect.any(String),
+    );
+  });
+
+  it("clears trigger references when the new task moves to another environment", () => {
+    startNewTask();
+    act(() => button("Event").click());
+    act(() => lastButton("Select All projects").click());
+    act(() => button("Select Target").click());
+    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
+      environmentId: "target",
+      draft: { schedule: { mode: "event", event: { followsRunProject: true, threadIds: [] } } },
+    });
+  });
+});
+
 describe("event trigger editing", () => {
   it("saves an untouched event trigger as stored", async () => {
     const schedule = {
@@ -637,6 +700,7 @@ describe("event trigger editing", () => {
     };
     act(() => editEventTask(schedule));
     expect(container.textContent).not.toContain("on the web");
+    expect(container.textContent).not.toContain("Select When a thread settles");
     expect(container.textContent).toContain("project-gone (unavailable)");
     await act(async () => button("Save changes").click());
     expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({

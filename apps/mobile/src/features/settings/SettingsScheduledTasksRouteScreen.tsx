@@ -5,6 +5,7 @@ import {
   MAX_GRANT_SUBAGENTS,
   MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
+  type ScheduledTaskEventKind,
   type StatusState,
 } from "@t3tools/contracts";
 import * as Dialog from "../../components/ui/Dialog";
@@ -92,16 +93,21 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
+  changeDraftEventKind,
   changeDraftProject,
   draftOffersLimits,
+  draftWithResolvedEventTrigger,
   draftWorkspace,
   editDraft,
   editedLimitFields,
   eventTriggerErrors,
+  eventTriggerForNewEnvironment,
+  eventTriggerForRunProject,
   eventTriggerNeedsMultipleProjects,
   eventTriggerThreadScopeChanged,
   grantUpdateFromDraft,
   limitsDraftErrors,
+  newEventTriggerDraft,
   parseIntervalMinutes,
   reviewAgentUpdateFromDraft,
   reviewSettingsEdited,
@@ -448,15 +454,25 @@ function EventThreadRow(props: {
   );
 }
 
-/** The event kind stays as saved; only its filters and timing are edited here. */
+const EVENT_KINDS: ReadonlyArray<ScheduledTaskEventKind> = [
+  "run_ended",
+  "thread_created",
+  "thread_settled",
+  "status_transition",
+];
+
+/** `onChangeKind` is set only for a trigger not saved yet; a saved one keeps its kind. */
 function EventTriggerFields(props: {
   readonly environmentId: EnvironmentId;
+  /** Resolved against the run project, for display. */
   readonly event: EventTriggerDraft;
+  readonly runProjectId: ProjectId | null;
   readonly watchedThreads: ReturnType<typeof useWatchedEventThreads>;
   readonly supportsMultipleProjects: boolean;
   readonly supportsStatusSources: boolean;
   readonly disabled: boolean;
   readonly onChange: (update: (event: EventTriggerDraft) => EventTriggerDraft) => void;
+  readonly onChangeKind: ((kind: ScheduledTaskEventKind) => void) | undefined;
   readonly onAddThreads: () => void;
 }) {
   const { environmentId, event, disabled, onChange } = props;
@@ -507,8 +523,19 @@ function EventTriggerFields(props: {
       <SelectRow
         label="Runs when"
         value={scheduledTaskEventLabel(event.saved)}
-        actions={[]}
-        onSelect={() => {}}
+        actions={
+          disabled || props.onChangeKind === undefined
+            ? []
+            : EVENT_KINDS.map((kind) => ({
+                id: kind,
+                title: scheduledTaskEventLabel({ type: "event", event: kind }),
+                state: kind === event.saved.event ? ("on" as const) : undefined,
+              }))
+        }
+        onSelect={(id) => {
+          const kind = EVENT_KINDS.find((entry) => entry === id);
+          if (kind !== undefined) props.onChangeKind?.(kind);
+        }}
         borderTop
       />
       {statusEvent ? (
@@ -603,7 +630,7 @@ function EventTriggerFields(props: {
             onSelect={(id) =>
               onChange((current) =>
                 toggleEventTriggerProject(
-                  current,
+                  eventTriggerForRunProject(current, props.runProjectId),
                   id === ANY_OPTION ? null : (id as ProjectId),
                   props.supportsMultipleProjects,
                 ),
@@ -1300,7 +1327,12 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                         ...draftForEnvironment(target.environmentId),
                         title: current.draft.title,
                         prompt: current.draft.prompt,
-                        schedule: current.draft.schedule,
+                        schedule: current.draft.schedule.event
+                          ? {
+                              ...current.draft.schedule,
+                              event: eventTriggerForNewEnvironment(current.draft.schedule.event),
+                            }
+                          : current.draft.schedule,
                         enabled: current.draft.enabled,
                         limits: current.draft.limits,
                       },
@@ -1415,6 +1447,12 @@ function TaskForm({
   const supportsMultipleTriggerProjects =
     config?.environment.capabilities.automationTriggerProjects === true;
   const offersLimits = config?.environment.capabilities.automations === true;
+  // Only new tasks become event tasks here; a saved event task keeps the option.
+  const createsEventTrigger = draft.task?.schedule.type !== "event";
+  const offersEvent =
+    draft.schedule.mode === "event" ||
+    !createsEventTrigger ||
+    (draft.task === null && config?.environment.capabilities.eventTriggers === true);
   // No review runner without automations, but edits made before it went away stay undoable.
   const offersReviewSettings = offersLimits || reviewSettingsEdited(draft);
   const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
@@ -1427,7 +1465,7 @@ function TaskForm({
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
-    const draft = withLiveProject(current.draft);
+    const draft = draftWithResolvedEventTrigger(withLiveProject(current.draft));
     const savedWorkspace = draft.task?.workspaceStrategy;
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -1470,6 +1508,21 @@ function TaskForm({
       return;
     }
     const event = draft.schedule.mode === "event" ? draft.schedule.event : undefined;
+    if (event !== undefined && createsEventTrigger) {
+      const livePresentation = appAtomRegistry.get(
+        environmentPresentations.presentationAtom(environmentId),
+      );
+      if (
+        livePresentation?.connection.phase !== "connected" ||
+        livePresentation.serverConfig?.environment.capabilities.eventTriggers !== true
+      ) {
+        Dialog.alert(
+          "Event triggers are not available here",
+          `Reconnect this environment, or update it if it runs an older version of ${APP_BASE_NAME}. You can also pick another schedule.`,
+        );
+        return;
+      }
+    }
     if (event !== undefined && eventTriggerErrors(event).length > 0) {
       Dialog.alert("Invalid event trigger", eventTriggerErrors(event).join("\n"));
       return;
@@ -1912,13 +1965,11 @@ function TaskForm({
                   ? [
                       {
                         value: "webhook" as const,
-                        label: draft.schedule.event === undefined ? "On webhook" : "Webhook",
+                        label: offersEvent ? "Webhook" : "On webhook",
                       },
                     ]
                   : []),
-                ...(draft.schedule.event !== undefined
-                  ? [{ value: "event" as const, label: "Event" }]
-                  : []),
+                ...(offersEvent ? [{ value: "event" as const, label: "Event" }] : []),
               ]}
               selected={draft.schedule.mode}
               onSelect={(mode) => {
@@ -1933,6 +1984,9 @@ function TaskForm({
                   schedule: {
                     ...current.schedule,
                     mode,
+                    ...(mode === "event" && current.schedule.event === undefined
+                      ? { event: newEventTriggerDraft() }
+                      : {}),
                     runAt:
                       mode === "once" && !current.schedule.runAt
                         ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
@@ -2082,12 +2136,18 @@ function TaskForm({
             draft.schedule.event === undefined ? null : (
               <EventTriggerFields
                 environmentId={environmentId}
-                event={draft.schedule.event}
+                event={eventTriggerForRunProject(draft.schedule.event, draft.projectId)}
+                runProjectId={draft.projectId}
                 watchedThreads={watchedThreads}
                 supportsMultipleProjects={supportsMultipleTriggerProjects}
                 supportsStatusSources={config?.environment.capabilities.statusSources === true}
                 disabled={!canOperate || saving || environmentUnavailable}
                 onChange={(update) => setDraft((current) => updateEventTrigger(current, update))}
+                onChangeKind={
+                  createsEventTrigger
+                    ? (kind) => setDraft((current) => changeDraftEventKind(current, kind))
+                    : undefined
+                }
                 onAddThreads={() => navigation.navigate("SettingsScheduledTaskEventThreads")}
               />
             )

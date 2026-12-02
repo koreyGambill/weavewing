@@ -135,9 +135,10 @@ tasks run at most 12 times an hour unless **Limits** sets another number; events
 over it wait for the next hour. A task that runs when a turn ends waits 60 seconds
 per thread by default. Threads a task starts, and its own turns, never trigger it.
 
-On mobile, open an existing event task in **Settings → Scheduled tasks** to edit its
-filters, cooldown, and coalesce time. Use web or desktop to create an event task or
-change which event starts it.
+On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
+then pick what starts it under **Runs when**. Open an existing event task there to
+edit its filters, cooldown, and coalesce time; use web or desktop to change which
+event starts a saved task.
 
 **Limits** caps each run of the task: its cost in dollars, its tokens, how many
 subagents it may start, and runs per hour. In threads the task started, including

@@ -17,6 +17,7 @@ import type {
   ReviewTargets,
   RuntimeMode,
   ScheduledTask,
+  ScheduledTaskEventKind,
   ScheduledTaskEventSchedule,
   ScheduledTaskGrant,
   ScheduledTaskThreadMode,
@@ -84,7 +85,7 @@ export type ScheduleDraft = {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-  /** Set only for a task saved with an event trigger; its event kind stays fixed. */
+  /** Set for a task saved with an event trigger, whose kind stays fixed, or a new event trigger. */
   readonly event?: EventTriggerDraft;
 };
 
@@ -100,7 +101,73 @@ export type EventTriggerDraft = {
   readonly toState: StatusState | "";
   readonly cooldownSeconds: string;
   readonly coalesceSeconds: string;
+  /**
+   * Set on a new trigger until its projects are chosen: it watches the task's own project, so
+   * `projectIds` means nothing until `eventTriggerForRunProject` resolves it.
+   */
+  readonly followsRunProject?: true;
 };
+
+/** A new trigger with web's defaults: it watches the task's own project, any thread. */
+export function newEventTriggerDraft(): EventTriggerDraft {
+  return {
+    ...eventTriggerDraft({ type: "event", event: "run_ended" }),
+    // Empty, so a trigger saved unresolved fails validation instead of matching every project.
+    projectIds: [],
+    followsRunProject: true,
+  };
+}
+
+/** The trigger with a followed run project spelled out; `null` leaves it with no projects. */
+export function eventTriggerForRunProject(
+  event: EventTriggerDraft,
+  runProjectId: ProjectId | null,
+): EventTriggerDraft {
+  if (!event.followsRunProject) return event;
+  const { followsRunProject: _follows, ...rest } = event;
+  return { ...rest, projectIds: runProjectId === null ? [] : [runProjectId] };
+}
+
+/** Resolves the draft's trigger against its run project, ready to validate and save. */
+export function draftWithResolvedEventTrigger(draft: ScheduledTaskDraft): ScheduledTaskDraft {
+  return updateEventTrigger(draft, (event) => eventTriggerForRunProject(event, draft.projectId));
+}
+
+const THREAD_FILTER_DEFAULTS = {
+  projectIds: [],
+  followsRunProject: true,
+  threadIds: [],
+  includeDescendants: false,
+} as const;
+
+/**
+ * Picks another kind for a trigger that is not saved yet; a saved task keeps its kind. Filters
+ * the new kind ignores go back to their defaults, so they never come back unseen.
+ */
+export function changeDraftEventKind(
+  draft: ScheduledTaskDraft,
+  kind: ScheduledTaskEventKind,
+): ScheduledTaskDraft {
+  if (draft.task?.schedule.type === "event") return draft;
+  return updateEventTrigger(draft, (event) => {
+    const toStatus = kind === "status_transition";
+    const fromStatus = event.saved.event === "status_transition";
+    return {
+      ...event,
+      ...(toStatus === fromStatus
+        ? {}
+        : toStatus
+          ? THREAD_FILTER_DEFAULTS
+          : { statusSource: "", toState: "" as const }),
+      saved: { type: "event", event: kind },
+    };
+  });
+}
+
+/** Projects, threads and status sources belong to one environment, so another one starts clear. */
+export function eventTriggerForNewEnvironment(event: EventTriggerDraft): EventTriggerDraft {
+  return { ...event, ...THREAD_FILTER_DEFAULTS, statusSource: "" };
+}
 
 /** A trigger with no project filter matches every project, so it opens as "All projects". */
 export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTriggerDraft {
@@ -722,6 +789,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.filters.map(({ path, op, value }) => [path, op, value]),
     draft.schedule.event
       ? [
+          draft.schedule.event.saved.event,
+          draft.schedule.event.followsRunProject === true,
           draft.schedule.event.projectIds === null
             ? null
             : [...draft.schedule.event.projectIds].sort(),
