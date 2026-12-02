@@ -10592,8 +10592,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? "full_thread_summary"
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
-              // Callers that send no choice cannot be asked again, so they carry messages first.
-              carry: command.contextCarry ?? { mode: "messages" },
+              // Callers that send no choice cannot be asked again, so they carry messages first. A
+              // folder move on the same provider offers no choice, so it carries none.
+              ...(isProviderSwitch ? { carry: command.contextCarry ?? { mode: "messages" } } : {}),
               createdAt: now,
             })
             .pipe(

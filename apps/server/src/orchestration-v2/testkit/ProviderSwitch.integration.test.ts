@@ -4463,6 +4463,8 @@ describe("orchestration v2 provider switching", () => {
               messageId: MessageId.make("message:checkout-change-background-work:next"),
               text: "What did we do before changing folder?",
               attachments: [],
+              // Clients name a carry on every send; only a provider switch takes it.
+              contextCarry: { mode: "whole" },
               dispatchMode: { type: "start_immediately" },
             });
             yield* worker.drain();
@@ -4474,6 +4476,7 @@ describe("orchestration v2 provider switching", () => {
             if (variant !== "rewind") {
               assert.lengthOf(continued.messages, 2);
               assert.equal(continued.contextHandoffs[0]?.strategy, "full_thread_summary");
+              assert.isUndefined(continued.contextHandoffs[0]?.history?.carry);
               assert.include(turns.at(-1)?.text, "Start background agents");
               assert.include(turns.at(-1)?.text, "Background agents started");
             }
