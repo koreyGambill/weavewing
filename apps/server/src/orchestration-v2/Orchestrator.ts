@@ -8823,6 +8823,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
+    // A steer joins the running turn on its own provider, and another provider
+    // could take the message only by restarting that turn and killing whatever
+    // it runs. The message waits for the run to end and starts on its provider.
+    if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
+      const targetRunId = dispatchMode.targetRunId;
+      const target = projection.runs.find((run) => run.id === targetRunId);
+      if (target !== undefined && target.providerInstanceId !== command.modelSelection.instanceId) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =

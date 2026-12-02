@@ -2818,7 +2818,7 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.live("hands completed Grok steering context to earlier queued Codex and later Claude", () =>
+  it.live("hands a completed Grok restart's context to earlier queued Codex and later Claude", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("queued-steer-provider-switch");
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -2939,7 +2939,7 @@ describe("orchestration v2 provider switching", () => {
           Effect.forkScoped,
         );
         yield* dispatch("grok-steer", GROK_MODEL_SELECTION, {
-          type: "steer_active",
+          type: "restart_active",
           targetRunId: beforeSteer.runs[0]!.id,
         });
         const afterSteer = yield* orchestrator.getThreadProjection(queuedThreadId);
@@ -3027,6 +3027,163 @@ describe("orchestration v2 provider switching", () => {
         [projection.runs[0]?.id, projection.runs[1]?.id, projection.runs[2]?.id],
       );
     }),
+  );
+
+  it.live.each(["steer", "auto"] as const)(
+    "queues a %s send that picks another provider until the running command's turn ends",
+    (deliveryIntent) =>
+      Effect.gen(function* () {
+        const key = `switch-during-run-${deliveryIntent}`;
+        const cwd = yield* checkpointWorkspace(key);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const commandItemId = TurnItemId.make(`turn-item:${key}:benchmark`);
+        const switchThreadId = ThreadId.make(`thread:${key}`);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Benchmark finished on Codex" },
+            capturedTurns,
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+            heldRunningToolCall: { id: commandItemId, toolName: "Bash" },
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const projection = yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:${key}:create`),
+            threadId: switchThreadId,
+            projectId: ProjectId.make(`project:${key}`),
+            title: "Provider switch during a run",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          const commandRunning = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn-item.updated" &&
+                event.payload.id === commandItemId &&
+                event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:${key}:benchmark`),
+            threadId: switchThreadId,
+            messageId: MessageId.make(`message:${key}:benchmark`),
+            text: "Run the benchmark",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* Deferred.await(started);
+          yield* Fiber.join(commandRunning);
+          yield* worker.drain();
+          // As the composer sends it while a turn runs.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:${key}:switch`),
+            threadId: switchThreadId,
+            messageId: MessageId.make(`message:${key}:switch`),
+            text: "Continue on Claude",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            deliveryIntent,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          const waiting = yield* orchestrator.getThreadProjection(switchThreadId);
+          assert.deepEqual(
+            waiting.runs.map((run) => [run.providerInstanceId, run.status]),
+            [
+              [CODEX_MODEL_SELECTION.instanceId, "running"],
+              [CLAUDE_MODEL_SELECTION.instanceId, "queued"],
+            ],
+          );
+          assert.deepEqual(
+            waiting.attempts
+              .filter((attempt) => attempt.runId === waiting.runs[0]!.id)
+              .map((attempt) => attempt.status),
+            ["running"],
+          );
+          assert.equal(
+            waiting.turnItems.find((item) => item.id === commandItemId)?.status,
+            "running",
+          );
+          assert.equal(waiting.thread.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+          yield* Deferred.succeed(release, undefined);
+          yield* worker.drain();
+          yield* waitForIdle(switchThreadId);
+          yield* worker.drain();
+          return yield* orchestrator.getThreadProjection(switchThreadId);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: key,
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+        assert.deepEqual(
+          projection.runs.map((run) => [run.providerInstanceId, run.status]),
+          [
+            [CODEX_MODEL_SELECTION.instanceId, "completed"],
+            [CLAUDE_MODEL_SELECTION.instanceId, "completed"],
+          ],
+        );
+        assert.equal(projection.thread.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+        const turns = yield* Ref.get(capturedTurns);
+        assert.deepEqual(
+          turns.map((turn) => turn.driver),
+          [CODEX_DRIVER, CLAUDE_DRIVER],
+        );
+        assert.include(turns[1]!.text, "Benchmark finished on Codex");
+        assert.include(turns[1]!.text, "Continue on Claude");
+        assert.deepEqual(
+          projection.contextHandoffs.map((handoff) => handoff.targetRunId),
+          [projection.runs[1]!.id],
+        );
+      }),
   );
 
   it.live("resumes a queued account switch without requiring a portable handoff", () =>
