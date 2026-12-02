@@ -40,6 +40,7 @@ import { buildExpandedImagePreview, type ExpandedImagePreview } from "./Expanded
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialogThreadAtom } from "./guestShareDialogState";
+import { useComposerDraftStore } from "../../composerDraftStore";
 
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
   return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
@@ -257,9 +258,16 @@ export function GuestPendingMessages({
 
   const resolve = async (guestMessageId: GuestMessageId, decision: "send" | "dismiss") => {
     setBusyIds((ids) => new Set(ids).add(guestMessageId));
+    const contextCarry = useComposerDraftStore.getState().getComposerDraft(threadRef)?.contextCarry;
     await resolveGuestMessage({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, guestMessageId, decision },
+      input: {
+        threadId: threadRef.threadId,
+        guestMessageId,
+        decision,
+        // Approving can switch providers, so it carries what the pending handoff row shows.
+        ...(contextCarry === undefined ? {} : { contextCarry }),
+      },
     });
     setBusyIds((ids) => {
       const next = new Set(ids);

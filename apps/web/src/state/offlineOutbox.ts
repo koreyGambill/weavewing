@@ -53,17 +53,7 @@ const send = async (submission: OfflineSubmission) => {
     input: { ...submission.input, expectedEnvironmentId: submission.serverId },
   });
   if (result._tag === "Success") {
-    const draft = drafts.get(submission.input.commandId);
-    const store = useComposerDraftStore.getState();
-    if (draft && store.getComposerDraft(draft.target) === draft.snapshot)
-      store.clearComposerContent(draft.target, { retainTrackedAnswer: true });
-    const sentContext = submission.input.message.context;
-    if (
-      draft?.snapshot?.trackedAnswer &&
-      (sentContext?.trackedAsk || sentContext?.discussAnswers?.length)
-    ) {
-      clearSentTrackedAnswer(draft.target, draft.snapshot.trackedAnswer);
-    }
+    settleSentDraft(submission);
     return "sent" as const;
   }
   const error = squashAtomCommandFailure(result);
@@ -74,6 +64,26 @@ const send = async (submission: OfflineSubmission) => {
     error: error instanceof Error ? error.message : "The server refused the queued message.",
   };
 };
+
+/**
+ * A delivered submission takes its prompt and carry choice from a draft left as it was queued; a
+ * draft edited while waiting is the user's next message, so it stays.
+ */
+export function settleSentDraft(submission: OfflineSubmission) {
+  const draft = drafts.get(submission.input.commandId);
+  const store = useComposerDraftStore.getState();
+  if (draft && store.getComposerDraft(draft.target) === draft.snapshot) {
+    store.clearComposerContent(draft.target, { retainTrackedAnswer: true });
+    if (submission.input.contextCarry !== undefined) store.setContextCarry(draft.target, null);
+  }
+  const sentContext = submission.input.message.context;
+  if (
+    draft?.snapshot?.trackedAnswer &&
+    (sentContext?.trackedAsk || sentContext?.discussAnswers?.length)
+  ) {
+    clearSentTrackedAnswer(draft.target, draft.snapshot.trackedAnswer);
+  }
+}
 
 const subscriptions = new Map<EnvironmentId, () => void>();
 offlineOutbox.subscribe(() => {

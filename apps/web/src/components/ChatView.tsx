@@ -122,7 +122,7 @@ import {
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
-import { contextCarryForSend, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { ContextCarryMenu } from "./chat/ContextCarryMenu";
 import {
@@ -2586,6 +2586,7 @@ export default function ChatView(props: ChatViewProps) {
     shortcuts: threadLifecycleShortcuts,
   } = useThreadLifecycle({
     environmentId,
+    contextCarry: composerContextCarry,
     routeThreadKey,
     workspaceThreadRef,
     currentRouteThreadKeyRef,
@@ -2644,11 +2645,8 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
   );
   const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
-  const pendingContextCarry = contextCarryForSend({
-    pending: pendingHandoff !== null,
-    chosen: composerContextCarry,
-    capabilities: serverConfig?.environment.capabilities,
-  });
+  // A send with no choice carries the whole conversation; startThreadTurn names it.
+  const pendingContextCarry = pendingHandoff === null ? undefined : composerContextCarry;
   const onContextCarryChange = (carry: OrchestrationV2ContextCarry) =>
     setComposerContextCarry(composerDraftTarget, carry);
   const onContextCarryChangeStable = useStableCallback(onContextCarryChange);

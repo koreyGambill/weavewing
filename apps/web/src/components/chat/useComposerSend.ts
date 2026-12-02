@@ -630,7 +630,6 @@ export function useComposerSend(input: ComposerSendInput) {
         },
         composerDraftTarget,
       );
-      if (contextCarry !== undefined) setComposerContextCarry(composerDraftTarget, null);
       return;
     }
     if (

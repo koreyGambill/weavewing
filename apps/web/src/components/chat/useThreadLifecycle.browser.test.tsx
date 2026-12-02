@@ -107,6 +107,7 @@ function RestoreBranchHarness(props: {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
     environmentId,
+    contextCarry: undefined,
     workspaceThreadRef: props.thread.activeThreadRef,
     currentRouteThreadKeyRef: props.currentRouteThreadKeyRef,
     canOperateThread: true,

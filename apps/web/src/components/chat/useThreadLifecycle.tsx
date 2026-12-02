@@ -23,6 +23,7 @@ import {
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
+  type OrchestrationV2ContextCarry,
 } from "@t3tools/contracts";
 import {
   effectiveSnoozed,
@@ -90,6 +91,8 @@ type LocalDispatchState = ReturnType<typeof useLocalDispatchState>;
 
 interface ThreadLifecycleInput {
   readonly environmentId: EnvironmentId;
+  /** The carry chosen on the pending handoff row, for commands that switch providers. */
+  readonly contextCarry: OrchestrationV2ContextCarry | undefined;
   readonly routeThreadKey: string;
   readonly workspaceThreadRef: ScopedThreadRef;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -588,6 +591,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
                 attachments: [],
               },
               modelSelection: context.selectedModelSelection,
+              ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,
