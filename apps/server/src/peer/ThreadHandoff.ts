@@ -1699,7 +1699,21 @@ const make = Effect.gen(function* () {
             packedRecords === null || landed.records?.sha256 === packedRecords.sha256
               ? null
               : `${label} did not confirm it holds this thread's question cards, checklist and other records as they are here, so this thread stays here.`;
-          const problem = (sent === null ? null : uncovered(sent, landed, label)) ?? recordsProblem;
+          // Workspace and note writes do not move the thread's sequence, which guards the archive,
+          // so the records are read again: an edit made while they travelled stays here.
+          const changedSince =
+            packedRecords === null
+              ? false
+              : yield* recordsJson(thread).pipe(
+                  Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
+                  Effect.orElseSucceed(() => true),
+                );
+          const problem =
+            (sent === null ? null : uncovered(sent, landed, label)) ??
+            recordsProblem ??
+            (changedSince
+              ? `This thread's question cards, checklist, artifacts or notes changed while they were sent, so this thread stays here. Continue it on ${label} again to send the latest.`
+              : null);
           const target = {
             environmentId: input.destination,
             threadId: landed.targetThreadId,

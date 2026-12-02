@@ -907,9 +907,19 @@ const laptopHandoff = (
     yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, access);
     const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
     let lose = options.loseReceipts ?? 0;
+    // Runs once, as the destination receives the thread, as a person editing it then would.
+    const whileReceiving: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const lossy = PeerMcpClient.PeerMcpClient.of({
       call: (input) =>
-        client.call(input).pipe(
+        (input.tool === "t3_thread_handoff_receive"
+          ? Effect.suspend(() => {
+              const effect = whileReceiving.effect;
+              whileReceiving.effect = Effect.void;
+              return effect;
+            })
+          : Effect.void
+        ).pipe(
+          Effect.andThen(client.call(input)),
           Effect.flatMap((answer) => {
             if (input.tool !== "t3_thread_handoff_receive" || lose === 0) {
               return Effect.succeed(answer);
@@ -998,6 +1008,7 @@ const laptopHandoff = (
       .pipe(Effect.orDie);
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
+      whileReceiving,
       workspace: Context.get(context, ThreadWorkspace.ThreadWorkspace),
       notes: Context.get(context, ThreadNotes.ThreadNotes),
       move: (
@@ -1597,6 +1608,27 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const drafted = (yield* workspace.get({ threadId })).questions.find(({ id }) => id === "Q2");
       assert.deepStrictEqual(drafted?.answer?.chosenOptionIds, ["web"]);
       assert.strictEqual(drafted?.state, "open");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when its records change while they are sent", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", []);
+      yield* seedRecords(laptopSide);
+      laptopSide.whileReceiving.effect = laptopSide.workspace
+        .questionAsk({ threadId: sourceThreadId, questions: [{ prompt: "Ship it today?" }] })
+        .pipe(Effect.asVoid, Effect.orDie);
+
+      const moved = yield* laptopSide.move();
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.include(moved.continuation!.notice ?? "", "changed while they were sent");
+      const arrived = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+        threadId: moved.targetThreadId,
+      });
+      assert.strictEqual(arrived.questions.length, 2);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
