@@ -421,7 +421,7 @@ function editEventTask(schedule: ScheduledTask["schedule"]) {
   deliverTask(task);
   startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
 }
-function bindMovedThread() {
+function bindExistingThread(projectId: ProjectId) {
   const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
   if (!editor?.draft.task) throw new Error("Missing task editor");
   const task = {
@@ -432,7 +432,7 @@ function bindMovedThread() {
   mocks.thread = {
     id: task.threadId,
     title: "Bound thread",
-    projectId: ProjectId.make("moved"),
+    projectId,
     modelSelection: task.modelSelection,
   };
   deliverTask(task);
@@ -441,7 +441,7 @@ function bindMovedThread() {
 
 it("uses the moved thread's live checkout when listing base branches", () => {
   act(() => {
-    bindMovedThread();
+    bindExistingThread(ProjectId.make("moved"));
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
         <ScheduledTaskBranchPickerRouteScreen />
@@ -452,7 +452,7 @@ it("uses the moved thread's live checkout when listing base branches", () => {
 });
 
 it("sends a destination reset when switching back to the stored project", async () => {
-  act(bindMovedThread);
+  act(() => bindExistingThread(ProjectId.make("moved")));
   await act(async () => {
     button("Select Project").click();
     button("Save changes").click();
@@ -699,9 +699,14 @@ describe("event trigger creation", () => {
   });
 
   it("lists trigger threads in the bound thread's current project", () => {
-    act(bindMovedThread);
+    act(() => bindExistingThread(ProjectId.make("project")));
     startNewTask();
     act(() => button("Event").click());
+    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.projectId).toBe(
+      "project",
+    );
+    if (mocks.thread === null) throw new Error("Missing bound thread");
+    mocks.thread = { ...mocks.thread, projectId: ProjectId.make("moved") };
     act(() =>
       root.render(
         <RegistryContext.Provider value={appAtomRegistry}>
@@ -714,6 +719,29 @@ describe("event trigger creation", () => {
       projectIds: ["moved"],
     });
     expect(container.textContent).toContain("Bound thread");
+  });
+
+  it("uses the new run project when a trigger project is selected before React commits", async () => {
+    startNewTask({ eventTriggers: true, automationTriggerProjects: true });
+    act(() => button("Event").click());
+    act(() => {
+      button("Select Moved project").click();
+      lastButton("Select Project").click();
+    });
+    await act(async () => button("Create task").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        projectId: "moved",
+        schedule: {
+          type: "event",
+          event: "run_ended",
+          projectId: "moved",
+          projectIds: ["moved", "project"],
+        },
+      }),
+    });
   });
 
   it("refuses multiple trigger projects when the environment loses support before save", async () => {
