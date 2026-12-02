@@ -3185,6 +3185,20 @@ export const layerWithOptions = (
                 yield* releaseStaleSession(live, input.runtimePolicy.runtimeMode);
               }
               const existing = (yield* Ref.get(sessions)).get(key);
+              if (
+                existing !== undefined &&
+                !existing.runtime.providerSession.capabilities.sessions
+                  .supportsRuntimeModeSwitchInSession &&
+                existing.openedRuntimeMode !== input.runtimePolicy.runtimeMode
+              ) {
+                // Reusing it would run this turn at the session's mode rather than the thread's.
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause:
+                    "The agent's session still runs at its previous access level, and reopening it now would end its background work, its open requests or its conversation. Wait for that work to finish, or stop it, and try again.",
+                });
+              }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {

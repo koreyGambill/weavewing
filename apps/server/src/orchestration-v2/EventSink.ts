@@ -10,6 +10,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type RuntimeMode,
   RuntimeRequestId,
   NodeId,
   type ProjectId,
@@ -141,6 +142,8 @@ export interface EventSinkV2Shape {
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
     readonly expectedStatus: OrchestrationV2Run["status"];
+    /** Also refuse, reporting it, when the thread's runtime mode is no longer this one. */
+    readonly expectedThreadRuntimeMode?: RuntimeMode;
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -151,6 +154,7 @@ export interface EventSinkV2Shape {
   }) => Effect.Effect<
     {
       readonly committed: boolean;
+      readonly runtimeModeChanged?: true;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
     },
     EventSinkV2Error
@@ -608,6 +612,19 @@ const layerBase: Layer.Layer<
                 committed: false as const,
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
               };
+            }
+            if (input.expectedThreadRuntimeMode !== undefined) {
+              const thread = yield* sql<{ readonly runtime_mode: string }>`
+                SELECT runtime_mode FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${input.threadId}
+              `;
+              if (thread[0]?.runtime_mode !== input.expectedThreadRuntimeMode) {
+                return {
+                  committed: false as const,
+                  runtimeModeChanged: true as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              }
             }
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;

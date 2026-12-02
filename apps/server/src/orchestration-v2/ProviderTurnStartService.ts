@@ -532,6 +532,7 @@ export const layer: Layer.Layer<
       },
     );
 
+    const RUNTIME_MODE_CHANGED_DURING_START = "runtime-mode-changed-during-start" as const;
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
       input: {
         readonly threadId: ThreadId;
@@ -2199,8 +2200,10 @@ export const layer: Layer.Layer<
         runId: run.id,
         activeAttemptId: attempt.id,
         expectedStatus: "starting",
+        expectedThreadRuntimeMode: projection.thread.runtimeMode,
         events,
       });
+      if (runningWrite.runtimeModeChanged === true) return RUNTIME_MODE_CHANGED_DURING_START;
       if (!runningWrite.committed) {
         return;
       }
@@ -2730,14 +2733,20 @@ export const layer: Layer.Layer<
               (yield* projects
                 .getById(thread.projectId, { includeDeleted: true })
                 .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
-            const providerTurn = yield* cwd === undefined
-              ? start(input, captureStartingRun)
-              : withTurnStartReservation(
-                  fileSystem,
-                  path,
-                  path.resolve(cwd),
-                  withWorkspaceLease(path.resolve(cwd), start(input, captureStartingRun)),
-                );
+            const startOnce =
+              cwd === undefined
+                ? start(input, captureStartingRun)
+                : withTurnStartReservation(
+                    fileSystem,
+                    path,
+                    path.resolve(cwd),
+                    withWorkspaceLease(path.resolve(cwd), start(input, captureStartingRun)),
+                  );
+            let providerTurn = yield* startOnce;
+            // Nothing reached the provider, so starting again resolves the thread's new mode.
+            while (providerTurn === RUNTIME_MODE_CHANGED_DURING_START) {
+              providerTurn = yield* startOnce;
+            }
             if (providerTurn !== undefined) {
               // Run execution owns finalization after the running write. A later
               // failure must not settle a replacement attempt committed by steering.

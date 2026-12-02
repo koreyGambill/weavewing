@@ -3558,3 +3558,41 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
       yield* Deferred.succeed(releaseRefresh, undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+effectIt.effect("starts again under a runtime mode the thread changed to during startup", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
+    const initial = harness.projection();
+    harness.setProjection({
+      ...initial,
+      thread: { ...initial.thread, runtimeMode: "full-access" },
+    });
+    const write = harness.writeIfRunCurrent.getMockImplementation()!;
+    harness.writeIfRunCurrent.mockImplementationOnce(() =>
+      Effect.sync(() => {
+        const projection = harness.projection();
+        harness.setProjection({
+          ...projection,
+          thread: { ...projection.thread, runtimeMode: "approval-required" },
+        });
+        return { committed: false, runtimeModeChanged: true as const, storedEvents: [] };
+      }),
+    );
+    harness.writeIfRunCurrent.mockImplementation(write);
+    yield* Effect.exit(harness.start);
+
+    expect(
+      harness.writeIfRunCurrent.mock.calls.map(([input]) => input.expectedThreadRuntimeMode),
+    ).toEqual(["full-access", "approval-required"]);
+    expect(
+      harness.resolveRuntimePolicy.mock.calls.map(([input]) => input.thread.runtimeMode),
+    ).toEqual(["full-access", "approval-required"]);
+    expect(
+      harness.events.flatMap((event) =>
+        event.type === "run.updated" && event.payload.status === "running"
+          ? [event.payload.runtimeMode]
+          : [],
+      ),
+    ).toEqual(["approval-required"]);
+  }),
+);
