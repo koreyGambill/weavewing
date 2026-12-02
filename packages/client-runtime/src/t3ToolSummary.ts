@@ -404,6 +404,9 @@ export function summarizeT3ToolCalls(
       );
       break;
     }
+    case "thread-question-list":
+      label = phrase("Listed", "list", `questions ${times}`);
+      break;
     case "thread-question-update":
       label = phrase("Updated", "update", quantity(countEntities(entityIds("id")), "question"));
       break;

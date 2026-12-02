@@ -35,7 +35,9 @@ import {
   type ThreadQuestion,
   type ThreadQuestionAskInput,
   type ThreadQuestionDraftInput,
+  type ThreadQuestionListInput,
   type ThreadQuestionUpdateInput,
+  THREAD_QUESTION_LIST_LIMIT,
   type ThreadArtifactAnswerInput,
   type ThreadArtifactSubmitInput,
   listItemNeedsHandoff,
@@ -180,6 +182,14 @@ export class ThreadWorkspace extends Context.Service<
     readonly questionDraft: (
       input: ThreadQuestionDraftInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    /**
+     * The thread's open and deferred questions, or every question with `all`, newest last and
+     * at most `THREAD_QUESTION_LIST_LIMIT` of them; `more` counts the older ones left out.
+     */
+    readonly questionList: (input: ThreadQuestionListInput) => Effect.Effect<
+      { readonly questions: ReadonlyArray<ThreadQuestion>; readonly more: number },
+      ThreadWorkspaceError
+    >;
     /**
      * Marks the waiting questions and open user tasks a user's message took into chat through
      * their cards' Discuss, so they show as discussing until the user changes them again.
@@ -1713,6 +1723,14 @@ const make = Effect.gen(function* () {
         questions.push(question);
       }
       return yield* commitQuestions(current, questions);
+    }, lock.withPermit),
+    questionList: Effect.fn("ThreadWorkspace.questionList")(function* (input) {
+      const { questions } = yield* read(input.threadId);
+      const listed = input.all === true ? questions : questions.filter(isWaiting);
+      return {
+        questions: listed.slice(-THREAD_QUESTION_LIST_LIMIT),
+        more: Math.max(0, listed.length - THREAD_QUESTION_LIST_LIMIT),
+      };
     }, lock.withPermit),
     questionUpdate: Effect.fn("ThreadWorkspace.questionUpdate")(function* (input, by) {
       // A full scan, so an answer already queued is marked sent before a revision can change.

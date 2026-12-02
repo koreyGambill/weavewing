@@ -2833,6 +2833,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__artifact_list",
   "mcp__t3-code__send_to_user",
   "mcp__t3-code__question_ask",
+  "mcp__t3-code__question_list",
   "mcp__t3-code__question_update",
 ];
 

@@ -2127,6 +2127,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "delegate_task",
         "preview_open",
         "question_ask",
+        "question_list",
         "question_update",
         "schedule_task",
       ]);

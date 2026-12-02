@@ -302,6 +302,17 @@ export const ThreadQuestionUpdateInput = Schema.Struct({
   ),
 });
 export type ThreadQuestionUpdateInput = typeof ThreadQuestionUpdateInput.Type;
+/** The most questions one list returns; the largest thread on record held 26. */
+export const THREAD_QUESTION_LIST_LIMIT = 20;
+export const ThreadQuestionListInput = Schema.Struct({
+  threadId: ThreadId,
+  all: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Also list answered, withdrawn and replaced questions.",
+    }),
+  ),
+});
+export type ThreadQuestionListInput = typeof ThreadQuestionListInput.Type;
 export const ThreadQuestionDraftInput = Schema.Struct({
   threadId: ThreadId,
   answers: Schema.Record(
