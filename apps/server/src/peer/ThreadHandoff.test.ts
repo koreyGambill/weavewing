@@ -31,6 +31,7 @@ import {
   SourceControlRepositoryError,
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
+  XwingEnvironmentId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
@@ -62,6 +63,8 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { localRepositoryIdentity } from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -73,6 +76,7 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
 import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
+import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
@@ -138,6 +142,18 @@ const blobCapable = {
   threadHandoffWorkspace: true,
 } as const;
 const historyLink = { blobId: "history-blob", relativeUrl: "/api/handoff-blobs/history-token" };
+const recordsLink = { blobId: "records-blob", relativeUrl: "/api/handoff-blobs/records-token" };
+const blobOf = (
+  link: typeof historyLink,
+  uploads: ReadonlyArray<{ readonly url: string; readonly bytes: Uint8Array }>,
+) => {
+  const upload = uploads.findLast(({ url }) => url === `http://laptop.test${link.relativeUrl}`)!;
+  return {
+    blobId: link.blobId,
+    sizeBytes: upload.bytes.byteLength,
+    sha256: NodeCrypto.createHash("sha256").update(upload.bytes).digest("hex"),
+  };
+};
 
 type ThreadManagementMocks = Partial<
   Pick<
@@ -242,6 +258,26 @@ const layerFor = (options?: {
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
         Layer.mock(NativeSessionTransfer.NativeSessionTransfer)({}),
+        // A thread with no records and no other Xwing environments.
+        Layer.mock(ThreadWorkspace.ThreadWorkspace)({
+          get: ({ threadId }) => Effect.succeed(ThreadWorkspace.emptyWorkspace(threadId)),
+          adopt: () => Effect.succeed("adopted" as const),
+        }),
+        Layer.mock(ThreadNotes.ThreadNotes)({
+          get: ({ threadId }) =>
+            Effect.succeed({
+              threadId,
+              path: "",
+              text: "",
+              revision: null,
+              includeThreadId: true,
+              resumeCommand: null,
+              resumeExplanation: "",
+            }),
+        }),
+        Layer.mock(XwingEnvironmentPull.XwingEnvironmentPull)({
+          collect: () => Effect.succeed(null),
+        }),
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         IdAllocator.layer,
@@ -282,6 +318,61 @@ const layerFor = (options?: {
       ),
     ),
   );
+
+it("counts a sibling repository landed only for its own repository and commits", () => {
+  const blob = { blobId: "b", sizeBytes: 1, sha256: "s" };
+  const repository = (repositoryKey: string, tip: string) => ({
+    name: "app",
+    repositoryKey,
+    tip,
+    branch: "feature",
+    snapshot: false,
+    bundle: blob,
+  });
+  const environmentId = XwingEnvironmentId.make("0970abcd");
+  const sent = [
+    {
+      xwingEnvironmentId: environmentId,
+      number: 970,
+      name: "fold",
+      // Two repositories that share a display name, one sent with newer work.
+      repositories: [
+        repository("example.com/acme/app", "2".repeat(40)),
+        repository("example.com/acme/fork", "3".repeat(40)),
+      ],
+    },
+  ];
+  const pulled = (repositoryKey: string, tip: string) => ({
+    name: "app",
+    status: "pulled" as const,
+    projectId: project.id,
+    branch: "feature",
+    worktreePath: "/home/user/.xwing/envs/40/app",
+    uncommittedEdits: false,
+    repositoryKey,
+    sourceBranch: "feature",
+    tip,
+  });
+  const landed = [
+    {
+      source: { xwingEnvironmentId: environmentId, number: 970, name: "fold" },
+      // An earlier copy of the first repository, and nothing of the second.
+      repositories: [pulled("example.com/acme/app", "1".repeat(40))],
+    },
+  ];
+  expect(ThreadHandoff.siblingsNotLanded(sent, landed)).toEqual(["970/app", "970/app"]);
+  expect(
+    ThreadHandoff.siblingsNotLanded(sent, [
+      {
+        ...landed[0]!,
+        repositories: [
+          pulled("example.com/acme/app", "2".repeat(40)),
+          pulled("example.com/acme/fork", "3".repeat(40)),
+        ],
+      },
+    ]),
+  ).toEqual([]);
+});
 
 it.effect("imports portable dialogue once and fences retries to the sending link", () =>
   Effect.gen(function* () {
@@ -400,11 +491,15 @@ it.effect("archives only after the linked server accepts the conversation", () =
   const archives: OrchestrationV2ServerCommand[] = [];
   const uploads: Array<{ readonly url: string; readonly bytes: Uint8Array }> = [];
   let reachable = false;
+  // The digest the destination answers for, as one holding older records from an earlier
+  // delivery would differ.
+  let holds: "sent" | "older" = "older";
   const remoteThread = ThreadId.make("arrived");
   const conversation = {
     title: source.title,
     history: historyOf(input.messages),
     modelSelection: project.defaultModelSelection,
+    runtimeMode: "approval-required",
   };
   const layer = layerFor({
     peerCapabilities: blobCapable,
@@ -421,25 +516,35 @@ it.effect("archives only after the linked server accepts the conversation", () =
         if (request.tool === "t3_thread_handoff_check") {
           expect(request.arguments).toMatchObject({ projectId: project.id, conversation });
           expect(request.arguments).not.toHaveProperty("workspace");
-          return { accepted: true, history: historyLink } as typeof request.success.Type;
+          return {
+            accepted: true,
+            history: historyLink,
+            records: recordsLink,
+          } as typeof request.success.Type;
         }
         expect(request.tool).toBe("t3_thread_handoff_receive");
         expect(request.arguments).not.toHaveProperty("workspace");
-        // The messages travel only in the upload; the call names them.
+        // The messages and records travel only in uploads; the call names them.
         expect(request.arguments).not.toHaveProperty("conversation.messages");
-        const upload = uploads.at(-1)!;
-        expect(upload.url).toBe(`http://laptop.test${historyLink.relativeUrl}`);
-        expect(JSON.parse(NodeZlib.zstdDecompressSync(upload.bytes).toString("utf8"))).toEqual(
-          input.messages,
-        );
+        const unpacked = (link: typeof historyLink) =>
+          JSON.parse(
+            NodeZlib.zstdDecompressSync(
+              uploads.findLast(({ url }) => url === `http://laptop.test${link.relativeUrl}`)!.bytes,
+            ).toString("utf8"),
+          );
+        expect(unpacked(historyLink)).toEqual(input.messages);
+        expect(unpacked(recordsLink)).toEqual({
+          questions: [],
+          checklist: { items: [], summaryNotes: "", childPreamble: "" },
+          artifacts: [],
+          notes: "",
+          pullRequests: [],
+        });
         expect(request.arguments).toEqual({
           projectId: project.id,
           conversation,
-          history: {
-            blobId: historyLink.blobId,
-            sizeBytes: upload.bytes.byteLength,
-            sha256: NodeCrypto.createHash("sha256").update(upload.bytes).digest("hex"),
-          },
+          history: blobOf(historyLink, uploads),
+          records: blobOf(recordsLink, uploads),
         });
         expect(archives).toEqual([]);
         if (!reachable)
@@ -448,7 +553,26 @@ it.effect("archives only after the linked server accepts the conversation", () =
             message: "Destination unavailable.",
           });
         expect(request.success).toBe(ThreadTransferTarget);
-        return { sequence: 1, targetThreadId: remoteThread } as typeof request.success.Type;
+        const sent = NodeZlib.zstdDecompressSync(
+          uploads.findLast(({ url }) => url === `http://laptop.test${recordsLink.relativeUrl}`)!
+            .bytes,
+        );
+        return {
+          sequence: 1,
+          targetThreadId: remoteThread,
+          records: {
+            sha256:
+              holds === "sent"
+                ? NodeCrypto.createHash("sha256").update(sent).digest("hex")
+                : "0".repeat(64),
+            questions: 0,
+            openQuestions: 0,
+            checklistItems: 0,
+            artifacts: 0,
+            notes: false,
+            pullRequests: 0,
+          },
+        } as typeof request.success.Type;
       }),
   });
   return Effect.gen(function* () {
@@ -468,6 +592,12 @@ it.effect("archives only after the linked server accepts the conversation", () =
     expect(archives).toEqual([]);
 
     reachable = true;
+    const older = yield* handoff.move(request);
+    expect(older.continuation?.sourceArchived).toBe(false);
+    expect(older.continuation?.notice).toContain("did not confirm it holds this thread's");
+    expect(archives).toEqual([]);
+
+    holds = "sent";
     expect(yield* handoff.move(request)).toEqual({
       sequence: 1,
       targetThreadId: remoteThread,
@@ -477,6 +607,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
         threadId: remoteThread,
         sourceArchived: true,
         workspace: null,
+        records: expect.objectContaining({ questions: 0 }),
         notice: "Only the conversation moved. This thread's files stay on this machine.",
       },
     });
@@ -1593,7 +1724,12 @@ it.effect("asks the destination to add the project before handing off to it", ()
           request.tool === "t3_project_list"
             ? { projects: [], nextCursor: null }
             : request.tool === "t3_thread_handoff_check"
-              ? { accepted: true, projectId: ProjectId.make("added"), history: historyLink }
+              ? {
+                  accepted: true,
+                  projectId: ProjectId.make("added"),
+                  history: historyLink,
+                  records: recordsLink,
+                }
               : { sequence: 1, targetThreadId: ThreadId.make("arrived") }
         ) as typeof request.success.Type;
       }),

@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { DEFAULT_WEBHOOK_PROMPT } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   EnvironmentId,
   AuthOrchestrationReadScope,
@@ -25,6 +26,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     alert: vi.fn(),
     selection: vi.fn(),
     search: vi.fn(),
+    threadLinkMetadata: vi.fn(),
     archive: vi.fn(),
     archivedThreads: [] as ReadonlyArray<{
       id: ThreadId;
@@ -40,7 +42,12 @@ const { Children, mocks } = vi.hoisted(() => ({
     navigation: { isFocused: () => false, addListener: () => () => {} },
     runInputs: [] as unknown[],
     selectedProjectKey: null as string | null,
-    capabilities: {} as { automations?: boolean; automationRunHistory?: boolean },
+    capabilities: {} as {
+      automations?: boolean;
+      automationRunHistory?: boolean;
+      eventTriggers?: boolean;
+      automationTriggerProjects?: boolean;
+    },
     config: null as { environment: { capabilities: object; platform: object } } | null,
     thread: null as {
       id: ThreadId;
@@ -123,6 +130,12 @@ vi.mock("../../state/threads", () => ({
       Atom.make(mocks.thread?.id === threadId ? mocks.thread : null),
   },
 }));
+vi.mock("../../state/orchestration", () => ({
+  orchestrationEnvironment: {
+    threadLinkMetadata: (input: unknown) =>
+      mocks.threadLinkMetadata(input) ?? Atom.make(AsyncResult.success({})),
+  },
+}));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "new-rule" }));
 vi.mock("../voice-input/useVoiceInputController", () => ({
@@ -150,14 +163,16 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
 vi.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
     accessibilityLabel,
+    disabled,
     value,
     onValueChange,
   }: {
     accessibilityLabel?: string;
+    disabled?: boolean;
     value: boolean;
     onValueChange: (value: boolean) => void;
   }) => (
-    <button onClick={() => onValueChange(!value)}>
+    <button disabled={disabled} onClick={() => onValueChange(!value)}>
       {accessibilityLabel === "Include forks and delegated threads"
         ? accessibilityLabel
         : "Toggle enabled"}
@@ -344,6 +359,7 @@ beforeEach(() => {
   mocks.selectedProjectKey = null;
   mocks.runInputs = [];
   mocks.search.mockReset();
+  mocks.threadLinkMetadata.mockReset();
   mocks.archive.mockReset();
   mocks.archivedThreads = [];
   mocks.selection.mockReset();
@@ -416,7 +432,7 @@ function editEventTask(schedule: ScheduledTask["schedule"]) {
   deliverTask(task);
   startScheduledTaskEditor({ ...editor, draft: editDraft(task) });
 }
-function bindMovedThread() {
+function bindExistingThread(projectId: ProjectId) {
   const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
   if (!editor?.draft.task) throw new Error("Missing task editor");
   const task = {
@@ -427,7 +443,7 @@ function bindMovedThread() {
   mocks.thread = {
     id: task.threadId,
     title: "Bound thread",
-    projectId: ProjectId.make("moved"),
+    projectId,
     modelSelection: task.modelSelection,
   };
   deliverTask(task);
@@ -436,7 +452,7 @@ function bindMovedThread() {
 
 it("uses the moved thread's live checkout when listing base branches", () => {
   act(() => {
-    bindMovedThread();
+    bindExistingThread(ProjectId.make("moved"));
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
         <ScheduledTaskBranchPickerRouteScreen />
@@ -447,7 +463,7 @@ it("uses the moved thread's live checkout when listing base branches", () => {
 });
 
 it("sends a destination reset when switching back to the stored project", async () => {
-  act(bindMovedThread);
+  act(() => bindExistingThread(ProjectId.make("moved")));
   await act(async () => {
     button("Select Project").click();
     button("Save changes").click();
@@ -627,6 +643,133 @@ describe("scheduled task batched edits", () => {
   });
 });
 
+describe("event trigger creation", () => {
+  function startNewTask(capabilities: typeof mocks.capabilities = { eventTriggers: true }) {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    mocks.capabilities = capabilities;
+    mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
+    act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+  }
+
+  it("creates a trigger that follows the run project and the chosen kind", async () => {
+    startNewTask();
+    act(() => button("Select Event").click());
+    act(() => lastButton("Select When a thread settles").click());
+    act(() => button("Select Moved project").click());
+    await act(async () => button("Create task").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        projectId: "moved",
+        schedule: { type: "event", event: "thread_settled", projectId: "moved" },
+      }),
+    });
+    expect(mocks.upsert.mock.calls[0]?.[0].input).not.toHaveProperty("id");
+  });
+
+  it("offers Event only where the environment runs event triggers", async () => {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+    const offersEvent = () =>
+      Array.from(container.querySelectorAll("button")).some(
+        (element) => element.textContent === "Event" || element.textContent === "Select Event",
+      );
+    expect(offersEvent()).toBe(false);
+    startNewTask();
+    expect(offersEvent()).toBe(true);
+    act(() => button("Select Event").click());
+    mocks.capabilities = {};
+    await act(async () => button("Create task").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Event triggers are not available here",
+      expect.any(String),
+    );
+  });
+
+  it("keeps trigger references cleared when an old menu fires after changing environments", () => {
+    startNewTask();
+    act(() => button("Select Event").click());
+    act(() => lastButton("Select All projects").click());
+    act(() => {
+      button("Select Target").click();
+      lastButton("Select Moved project").click();
+    });
+    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
+      environmentId: "target",
+      draft: {
+        schedule: {
+          mode: "event",
+          event: { followsRunProject: true, projectIds: [], threadIds: [] },
+        },
+      },
+    });
+  });
+
+  it("lists trigger threads in the bound thread's current project", () => {
+    act(() => bindExistingThread(ProjectId.make("project")));
+    startNewTask();
+    act(() => button("Select Event").click());
+    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.projectId).toBe(
+      "project",
+    );
+    if (mocks.thread === null) throw new Error("Missing bound thread");
+    mocks.thread = { ...mocks.thread, projectId: ProjectId.make("moved") };
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ScheduledTaskEventThreadPickerRouteScreen />
+        </RegistryContext.Provider>,
+      ),
+    );
+    expect(mocks.search).toHaveBeenLastCalledWith(["environment"], "", {
+      titlesOnly: true,
+      projectIds: ["moved"],
+    });
+    expect(container.textContent).toContain("Bound thread");
+  });
+
+  it("uses the new run project when a trigger project is selected before React commits", async () => {
+    startNewTask({ eventTriggers: true, automationTriggerProjects: true });
+    act(() => button("Select Event").click());
+    act(() => {
+      button("Select Moved project").click();
+      lastButton("Select Project").click();
+    });
+    await act(async () => button("Create task").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        projectId: "moved",
+        schedule: {
+          type: "event",
+          event: "run_ended",
+          projectId: "moved",
+          projectIds: ["moved", "project"],
+        },
+      }),
+    });
+  });
+
+  it("refuses multiple trigger projects when the environment loses support before save", async () => {
+    startNewTask({ eventTriggers: true, automationTriggerProjects: true });
+    act(() => button("Select Event").click());
+    act(() => lastButton("Select Moved project").click());
+    expect(
+      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.event
+        ?.projectIds,
+    ).toEqual(["project", "moved"]);
+    mocks.capabilities = { eventTriggers: true };
+    await act(async () => button("Create task").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith("One trigger project only", expect.any(String));
+  });
+});
+
 describe("event trigger editing", () => {
   it("saves an untouched event trigger as stored", async () => {
     const schedule = {
@@ -637,6 +780,7 @@ describe("event trigger editing", () => {
     };
     act(() => editEventTask(schedule));
     expect(container.textContent).not.toContain("on the web");
+    expect(container.textContent).not.toContain("Select When a thread settles");
     expect(container.textContent).toContain("project-gone (unavailable)");
     await act(async () => button("Save changes").click());
     expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
@@ -1076,5 +1220,235 @@ describe("review settings", () => {
     act(() => setReview((review) => review));
     expect(container.textContent).toContain("Update it to edit review settings here.");
     expect(container.textContent).not.toContain("Select Store findings only");
+  });
+
+  describe("creating a review", () => {
+    function startNewTask(capabilities: typeof mocks.capabilities = { automations: true }) {
+      const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+      if (!editor) throw new Error("Missing editor");
+      mocks.capabilities = capabilities;
+      mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
+      act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+    }
+    const fillRule = (review: ReviewSettingsDraft) => ({
+      ...review,
+      rules: [{ id: "new-rule", title: "Sample rule", instructions: "Check the sample" }],
+    });
+    const offersAgentChoice = () =>
+      Array.from(container.querySelectorAll("button")).some(
+        (element) => element.textContent === "Select Reviews threads",
+      );
+
+    it("creates a paused context review in the project checkout with no thread", async () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => button("Toggle enabled").click());
+      act(() => button("Select Context use").click());
+      expect(button("Toggle enabled").disabled).toBe(true);
+      act(() => {
+        setReview(fillRule);
+        updateScheduledTaskEditor(
+          (current) => current && { ...current, draft: { ...current.draft, prompt: "" } },
+          null,
+        );
+      });
+      expect(container.textContent).not.toContain("Select Project checkout");
+      expect(container.textContent).not.toContain("Runs per hour");
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      const input = mocks.upsert.mock.lastCall?.[0].input;
+      expect(input).toMatchObject({
+        prompt: "Read-only review",
+        enabled: false,
+        threadId: null,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: "codex", model: "model" },
+        agent: {
+          type: "review",
+          kind: "context-review",
+          rules: [{ id: "new-rule", title: "Sample rule", instructions: "Check the sample" }],
+          targets: DEFAULT_REVIEW_TARGETS,
+          delivery: "thread-or-alert",
+        },
+      });
+      expect(input).not.toHaveProperty("id");
+      expect(input).not.toHaveProperty("grant");
+    });
+
+    it("offers no agent choice where the environment lacks automations", () => {
+      startNewTask({});
+      expect(offersAgentChoice()).toBe(false);
+    });
+
+    it("keeps a saved review's kind with no agent choice", () => {
+      act(() => editReview(agent));
+      expect(container.textContent).toContain("Standards");
+      expect(offersAgentChoice()).toBe(false);
+      expect(container.textContent).not.toContain("Select Context use");
+    });
+
+    it("refuses a review whose first rule is still blank", async () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      await act(async () => button("Create task").click());
+      expect(mocks.upsert).not.toHaveBeenCalled();
+      expect(mocks.alert).toHaveBeenCalledWith(
+        "Invalid review settings",
+        "Rule 1 needs a title.\nRule 1 needs instructions.",
+      );
+    });
+
+    it.each(["capabilities", "connected", "operate access"] as const)(
+      "refuses a new review when the environment loses %s before save",
+      async (loss) => {
+        startNewTask();
+        act(() => button("Select Reviews threads").click());
+        act(() => setReview(fillRule));
+        if (loss === "capabilities") mocks.capabilities = {};
+        else if (loss === "connected") mocks.connected = false;
+        else mocks.canOperate = false;
+        await act(async () => button("Create task").click());
+        expect(mocks.upsert).not.toHaveBeenCalled();
+        if (loss !== "operate access")
+          expect(mocks.alert).toHaveBeenCalledWith(
+            "Review automations are not available here",
+            expect.any(String),
+          );
+      },
+    );
+
+    it("saves an ordinary task again after switching back to an agent", async () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview(fillRule));
+      act(() => button("Select Runs an agent").click());
+      expect(container.textContent).toContain("Select Project checkout");
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      const input = mocks.upsert.mock.lastCall?.[0].input;
+      expect(input).toMatchObject({ prompt: "Prompt", enabled: false });
+      expect(input).not.toHaveProperty("agent");
+    });
+
+    it("clears review threads and drops old review menus when changing environments", () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview((review) => ({ ...review, threadIds: [ThreadId.make("thread-a")] })));
+      act(() => {
+        button("Select Target").click();
+        lastButton("Select Context use").click();
+        lastButton("Select Store findings only").click();
+      });
+      expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
+        environmentId: "target",
+        draft: {
+          projectId: "target-project",
+          workspace: "root",
+          enabled: false,
+          review: { saved: { kind: "standards" }, threadIds: [], delivery: "thread-or-alert" },
+        },
+      });
+    });
+
+    it("keeps a selected target visible and blocks a new review after moving projects", async () => {
+      const threadId = ThreadId.make("review-target");
+      mocks.thread = {
+        id: threadId,
+        title: "Review target",
+        projectId: ProjectId.make("project"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      };
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview((review) => ({ ...fillRule(review), threadIds: [threadId] })));
+      act(() => button("Select Moved project").click());
+      expect(container.textContent).toContain("Outside this task's project");
+      await act(async () => button("Create task").click());
+      expect(mocks.upsert).not.toHaveBeenCalled();
+      expect(mocks.alert).toHaveBeenCalledWith("Review targets unavailable", expect.any(String));
+    });
+
+    it("uses a constant prompt when a new review has a webhook schedule", async () => {
+      startNewTask();
+      act(() => {
+        updateScheduledTaskEditor(
+          (current) => current && { ...current, draft: { ...current.draft, prompt: "" } },
+          null,
+        );
+      });
+      act(() => button("On webhook").click());
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview(fillRule));
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+        prompt: "Read-only review",
+        schedule: { type: "webhook" },
+        agent: { type: "review" },
+      });
+    });
+
+    it("keeps the default webhook prompt when switching a review back to an agent", async () => {
+      startNewTask();
+      act(() => {
+        updateScheduledTaskEditor(
+          (current) => current && { ...current, draft: { ...current.draft, prompt: "" } },
+          null,
+        );
+      });
+      act(() => button("Select Reviews threads").click());
+      act(() => button("On webhook").click());
+      act(() => button("Select Runs an agent").click());
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      const input = mocks.upsert.mock.lastCall?.[0].input;
+      expect(input).toMatchObject({
+        prompt: DEFAULT_WEBHOOK_PROMPT,
+        schedule: { type: "webhook" },
+      });
+      expect(input).not.toHaveProperty("agent");
+    });
+
+    it("saves an older review target after the picker releases its search result", async () => {
+      const threadId = ThreadId.make("older-target");
+      const projectId = ProjectId.make("project");
+      mocks.thread = {
+        id: threadId,
+        title: "Older target",
+        projectId,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      };
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview(fillRule));
+      act(() =>
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ScheduledTaskReviewThreadPickerRouteScreen />
+          </RegistryContext.Provider>,
+        ),
+      );
+      act(() => button("Older target").click());
+      mocks.thread = null;
+      mocks.threadLinkMetadata.mockReturnValue(
+        Atom.make(AsyncResult.success({ [threadId]: { title: "Older target", projectId } })),
+      );
+      act(() =>
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <SettingsScheduledTaskEditRouteScreen />
+          </RegistryContext.Provider>,
+        ),
+      );
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      expect(mocks.threadLinkMetadata).toHaveBeenLastCalledWith({
+        environmentId: "environment",
+        input: { threadIds: [threadId] },
+      });
+      expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+        agent: { targets: { threadIds: [threadId] } },
+      });
+    });
   });
 });

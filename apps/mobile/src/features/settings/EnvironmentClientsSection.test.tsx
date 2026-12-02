@@ -1,11 +1,19 @@
 import { RegistryContext } from "@effect/atom-react";
+import { recordServerClock } from "@t3tools/client-runtime/clock";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
+  AuthAccessReadScope,
   type AuthAccessStreamEvent,
+  AuthAccessWriteScope,
+  type AuthClientSession,
+  type AuthEnvironmentScope,
+  type AuthPairingLink,
   AuthSessionId,
+  AuthStandardClientScopes,
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,23 +31,56 @@ const connection = Atom.make<AsyncResult.AsyncResult<Connection>>(AsyncResult.in
 const oldAccess = Atom.make<AsyncResult.AsyncResult<AuthAccessStreamEvent>>(
   AsyncResult.initial(),
 ).pipe(Atom.keepAlive);
-const mocks = vi.hoisted(() => ({ subscribe: vi.fn() }));
+type SessionGrant = { readonly authenticated: true; readonly permissions: AuthEnvironmentScope[] };
+const sessionState = Atom.make<AsyncResult.AsyncResult<SessionGrant>>(AsyncResult.initial()).pipe(
+  Atom.keepAlive,
+);
+type ConfirmRequest = {
+  readonly title: string;
+  readonly message: string;
+  readonly confirmText: string;
+  onCancel?(): void;
+  onConfirm(): void;
+};
+const mocks = vi.hoisted(() => ({
+  subscribe: vi.fn(),
+  revoke: vi.fn(),
+  confirm: vi.fn<(request: ConfirmRequest) => void>(),
+  alert: vi.fn(),
+  focused: true,
+}));
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+  isAtomCommandInterrupted: () => false,
   environmentConnectionAtom: () => connection,
   followStreamInEnvironment: (_environment: unknown, stream: unknown) => stream,
 }));
 vi.mock("@t3tools/client-runtime/rpc", () => ({ subscribeDynamic: mocks.subscribe }));
 vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: Atom.runtime(Layer.empty) }));
 vi.mock("../../state/auth", () => ({
-  authEnvironment: { accessChanges: () => oldAccess },
+  authEnvironment: {
+    accessChanges: () => oldAccess,
+    revokeClient: {},
+    revokeOtherClients: {},
+    revokePairingLink: {},
+  },
 }));
 vi.mock("../../state/session", () => ({
-  environmentSession: { sessionStateAtom: () => oldAccess },
-  useEnvironmentScope: () => true,
-  useEnvironmentScopeDenied: () => false,
+  environmentSession: { sessionStateAtom: () => sessionState },
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.revoke }));
+vi.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: { accessibilityLabel: string; disabled?: boolean; onPress: () => void }) => (
+    <button aria-label={props.accessibilityLabel} disabled={props.disabled} onClick={props.onPress}>
+      Revoke
+    </button>
+  ),
+}));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
+  useNavigation: () => ({ isFocused: () => mocks.focused }),
+}));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -47,8 +88,15 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/ListActionRow", () => ({
-  ListActionRow: ({ label, onPress }: { label: string; onPress: () => void }) => (
-    <button onClick={onPress}>{label}</button>
+  ListActionRow: (props: {
+    label: string;
+    disabled?: boolean;
+    loading?: boolean;
+    onPress: () => void;
+  }) => (
+    <button disabled={props.disabled || props.loading} onClick={props.onPress}>
+      {props.label}
+    </button>
   ),
 }));
 vi.mock("../../components/StatusPill", () => ({
@@ -127,7 +175,11 @@ it("waits for the new route's access decision and recovers from its denial on th
     await act(() =>
       root.render(
         <RegistryContext.Provider value={registry}>
-          <EnvironmentClientsSection environmentId={EnvironmentId.make("fixture")} connected />
+          <EnvironmentClientsSection
+            environmentId={EnvironmentId.make("fixture")}
+            environmentLabel="Fixture host"
+            connected
+          />
         </RegistryContext.Provider>,
       ),
     );
@@ -147,4 +199,469 @@ it("waits for the new route's access decision and recovers from its denial on th
     await act(() => root.unmount());
     registry.dispose();
   }
+});
+
+const phone: AuthClientSession = {
+  sessionId: AuthSessionId.make("fixture-phone"),
+  subject: "fixture",
+  scopes: ["access:read"],
+  method: "bearer-access-token",
+  client: { deviceType: "mobile" },
+  issuedAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(1),
+  lastConnectedAt: null,
+  connected: true,
+  current: true,
+};
+const desktop: AuthClientSession = {
+  ...phone,
+  sessionId: AuthSessionId.make("fixture-desktop"),
+  client: { deviceType: "desktop", browser: "Safari", os: "macOS", ipAddress: "192.0.2.10" },
+  connected: false,
+  current: false,
+};
+const clientsSnapshot = (
+  clientSessions: ReadonlyArray<AuthClientSession>,
+  pairingLinks: ReadonlyArray<AuthPairingLink> = [],
+): AuthAccessStreamEvent => ({
+  version: 1,
+  revision: 1,
+  type: "snapshot",
+  payload: { pairingLinks, clientSessions },
+});
+const LINK_EXPIRES_MS = Date.parse("2100-01-01T00:00:00.000Z");
+const fullLink: AuthPairingLink = {
+  id: "fixture-link-full",
+  scopes: [],
+  permissions: [...AuthStandardClientScopes],
+  subject: "one-time-token",
+  label: "Fixture invite 192.0.2.20",
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(LINK_EXPIRES_MS),
+};
+const connectLink: AuthPairingLink = {
+  ...fullLink,
+  id: "fixture-link-connect",
+  connectDeviceRequest: { verificationCode: "ABCD-EFGH" },
+};
+const expiredLink: AuthPairingLink = {
+  ...fullLink,
+  id: "fixture-link-expired",
+  expiresAt: DateTime.makeUnsafe(1),
+};
+const grant = (...permissions: AuthEnvironmentScope[]) =>
+  AsyncResult.success<SessionGrant>({ authenticated: true, permissions });
+const revalidating = (...permissions: AuthEnvironmentScope[]) =>
+  AsyncResult.success<SessionGrant>({ authenticated: true, permissions }, { waiting: true });
+
+async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mocks.revoke.mockReset();
+  mocks.confirm.mockReset();
+  mocks.alert.mockReset();
+  mocks.focused = true;
+  mocks.subscribe.mockClear();
+  // Each transport replays its own snapshot, then whatever the test pushes.
+  const later = new Map<RpcSession, PromiseWithResolvers<AuthAccessStreamEvent>>();
+  mocks.subscribe.mockImplementation(
+    (_method: unknown, makeInput: (session: RpcSession) => Effect.Effect<unknown>) => {
+      const transport = current;
+      const next = Promise.withResolvers<AuthAccessStreamEvent>();
+      later.set(transport, next);
+      return Stream.unwrap(
+        makeInput(transport).pipe(
+          Effect.as(
+            Stream.succeed(clientsSnapshot([phone, desktop], pairingLinks)).pipe(
+              Stream.concat(Stream.fromEffect(Effect.promise(() => next.promise))),
+              Stream.concat(Stream.never),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  let current = {} as RpcSession;
+  const connect = (transport: RpcSession) => {
+    current = transport;
+    registry.set(connection, AsyncResult.success([{ phase: "connected" }, Option.some(transport)]));
+  };
+  connect(current);
+  registry.set(sessionState, grant(AuthAccessReadScope, AuthAccessWriteScope));
+  await act(() =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <EnvironmentClientsSection
+          environmentId={EnvironmentId.make("fixture")}
+          environmentLabel="Fixture host"
+          connected
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(() => container.querySelector("button")?.click());
+  await vi.waitFor(() => expect(container.textContent).toContain("Safari on macOS"));
+  const revokeButton = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Revoke Safari on macOS"]');
+  const linkRevokeButtons = () =>
+    container.querySelectorAll<HTMLButtonElement>('button[aria-label$="pairing link"]');
+  const confirmAfter = async (press: () => void): Promise<ConfirmRequest> => {
+    await act(press);
+    const request = mocks.confirm.mock.lastCall?.[0];
+    if (request === undefined) throw new Error("No confirmation was shown.");
+    return request;
+  };
+  const requestRevoke = () => confirmAfter(() => revokeButton()?.click());
+  const requestLinkRevoke = () => confirmAfter(() => linkRevokeButtons()[0]?.click());
+  const signOutButton = () =>
+    [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Sign out everyone else…",
+    ) ?? null;
+  const requestSignOut = () => confirmAfter(() => signOutButton()?.click());
+  return {
+    registry,
+    container,
+    connect,
+    transport: () => current,
+    signOutButton,
+    requestSignOut,
+    revokeButton,
+    requestRevoke,
+    linkRevokeButtons,
+    requestLinkRevoke,
+    push: (event: AuthAccessStreamEvent) => later.get(current)?.resolve(event),
+    [Symbol.asyncDispose]: async () => {
+      await act(() => root.unmount());
+      registry.dispose();
+    },
+  };
+}
+
+it("offers revoke only on another client while this connection may manage access", async () => {
+  await using view = await renderClients();
+  expect(view.revokeButton()).not.toBeNull();
+  expect(view.container.querySelectorAll('button[aria-label^="Revoke"]')).toHaveLength(1);
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  expect(view.revokeButton()).toBeNull();
+
+  await act(() => view.registry.set(sessionState, revalidating(AuthAccessWriteScope)));
+  expect(view.revokeButton()).toBeNull();
+});
+
+it("names the client and environment and sends one revoke for a repeated confirmation", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestRevoke();
+  expect(request.title).toBe("Revoke Safari on macOS?");
+  expect(request.message).toContain("Fixture host");
+  expect(request.message).toContain("must pair again");
+  expect(request.message).not.toContain("fixture-desktop");
+  expect(request.message).not.toContain("192.0.2.10");
+
+  await act(() => {
+    request.onConfirm();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { sessionId: desktop.sessionId },
+  });
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("sends nothing from a confirmation another one replaced", async () => {
+  await using view = await renderClients();
+  const stale = await view.requestRevoke();
+  await view.requestRevoke();
+  await act(() => stale.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("retires a canceled confirmation", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestRevoke();
+  await act(() => {
+    request.onCancel?.();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("blocks another revoke while the first is pending across a list remount", async () => {
+  await using view = await renderClients();
+  const pending = Promise.withResolvers<AsyncResult.AsyncResult<{ revoked: boolean }>>();
+  mocks.revoke
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestRevoke();
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+
+  const toggleList = () => view.container.querySelector("button")?.click();
+  await act(toggleList);
+  expect(view.revokeButton()).toBeNull();
+  await act(toggleList);
+  await vi.waitFor(() => expect(view.revokeButton()?.disabled).toBe(true));
+  await act(() => view.revokeButton()?.click());
+  expect(mocks.confirm).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+
+  await act(() => pending.resolve(AsyncResult.success({ revoked: true })));
+  expect(view.revokeButton()?.disabled).toBe(false);
+  const next = await view.requestRevoke();
+  await act(() => next.onConfirm());
+  expect(mocks.revoke).toHaveBeenCalledTimes(2);
+});
+
+it("sends nothing once the screen loses focus", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  mocks.focused = false;
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing after the connection moves to another route", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  await act(() => view.connect({} as RpcSession));
+  await vi.waitFor(() => expect(view.revokeButton()).not.toBeNull());
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing once the manage grant is gone or unsettled", async () => {
+  await using view = await renderClients();
+  const lost = await view.requestRevoke();
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  await act(() => lost.onConfirm());
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
+  const unsettled = await view.requestRevoke();
+  await act(() => view.registry.set(sessionState, revalidating(AuthAccessWriteScope)));
+  await act(() => unsettled.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing when the client left the list", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  await act(() =>
+    view.push({
+      version: 1,
+      revision: 2,
+      type: "clientRemoved",
+      payload: { sessionId: desktop.sessionId },
+    }),
+  );
+  await vi.waitFor(() => expect(view.container.textContent).not.toContain("Safari on macOS"));
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing when the chosen client is now this device", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  await act(() => view.push(clientsSnapshot([{ ...desktop, current: true }])));
+  await vi.waitFor(() => expect(view.revokeButton()).toBeNull());
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("reports a failed revoke with neutral copy", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("private detail"))));
+  const request = await view.requestRevoke();
+  await act(() => request.onConfirm());
+  await vi.waitFor(() =>
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Could not revoke access",
+      "Check the client list and try again.",
+    ),
+  );
+  expect(view.revokeButton()?.disabled).toBe(false);
+});
+
+it("reads clients and unused links through one access subscription, leaving Connect requests to their prompt", async () => {
+  await using view = await renderClients([connectLink, expiredLink, fullLink]);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+  expect(view.container.textContent).toContain("Full access");
+  expect(view.linkRevokeButtons()).toHaveLength(1);
+  expect(view.container.textContent).not.toContain("Fixture invite");
+  expect(view.container.textContent).not.toContain("fixture-link");
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  expect(view.linkRevokeButtons()).toHaveLength(0);
+  expect(view.container.textContent).toContain("Full access");
+});
+
+it("revokes the exact unused link once per confirmation without naming its label", async () => {
+  await using view = await renderClients([fullLink]);
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestLinkRevoke();
+  expect(request.title).toBe("Revoke this pairing link?");
+  expect(request.message).toContain("Fixture host");
+  expect(request.message).not.toContain("Fixture invite");
+  expect(request.message).not.toContain("192.0.2.20");
+
+  await act(() => {
+    request.onConfirm();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { id: fullLink.id },
+  });
+});
+
+it.each([
+  ["a Connect request", connectLink],
+  ["a proof-bound Connect credential", { ...fullLink, subject: "cloud-connect" }],
+  ["an internal startup credential", { ...fullLink, subject: "administrative-bootstrap" }],
+])("sends no link revoke when the selected link is replaced by %s", async (_name, replacement) => {
+  await using view = await renderClients([fullLink]);
+  const request = await view.requestLinkRevoke();
+  await act(() =>
+    view.push({
+      version: 1,
+      revision: 2,
+      type: "pairingLinkUpserted",
+      payload: { ...replacement, id: fullLink.id },
+    }),
+  );
+  await vi.waitFor(() => expect(view.linkRevokeButtons()).toHaveLength(0));
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends no link revoke once the link expired or the manage grant is gone", async () => {
+  await using view = await renderClients([fullLink]);
+  const lost = await view.requestLinkRevoke();
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  await act(() => lost.onConfirm());
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
+  const expired = await view.requestLinkRevoke();
+  const localNow = LINK_EXPIRES_MS - 60_000;
+  using _now = vi.spyOn(Date, "now").mockReturnValue(localNow);
+  const environmentId = EnvironmentId.make("fixture");
+  recordServerClock(environmentId, {
+    serverTimeMs: LINK_EXPIRES_MS,
+    requestedAtMs: localNow,
+    receivedAtMs: localNow,
+  });
+  using _clock = {
+    [Symbol.dispose]: () =>
+      recordServerClock(environmentId, {
+        serverTimeMs: undefined,
+        requestedAtMs: localNow,
+        receivedAtMs: localNow,
+      }),
+  };
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  await act(() => expired.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("offers to sign everyone else out only with a settled manage grant and another client", async () => {
+  await using view = await renderClients();
+  expect(view.signOutButton()).not.toBeNull();
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  expect(view.signOutButton()).toBeNull();
+  await act(() => view.registry.set(sessionState, revalidating(AuthAccessWriteScope)));
+  expect(view.signOutButton()).toBeNull();
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
+  await act(() => view.push(clientsSnapshot([phone])));
+  await vi.waitFor(() => expect(view.container.textContent).not.toContain("Safari on macOS"));
+  expect(view.signOutButton()).toBeNull();
+});
+
+it("always confirms signing everyone else out, says what it leaves open, and sends once", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.success(1));
+  const canceled = await view.requestSignOut();
+  expect(canceled.title).toBe("Sign out everyone else?");
+  expect(canceled.confirmText).toBe("Sign out");
+  expect(canceled.message).toContain("Fixture host");
+  expect(canceled.message).toContain("This device stays signed in");
+  expect(canceled.message).toContain("unused pairing links still work");
+  expect(canceled.message).toContain("Check Require approval for new devices on the host");
+  await act(() => {
+    canceled.onCancel?.();
+    canceled.onConfirm();
+  });
+  expect(mocks.revoke).not.toHaveBeenCalled();
+
+  const request = await view.requestSignOut();
+  await act(() => {
+    request.onConfirm();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { transport: view.transport() },
+  });
+});
+
+it("holds one sign-out per environment across a list remount and blocks client revokes meanwhile", async () => {
+  await using view = await renderClients();
+  const pending = Promise.withResolvers<AsyncResult.AsyncResult<number>>();
+  mocks.revoke.mockReturnValueOnce(pending.promise);
+  const request = await view.requestSignOut();
+  await act(() => request.onConfirm());
+
+  const toggleList = () => view.container.querySelector("button")?.click();
+  await act(toggleList);
+  await act(toggleList);
+  await vi.waitFor(() => expect(view.signOutButton()?.disabled).toBe(true));
+  expect(view.revokeButton()?.disabled).toBe(true);
+  await act(() => view.signOutButton()?.click());
+  await act(() => view.revokeButton()?.click());
+  expect(mocks.confirm).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+
+  await act(() => pending.resolve(AsyncResult.success(1)));
+  expect(view.signOutButton()?.disabled).toBe(false);
+});
+
+it("sends no sign-out after the route is replaced, focus is lost, or nobody else is left", async () => {
+  await using view = await renderClients();
+  const replaced = await view.requestSignOut();
+  await act(() => view.connect({} as RpcSession));
+  await vi.waitFor(() => expect(view.signOutButton()).not.toBeNull());
+  await act(() => replaced.onConfirm());
+
+  const unfocused = await view.requestSignOut();
+  mocks.focused = false;
+  await act(() => unfocused.onConfirm());
+  mocks.focused = true;
+
+  const alone = await view.requestSignOut();
+  await act(() => view.push(clientsSnapshot([phone])));
+  await vi.waitFor(() => expect(view.signOutButton()).toBeNull());
+  await act(() => alone.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("reports a failed sign-out with neutral copy", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("private detail"))));
+  const request = await view.requestSignOut();
+  await act(() => request.onConfirm());
+  await vi.waitFor(() =>
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Could not sign out the other clients",
+      "Check the client list and try again.",
+    ),
+  );
+  expect(view.signOutButton()?.disabled).toBe(false);
 });

@@ -5,6 +5,7 @@ import {
   MAX_GRANT_SUBAGENTS,
   MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
+  ScheduledTaskEventKind,
   type StatusState,
 } from "@t3tools/contracts";
 import * as Dialog from "../../components/ui/Dialog";
@@ -27,6 +28,7 @@ import type {
   ScheduledTaskReviewAgent,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -80,6 +82,7 @@ import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentation";
@@ -92,18 +95,27 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
+  changeDraftAgent,
+  changeDraftEventKind,
   changeDraftProject,
+  changeNewReviewKind,
   draftOffersLimits,
+  draftWithResolvedEventTrigger,
   draftWorkspace,
   editDraft,
   editedLimitFields,
   eventTriggerErrors,
+  eventTriggerForNewEnvironment,
+  eventTriggerForRunProject,
   eventTriggerNeedsMultipleProjects,
   eventTriggerThreadScopeChanged,
   grantUpdateFromDraft,
   limitsDraftErrors,
+  newEventTriggerDraft,
+  newReviewAgentFromDraft,
   parseIntervalMinutes,
   reviewAgentUpdateFromDraft,
+  reviewForNewEnvironment,
   reviewSettingsEdited,
   reviewSettingsErrors,
   scheduledTaskDefaultModel,
@@ -158,6 +170,11 @@ const DAYS = [
   { index: 6, label: "Sat" },
   { index: 0, label: "Sun" },
 ] as const;
+
+// Reviews never read the prompt, but every stored task needs one.
+const REVIEW_PROMPT = "Read-only review";
+
+const AGENT_LABELS = { turn: "Runs an agent", review: "Reviews threads" } as const;
 
 const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: "New thread each run",
@@ -448,15 +465,19 @@ function EventThreadRow(props: {
   );
 }
 
-/** The event kind stays as saved; only its filters and timing are edited here. */
+/** `onChangeKind` is set only for a trigger not saved yet; a saved one keeps its kind. */
 function EventTriggerFields(props: {
   readonly environmentId: EnvironmentId;
+  /** Resolved against the run project, for display. */
   readonly event: EventTriggerDraft;
   readonly watchedThreads: ReturnType<typeof useWatchedEventThreads>;
   readonly supportsMultipleProjects: boolean;
   readonly supportsStatusSources: boolean;
   readonly disabled: boolean;
-  readonly onChange: (update: (event: EventTriggerDraft) => EventTriggerDraft) => void;
+  readonly onChange: (
+    update: (event: EventTriggerDraft, runProjectId: ProjectId | null) => EventTriggerDraft,
+  ) => void;
+  readonly onChangeKind: ((kind: ScheduledTaskEventKind) => void) | undefined;
   readonly onAddThreads: () => void;
 }) {
   const { environmentId, event, disabled, onChange } = props;
@@ -507,8 +528,19 @@ function EventTriggerFields(props: {
       <SelectRow
         label="Runs when"
         value={scheduledTaskEventLabel(event.saved)}
-        actions={[]}
-        onSelect={() => {}}
+        actions={
+          disabled || props.onChangeKind === undefined
+            ? []
+            : ScheduledTaskEventKind.literals.map((kind) => ({
+                id: kind,
+                title: scheduledTaskEventLabel({ type: "event", event: kind }),
+                state: kind === event.saved.event ? ("on" as const) : undefined,
+              }))
+        }
+        onSelect={(id) => {
+          const kind = ScheduledTaskEventKind.literals.find((entry) => entry === id);
+          if (kind !== undefined) props.onChangeKind?.(kind);
+        }}
         borderTop
       />
       {statusEvent ? (
@@ -601,9 +633,9 @@ function EventTriggerFields(props: {
                   ]
             }
             onSelect={(id) =>
-              onChange((current) =>
+              onChange((current, runProjectId) =>
                 toggleEventTriggerProject(
-                  current,
+                  eventTriggerForRunProject(current, runProjectId),
                   id === ANY_OPTION ? null : (id as ProjectId),
                   props.supportsMultipleProjects,
                 ),
@@ -785,13 +817,17 @@ function reviewDeliveryLabel(
   return kind === "context-review" ? "Propose in Workspace" : "Tell the thread";
 }
 
-/** The review kind stays as saved; its rules, sources, targets and delivery are edited here. */
+/** A saved review keeps its kind; its rules, sources, targets and delivery are edited here. */
 function ReviewSettingsFields(props: {
-  readonly environmentId: EnvironmentId;
   readonly review: ReviewSettingsDraft;
+  /** Set while the review is not saved yet, so its kind can still change. */
+  readonly onChangeKind?: (kind: ReviewSettingsDraft["saved"]["kind"]) => void;
   readonly taskProjectId: ProjectId | null;
   readonly threadEventTrigger: boolean;
-  readonly connected: boolean;
+  readonly targetThreads: ReadonlyMap<
+    ThreadId,
+    { readonly projectId: ProjectId; readonly title: string }
+  >;
   readonly disabled: boolean;
   readonly unavailableMessage: string | null;
   readonly onChange: (update: (review: ReviewSettingsDraft) => ReviewSettingsDraft) => void;
@@ -799,13 +835,6 @@ function ReviewSettingsFields(props: {
 }) {
   const { review, disabled, onChange } = props;
   const kind = review.saved.kind;
-  const threads = useWatchedEventThreads(props.environmentId, review.threadIds);
-  const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
-  const archive = useScheduledTaskArchivedThreads(
-    props.connected && canRead && threads.length < review.threadIds.length
-      ? props.environmentId
-      : null,
-  );
   const errors = reviewSettingsErrors(review);
   const setRule = (id: string, field: "title" | "instructions", value: string) =>
     onChange((current) => ({
@@ -826,8 +855,18 @@ function ReviewSettingsFields(props: {
         <SelectRow
           label="Reviews"
           value={REVIEW_KIND_LABELS[kind]}
-          actions={[]}
-          onSelect={() => {}}
+          actions={
+            disabled || props.onChangeKind === undefined
+              ? []
+              : (["standards", "context-review"] as const).map((option) => ({
+                  id: option,
+                  title: REVIEW_KIND_LABELS[option],
+                  state: option === kind ? ("on" as const) : undefined,
+                }))
+          }
+          onSelect={(id) => {
+            if (id === "standards" || id === "context-review") props.onChangeKind?.(id);
+          }}
         />
         <SelectRow
           label="Findings go to"
@@ -975,9 +1014,7 @@ function ReviewSettingsFields(props: {
           }}
         />
         {review.threadIds.map((threadId) => {
-          const thread =
-            threads.find((row) => row.id === threadId) ??
-            archive.threads.find((row) => row.id === threadId);
+          const thread = props.targetThreads.get(threadId);
           return (
             <EventThreadRow
               key={threadId}
@@ -1300,9 +1337,20 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                         ...draftForEnvironment(target.environmentId),
                         title: current.draft.title,
                         prompt: current.draft.prompt,
-                        schedule: current.draft.schedule,
+                        schedule: current.draft.schedule.event
+                          ? {
+                              ...current.draft.schedule,
+                              event: eventTriggerForNewEnvironment(current.draft.schedule.event),
+                            }
+                          : current.draft.schedule,
                         enabled: current.draft.enabled,
                         limits: current.draft.limits,
+                        ...(current.draft.review
+                          ? {
+                              workspace: "root" as const,
+                              review: reviewForNewEnvironment(current.draft.review),
+                            }
+                          : {}),
                       },
                     },
               );
@@ -1401,6 +1449,39 @@ function TaskForm({
   const environmentUnavailable = !availableTargets.some(
     (target) => target.environmentId === environmentId,
   );
+  const canReadThreads = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const reviewThreadShells = useWatchedEventThreads(environmentId, draft.review?.threadIds);
+  const archivedReviewThreads = useScheduledTaskArchivedThreads(
+    !environmentUnavailable &&
+      canReadThreads &&
+      draft.review &&
+      reviewThreadShells.length < draft.review.threadIds.length
+      ? environmentId
+      : null,
+  );
+  const reviewTargetThreads = new Map<
+    ThreadId,
+    { readonly projectId: ProjectId; readonly title: string }
+  >(archivedReviewThreads.threads.map((thread) => [thread.id, thread]));
+  for (const thread of reviewThreadShells) reviewTargetThreads.set(thread.id, thread);
+  const missingReviewTargets =
+    draft.task === null && !environmentUnavailable && canReadThreads
+      ? (draft.review?.threadIds ?? []).filter((id) => !reviewTargetThreads.has(id))
+      : [];
+  // Search results may leave the shell when the picker closes.
+  const reviewTargetMetadata = useEnvironmentQuery(
+    missingReviewTargets.length > 0
+      ? orchestrationEnvironment.threadLinkMetadata({
+          environmentId,
+          input: { threadIds: missingReviewTargets },
+        })
+      : null,
+  );
+  for (const id of missingReviewTargets) {
+    const thread = reviewTargetMetadata.data?.[id];
+    if (thread?.projectId != null)
+      reviewTargetThreads.set(id, { title: thread.title, projectId: thread.projectId });
+  }
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1415,8 +1496,48 @@ function TaskForm({
   const supportsMultipleTriggerProjects =
     config?.environment.capabilities.automationTriggerProjects === true;
   const offersLimits = config?.environment.capabilities.automations === true;
+  // Only new tasks become event tasks here; a saved event task keeps the option.
+  const createsEventTrigger = draft.task?.schedule.type !== "event";
+  const offersEvent =
+    draft.schedule.mode === "event" ||
+    !createsEventTrigger ||
+    (draft.task === null && config?.environment.capabilities.eventTriggers === true);
+  const scheduleOptions = [
+    { value: "fixed_time" as const, label: "At a time" },
+    // Older servers reject one-time schedules on save.
+    ...(offersOnce || draft.schedule.mode === "once"
+      ? [{ value: "once" as const, label: "Once" }]
+      : []),
+    { value: "interval" as const, label: "Interval" },
+    ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
+      ? [{ value: "webhook" as const, label: "On webhook" }]
+      : []),
+    ...(offersEvent ? [{ value: "event" as const, label: "Event" }] : []),
+  ];
+  const selectScheduleMode = (mode: Draft["schedule"]["mode"]) => {
+    setTimePickerOpen(false);
+    setRunAtPicker(null);
+    setDraft((current) => ({
+      ...current,
+      prompt:
+        mode === "webhook" && !current.prompt.trim() ? DEFAULT_WEBHOOK_PROMPT : current.prompt,
+      schedule: {
+        ...current.schedule,
+        mode,
+        ...(mode === "event" && current.schedule.event === undefined
+          ? { event: newEventTriggerDraft() }
+          : {}),
+        runAt:
+          mode === "once" && !current.schedule.runAt
+            ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
+            : current.schedule.runAt,
+      },
+    }));
+  };
   // No review runner without automations, but edits made before it went away stay undoable.
   const offersReviewSettings = offersLimits || reviewSettingsEdited(draft);
+  const offersAgentChoice = draft.task === null && (offersLimits || draft.review !== undefined);
+  const newContextReview = draft.task === null && draft.review?.saved.kind === "context-review";
   const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
   const subagentModels = grantTask?.grant?.subagents?.models ?? [];
   const worktreeProvider = config?.settings?.worktreeProvider ?? "t3";
@@ -1427,7 +1548,7 @@ function TaskForm({
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
-    const draft = withLiveProject(current.draft);
+    const draft = draftWithResolvedEventTrigger(withLiveProject(current.draft));
     const savedWorkspace = draft.task?.workspaceStrategy;
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -1470,6 +1591,23 @@ function TaskForm({
       return;
     }
     const event = draft.schedule.mode === "event" ? draft.schedule.event : undefined;
+    const eventPresentation =
+      event === undefined
+        ? null
+        : appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId));
+    const liveEventCapabilities = eventPresentation?.serverConfig?.environment.capabilities;
+    if (
+      event !== undefined &&
+      createsEventTrigger &&
+      (eventPresentation?.connection.phase !== "connected" ||
+        liveEventCapabilities?.eventTriggers !== true)
+    ) {
+      Dialog.alert(
+        "Event triggers are not available here",
+        `Reconnect this environment, or update it if it runs an older version of ${APP_BASE_NAME}. You can also pick another schedule.`,
+      );
+      return;
+    }
     if (event !== undefined && eventTriggerErrors(event).length > 0) {
       Dialog.alert("Invalid event trigger", eventTriggerErrors(event).join("\n"));
       return;
@@ -1495,7 +1633,7 @@ function TaskForm({
     }
     if (
       event !== undefined &&
-      !supportsMultipleTriggerProjects &&
+      liveEventCapabilities?.automationTriggerProjects !== true &&
       eventTriggerNeedsMultipleProjects(event)
     ) {
       Dialog.alert(
@@ -1541,7 +1679,47 @@ function TaskForm({
       }
     }
     let reviewAgent: ScheduledTaskReviewAgent | undefined;
-    if (reviewSettingsEdited(draft)) {
+    if (draft.task === null && draft.review) {
+      const livePresentation = appAtomRegistry.get(
+        environmentPresentations.presentationAtom(environmentId),
+      );
+      if (
+        livePresentation?.connection.phase !== "connected" ||
+        livePresentation.serverConfig?.environment.capabilities.automations !== true
+      ) {
+        Dialog.alert(
+          "Review automations are not available here",
+          `Reconnect this environment, or update it if it runs an older version of ${APP_BASE_NAME}. You can also make the task run an agent.`,
+        );
+        return;
+      }
+      const reviewErrors = reviewSettingsErrors(draft.review);
+      const agent = newReviewAgentFromDraft(draft.review);
+      if (reviewErrors.length > 0 || !agent) {
+        Dialog.alert(
+          "Invalid review settings",
+          reviewErrors.length > 0
+            ? reviewErrors.map((error) => error.message).join("\n")
+            : "Check the rules and instruction files, then try again.",
+        );
+        return;
+      }
+      if (
+        draft.projectId !== null &&
+        agent.targets.threadIds.some(
+          (id) => reviewTargetThreads.get(id)?.projectId !== draft.projectId,
+        )
+      ) {
+        Dialog.alert(
+          "Review targets unavailable",
+          reviewTargetMetadata.isPending
+            ? "Wait for the selected threads to load, then try again."
+            : "Choose target threads in this task's project, or remove the unavailable selections.",
+        );
+        return;
+      }
+      reviewAgent = agent;
+    } else if (reviewSettingsEdited(draft)) {
       // The subscription remains open after delivering a successful task list.
       if (!AsyncResult.isSuccess(taskResult)) {
         Dialog.alert(
@@ -1600,7 +1778,7 @@ function TaskForm({
     }
     if (
       !draft.title.trim() ||
-      !draft.prompt.trim() ||
+      (!draft.prompt.trim() && !draft.review) ||
       !draft.projectId ||
       !draft.modelSelection ||
       !schedule ||
@@ -1609,7 +1787,9 @@ function TaskForm({
     ) {
       Dialog.alert(
         "Incomplete task",
-        "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
+        draft.review
+          ? "Add a name, project, model, and valid schedule."
+          : "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
       );
       return;
     }
@@ -1622,11 +1802,12 @@ function TaskForm({
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
-      prompt: draft.prompt.trim(),
+      prompt:
+        draft.task === null && draft.review ? REVIEW_PROMPT : draft.prompt.trim() || REVIEW_PROMPT,
       projectId: draft.projectId,
       modelSelection: withImplicitFastModeSelection(draft.modelSelection, config?.providers ?? []),
       schedule,
-      enabled: draft.enabled,
+      enabled: draft.enabled && !(draft.task === null && reviewAgent?.kind === "context-review"),
       threadId: draft.threadId,
       ...(draft.task !== null && draft.detachFromThread ? { detachFromThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
@@ -1718,10 +1899,40 @@ function TaskForm({
             placeholder="Check for issues"
             onChange={(title) => setDraft((current) => ({ ...current, title }))}
           />
-          {promptField}
+          {offersAgentChoice ? (
+            <SelectRow
+              label="Each run"
+              value={AGENT_LABELS[draft.review ? "review" : "turn"]}
+              borderTop
+              actions={
+                saving || dictationPending
+                  ? []
+                  : (["turn", "review"] as const).map((agent) => ({
+                      id: agent,
+                      title: AGENT_LABELS[agent],
+                      state:
+                        (agent === "review") === Boolean(draft.review)
+                          ? ("on" as const)
+                          : undefined,
+                    }))
+              }
+              onSelect={(id) => {
+                if (id === "turn" || id === "review")
+                  setEnvironmentDraft((current) => changeDraftAgent(current, id, uuidv4()));
+              }}
+            />
+          ) : null}
+          {draft.review ? null : promptField}
         </SettingsSection>
 
-        <SettingsSection title="Context">
+        <SettingsSection
+          title="Context"
+          footer={
+            draft.review?.saved.kind === "context-review"
+              ? "Context use reviews need a Claude Haiku model."
+              : undefined
+          }
+        >
           <SelectRow
             label="Project"
             value={
@@ -1826,122 +2037,110 @@ function TaskForm({
           </SettingsSection>
         ) : null}
 
-        <SettingsSection title="Workspace">
-          <SelectRow
-            label="Run in"
-            value={
-              workspace === "worktree"
-                ? worktreeLabel
-                : workspace === "root"
-                  ? "Project checkout"
-                  : "Specific checkout"
-            }
-            actions={[
-              ...(allowsNewWorktree || retainsWorktree
-                ? [
-                    {
-                      id: "worktree",
-                      title: worktreeLabel,
-                      state: workspace === "worktree" ? ("on" as const) : undefined,
-                    },
-                  ]
-                : []),
-              {
-                id: "root",
-                title: "Project checkout",
-                state: workspace === "root" ? "on" : undefined,
-              },
-              {
-                id: "existing_worktree",
-                title: "Specific checkout",
-                state: workspace === "existing_worktree" ? "on" : undefined,
-              },
-            ]}
-            onSelect={(id) => {
-              if (id === "worktree" || id === "root" || id === "existing_worktree")
-                setDraft((current) => ({ ...current, workspace: id }));
-            }}
-          />
-          {workspace === "worktree" ? (
-            <PickerRow
-              label="Base branch"
-              value={resolveNewTaskBranchLabel({
-                branchName: draft.baseRef,
-                startFromOrigin: draft.startFromOrigin,
-                workspaceMode: "worktree",
-              })}
-              borderTop
-              disabled={
-                !allowsNewWorktree ||
-                !draft.projectId ||
-                saving ||
-                dictationPending ||
-                environmentUnavailable
+        {draft.review ? null : (
+          <SettingsSection title="Workspace">
+            <SelectRow
+              label="Run in"
+              value={
+                workspace === "worktree"
+                  ? worktreeLabel
+                  : workspace === "root"
+                    ? "Project checkout"
+                    : "Specific checkout"
               }
-              onPress={() => navigation.navigate("SettingsScheduledTaskBranch")}
-            />
-          ) : null}
-          {workspace === "existing_worktree" ? (
-            <FormField
-              label="Checkout path"
-              disabled={saving}
-              value={draft.checkoutPath}
-              borderTop
-              onChange={(checkoutPath) =>
-                setEnvironmentDraft((current) => ({
-                  ...current,
-                  checkoutPath: resolvePastedPath(current.checkoutPath, checkoutPath),
-                }))
-              }
-            />
-          ) : null}
-        </SettingsSection>
-
-        <SettingsSection title="Schedule">
-          <View className="px-4 py-3">
-            <SegmentedControl
-              variant="card"
-              options={[
-                { value: "fixed_time", label: "At a time" },
-                // Older servers reject one-time schedules on save.
-                ...(offersOnce || draft.schedule.mode === "once"
-                  ? [{ value: "once" as const, label: "Once" }]
-                  : []),
-                { value: "interval", label: "Interval" },
-                ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
+              actions={[
+                ...(allowsNewWorktree || retainsWorktree
                   ? [
                       {
-                        value: "webhook" as const,
-                        label: draft.schedule.event === undefined ? "On webhook" : "Webhook",
+                        id: "worktree",
+                        title: worktreeLabel,
+                        state: workspace === "worktree" ? ("on" as const) : undefined,
                       },
                     ]
                   : []),
-                ...(draft.schedule.event !== undefined
-                  ? [{ value: "event" as const, label: "Event" }]
-                  : []),
+                {
+                  id: "root",
+                  title: "Project checkout",
+                  state: workspace === "root" ? "on" : undefined,
+                },
+                {
+                  id: "existing_worktree",
+                  title: "Specific checkout",
+                  state: workspace === "existing_worktree" ? "on" : undefined,
+                },
               ]}
-              selected={draft.schedule.mode}
-              onSelect={(mode) => {
-                setTimePickerOpen(false);
-                setRunAtPicker(null);
-                setDraft((current) => ({
-                  ...current,
-                  prompt:
-                    mode === "webhook" && !current.prompt.trim()
-                      ? DEFAULT_WEBHOOK_PROMPT
-                      : current.prompt,
-                  schedule: {
-                    ...current.schedule,
-                    mode,
-                    runAt:
-                      mode === "once" && !current.schedule.runAt
-                        ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
-                        : current.schedule.runAt,
-                  },
-                }));
+              onSelect={(id) => {
+                if (id === "worktree" || id === "root" || id === "existing_worktree")
+                  setDraft((current) => ({ ...current, workspace: id }));
               }}
             />
-          </View>
+            {workspace === "worktree" ? (
+              <PickerRow
+                label="Base branch"
+                value={resolveNewTaskBranchLabel({
+                  branchName: draft.baseRef,
+                  startFromOrigin: draft.startFromOrigin,
+                  workspaceMode: "worktree",
+                })}
+                borderTop
+                disabled={
+                  !allowsNewWorktree ||
+                  !draft.projectId ||
+                  saving ||
+                  dictationPending ||
+                  environmentUnavailable
+                }
+                onPress={() => navigation.navigate("SettingsScheduledTaskBranch")}
+              />
+            ) : null}
+            {workspace === "existing_worktree" ? (
+              <FormField
+                label="Checkout path"
+                disabled={saving}
+                value={draft.checkoutPath}
+                borderTop
+                onChange={(checkoutPath) =>
+                  setEnvironmentDraft((current) => ({
+                    ...current,
+                    checkoutPath: resolvePastedPath(current.checkoutPath, checkoutPath),
+                  }))
+                }
+              />
+            ) : null}
+          </SettingsSection>
+        )}
+
+        <SettingsSection title="Schedule">
+          {offersEvent ? (
+            <SelectRow
+              label="Schedule type"
+              value={
+                scheduleOptions.find(({ value }) => value === draft.schedule.mode)?.label ?? ""
+              }
+              actions={
+                saving
+                  ? []
+                  : scheduleOptions.map(({ value, label }) => ({
+                      id: value,
+                      title: label,
+                      state: value === draft.schedule.mode ? ("on" as const) : undefined,
+                    }))
+              }
+              onSelect={(id) => {
+                const option = scheduleOptions.find(({ value }) => value === id);
+                if (option) selectScheduleMode(option.value);
+              }}
+            />
+          ) : (
+            <View className="px-4 py-3">
+              <SegmentedControl
+                variant="card"
+                options={scheduleOptions}
+                selected={draft.schedule.mode}
+                onSelect={selectScheduleMode}
+              />
+            </View>
+          )}
           {draft.schedule.mode === "fixed_time" ? (
             <>
               <Pressable
@@ -2082,12 +2281,22 @@ function TaskForm({
             draft.schedule.event === undefined ? null : (
               <EventTriggerFields
                 environmentId={environmentId}
-                event={draft.schedule.event}
+                event={eventTriggerForRunProject(draft.schedule.event, draft.projectId)}
                 watchedThreads={watchedThreads}
                 supportsMultipleProjects={supportsMultipleTriggerProjects}
                 supportsStatusSources={config?.environment.capabilities.statusSources === true}
                 disabled={!canOperate || saving || environmentUnavailable}
-                onChange={(update) => setDraft((current) => updateEventTrigger(current, update))}
+                onChange={(update) =>
+                  setEnvironmentDraft((current) =>
+                    updateEventTrigger(current, (event) => update(event, current.projectId)),
+                  )
+                }
+                onChangeKind={
+                  createsEventTrigger
+                    ? (kind) =>
+                        setEnvironmentDraft((current) => changeDraftEventKind(current, kind))
+                    : undefined
+                }
                 onAddThreads={() => navigation.navigate("SettingsScheduledTaskEventThreads")}
               />
             )
@@ -2210,10 +2419,23 @@ function TaskForm({
             </Text>
             <ThemedSwitch
               accessibilityLabel="Task enabled"
-              value={draft.enabled}
-              onValueChange={(enabled) => setDraft((current) => ({ ...current, enabled }))}
+              disabled={newContextReview}
+              value={draft.enabled && !newContextReview}
+              onValueChange={(enabled) =>
+                setEnvironmentDraft((current) => ({
+                  ...current,
+                  enabled:
+                    enabled &&
+                    !(current.task === null && current.review?.saved.kind === "context-review"),
+                }))
+              }
             />
           </View>
+          {newContextReview ? (
+            <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              Context use reviews start paused. You can resume this task after creating it.
+            </Text>
+          ) : null}
         </SettingsSection>
         {draft.schedule.mode === "fixed_time" ? (
           <Text className="px-2 text-sm text-foreground-muted">
@@ -2238,10 +2460,9 @@ function TaskForm({
         ) : null}
         {draft.review ? (
           <ReviewSettingsFields
-            environmentId={environmentId}
             review={draft.review}
             taskProjectId={draft.projectId}
-            connected={!environmentUnavailable}
+            targetThreads={reviewTargetThreads}
             threadEventTrigger={
               draft.schedule.mode === "event" &&
               draft.schedule.event !== undefined &&
@@ -2253,7 +2474,14 @@ function TaskForm({
                 ? `This environment runs an older version of ${APP_BASE_NAME}. Update it to edit review settings here.`
                 : null
             }
-            onChange={(update) => setDraft((current) => updateReviewSettings(current, update))}
+            onChangeKind={
+              draft.task === null
+                ? (kind) => setEnvironmentDraft((current) => changeNewReviewKind(current, kind))
+                : undefined
+            }
+            onChange={(update) =>
+              setEnvironmentDraft((current) => updateReviewSettings(current, update))
+            }
             onAddThreads={() => navigation.navigate("SettingsScheduledTaskReviewThreads")}
           />
         ) : null}

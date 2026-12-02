@@ -1,17 +1,51 @@
 # Context handoffs
 
-Portable provider and fork handoffs are textual summaries. They do not claim native provider context
-parity.
+Portable provider and fork handoffs replay saved conversation items as text. They do not claim
+native provider context parity.
 
-`ContextHandoffServiceV2` includes user messages, assistant messages, command executions, file
-changes, checkpoints, and prior handoffs. It skips other turn item types. For text-bearing items,
-`compactText` replaces every whitespace run with one space, trims the result, and returns at most
-240 characters. A truncated value contains the first 237 characters followed by `...`. File changes
-carry the filename, while checkpoints carry only the number of files.
+A handoff record names what it covers, not its text. `ContextHandoffServiceV2` stores
+`history.sources`: the IDs of the covered items that `historicalMessage` can render (user and
+assistant messages, plans, command executions, file changes, errors, interrupt results, and rewind
+summaries), in order and grouped by the thread that stores them, since a fork's inherited items live
+on its ancestors. At turn start, `deliverContextHandoffs` reads those items through
+`readHandoffSources`, which takes each item's current run status from its thread. An item deleted
+since the record was written counts as omitted. Records from older servers store a selected
+`history.messages` instead; delivery uses those as they are and never reads the store for them.
 
-Provider handoffs use either the full eligible app history or the delta since that provider last
-participated. Fork merge-back handoffs summarize eligible delta items from the child. Neither path
-reconstructs provider-native session state, tool state, approvals, or omitted text.
+Delivery selects from the combined items of every pending handoff against the turn's budget from
+`handoffBudget`: the model window less native usage, attachments, a work reserve of a quarter of the
+window (at least 16,000 tokens and at most half of it), and the complete prompt that rides with the
+history. `ProviderTurnStartService` builds that prompt in one function (the user's text with its
+origin header, rewind and side-chat context, restart note, related-chat excerpts and waiting work),
+measures it with a one-character stand-in for history, and sends the same function's output, so no
+block is appended after the budget is set. There is no fixed cap. When the whole history fits its
+complete envelope, every item goes in order. Otherwise `selectHistory` keeps the latest request, the
+latest answer and the first request, then conversation newest first, then tool output newest first,
+and the context text counts what it omitted and lists up to 20 omitted IDs when space allows. A
+pending record whose items another pending record also names adds no header or items of its own, so
+a delta and a wider recovery handoff deliver once, in the wider record's order. `estimateTextTokens`
+charges one token per three UTF-8 bytes. The native-context estimate counts accepted native input as
+text and delivered history as rendered, reading it through its sources wherever it is stored.
+
+An adapter whose protocol limits one prompt's length sets `promptCharsLeft`, which renders the
+measured prompt as the adapter will send it, attachment path lines included, and returns the room
+left. It bounds inline history only, because injected history travels in its own request: Codex's
+`turn/start` accepts 1,048,576 characters, and `thread/inject_items` has no limit Weavewing knows of.
+The resume preflight measures the prompt without related-chat excerpts, which are read with a cutoff
+taken after the session loads, so excerpts that leave no room fail the turn instead of starting a
+fresh session.
+
+A delivery records the IDs it omitted. A record that names `sources` derives the IDs it delivered as
+its sources less those omissions, so the covered IDs are stored once; older records keep
+`delivery.itemIds`.
+
+A provider handoff's `summaryText`, and the `summary` of its handoff turn item, is the coverage text
+only. A merge-back's is a digest with one line per eligible delta item, each whitespace-collapsed and
+cut at 240 characters; file changes carry their paths and checkpoints only a file count. Neither path
+reconstructs provider-native session state, tool state, or approvals.
+
+Provider handoffs cover either the full eligible app history or the delta since that provider last
+participated. Fork merge-back handoffs cover eligible delta items from the child.
 
 Legacy v1 continuation uses a separate algorithm. It considers only user and assistant messages,
 walks backward from the newest message, and builds a transcript suffix within a 32,000-character

@@ -1,10 +1,14 @@
-import { OrchestratorMcpFailure, type ThreadWorkspaceError } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type ThreadQuestion,
+  type ThreadWorkspaceError,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
-import { QuestionToolkit } from "./tools.ts";
+import { type ListedQuestion, QuestionToolkit } from "./tools.ts";
 
 const failure = (error: ThreadWorkspaceError) =>
   new OrchestratorMcpFailure({
@@ -17,6 +21,34 @@ const callerThreadId = McpInvocationContext.McpInvocationContext.pipe(
   Effect.map((scope) => scope.thread.threadId),
 );
 
+// An answer counts once recorded; an open question's answer is the user's unsent draft.
+const listed = (question: ThreadQuestion): ListedQuestion => ({
+  id: question.id,
+  state: question.state,
+  ...((question.state === "open" || question.state === "deferred") &&
+  question.discussedInMessageId !== undefined
+    ? { discussing: true as const }
+    : {}),
+  ...(question.kind === undefined ? {} : { kind: question.kind }),
+  prompt: question.prompt,
+  ...(question.details === undefined ? {} : { details: question.details }),
+  options: question.options.map(({ id, label, description }) =>
+    description === "" ? { id, label } : { id, label, description },
+  ),
+  recommendedOptionIds: question.recommendedOptionIds,
+  multiSelect: question.multiSelect,
+  ...(question.state === "answered" && question.answer !== null && question.answeredBy !== null
+    ? {
+        answer: {
+          chosenOptionIds: question.answer.chosenOptionIds,
+          notes: question.answer.notes,
+          by: question.answeredBy,
+        },
+      }
+    : {}),
+  ...(question.replacedBy === null ? {} : { replacedBy: question.replacedBy }),
+});
+
 export const layer = McpToolAccess.toLayer(QuestionToolkit, {
   question_ask: McpToolAccess.actsAsCaller(({ questions }) =>
     Effect.gen(function* () {
@@ -26,6 +58,16 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
         .questionAsk({ threadId, questions })
         .pipe(Effect.mapError(failure));
       return { ids: result.questions.slice(-questions.length).map((question) => question.id) };
+    }),
+  ),
+  question_list: McpToolAccess.readsAsCaller(({ all }) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThreadId;
+      const workspace = yield* ThreadWorkspace;
+      const result = yield* workspace
+        .questionList({ threadId, ...(all === undefined ? {} : { all }) })
+        .pipe(Effect.mapError(failure));
+      return { questions: result.questions.map(listed), more: result.more };
     }),
   ),
   question_update: McpToolAccess.actsAsCaller((input) =>

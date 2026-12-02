@@ -65,7 +65,8 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { XwingEnvironmentId } from "./xwingEnvironments.ts";
+import { XwingEnvironmentId, XwingEnvironmentPullResult } from "./xwingEnvironments.ts";
+import { ListItem, ThreadArtifact, ThreadQuestion } from "./threadWorkspace.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -1464,6 +1465,13 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
 });
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
 
+/** Items of one thread that a context handoff delivers, in delivery order. */
+export const OrchestrationV2ContextHandoffSource = Schema.Struct({
+  threadId: ThreadId,
+  itemIds: Schema.Array(TurnItemId),
+});
+export type OrchestrationV2ContextHandoffSource = typeof OrchestrationV2ContextHandoffSource.Type;
+
 export const OrchestrationV2ContextHandoff = Schema.Struct({
   id: ContextHandoffId,
   transferId: Schema.optional(Schema.NullOr(ContextTransferId)),
@@ -1487,7 +1495,10 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
   summaryText: Schema.String,
   history: Schema.optional(
     Schema.Struct({
-      messages: Schema.Array(OrchestrationV2HistoricalMessage),
+      /** A selection stored by older servers; newer records name `sources` and read them at delivery. */
+      messages: Schema.optional(Schema.Array(OrchestrationV2HistoricalMessage)),
+      /** The covered items in delivery order, grouped by the thread that stores them. */
+      sources: Schema.optional(Schema.Array(OrchestrationV2ContextHandoffSource)),
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
@@ -4525,6 +4536,11 @@ export const ThreadHandoffLinkedConversation = Schema.Struct({
    * instance is usable there.
    */
   modelSelection: Schema.optionalKey(ModelSelection),
+  /**
+   * The source thread's runtime mode. The destination keeps it only as far as its project's
+   * default and the link allow; without it the thread asks for approval.
+   */
+  runtimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type ThreadHandoffLinkedConversation = typeof ThreadHandoffLinkedConversation.Type;
 
@@ -4597,6 +4613,80 @@ const ThreadHandoffNativeSessionReceipt = Schema.NullOr(
 );
 
 /**
+ * A thread's own records, which travel as a handoff blob holding this JSON: its question cards,
+ * open and answered, with their Q-numbers; its checklist; every version of its artifacts; its
+ * notes; and the pull requests linked to it. Questions and checklist items name no messages,
+ * since the destination's messages have other ids.
+ */
+export const ThreadHandoffRecords = Schema.Struct({
+  questions: Schema.Array(ThreadQuestion),
+  checklist: Schema.Struct({
+    items: Schema.Array(ListItem),
+    summaryNotes: Schema.String,
+    childPreamble: Schema.String,
+    lastTaskRef: Schema.optionalKey(NonNegativeInt),
+  }),
+  artifacts: Schema.Array(ThreadArtifact),
+  /** The thread's notes, or empty when it has none. */
+  notes: Schema.String,
+  pullRequests: Schema.Array(
+    Schema.Struct({
+      ...ThreadPullRequestKey.fields,
+      url: TrimmedNonEmptyString,
+      repositoryWebUrl: Schema.optionalKey(TrimmedNonEmptyString),
+      source: ThreadPullRequestLinkSource,
+    }),
+  ),
+});
+export type ThreadHandoffRecords = typeof ThreadHandoffRecords.Type;
+
+/**
+ * How many of each record the destination thread holds from a handoff, and the sha256 of the
+ * records JSON they came from. The destination answers only for records it saved, or found saved
+ * from that same JSON, so the source archives only when the digest is the one it sent.
+ */
+export const ThreadHandoffRecordsReceipt = Schema.Struct({
+  sha256: TrimmedNonEmptyString,
+  questions: NonNegativeInt,
+  openQuestions: NonNegativeInt,
+  checklistItems: NonNegativeInt,
+  artifacts: NonNegativeInt,
+  notes: Schema.Boolean,
+  pullRequests: NonNegativeInt,
+  /** Linked pull requests left out because their URL does not name the pull request sent. */
+  droppedPullRequests: Schema.optionalKey(NonNegativeInt),
+});
+export type ThreadHandoffRecordsReceipt = typeof ThreadHandoffRecordsReceipt.Type;
+
+/** The most other Xwing environments with unpushed or uncommitted work one handoff carries. */
+export const THREAD_HANDOFF_SIBLINGS_MAX = 10;
+/** The most repositories of one sibling environment a handoff carries. */
+export const THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX = 20;
+
+/**
+ * Another Xwing environment the thread worked in on the source, with each repository's branch,
+ * unpushed commits and uncommitted edits as a bundle. The destination rebuilds it in a new Xwing
+ * environment of its own, bound to no thread.
+ */
+export const ThreadHandoffSibling = Schema.Struct({
+  xwingEnvironmentId: XwingEnvironmentId,
+  number: Schema.optionalKey(Schema.Number),
+  name: Schema.String,
+  repositories: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      /** The checkout's repository grouping key, which the destination matches its projects by. */
+      repositoryKey: TrimmedNonEmptyString,
+      tip: TrimmedNonEmptyString,
+      branch: Schema.NullOr(TrimmedNonEmptyString),
+      snapshot: Schema.Boolean,
+      bundle: ThreadHandoffBlob,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX)),
+});
+export type ThreadHandoffSibling = typeof ThreadHandoffSibling.Type;
+
+/**
  * The workspace a source sends with a handoff: a Git bundle of its branch, with uncommitted edits
  * as a snapshot commit, and an archive of the evidence folders the thread wrote to.
  */
@@ -4614,9 +4704,16 @@ export const ThreadHandoffWorkspace = Schema.Struct({
       filtered: ThreadHandoffPathList,
     }),
   ),
-  /** Other Xwing environments the thread edited on the source, which stay there. */
+  /**
+   * Other Xwing environments the thread worked in on the source that stay there: clean ones, and
+   * any whose work could not travel.
+   */
   otherEnvironments: Schema.optionalKey(
     Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
+  ),
+  /** Other Xwing environments the thread worked in that hold unpushed or uncommitted work. */
+  siblings: Schema.optionalKey(
+    Schema.Array(ThreadHandoffSibling).check(Schema.isMaxLength(THREAD_HANDOFF_SIBLINGS_MAX)),
   ),
   nativeSession: Schema.optionalKey(ThreadHandoffNativeSession),
 });
@@ -4651,6 +4748,9 @@ const ThreadHandoffResult = Schema.Struct({
   /** What landed of the workspace, or null when only the conversation moved. */
   workspace: Schema.optionalKey(Schema.NullOr(ThreadHandoffWorkspaceReceipt)),
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
+  records: Schema.optionalKey(ThreadHandoffRecordsReceipt),
+  /** What the destination rebuilt of each carried sibling environment, failures included. */
+  siblings: Schema.optionalKey(Schema.Array(XwingEnvironmentPullResult)),
   /** Why the source stayed open, or what did not move with the conversation. */
   notice: Schema.optionalKey(Schema.String),
   /** The provider session the destination resumes, or null when it continues from text. */
@@ -4671,6 +4771,12 @@ export const ThreadHandoffWorkspaceRequest = Schema.Struct({
       ),
     }),
   ),
+  /** One bundle per repository of the sibling environments, in the order they are sent. */
+  siblings: Schema.optionalKey(
+    Schema.Array(ThreadHandoffBlobRequest).check(
+      Schema.isMaxLength(THREAD_HANDOFF_SIBLINGS_MAX * THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX),
+    ),
+  ),
 });
 
 /**
@@ -4683,12 +4789,21 @@ export const ThreadHandoffAcceptance = Schema.Struct({
   accepted: Schema.Literal(true),
   projectId: Schema.optionalKey(ProjectId),
   history: Schema.optionalKey(ThreadHandoffUploadLink),
+  /** The upload link for the thread's records, when asked for. */
+  records: Schema.optionalKey(ThreadHandoffUploadLink),
   workspace: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({
         uploads: Schema.Array(ThreadHandoffUploadLink),
         /** Upload links for the native session's files, or why it continues from text. */
         nativeSession: Schema.optionalKey(
+          Schema.Union([
+            Schema.Struct({ uploads: Schema.Array(ThreadHandoffUploadLink) }),
+            Schema.Struct({ refused: Schema.String }),
+          ]),
+        ),
+        /** Upload links for the sibling environments' bundles, or why they stay on the source. */
+        siblings: Schema.optionalKey(
           Schema.Union([
             Schema.Struct({ uploads: Schema.Array(ThreadHandoffUploadLink) }),
             Schema.Struct({ refused: Schema.String }),
@@ -4709,6 +4824,8 @@ export const ThreadTransferTarget = Schema.Struct({
   evidence: Schema.optionalKey(ThreadHandoffEvidenceReceipt),
   /** Answers a sent native session: what the next turn resumes, or null for text history. */
   nativeSession: Schema.optionalKey(ThreadHandoffNativeSessionReceipt),
+  records: Schema.optionalKey(ThreadHandoffRecordsReceipt),
+  siblings: Schema.optionalKey(Schema.Array(XwingEnvironmentPullResult)),
 });
 
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({

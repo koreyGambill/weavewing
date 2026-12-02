@@ -16,13 +16,23 @@ import {
   type ScheduledTaskReviewAgent,
 } from "@t3tools/contracts";
 import {
+  changeDraftAgent,
+  changeDraftEventKind,
+  changeDraftProject,
+  changeNewReviewKind,
   createDraft,
+  draftWithResolvedEventTrigger,
   draftWorkspace,
   editDraft,
   grantUpdateFromDraft,
   limitsDraftErrors,
+  eventTriggerForNewEnvironment,
+  eventTriggerForRunProject,
   eventTriggerNeedsMultipleProjects,
+  newEventTriggerDraft,
+  newReviewAgentFromDraft,
   reviewAgentUpdateFromDraft,
+  reviewForNewEnvironment,
   reviewSettingsEdited,
   reviewSettingsErrors,
   toggleReviewThread,
@@ -404,6 +414,154 @@ describe("event trigger drafts", () => {
   });
 });
 
+describe("new event triggers", () => {
+  const run = ProjectId.make("project-run");
+  const other = ProjectId.make("project-other");
+  const thread = ThreadId.make("thread-a");
+  const newEventDraft = (): ScheduledTaskDraft => {
+    const draft = createDraft(run, null);
+    return {
+      ...draft,
+      schedule: { ...draft.schedule, mode: "event", event: newEventTriggerDraft() },
+    };
+  };
+  const save = (draft: ScheduledTaskDraft) =>
+    scheduleFromDraft(draftWithResolvedEventTrigger(draft).schedule);
+  const editTrigger = (
+    draft: ScheduledTaskDraft,
+    update: (event: EventTriggerDraft) => EventTriggerDraft,
+  ) => updateEventTrigger(draft, update);
+
+  it("watches the run project by default and refuses to save the trigger unresolved", () => {
+    const draft = newEventDraft();
+    expect(save(draft)).toEqual({ type: "event", event: "run_ended", projectId: run });
+    expect(scheduleFromDraft(draft.schedule)).toBeNull();
+    expect(save({ ...draft, projectId: null })).toBeNull();
+  });
+
+  it("follows the run project until trigger projects are chosen", () => {
+    const moved = changeDraftProject(newEventDraft(), other);
+    expect(save(moved)).toEqual({ type: "event", event: "run_ended", projectId: other });
+    const chosen = editTrigger(newEventDraft(), (event) =>
+      toggleEventTriggerProject(eventTriggerForRunProject(event, run), other, true),
+    );
+    expect(save(changeDraftProject(chosen, other))).toEqual({
+      type: "event",
+      event: "run_ended",
+      projectId: run,
+      projectIds: [run, other],
+    });
+    const everywhere = editTrigger(newEventDraft(), (event) =>
+      toggleEventTriggerProject(eventTriggerForRunProject(event, run), null, true),
+    );
+    expect(save(changeDraftProject(everywhere, other))).toEqual({
+      type: "event",
+      event: "run_ended",
+    });
+  });
+
+  it("keeps thread filters across thread kinds and drops filters the new kind ignores", () => {
+    const filtered = editTrigger(newEventDraft(), (event) => ({
+      ...toggleEventTriggerThread(event, thread),
+      includeDescendants: true,
+      cooldownSeconds: "30",
+    }));
+    expect(save(changeDraftEventKind(filtered, "thread_settled"))).toEqual({
+      type: "event",
+      event: "thread_settled",
+      projectId: run,
+      threadIds: [thread],
+      includeDescendants: true,
+      cooldownSeconds: 30,
+    });
+    const status = editTrigger(changeDraftEventKind(filtered, "status_transition"), (event) => ({
+      ...event,
+      statusSource: "source-a",
+      toState: "fail",
+    }));
+    expect(save(status)).toEqual({
+      type: "event",
+      event: "status_transition",
+      statusSource: "source-a",
+      toState: "fail",
+      cooldownSeconds: 30,
+    });
+    const back = changeDraftEventKind(status, "thread_created");
+    expect(back.schedule.event).toMatchObject({ statusSource: "", toState: "", threadIds: [] });
+    expect(save(back)).toEqual({
+      type: "event",
+      event: "thread_created",
+      projectId: run,
+      cooldownSeconds: 30,
+    });
+  });
+
+  it("keeps a saved trigger's kind", () => {
+    const task = {
+      id: ScheduledTaskId.make("task"),
+      title: "Task",
+      prompt: "Prompt",
+      enabled: true,
+      schedule: { type: "event", event: "run_ended" },
+      projectId: run,
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as unknown as ScheduledTask;
+    const draft = editDraft(task);
+    expect(changeDraftEventKind(draft, "thread_settled")).toBe(draft);
+  });
+
+  it("clears environment references and keeps kind, state and timing", () => {
+    const status = editTrigger(
+      changeDraftEventKind(newEventDraft(), "status_transition"),
+      (event) => ({ ...event, statusSource: "source-a", toState: "warn", coalesceSeconds: "10" }),
+    );
+    const event = status.schedule.event;
+    if (!event) throw new Error("Missing event draft");
+    expect(eventTriggerForNewEnvironment(event)).toMatchObject({
+      saved: { event: "status_transition" },
+      statusSource: "",
+      toState: "warn",
+      coalesceSeconds: "10",
+    });
+    const threads = editTrigger(newEventDraft(), (trigger) =>
+      toggleEventTriggerThread(
+        toggleEventTriggerProject(eventTriggerForRunProject(trigger, run), other, true),
+        thread,
+      ),
+    ).schedule.event;
+    if (!threads) throw new Error("Missing event draft");
+    expect(eventTriggerForNewEnvironment(threads)).toMatchObject({
+      followsRunProject: true,
+      threadIds: [],
+      includeDescendants: false,
+    });
+  });
+
+  it("reopens a created trigger and saves it untouched exactly as created", () => {
+    const created = save(
+      editTrigger(changeDraftEventKind(newEventDraft(), "thread_settled"), (event) => ({
+        ...toggleEventTriggerThread(
+          toggleEventTriggerProject(eventTriggerForRunProject(event, run), other, true),
+          thread,
+        ),
+        coalesceSeconds: "5",
+      })),
+    );
+    if (created?.type !== "event") throw new Error("Expected an event schedule");
+    expect(scheduleFromDraft(scheduleDraftForTask({ schedule: created }))).toEqual(created);
+  });
+
+  it("counts a kind change as an unsaved change", () => {
+    const initial = newEventDraft();
+    const changed = changeDraftEventKind(initial, "thread_created");
+    expect(hasScheduledTaskDraftChanges(initial, changed)).toBe(true);
+  });
+});
+
 describe("automation limits", () => {
   const model = { instanceId: ProviderInstanceId.make("codex"), model: "helper" };
   const stored: ScheduledTaskGrant = {
@@ -656,5 +814,100 @@ describe("review settings", () => {
         updateReviewSettings(initial, (review) => ({ ...review, targetState: "closed" })),
       ),
     ).toBe(true);
+  });
+});
+
+describe("new review automations", () => {
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "model" };
+  const bound = {
+    ...createDraft(ProjectId.make("project"), model),
+    threadId: ThreadId.make("bound"),
+    threadMode: "continue" as const,
+    workspace: "worktree" as const,
+  };
+  const review = changeDraftAgent(bound, "review", "rule-new");
+  const filled = updateReviewSettings(review, (settings) => ({
+    ...settings,
+    rules: [{ id: "rule-new", title: " Sample rule ", instructions: " Check the sample " }],
+  }));
+
+  it("starts paused in the project checkout with no thread and the chosen model", () => {
+    expect(review).toMatchObject({
+      threadId: null,
+      threadMode: "new_thread",
+      workspace: "root",
+      enabled: false,
+      modelSelection: model,
+      review: {
+        saved: { kind: "standards" },
+        rules: [{ id: "rule-new", title: "", instructions: "" }],
+        targetState: "active",
+        threadIds: [],
+        includeChildren: true,
+        delivery: "thread-or-alert",
+      },
+    });
+    expect(hasScheduledTaskDraftChanges(bound, review)).toBe(true);
+  });
+
+  it("builds every review field and refuses the blank first rule", () => {
+    expect(newReviewAgentFromDraft(review.review!)).toBeNull();
+    expect(
+      newReviewAgentFromDraft(
+        updateReviewSettings(changeNewReviewKind(filled, "context-review"), (settings) => ({
+          ...settings,
+          instructionFiles: "~/sample-standards.md",
+          includeProjectAgents: true,
+          delivery: "alerts",
+        })).review!,
+      ),
+    ).toEqual({
+      type: "review",
+      kind: "context-review",
+      rules: [{ id: "rule-new", title: "Sample rule", instructions: "Check the sample" }],
+      instructionFiles: ["~/sample-standards.md"],
+      includeProjectAgents: true,
+      targets: DEFAULT_REVIEW_TARGETS,
+      delivery: "alerts",
+    });
+  });
+
+  it("counts a kind change as an unsaved change and keeps a saved review's kind", () => {
+    expect(
+      hasScheduledTaskDraftChanges(filled, changeNewReviewKind(filled, "context-review")),
+    ).toBe(true);
+    const saved = editDraft({
+      id: ScheduledTaskId.make("task"),
+      title: "Review",
+      prompt: "Read-only review",
+      enabled: false,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+      projectId: ProjectId.make("project"),
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: model,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      agent: newReviewAgentFromDraft(filled.review!)!,
+    } as unknown as ScheduledTask);
+    expect(changeNewReviewKind(saved, "context-review")).toBe(saved);
+    expect(changeDraftAgent(saved, "turn", "rule-other")).toBe(saved);
+  });
+
+  it("returns to an ordinary draft without the review and keeps the rest", () => {
+    const turn = changeDraftAgent(filled, "turn", "rule-other");
+    expect(turn).not.toHaveProperty("review");
+    expect(turn).toMatchObject({ enabled: false, workspace: "root", threadId: null });
+    expect(changeDraftAgent(turn, "turn", "rule-other")).toBe(turn);
+    expect(changeDraftAgent(filled, "review", "rule-other")).toBe(filled);
+  });
+
+  it("clears target threads for another environment and keeps the other settings", () => {
+    const settings = {
+      ...filled.review!,
+      threadIds: [ThreadId.make("thread-a")],
+      targetState: "closed" as const,
+    };
+    expect(reviewForNewEnvironment(settings)).toEqual({ ...settings, threadIds: [] });
   });
 });

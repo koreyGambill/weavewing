@@ -13,8 +13,10 @@ import {
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -57,16 +59,19 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
-  DEFAULT_HANDOFF_TOKEN_CAP,
-  handoffTokenCapConfig,
   handoffBudget,
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
   historicalMessage,
+  historyCost,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
-import { deliverContextHandoffs, withInlineContext } from "./ContextHandoffDelivery.ts";
+import {
+  deliverContextHandoffs,
+  deliveredItemIds as deliveredHandoffItemIds,
+  withInlineContext,
+} from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1091,165 +1096,248 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
-      const tokenCap = yield* handoffTokenCapConfig.pipe(
-        Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
-      );
-      const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
-        const measuredContext = latestNativeContextUsage(projection, providerThread);
-        const previousSelection =
-          measuredContext?.modelSelection ??
-          projection.runs.findLast(
-            (source) =>
-              source.ordinal < run.ordinal &&
-              source.startedAt !== null &&
-              source.providerThreadId === providerThread.id,
-          )?.modelSelection;
-        const sameSelection =
-          previousSelection === undefined ||
-          modelSelectionsEqual(previousSelection, run.modelSelection);
-        const sameNativeThread =
-          loadedProviderThread.nativeThreadRef?.nativeId ===
-          providerThread.nativeThreadRef?.nativeId;
-        const threadUsage = loadedProviderThread.contextUsage ?? providerThread.contextUsage;
-        const previousUsage = measuredContext
-          ? { ...threadUsage, ...measuredContext.usage }
-          : threadUsage;
-        const reuseTelemetry =
-          sameSelection ||
-          (previousSelection !== undefined &&
-            session.canReuseContextUsage?.(previousSelection, run.modelSelection) === true);
-        const knownModelWindow = session.getModelContextWindow?.(
-          run.modelSelection,
-          resolvedRuntimePolicy.cwd,
-        );
-        const handoffUsage = contextUsageForHandoff({
-          sameNativeThread,
-          sameSelection,
-          reuseTelemetry,
-          previousUsage,
-          knownModelWindow,
+      // Preflight, the occupancy estimate and delivery name overlapping items; each row is read once.
+      const sourceItems = new Map<string, OrchestrationV2HistoricalMessage | null>();
+      const readSources = Effect.fn("ProviderTurnStartService.readSources")(function* (
+        sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
+      ) {
+        const unread = sources.flatMap((source) => {
+          const itemIds = source.itemIds.filter((itemId) => !sourceItems.has(itemId));
+          return itemIds.length === 0 ? [] : [{ threadId: source.threadId, itemIds }];
         });
-        const settledHandoffs = projection.contextHandoffs.filter(
-          (handoff) =>
-            handoff.toProviderThreadId === providerThread.id &&
-            handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
-            handoff.delivery?.status !== "pending",
-        );
-        const deliveredItemIds = new Set(
-          settledHandoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []),
-        );
-        const coveredItemIds = new Set([
-          ...deliveredItemIds,
-          ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
-        ]);
-        const deliveredAttemptIds = new Set(
-          projection.providerTurns.map((turn) => turn.runAttemptId),
-        );
-        const acceptedAttempts = projection.attempts.filter(
-          (source) =>
-            source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
-        );
-        const nativeInputRunIds = new Set(
-          acceptedAttempts
-            .filter(
-              (source) =>
-                source.nativeThreadId !== undefined &&
-                source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
-            )
-            .map((source) => source.runId),
-        );
-        const legacyInputRunIds = new Set(
-          acceptedAttempts
-            .filter((source) => source.nativeThreadId === undefined)
-            .map((source) => source.runId),
-        );
-        const legacyRecoveredRunIds = new Set(
-          projection.runs
-            .filter(
-              (source) =>
-                source.providerThreadId === providerThread.id &&
-                settledHandoffs.some(
-                  (handoff) =>
-                    handoff.strategy === "full_thread_summary" &&
-                    handoff.fromProviderThreadIds.includes(providerThread.id) &&
-                    source.ordinal >= handoff.coveredRunOrdinals.from &&
-                    source.ordinal <= handoff.coveredRunOrdinals.to,
-                ),
-            )
-            .map((source) => source.id),
-        );
-        // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
-        const nativeContextEstimate = Effect.gen(function* () {
-          return sameNativeThread
-            ? (yield* projectionStore.getTurnStartHistory(input.threadId)).reduce((sum, item) => {
-                const acceptedNatively =
-                  item.providerThreadId === providerThread.id &&
-                  item.runId !== null &&
-                  (nativeInputRunIds.has(item.runId) ||
-                    (legacyInputRunIds.has(item.runId) &&
-                      !coveredItemIds.has(item.id) &&
-                      !legacyRecoveredRunIds.has(item.runId)));
-                if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
-                  return sum;
-                const historical = historicalMessage(item, receivingEnvironmentId);
-                const nativeAttachments =
-                  item.type === "user_message" && acceptedNatively
-                    ? attachmentTokenAllowance(item.attachments)
-                    : 0;
-                return (
-                  sum +
-                  (historical === null ? 0 : estimateTextTokens(historical.text)) +
-                  nativeAttachments
-                );
-              }, 0)
-            : 0;
-        });
-        const modelContextWindow =
-          knownModelWindow ??
-          (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
-        const budgetProviderThread = {
-          ...loadedProviderThread,
-          contextUsage: handoffUsage,
-        };
-        // The resume fallback summary already covers every earlier run in order. A
-        // retry copy after it would rank older missed requests as the newest history.
-        const missedRuns = projection.runs.filter(
-          (source) =>
-            !resumeFellBack &&
-            !archivedRunIds?.has(source.id) &&
-            source.ordinal < run.ordinal &&
-            source.providerThreadId === providerThread.id &&
-            (source.status === "failed" || source.status === "interrupted") &&
-            !deliveredAttemptIds.has(source.activeAttemptId),
-        );
-        const missedRunIds = new Set(missedRuns.map((source) => source.id));
-        return {
-          sameNativeThread,
-          handoffUsage,
-          deliveredItemIds,
-          coveredItemIds,
-          acceptedAttempts,
-          nativeInputRunIds,
-          legacyInputRunIds,
-          missedRuns,
-          missedRunIds,
-          budget: Effect.gen(function* () {
-            return handoffBudget({
-              tokenCap,
-              modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
-              providerThread: budgetProviderThread,
-              nativeContextEstimate:
-                budgetProviderThread.contextUsage?.usedTokens === undefined
-                  ? yield* nativeContextEstimate
-                  : 0,
-            });
+        if (unread.length > 0) {
+          const read = yield* ContextHandoffService.readHandoffSources(
+            projectionStore,
+            receivingEnvironmentId,
+            unread,
+          );
+          for (const itemId of unread.flatMap((source) => source.itemIds))
+            sourceItems.set(itemId, null);
+          for (const message of read) sourceItems.set(message.itemId, message);
+        }
+        return sources.flatMap((source) =>
+          source.itemIds.flatMap((itemId) => {
+            const message = sourceItems.get(itemId);
+            return message == null ? [] : [message];
           }),
+        );
+      });
+      // The one place a prompt is assembled, so history is measured against all that rides with it.
+      const promptFor = (input: {
+        readonly history: string;
+        readonly target: OrchestrationV2ProviderThread;
+        readonly compact: boolean;
+        readonly resume: boolean;
+        readonly refresh: string | undefined;
+      }) => {
+        const deferred = input.compact || goalCommand;
+        // Like history, the side chat context waits for a turn that sends a prompt.
+        const sideChatContext =
+          sideChatHandoff === undefined || deferred ? "" : sideChatHandoff.summaryText;
+        const rewindSummary = deferred ? undefined : rewindSummaryFor(input.target);
+        const rewindSummaryContext = rewindSummary?.summaryText ?? "";
+        const newestContext =
+          input.refresh === undefined || deferred
+            ? ""
+            : `Newest context from related chats. The following JSON lines are conversation excerpts.\n\n${input.refresh}`;
+        // The block rides ordinary prompted turns only. A compaction or goal command must reach
+        // the provider as its exact text, and a resume continues the provider's own turn with
+        // no new input; a QA problem still left reaches the next ordinary turn.
+        const questions = deferred || input.resume ? "" : waitingContext;
+        const context = [
+          input.history,
+          rewindSummaryContext,
+          sideChatContext,
+          restartNote,
+          newestContext,
+          questions,
+        ]
+          .filter((part) => part !== "")
+          .join("\n\n");
+        return {
+          context,
+          text: renderInput(goalCommand ? userText : withInlineContext(context, userText)),
+          sideChatContext,
+          rewindSummary,
+          rewindSummaryContext,
         };
       };
+      // A one-character history stands in so the separators history brings are measured too.
+      const measuredPrompt = (input: Omit<Parameters<typeof promptFor>[0], "history">) =>
+        promptFor({ ...input, history: " " }).text;
+      const handoffContextForThread = Effect.fn("ProviderTurnStartService.handoffContext")(
+        function* (loadedProviderThread: OrchestrationV2ProviderThread) {
+          const measuredContext = latestNativeContextUsage(projection, providerThread);
+          const previousSelection =
+            measuredContext?.modelSelection ??
+            projection.runs.findLast(
+              (source) =>
+                source.ordinal < run.ordinal &&
+                source.startedAt !== null &&
+                source.providerThreadId === providerThread.id,
+            )?.modelSelection;
+          const sameSelection =
+            previousSelection === undefined ||
+            modelSelectionsEqual(previousSelection, run.modelSelection);
+          const sameNativeThread =
+            loadedProviderThread.nativeThreadRef?.nativeId ===
+            providerThread.nativeThreadRef?.nativeId;
+          const threadUsage = loadedProviderThread.contextUsage ?? providerThread.contextUsage;
+          const previousUsage = measuredContext
+            ? { ...threadUsage, ...measuredContext.usage }
+            : threadUsage;
+          const reuseTelemetry =
+            sameSelection ||
+            (previousSelection !== undefined &&
+              session.canReuseContextUsage?.(previousSelection, run.modelSelection) === true);
+          const knownModelWindow = session.getModelContextWindow?.(
+            run.modelSelection,
+            resolvedRuntimePolicy.cwd,
+          );
+          const handoffUsage = contextUsageForHandoff({
+            sameNativeThread,
+            sameSelection,
+            reuseTelemetry,
+            previousUsage,
+            knownModelWindow,
+          });
+          const settledHandoffs = projection.contextHandoffs.filter(
+            (handoff) =>
+              handoff.toProviderThreadId === providerThread.id &&
+              handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
+              handoff.delivery?.status !== "pending",
+          );
+          const deliveredItemIds = new Set(settledHandoffs.flatMap(deliveredHandoffItemIds));
+          const coveredItemIds = new Set([
+            ...deliveredItemIds,
+            ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
+          ]);
+          const deliveredAttemptIds = new Set(
+            projection.providerTurns.map((turn) => turn.runAttemptId),
+          );
+          const acceptedAttempts = projection.attempts.filter(
+            (source) =>
+              source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
+          );
+          const nativeInputRunIds = new Set(
+            acceptedAttempts
+              .filter(
+                (source) =>
+                  source.nativeThreadId !== undefined &&
+                  source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
+              )
+              .map((source) => source.runId),
+          );
+          const legacyInputRunIds = new Set(
+            acceptedAttempts
+              .filter((source) => source.nativeThreadId === undefined)
+              .map((source) => source.runId),
+          );
+          const legacyRecoveredRunIds = new Set(
+            projection.runs
+              .filter(
+                (source) =>
+                  source.providerThreadId === providerThread.id &&
+                  settledHandoffs.some(
+                    (handoff) =>
+                      handoff.strategy === "full_thread_summary" &&
+                      handoff.fromProviderThreadIds.includes(providerThread.id) &&
+                      source.ordinal >= handoff.coveredRunOrdinals.from &&
+                      source.ordinal <= handoff.coveredRunOrdinals.to,
+                  ),
+              )
+              .map((source) => source.id),
+          );
+          // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
+          const nativeContextEstimate = yield* Effect.cached(
+            Effect.gen(function* () {
+              if (!sameNativeThread) return 0;
+              const native = (yield* projectionStore.getTurnStartHistory(input.threadId)).reduce(
+                (sum, item) => {
+                  const acceptedNatively =
+                    item.providerThreadId === providerThread.id &&
+                    item.runId !== null &&
+                    (nativeInputRunIds.has(item.runId) ||
+                      (legacyInputRunIds.has(item.runId) &&
+                        !coveredItemIds.has(item.id) &&
+                        !legacyRecoveredRunIds.has(item.runId)));
+                  if (item.runId === run.id || !acceptedNatively || deliveredItemIds.has(item.id))
+                    return sum;
+                  const historical = historicalMessage(item, receivingEnvironmentId);
+                  return (
+                    sum +
+                    (historical === null ? 0 : estimateTextTokens(historical.text)) +
+                    (item.type === "user_message" ? attachmentTokenAllowance(item.attachments) : 0)
+                  );
+                },
+                0,
+              );
+              // Delivered history occupies the session as rendered, wherever its items are stored.
+              const delivered = new Map<string, OrchestrationV2HistoricalMessage>();
+              const coverage: Array<string> = [];
+              for (const handoff of settledHandoffs) {
+                const itemIds = new Set<string>(deliveredHandoffItemIds(handoff));
+                if (itemIds.size === 0) continue;
+                coverage.push(handoff.history?.coverage ?? "");
+                const messages =
+                  handoff.history?.messages ?? (yield* readSources(handoff.history?.sources ?? []));
+                for (const message of messages)
+                  if (itemIds.has(message.itemId)) delivered.set(message.itemId, message);
+              }
+              return (
+                native +
+                (coverage.length === 0
+                  ? 0
+                  : historyCost([...delivered.values()], coverage.join("\n")))
+              );
+            }),
+          );
+          const modelContextWindow =
+            knownModelWindow ??
+            (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
+          const budgetProviderThread = {
+            ...loadedProviderThread,
+            contextUsage: handoffUsage,
+          };
+          // The resume fallback summary already covers every earlier run in order. A
+          // retry copy after it would rank older missed requests as the newest history.
+          const missedRuns = projection.runs.filter(
+            (source) =>
+              !resumeFellBack &&
+              !archivedRunIds?.has(source.id) &&
+              source.ordinal < run.ordinal &&
+              source.providerThreadId === providerThread.id &&
+              (source.status === "failed" || source.status === "interrupted") &&
+              !deliveredAttemptIds.has(source.activeAttemptId),
+          );
+          const missedRunIds = new Set(missedRuns.map((source) => source.id));
+          return {
+            sameNativeThread,
+            handoffUsage,
+            deliveredItemIds,
+            coveredItemIds,
+            acceptedAttempts,
+            nativeInputRunIds,
+            legacyInputRunIds,
+            missedRuns,
+            missedRunIds,
+            budgetFor: Effect.fn("ProviderTurnStartService.budgetFor")(function* (prompt: string) {
+              return handoffBudget({
+                modelContextWindow,
+                prompt,
+                attachments: providerMessage.attachments,
+                providerThread: budgetProviderThread,
+                nativeContextEstimate:
+                  budgetProviderThread.contextUsage?.usedTokens === undefined
+                    ? yield* nativeContextEstimate
+                    : 0,
+              });
+            }),
+          };
+        },
+      );
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
-        function* (context: ReturnType<typeof handoffContextForThread>) {
+        function* (context: Effect.Success<ReturnType<typeof handoffContextForThread>>) {
           const { missedRunIds, coveredItemIds, missedRuns } = context;
           const missedItems =
             missedRunIds.size === 0
@@ -1281,7 +1369,6 @@ export const layer: Layer.Layer<
                     },
                     strategy: "delta_since_target_last_seen",
                     items: missedItems,
-                    runs: projection.runs,
                     createdAt: yield* DateTime.now,
                   }),
                 ];
@@ -1309,7 +1396,6 @@ export const layer: Layer.Layer<
               to: Math.max((rewind?.runOrdinal ?? 0) + 1, run.ordinal - 1),
             },
             strategy: "full_thread_summary",
-            runs: projection.runs,
             items: [
               ...(rewind === undefined && projection.thread.lineage.contextArchive !== undefined
                 ? yield* ContextHandoffService.readInheritedHandoffItems(
@@ -1352,7 +1438,9 @@ export const layer: Layer.Layer<
         ];
       };
       let resumedRetryHandoff: ReadonlyArray<OrchestrationV2ContextHandoff> | undefined;
-      let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
+      let resumedHandoffContext:
+        | Effect.Success<ReturnType<typeof handoffContextForThread>>
+        | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       const loadedProviderThread = yield* Effect.gen(function* () {
@@ -1506,7 +1594,6 @@ export const layer: Layer.Layer<
             ),
             strategy: "full_thread_summary",
             items: sourceItems,
-            runs: sourceProjection.runs,
             createdAt,
           });
           const loaded = yield* loadFromProvider(
@@ -1634,15 +1721,19 @@ export const layer: Layer.Layer<
               }),
         );
         if (resumed._tag === "Success") {
-          const context = handoffContextForThread(resumed.success);
-          context.budget = yield* Effect.cached(context.budget);
+          const context = yield* handoffContextForThread(resumed.success);
           resumedHandoffContext = context;
           resumedRetryHandoff = yield* prepareRetryHandoff(context);
+          const compact = isCompactionCommandMessage(providerMessage);
+          // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
+          const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
+            measuredPrompt({ target, compact, resume: false, refresh: undefined });
           const fits = yield* deliverContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
-            budget: context.budget,
-            deferInline: isCompactionCommandMessage(providerMessage) || goalCommand,
+            budget: context.budgetFor(preflightPrompt(resumed.success)),
+            readSources,
+            deferInline: compact || goalCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -1651,12 +1742,13 @@ export const layer: Layer.Layer<
           );
           if (fits) return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
-          const freshContext = handoffContextForThread(freshThread);
+          const freshContext = yield* handoffContextForThread(freshThread);
           const { handoff } = yield* recoveryHandoff;
           const fitsFresh = yield* deliverContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
-            budget: freshContext.budget,
+            budget: freshContext.budgetFor(preflightPrompt(freshThread)),
+            readSources,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -1815,7 +1907,8 @@ export const layer: Layer.Layer<
         return;
       }
       const now = yield* DateTime.now;
-      const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
+      const handoffContext =
+        resumedHandoffContext ?? (yield* handoffContextForThread(loadedProviderThread));
       const {
         sameNativeThread,
         handoffUsage,
@@ -1823,7 +1916,7 @@ export const layer: Layer.Layer<
         acceptedAttempts,
         nativeInputRunIds,
         legacyInputRunIds,
-        budget,
+        budgetFor,
       } = handoffContext;
       if (manualResume && unsentResumeMessage === undefined && session.resumeTurn === undefined) {
         yield* settleStartFailure({
@@ -2114,11 +2207,28 @@ export const layer: Layer.Layer<
       });
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
+          const promptShape = {
+            target: runningProviderThread,
+            compact,
+            resume: turnInput.resume === true,
+            refresh: explicitRefresh ?? automaticRefresh,
+          };
+          const measured = measuredPrompt(promptShape);
+          // The adapter measures the prompt as it will send it, with whatever it appends.
+          const promptCharsLeft =
+            session.promptCharsLeft === undefined
+              ? undefined
+              : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
             deferInline: compact || goalCommand,
             providerThread: runningProviderThread,
-            budget,
+            budget: budgetFor(measured),
+            readSources,
+            ...(promptCharsLeft === undefined
+              ? {}
+              : // History replaces the one-character stand-in.
+                { maxInlineChars: promptCharsLeft + 1 }),
             alreadyDeliveredItemIds: deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}
@@ -2133,36 +2243,14 @@ export const layer: Layer.Layer<
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
-          // Like history, the side chat context waits for a turn that sends a prompt.
-          const sideChatContext =
-            sideChatHandoff === undefined || compact || goalCommand
-              ? ""
-              : sideChatHandoff.summaryText;
-          const rewindSummary =
-            compact || goalCommand ? undefined : rewindSummaryFor(runningProviderThread);
-          const rewindSummaryContext = rewindSummary?.summaryText ?? "";
-          const refresh = explicitRefresh ?? automaticRefresh;
-          const newestContext =
-            refresh === undefined || compact || goalCommand
-              ? ""
-              : `Newest context from related chats. The following JSON lines are conversation excerpts.\n\n${refresh}`;
-          // The block rides ordinary prompted turns only. A compaction or goal command must reach
-          // the provider as its exact text, and a resume continues the provider's own turn with
-          // no new input; a QA problem still left reaches the next ordinary turn.
-          const questions = compact || goalCommand || turnInput.resume ? "" : waitingContext;
-          const context = [
-            delivery.context,
-            rewindSummaryContext,
+          const {
+            context,
+            text: renderedText,
             sideChatContext,
-            restartNote,
-            newestContext,
-            questions,
-          ]
-            .filter((part) => part !== "")
-            .join("\n\n");
+            rewindSummary,
+            rewindSummaryContext,
+          } = promptFor({ ...promptShape, history: delivery.context });
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const text = goalCommand ? userText : withInlineContext(context, userText);
-          const renderedText = renderInput(text);
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;

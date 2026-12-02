@@ -218,8 +218,32 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
           "weavewing/scripted logs",
           "weavewing/single quoted",
         ],
-        otherEnvironments: ["2064"],
+        otherEnvironments: ["2064", "2090"],
       });
+    });
+
+    it("counts an environment a command works in through cd, git -C, env -C or a path", () => {
+      const home = "/home/bombuntu";
+      const found = EvidenceTransfer.threadOutsideWrites({
+        home,
+        ownEnvironments: [],
+        items: itemsOf(
+          {
+            type: "command_execution",
+            input: `cd ${home}/.xwing/envs/970/weavewing && git add -A && git commit -m "fold interim text"`,
+          },
+          { type: "command_execution", input: "git -C ~/.xwing/envs/971/weavewing log -1" },
+          { type: "command_execution", input: "env -C $HOME/.xwing/envs/972 vp run typecheck" },
+          {
+            type: "command_execution",
+            input: `bash -lc "cd ${home}/.xwing/envs/973/weavewing && vp i"`,
+          },
+          { type: "command_execution", input: `git --git-dir=${home}/.xwing/envs/974/w/.git log` },
+          { type: "command_execution", input: `ls ${home}/.xwing/envs/9750/weavewing` },
+          { type: "command_execution", input: `ls ${home}/.xwing/envs-archive/976/weavewing` },
+        ),
+      });
+      assert.deepStrictEqual(found.otherEnvironments, ["970", "971", "972", "973", "974", "9750"]);
     });
   });
 

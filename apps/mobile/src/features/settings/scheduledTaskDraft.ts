@@ -1,4 +1,5 @@
 import {
+  DEFAULT_REVIEW_TARGETS,
   isWebhookDedupeTemplate,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
@@ -17,6 +18,7 @@ import type {
   ReviewTargets,
   RuntimeMode,
   ScheduledTask,
+  ScheduledTaskEventKind,
   ScheduledTaskEventSchedule,
   ScheduledTaskGrant,
   ScheduledTaskThreadMode,
@@ -84,7 +86,7 @@ export type ScheduleDraft = {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-  /** Set only for a task saved with an event trigger; its event kind stays fixed. */
+  /** Set for a task saved with an event trigger, whose kind stays fixed, or a new event trigger. */
   readonly event?: EventTriggerDraft;
 };
 
@@ -100,7 +102,73 @@ export type EventTriggerDraft = {
   readonly toState: StatusState | "";
   readonly cooldownSeconds: string;
   readonly coalesceSeconds: string;
+  /**
+   * Set on a new trigger until its projects are chosen: it watches the task's own project, so
+   * `projectIds` means nothing until `eventTriggerForRunProject` resolves it.
+   */
+  readonly followsRunProject?: true;
 };
+
+/** A new trigger with web's defaults: it watches the task's own project, any thread. */
+export function newEventTriggerDraft(): EventTriggerDraft {
+  return {
+    ...eventTriggerDraft({ type: "event", event: "run_ended" }),
+    // Empty, so a trigger saved unresolved fails validation instead of matching every project.
+    projectIds: [],
+    followsRunProject: true,
+  };
+}
+
+/** The trigger with a followed run project spelled out; `null` leaves it with no projects. */
+export function eventTriggerForRunProject(
+  event: EventTriggerDraft,
+  runProjectId: ProjectId | null,
+): EventTriggerDraft {
+  if (!event.followsRunProject) return event;
+  const { followsRunProject: _follows, ...rest } = event;
+  return { ...rest, projectIds: runProjectId === null ? [] : [runProjectId] };
+}
+
+/** Resolves the draft's trigger against its run project, ready to validate and save. */
+export function draftWithResolvedEventTrigger(draft: ScheduledTaskDraft): ScheduledTaskDraft {
+  return updateEventTrigger(draft, (event) => eventTriggerForRunProject(event, draft.projectId));
+}
+
+const THREAD_FILTER_DEFAULTS = {
+  projectIds: [],
+  followsRunProject: true,
+  threadIds: [],
+  includeDescendants: false,
+} as const;
+
+/**
+ * Picks another kind for a trigger that is not saved yet; a saved task keeps its kind. Filters
+ * the new kind ignores go back to their defaults, so they never come back unseen.
+ */
+export function changeDraftEventKind(
+  draft: ScheduledTaskDraft,
+  kind: ScheduledTaskEventKind,
+): ScheduledTaskDraft {
+  if (draft.task?.schedule.type === "event") return draft;
+  return updateEventTrigger(draft, (event) => {
+    const toStatus = kind === "status_transition";
+    const fromStatus = event.saved.event === "status_transition";
+    return {
+      ...event,
+      ...(toStatus === fromStatus
+        ? {}
+        : toStatus
+          ? THREAD_FILTER_DEFAULTS
+          : { statusSource: "", toState: "" as const }),
+      saved: { type: "event", event: kind },
+    };
+  });
+}
+
+/** Projects, threads and status sources belong to one environment, so another one starts clear. */
+export function eventTriggerForNewEnvironment(event: EventTriggerDraft): EventTriggerDraft {
+  return { ...event, ...THREAD_FILTER_DEFAULTS, statusSource: "" };
+}
 
 /** A trigger with no project filter matches every project, so it opens as "All projects". */
 export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTriggerDraft {
@@ -441,8 +509,10 @@ export function limitsDraftErrors(
 }
 
 /** Review automations keep their grant; their limits are edited on web or desktop. */
-export function draftOffersLimits(draft: Pick<ScheduledTaskDraft, "task">): boolean {
-  return draft.task?.agent?.type !== "review";
+export function draftOffersLimits(
+  draft: Pick<ScheduledTaskDraft, "task"> & Partial<Pick<ScheduledTaskDraft, "review">>,
+): boolean {
+  return draft.review === undefined && draft.task?.agent?.type !== "review";
 }
 
 /** Limits that differ from the ones the form opened with; a new task opens with none. */
@@ -490,7 +560,7 @@ export function grantUpdateFromDraft(
   return Object.keys(grant).length === 0 ? null : grant;
 }
 
-/** A saved review agent's editable settings. The kind stays as saved. */
+/** A review agent's editable settings. A saved review keeps its kind. */
 export type ReviewSettingsDraft = {
   /** The review the form opened with; fields left as opened keep the live task's value. */
   readonly saved: ScheduledTaskReviewAgent;
@@ -503,6 +573,17 @@ export type ReviewSettingsDraft = {
   readonly includeChildren: boolean;
   readonly delivery: ScheduledTaskReviewAgent["delivery"];
 };
+
+/** A new standards review with one blank rule, as yet unsaved. */
+export function newReviewSettingsDraft(ruleId: string): ReviewSettingsDraft {
+  return reviewSettingsDraft({
+    type: "review",
+    kind: "standards",
+    rules: [{ id: ruleId, title: "", instructions: "" }],
+    targets: DEFAULT_REVIEW_TARGETS,
+    delivery: "thread-or-alert",
+  });
+}
 
 export function reviewSettingsDraft(agent: ScheduledTaskReviewAgent): ReviewSettingsDraft {
   return {
@@ -517,14 +598,7 @@ export function reviewSettingsDraft(agent: ScheduledTaskReviewAgent): ReviewSett
   };
 }
 
-type ReviewField =
-  | "rules"
-  | "instructionFiles"
-  | "includeProjectAgents"
-  | "targetState"
-  | "threadIds"
-  | "includeChildren"
-  | "delivery";
+type ReviewField = Exclude<keyof ReviewSettingsDraft, "saved">;
 
 const sameRules = (left: ReadonlyArray<MonitoringRule>, right: ReadonlyArray<MonitoringRule>) =>
   left.length === right.length &&
@@ -608,6 +682,21 @@ export function reviewAgentUpdateFromDraft(
   if (review === undefined) return undefined;
   const edited = editedReviewFields(review);
   if (edited.size === 0) return undefined;
+  return reviewAgentFromFields(review, current, edited);
+}
+
+/** Every field of a review that is not saved yet; `null` means the draft is invalid. */
+export function newReviewAgentFromDraft(
+  review: ReviewSettingsDraft,
+): ScheduledTaskReviewAgent | null {
+  return reviewAgentFromFields(review, review.saved, editedReviewFields(review));
+}
+
+function reviewAgentFromFields(
+  review: ReviewSettingsDraft,
+  current: ScheduledTaskReviewAgent,
+  edited: ReadonlySet<ReviewField>,
+): ScheduledTaskReviewAgent | null {
   if (reviewSettingsErrors(review).length > 0) return null;
   const filesEdited = edited.has("instructionFiles");
   const files = filesEdited
@@ -647,6 +736,48 @@ export function updateReviewSettings(
   update: (review: ReviewSettingsDraft) => ReviewSettingsDraft,
 ): ScheduledTaskDraft {
   return draft.review ? { ...draft, review: update(draft.review) } : draft;
+}
+
+/**
+ * Makes a new task an ordinary agent or a review; a saved task keeps its kind. A review reads
+ * threads and starts none, so it drops its thread, runs in the project checkout and starts paused.
+ */
+export function changeDraftAgent(
+  draft: ScheduledTaskDraft,
+  agent: "turn" | "review",
+  ruleId: string,
+): ScheduledTaskDraft {
+  if (draft.task !== null || (agent === "review") === (draft.review !== undefined)) return draft;
+  if (agent === "turn") {
+    const { review: _review, ...turn } = draft;
+    return turn;
+  }
+  return {
+    ...draft,
+    threadId: null,
+    threadMode: "new_thread",
+    workspace: "root",
+    enabled: false,
+    review: newReviewSettingsDraft(ruleId),
+  };
+}
+
+/** Picks the kind of a review that is not saved yet. */
+export function changeNewReviewKind(
+  draft: ScheduledTaskDraft,
+  kind: ScheduledTaskReviewAgent["kind"],
+): ScheduledTaskDraft {
+  if (draft.task !== null) return draft;
+  const updated = updateReviewSettings(draft, (review) => ({
+    ...review,
+    saved: { ...review.saved, kind },
+  }));
+  return updated !== draft && kind === "context-review" ? { ...updated, enabled: false } : updated;
+}
+
+/** Target threads belong to one environment, so another one starts with none. */
+export function reviewForNewEnvironment(review: ReviewSettingsDraft): ReviewSettingsDraft {
+  return { ...review, threadIds: [] };
 }
 
 export function toggleReviewThread(
@@ -722,6 +853,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.filters.map(({ path, op, value }) => [path, op, value]),
     draft.schedule.event
       ? [
+          draft.schedule.event.saved.event,
+          draft.schedule.event.followsRunProject === true,
           draft.schedule.event.projectIds === null
             ? null
             : [...draft.schedule.event.projectIds].sort(),
@@ -743,6 +876,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     LIMIT_FIELDS.map((field) => draft.limits[field]),
     draft.review
       ? [
+          draft.review.saved.kind,
           draft.review.rules.map((rule) => [rule.id, rule.title, rule.instructions]),
           draft.review.instructionFiles,
           draft.review.includeProjectAgents,

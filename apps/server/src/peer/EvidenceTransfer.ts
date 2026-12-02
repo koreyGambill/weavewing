@@ -80,7 +80,7 @@ export class EvidenceArchiveError extends Schema.TaggedError<EvidenceArchiveErro
 export interface ThreadOutsideWrites {
   /** `<project>/<work>` folders under `~/evidence`. */
   readonly evidenceFolders: ReadonlyArray<string>;
-  /** Xwing environments other than the thread's own. */
+  /** Xwing environments other than the thread's own that its commands or file changes name. */
   readonly otherEnvironments: ReadonlyArray<string>;
 }
 
@@ -252,9 +252,9 @@ function commandWriteTargets(command: string): {
 }
 
 /**
- * The evidence folders and other Xwing environments a thread wrote to: the paths of its file
- * changes, and what its commands write. A path counts in any spelling of the home folder: `~`,
- * `$HOME`, `${HOME}` or its absolute path. Paths it only read do not count.
+ * The evidence folders a thread's file changes and commands wrote to, never ones it only read, and
+ * the other Xwing environments any file change or command names a path in, as `cd` or `git -C` do.
+ * A path counts in any spelling of home: `~`, `$HOME`, `${HOME}` or its absolute path.
  */
 export function threadOutsideWrites(input: {
   readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
@@ -263,7 +263,13 @@ export function threadOutsideWrites(input: {
 }): ThreadOutsideWrites {
   const home = `(?:~|\\$HOME|\\$\\{HOME\\}|${escapeRegExp(input.home.replace(/\/+$/, ""))})`;
   const evidence = new RegExp(`^${home}/${EVIDENCE_ROOT_NAME}/([^/]+)/([^/]+)`);
-  const environment = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)/`);
+  const environment = new RegExp(`^${home}/\\.xwing/envs/([A-Za-z0-9_-]+)(?:/|$)`);
+  // Anywhere in a command's decoded words, so `--git-dir=<path>` and `bash -c "cd <path> && ..."`
+  // count too.
+  const environmentInWord = new RegExp(
+    `${home}/\\.xwing/envs/([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])`,
+    "g",
+  );
   // Every evidence path a command names, for commands no reading can be trusted on, found in its
   // words once quotes and escapes are decoded, so a folder may hold spaces.
   const namedInWord = new RegExp(`${home}/${EVIDENCE_ROOT_NAME}/([^/'"\\n]+)/([^/'"\\n]+)`, "g");
@@ -296,6 +302,9 @@ export function threadOutsideWrites(input: {
       const command = item.input.slice(0, COMMAND_TEXT_MAX);
       const read = commandWriteTargets(command);
       for (const target of read.targets) addWritten(target);
+      for (const word of read.words) {
+        for (const [, id] of word.matchAll(environmentInWord)) environments.add(id!);
+      }
       // Missing a folder the thread wrote is worse than carrying one it only named.
       if (!read.confident) {
         for (const word of read.words) {

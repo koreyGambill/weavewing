@@ -282,6 +282,16 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
   /**
+   * Releases the session now, as its idle timeout would, when only `threadId` uses it and it is
+   * idle by the same test the timeout applies: no busy turn, no background work its runtime
+   * reports and no delegated child awaiting delivery. Succeeds with whether it was released.
+   */
+  readonly releaseIfIdle: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+    readonly detail?: string;
+  }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
+  /**
    * Other threads with a run or background work on this session's shared process; empty when
    * it serves one thread.
    */
@@ -1562,6 +1572,43 @@ export const layerWithOptions = (
           ),
         );
 
+      /**
+       * Whether an idle session's process still holds work a release would drop: background work
+       * its runtime reports, or a delegated child whose parent has not taken its result.
+       */
+      const pendingIdleWork = Effect.fn("ProviderSessionManager.pendingIdleWork")(function* (
+        entry: LiveSessionEntry,
+      ) {
+        return (
+          (entry.runtime.hasPendingBackgroundWork === undefined
+            ? false
+            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                Effect.catchCause(() => Effect.succeed(false)),
+              )) ||
+          Option.isSome(
+            yield* Effect.findFirst(entry.idleThreadUnloads.keys(), (threadId) =>
+              delegatedChildArchive(threadId).pipe(
+                Effect.map((child) => child === "awaiting_delivery"),
+              ),
+            ),
+          )
+        );
+      });
+
+      // Closing skips the threads' own idle unloads, so archive delivered children first.
+      const archiveIdleUnloads = (providerSessionId: ProviderSessionId, entry: LiveSessionEntry) =>
+        Effect.forEach(
+          entry.idleThreadUnloads,
+          ([threadId, pending]) =>
+            unloadIdleThread({
+              providerSessionId,
+              threadId,
+              generation: pending.generation,
+              archiveOnly: true,
+            }),
+          { discard: true },
+        );
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -1579,20 +1626,7 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                )) ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.keys(), (threadId) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
-                ),
-              ),
-            );
+          const hasPendingWork = yield* pendingIdleWork(entry);
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -1627,18 +1661,7 @@ export const layerWithOptions = (
               pinnedForMs: now - pinnedSinceMs,
             });
           }
-          // Closing skips the threads' own idle unloads, so archive delivered children first.
-          yield* Effect.forEach(
-            entry.idleThreadUnloads,
-            ([threadId, pending]) =>
-              unloadIdleThread({
-                providerSessionId: input.providerSessionId,
-                threadId,
-                generation: pending.generation,
-                archiveOnly: true,
-              }),
-            { discard: true },
-          );
+          yield* archiveIdleUnloads(input.providerSessionId, entry);
           // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
@@ -3415,6 +3438,28 @@ export const layerWithOptions = (
           // The stopped turn's markBusy cancelled the idle timer and its markIdle may never come.
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
           return released;
+        }),
+        releaseIfIdle: Effect.fn("ProviderSessionManager.releaseIfIdle")(function* (input) {
+          const key = sessionKey(input.providerSessionId);
+          const entry = (yield* Ref.get(sessions)).get(key);
+          if (
+            entry === undefined ||
+            entry.busyTurns.size > 0 ||
+            [...entry.attachedThreadIds].some((threadId) => threadId !== input.threadId)
+          ) {
+            return false;
+          }
+          const generation = entry.idleGeneration;
+          if (yield* pendingIdleWork(entry)) return false;
+          yield* archiveIdleUnloads(input.providerSessionId, entry);
+          // Kept when a turn started meanwhile, checked atomically with turn starts.
+          yield* releaseEntry({
+            providerSessionId: input.providerSessionId,
+            reason: "idle_timeout",
+            ...(input.detail === undefined ? {} : { detail: input.detail }),
+            onlyIfIdleGeneration: generation,
+          });
+          return (yield* Ref.get(sessions)).get(key)?.scope !== entry.scope;
         }),
         otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
           function* (input) {

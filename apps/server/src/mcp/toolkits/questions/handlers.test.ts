@@ -1,0 +1,160 @@
+import { expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderInstanceId,
+  ThreadId,
+  type ThreadQuestion,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { McpSchema, McpServer } from "effect/ai";
+
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as Invocation from "../../McpInvocationContext.ts";
+
+const threadId = ThreadId.make("question-caller");
+const scope: Invocation.McpInvocationScope = {
+  environmentId: EnvironmentId.make("question-environment"),
+  requestNamespace: "question-session",
+  issuedAt: 0,
+  capabilities: new Set(["orchestration", "questions"]),
+  thread: {
+    threadId,
+    providerSessionId: "question-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+};
+const client = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "question-test", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "question-test", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const question = (id: string, changes: Partial<ThreadQuestion>): ThreadQuestion => ({
+  id,
+  prompt: `Question ${id}?`,
+  options: [
+    { id: "a", label: "A", description: "" },
+    { id: "b", label: "B", description: "Second" },
+  ],
+  recommendedOptionIds: ["b"],
+  multiSelect: false,
+  state: "open",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  closedAt: null,
+  answer: null,
+  answeredBy: null,
+  replacedBy: null,
+  ...changes,
+});
+const draft = { chosenOptionIds: ["a"], notes: "Unsent draft", submittedAt: null };
+
+const requested: Array<unknown> = [];
+const call = (args: Record<string, unknown>, invocation = scope) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    return yield* server
+      .callTool({ name: "question_list", arguments: args })
+      .pipe(
+        Effect.provideService(Invocation.McpInvocationContext, invocation),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerQuestionToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadWorkspace)({
+            questionList: (input) =>
+              Effect.sync(() => {
+                requested.push(input);
+                return {
+                  questions: [
+                    question("Q1", { details: "Why it matters", answer: draft }),
+                    question("Q2", {
+                      state: "deferred",
+                      discussedInMessageId: MessageId.make("discuss"),
+                    }),
+                    question("Q3", {
+                      state: "answered",
+                      answeredBy: "user",
+                      answer: { ...draft, notes: "Sent", submittedAt: "2026-01-02T00:00:00.000Z" },
+                    }),
+                    question("Q4", { state: "replaced", replacedBy: "Q5", answer: draft }),
+                  ],
+                  more: 1,
+                };
+              }),
+          }),
+        ),
+        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+      ),
+    ),
+  );
+
+it.effect("lists the calling thread's questions without the user's unsent drafts", () =>
+  Effect.gen(function* () {
+    const result = yield* call({ all: true });
+    expect(requested).toEqual([{ threadId, all: true }]);
+    const options = [
+      { id: "a", label: "A" },
+      { id: "b", label: "B", description: "Second" },
+    ];
+    expect(result.structuredContent).toEqual({
+      questions: [
+        {
+          id: "Q1",
+          state: "open",
+          prompt: "Question Q1?",
+          details: "Why it matters",
+          options,
+          recommendedOptionIds: ["b"],
+          multiSelect: false,
+        },
+        {
+          id: "Q2",
+          state: "deferred",
+          discussing: true,
+          prompt: "Question Q2?",
+          options,
+          recommendedOptionIds: ["b"],
+          multiSelect: false,
+        },
+        {
+          id: "Q3",
+          state: "answered",
+          prompt: "Question Q3?",
+          options,
+          recommendedOptionIds: ["b"],
+          multiSelect: false,
+          answer: { chosenOptionIds: ["a"], notes: "Sent", by: "user" },
+        },
+        {
+          id: "Q4",
+          state: "replaced",
+          prompt: "Question Q4?",
+          options,
+          recommendedOptionIds: ["b"],
+          multiSelect: false,
+          replacedBy: "Q5",
+        },
+      ],
+      more: 1,
+    });
+    // Only a thread's own agent reads its questions; outside clients are not offered the tool.
+    const outside = yield* call({}, { ...scope, thread: undefined }).pipe(Effect.flip);
+    expect(outside.message).toContain("not found");
+    expect(requested).toHaveLength(1);
+  }),
+);

@@ -35,7 +35,9 @@ import {
   type ThreadQuestion,
   type ThreadQuestionAskInput,
   type ThreadQuestionDraftInput,
+  type ThreadQuestionListInput,
   type ThreadQuestionUpdateInput,
+  THREAD_QUESTION_LIST_LIMIT,
   type ThreadArtifactAnswerInput,
   type ThreadArtifactSubmitInput,
   listItemNeedsHandoff,
@@ -105,6 +107,16 @@ export class ThreadWorkspace extends Context.Service<
     readonly get: (
       input: ThreadWorkspaceGetInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    /**
+     * Gives a thread whose workspace was never written the questions, checklist and artifacts
+     * another machine carried for it, keeping their ids, so Q-numbers and task refs continue.
+     * `same` means the workspace already holds exactly these records, as an earlier delivery left
+     * them; `different` means it holds anything else, which is left as it is.
+     */
+    readonly adopt: (input: {
+      readonly threadId: ThreadId;
+      readonly records: CarriedRecords;
+    }) => Effect.Effect<"adopted" | "same" | "different", ThreadWorkspaceError>;
     readonly trackMessage: (
       input: ThreadTrackMessageInput,
     ) => Effect.Effect<TrackedAsk, ThreadWorkspaceError>;
@@ -170,6 +182,16 @@ export class ThreadWorkspace extends Context.Service<
     readonly questionDraft: (
       input: ThreadQuestionDraftInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    /**
+     * The thread's open and deferred questions, or every question with `all`, newest last and
+     * at most `THREAD_QUESTION_LIST_LIMIT` of them; `more` counts the older ones left out.
+     */
+    readonly questionList: (
+      input: ThreadQuestionListInput,
+    ) => Effect.Effect<
+      { readonly questions: ReadonlyArray<ThreadQuestion>; readonly more: number },
+      ThreadWorkspaceError
+    >;
     /**
      * Marks the waiting questions and open user tasks a user's message took into chat through
      * their cards' Discuss, so they show as discussing until the user changes them again.
@@ -279,6 +301,83 @@ export const emptyWorkspace = (threadId: ThreadId): Workspace => ({
   updatedAt: null,
 });
 const invalid = (message: string) => new ThreadWorkspaceError({ code: "invalid", message });
+
+/** Why a list's items cannot be stored beside these artifacts, or null when they can. */
+function listStructureProblem(workspace: Pick<Workspace, "items" | "artifacts">): string | null {
+  const { items, artifacts } = workspace;
+  if (new Set(items.map((item) => item.id)).size !== items.length)
+    return "Item IDs must be unique.";
+  for (const item of items) {
+    if (!item.text.trim() || /[\r\n]/.test(item.text))
+      return "Item text must be one nonempty line.";
+    const ancestors = new Set([item.id]);
+    let parentId = item.parentId;
+    while (parentId !== null) {
+      if (ancestors.has(parentId)) return "List items cannot form a cycle.";
+      ancestors.add(parentId);
+      if (ancestors.size > LIST_MAX_DEPTH)
+        return "List items support only root, child, and grandchild levels.";
+      const parent = items.find((entry) => entry.id === parentId);
+      if (!parent) return "Parent item does not exist.";
+      parentId = parent.parentId;
+    }
+    if (
+      item.links.some(
+        (link) =>
+          link.type === "artifact" && !artifacts.some((artifact) => artifact.id === link.target),
+      )
+    )
+      return "Artifact link does not exist in this thread.";
+  }
+  return null;
+}
+
+/** The records another machine carried for a thread, as `adopt` takes them. */
+export type CarriedRecords = Pick<
+  Workspace,
+  "questions" | "items" | "artifacts" | "summaryNotes" | "childPreamble" | "lastTaskRef"
+>;
+
+/**
+ * Why carried records cannot be stored as this machine would have written them, or null when
+ * they can: questions numbered Q1, Q2, ... in order, so the next ask's id follows every one, with
+ * choices that fit; a well-formed list whose task refs the next task's ref follows; and artifacts
+ * whose versions count up from 1.
+ */
+export function carriedRecordsProblem(records: CarriedRecords): string | null {
+  for (const [index, question] of records.questions.entries()) {
+    if (question.id !== `Q${index + 1}`)
+      return `Question ${index + 1} is not numbered Q${index + 1}.`;
+    if (!artifactQuestionIsConsistent(question))
+      return `The options of ${question.id} do not match its recommendations.`;
+    if (question.answer !== null && !artifactAnswerFits(question, question.answer.chosenOptionIds))
+      return `The answer to ${question.id} is not among its options.`;
+  }
+  const listProblem = listStructureProblem(records);
+  if (listProblem !== null) return listProblem;
+  // Task refs name tasks as ids do, so each is canonical, unique and below the next one given.
+  const refs = records.items.flatMap((item) => (item.ref === undefined ? [] : [item.ref]));
+  if (refs.some((ref) => !/^T[1-9]\d*$/.test(ref)) || new Set(refs).size !== refs.length)
+    return "Task refs must be unique and numbered T1, T2, ...";
+  if (records.items.some((item) => /^T\d+$/.test(item.id)))
+    return "Item IDs must not read as task refs.";
+  if (refs.some((ref) => Number(ref.slice(1)) > (records.lastTaskRef ?? 0)))
+    return "The task counter must count every task ref.";
+  if (new Set(records.artifacts.map((artifact) => artifact.id)).size !== records.artifacts.length)
+    return "Artifact IDs must be unique.";
+  for (const artifact of records.artifacts) {
+    for (const [index, version] of artifact.versions.entries()) {
+      if (version.version !== index + 1)
+        return `The versions of artifact ${artifact.id} do not count up from 1.`;
+      for (const [questionId, answer] of Object.entries(version.answers)) {
+        const question = version.questions.find((entry) => entry.id === questionId);
+        if (question === undefined || !artifactAnswerFits(question, answer.chosenOptionIds))
+          return `An answer in artifact ${artifact.id} is not among its questions' options.`;
+      }
+    }
+  }
+  return null;
+}
 const isTrackedAnswerText = Schema.is(TrackedAnswerText);
 const isTrackedAnswerMore = Schema.is(TrackedAnswerMore);
 const isWorkspaceError = Schema.is(ThreadWorkspaceError);
@@ -659,31 +758,8 @@ const make = Effect.gen(function* () {
         message: "List changed. Read it again before writing.",
         currentRevision: current.revision,
       });
-    if (new Set(next.items.map((item) => item.id)).size !== next.items.length)
-      return yield* invalid("Item IDs must be unique.");
-    for (const item of next.items) {
-      if (!item.text.trim() || /[\r\n]/.test(item.text))
-        return yield* invalid("Item text must be one nonempty line.");
-      const ancestors = new Set([item.id]);
-      let parentId = item.parentId;
-      while (parentId !== null) {
-        if (ancestors.has(parentId)) return yield* invalid("List items cannot form a cycle.");
-        ancestors.add(parentId);
-        if (ancestors.size > LIST_MAX_DEPTH)
-          return yield* invalid("List items support only root, child, and grandchild levels.");
-        const parent = next.items.find((entry) => entry.id === parentId);
-        if (!parent) return yield* invalid("Parent item does not exist.");
-        parentId = parent.parentId;
-      }
-      if (
-        item.links.some(
-          (link) =>
-            link.type === "artifact" &&
-            !next.artifacts.some((artifact) => artifact.id === link.target),
-        )
-      )
-        return yield* invalid("Artifact link does not exist in this thread.");
-    }
+    const listProblem = listStructureProblem(next);
+    if (listProblem !== null) return yield* invalid(listProblem);
     const ticketsToCheck = [
       ...new Set(
         next.items
@@ -1064,6 +1140,46 @@ const make = Effect.gen(function* () {
   }, lock.withPermit);
   return ThreadWorkspace.of({
     get,
+    adopt: Effect.fn("ThreadWorkspace.adopt")(function* ({ threadId, records }) {
+      const problem = carriedRecordsProblem(records);
+      if (problem !== null) return yield* invalid(problem);
+      yield* requireThread(threadId);
+      const current = yield* load(threadId);
+      const carried = {
+        questions: records.questions,
+        artifacts: records.artifacts,
+        summaryNotes: records.summaryNotes,
+        childPreamble: records.childPreamble,
+        ...withTaskRefs({
+          items: records.items,
+          ...(records.lastTaskRef === undefined ? {} : { lastTaskRef: records.lastTaskRef }),
+        }),
+      };
+      const held = {
+        questions: current.questions,
+        artifacts: current.artifacts,
+        summaryNotes: current.summaryNotes,
+        childPreamble: current.childPreamble,
+        items: current.items,
+        ...(current.lastTaskRef === undefined ? {} : { lastTaskRef: current.lastTaskRef }),
+      };
+      if (current.revision === 1 && NodeUtil.isDeepStrictEqual(held, carried)) return "same";
+      if (
+        current.revision !== 0 ||
+        current.questions.length > 0 ||
+        current.items.length > 0 ||
+        current.artifacts.length > 0
+      ) {
+        return "different";
+      }
+      yield* write({
+        ...current,
+        ...carried,
+        revision: 1,
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      return "adopted";
+    }, lock.withPermit),
     recordTrackedMessages,
     requeueTrackedMessage: Effect.fn("ThreadWorkspace.requeueTrackedMessage")(function* (
       threadId,
@@ -1609,6 +1725,14 @@ const make = Effect.gen(function* () {
         questions.push(question);
       }
       return yield* commitQuestions(current, questions);
+    }, lock.withPermit),
+    questionList: Effect.fn("ThreadWorkspace.questionList")(function* (input) {
+      const { questions } = yield* read(input.threadId);
+      const listed = input.all === true ? questions : questions.filter(isWaiting);
+      return {
+        questions: listed.slice(-THREAD_QUESTION_LIST_LIMIT),
+        more: Math.max(0, listed.length - THREAD_QUESTION_LIST_LIMIT),
+      };
     }, lock.withPermit),
     questionUpdate: Effect.fn("ThreadWorkspace.questionUpdate")(function* (input, by) {
       // A full scan, so an answer already queued is marked sent before a revision can change.

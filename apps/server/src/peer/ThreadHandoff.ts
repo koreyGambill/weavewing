@@ -13,6 +13,8 @@ import {
   ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  type ProviderSessionId,
+  type RuntimeMode,
   resolveProjectProviderInstanceEnabled,
   ThreadHandoffAcceptance,
   type ThreadHandoffBlob,
@@ -24,6 +26,11 @@ import {
   type ThreadHandoffLinkedConversation,
   type ThreadHandoffEvidenceReceipt,
   type ThreadHandoffNativeSession,
+  ThreadHandoffRecords,
+  type ThreadHandoffRecordsReceipt,
+  type ThreadHandoffSibling,
+  THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX,
+  THREAD_HANDOFF_SIBLINGS_MAX,
   type ThreadHandoffWorkspace,
   type ThreadHandoffWorkspaceReceipt,
   type ThreadHandoffWorkspaceRequest,
@@ -36,6 +43,7 @@ import {
   type ServerProvider,
   ThreadId,
   TurnItemId,
+  type XwingEnvironmentPullResult,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -63,6 +71,7 @@ import * as Stream from "effect/Stream";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
@@ -82,15 +91,24 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { resolveTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
+import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { peerText } from "./peerText.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
+import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
 
 /**
  * The most a conversation's messages may hold as a handoff blob, counted decompressed. The import
@@ -98,6 +116,8 @@ import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
  */
 const HISTORY_MAX_BYTES = 16 * 1024 * 1024;
 const HISTORY_MAX_MESSAGES = 12_500;
+/** The most a thread's records may hold as a handoff blob, counted decompressed. */
+const RECORDS_MAX_BYTES = 64 * 1024 * 1024;
 /** Tool output never travels, but reading the thread for a handoff loads all of it. */
 const TOOL_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
 /** The caps of a conversation sent inline, to a destination that cannot take handoff blobs. */
@@ -147,7 +167,7 @@ const driverLabel = (driver: string) =>
   driver === "claudeAgent" ? "Claude" : driver === "codex" ? "Codex" : "provider";
 const SESSION_STILL_OPEN = "the provider session is still open on the source.";
 const REPORTED_NOTICE_PATHS = 5;
-const PEER_TEXT_MAX = 200;
+const REPORTED_FILTERED_PATHS = 3;
 /** Where a handoff puts a repository this machine has no project for, unless Settings names a folder. */
 const DEFAULT_CHECKOUT_FOLDER = "~/code";
 // The other machine names the folder, so only a plain repository name becomes one.
@@ -196,7 +216,10 @@ type AdmittedConversation = ThreadHandoffLinkedConversation & { readonly project
  * blob, or through `t3_thread_transfer` with them inline.
  */
 type IncomingConversation =
-  | (AdmittedConversation & { readonly historyBlob: ThreadHandoffBlob })
+  | (AdmittedConversation & {
+      readonly historyBlob: ThreadHandoffBlob;
+      readonly recordsBlob?: ThreadHandoffBlob;
+    })
   | (ThreadHandoffConversation & {
       readonly projectId: ProjectId;
       readonly modelSelection?: ModelSelection;
@@ -207,6 +230,7 @@ type IncomingConversation =
  */
 type CheckedConversation = ThreadHandoffLinkedConversation & {
   readonly historyUpload?: typeof ThreadHandoffBlobRequest.Type;
+  readonly recordsUpload?: typeof ThreadHandoffBlobRequest.Type;
 } & ({ readonly projectId: ProjectId } | { readonly repository: RepositoryIdentity });
 type Selection = { readonly instanceId: ProviderInstanceId; readonly model: string };
 
@@ -236,6 +260,8 @@ export class ThreadHandoff extends Context.Service<
       origin: OrchestrationV2LinkOrigin,
       interactionMode: ProviderInteractionMode,
       workspace?: ThreadHandoffWorkspace,
+      /** The broadest runtime mode the link allows this call; the thread never runs above it. */
+      linkRuntimeMode?: RuntimeMode,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     /**
      * Runs every check `receive` does, without importing anything. With `workspace`, answers
@@ -248,6 +274,7 @@ export class ThreadHandoff extends Context.Service<
       source: OrchestrationV2LinkedSender,
       origin: OrchestrationV2LinkOrigin,
       workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
+      linkRuntimeMode?: RuntimeMode,
     ) => Effect.Effect<typeof ThreadHandoffAcceptance.Type, OrchestratorMcpFailure>;
   }
 >()("t3/peer/ThreadHandoff") {}
@@ -313,6 +340,74 @@ function importIdentity(input: AdmittedConversation, source: OrchestrationV2Link
     ]),
   );
 }
+
+/**
+ * Records as they travel: message ids name messages only on the machine that wrote them, and
+ * link states are read fresh where the records are shown.
+ */
+function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords {
+  return {
+    ...records,
+    questions: records.questions.map(
+      ({
+        sentInMessageId: _sent,
+        discussedInMessageId: _discussed,
+        settledFromMessageId: _settled,
+        ...question
+      }) => question,
+    ),
+    checklist: {
+      ...records.checklist,
+      items: records.checklist.items.map(
+        ({
+          settledFromMessageId: _settled,
+          discussedInMessageId: _discussed,
+          linkStates: _states,
+          ...item
+        }) => item,
+      ),
+    },
+  };
+}
+
+/** Records as the destination checked them, with the sha256 of the JSON they arrived as. */
+interface IncomingRecords {
+  readonly records: ThreadHandoffRecords;
+  readonly sha256: string;
+}
+
+/** The part of the records a thread's workspace holds. */
+const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.CarriedRecords => ({
+  questions: records.questions,
+  items: records.checklist.items,
+  artifacts: records.artifacts,
+  summaryNotes: records.checklist.summaryNotes,
+  childPreamble: records.checklist.childPreamble,
+  ...(records.checklist.lastTaskRef !== undefined && {
+    lastTaskRef: records.checklist.lastTaskRef,
+  }),
+});
+
+function recordsReceiptOf(
+  records: ThreadHandoffRecords,
+  sha256: string,
+): ThreadHandoffRecordsReceipt {
+  return {
+    sha256,
+    questions: records.questions.length,
+    openQuestions: records.questions.filter(
+      (question) => question.state === "open" || question.state === "deferred",
+    ).length,
+    checklistItems: records.checklist.items.length,
+    artifacts: records.artifacts.length,
+    notes: records.notes.trim() !== "",
+    pullRequests: records.pullRequests.length,
+  };
+}
+
+const RecordsJson = Schema.fromJsonString(ThreadHandoffRecords);
+const encodeRecords = Schema.encodeEffect(RecordsJson);
+const decodeRecords = Schema.decodeUnknownEffect(RecordsJson);
 
 const MessagesJson = Schema.fromJsonString(Schema.Array(ThreadHandoffMessage));
 const encodeMessages = Schema.encodeEffect(MessagesJson);
@@ -398,12 +493,12 @@ function uncovered(
   if (sent.evidence !== undefined && landed.evidence === undefined) {
     return `${label} did not confirm it received the evidence folders, so this thread stays here.`;
   }
+  const notLanded = siblingsNotLanded(sent.siblings ?? [], landed.siblings ?? []);
+  if (notLanded.length > 0) {
+    return `${label} did not land the work of other Xwing environments (${listed(notLanded)}), so this thread stays here with it. Continue it on ${label} again to finish them.`;
+  }
   return null;
 }
-
-/** Text a linked machine chose, made safe to show: no control characters, and bounded. */
-export const peerText = (text: string) =>
-  text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "").slice(0, PEER_TEXT_MAX);
 
 const listed = (paths: ReadonlyArray<string>) => {
   const shown = paths.slice(0, REPORTED_NOTICE_PATHS).map(peerText).join(", ");
@@ -411,6 +506,84 @@ const listed = (paths: ReadonlyArray<string>) => {
     ? shown
     : `${shown} and ${paths.length - REPORTED_NOTICE_PATHS} more`;
 };
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+const CLOSING_COUNT = /^and (\d+) more$/;
+
+/** How many paths a capped list stands for, counting its closing `and N more`. */
+const listedCount = (paths: ReadonlyArray<string>) =>
+  paths.reduce((sum, entry) => sum + Number(CLOSING_COUNT.exec(entry)?.[1] ?? 1), 0);
+
+/** One line naming the records a thread holds, or null when it holds none. */
+function recordsLine(records: ThreadHandoffRecordsReceipt | undefined) {
+  if (records === undefined) return null;
+  const parts = [
+    records.questions === 0
+      ? null
+      : `${counted(records.questions, "question card")}${records.openQuestions === 0 ? "" : ` (${records.openQuestions} still open)`}`,
+    records.checklistItems === 0 ? null : counted(records.checklistItems, "checklist item"),
+    records.artifacts === 0 ? null : counted(records.artifacts, "artifact"),
+    records.notes ? "its notes" : null,
+    records.pullRequests === 0 ? null : counted(records.pullRequests, "linked pull request"),
+  ].filter((part) => part !== null);
+  const dropped =
+    records.droppedPullRequests === undefined
+      ? ""
+      : ` ${counted(records.droppedPullRequests, "linked pull request")} stayed behind, because ${records.droppedPullRequests === 1 ? "its link does" : "their links do"} not name the pull request sent.`;
+  return parts.length === 0 && dropped === ""
+    ? null
+    : `- ${parts.length === 0 ? "No records." : `${parts.join(", ")}.`}${dropped}`;
+}
+
+/**
+ * What names a sibling's work: its environment and each repository's commits. Bundles of the
+ * same commits need not be byte for byte the same, so their hashes are left out.
+ */
+const siblingKey = (sibling: ThreadHandoffSibling) =>
+  JSON.stringify([
+    sibling.xwingEnvironmentId,
+    sibling.repositories.map((repository) => [
+      repository.name,
+      repository.repositoryKey,
+      repository.branch,
+      repository.tip,
+      repository.snapshot,
+    ]),
+  ]);
+
+const landedWhole = (result: XwingEnvironmentPullResult) =>
+  result.repositories.every((repository) => repository.status === "pulled");
+
+/**
+ * The sent sibling repositories a destination's receipt does not report as landed, each matched
+ * by its repository, branch and commits, never by its display name.
+ */
+export function siblingsNotLanded(
+  sent: ReadonlyArray<ThreadHandoffSibling>,
+  landed: ReadonlyArray<XwingEnvironmentPullResult>,
+) {
+  return sent.flatMap((sibling) => {
+    const result = landed.find(
+      (entry) => entry.source.xwingEnvironmentId === sibling.xwingEnvironmentId,
+    );
+    return sibling.repositories.flatMap((repository) =>
+      result?.repositories.some(
+        (entry) =>
+          entry.status === "pulled" &&
+          entry.repositoryKey === repository.repositoryKey &&
+          entry.sourceBranch === repository.branch &&
+          entry.tip === repository.tip &&
+          entry.uncommittedEdits === repository.snapshot,
+      ) === true
+        ? []
+        : [`${sibling.number ?? sibling.xwingEnvironmentId}/${peerText(repository.name)}`],
+    );
+  });
+}
+
+const siblingName = (sibling: XwingEnvironmentPullResult) =>
+  `Xwing environment ${sibling.source.number ?? sibling.source.xwingEnvironmentId} (${sibling.source.name})`;
 
 // Only ids this plain go into a call a reader copies; any other id is still listed by name.
 const PULLABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -431,7 +604,7 @@ function pullCalls(sourceEnvironmentId: string | null, environments: ReadonlyArr
   return calls.join("");
 }
 
-/** What a destination thread says about the files that came with it, or null when all landed. */
+/** What a destination thread says about what came with it, and what did not. */
 function workspaceNotice(input: {
   readonly sourceLabel: string;
   /** The source as this machine's own link to it names it, or null without such a link. */
@@ -441,13 +614,48 @@ function workspaceNotice(input: {
   readonly plan: { readonly commit: string; readonly restoreSnapshot: string | null };
   readonly evidence: ThreadHandoffEvidenceReceipt | undefined;
   readonly evidenceProblem: string | null;
+  readonly records: ThreadHandoffRecordsReceipt | undefined;
+  readonly siblings: ReadonlyArray<XwingEnvironmentPullResult>;
   readonly otherEnvironments: ReadonlyArray<string>;
+  /** The driver whose provider session the next turn resumes, or null. */
+  readonly nativeRestored: string | null;
   /** Why a sent provider session was not restored, or null when it was or none was sent. */
   readonly nativeProblem: string | null;
+  /** The thread's runtime mode here and on the source, when the source sent it. */
+  readonly runtimeMode: { readonly here: RuntimeMode; readonly source: RuntimeMode } | null;
 }) {
   const { receipt, plan } = input;
   const source = peerText(input.sourceLabel);
+  const filtered = input.evidence?.filtered ?? [];
+  const filteredCount = listedCount(filtered);
+  const siblingFailures = input.siblings.flatMap((sibling) =>
+    sibling.repositories.flatMap((repository) =>
+      repository.status === "pulled"
+        ? []
+        : [`${siblingName(sibling)}, ${repository.name}: ${repository.reason}`],
+    ),
+  );
+  const carried = [
+    receipt.worktreePath === null
+      ? null
+      : `- Branch '${peerText(receipt.branch)}', checked out at ${receipt.worktreePath}${plan.restoreSnapshot === null ? "" : " with its uncommitted edits"}.`,
+    ...input.siblings.flatMap((sibling) =>
+      sibling.repositories.flatMap((repository) =>
+        repository.status !== "pulled"
+          ? []
+          : [
+              `- ${siblingName(sibling)}${sibling.environment === undefined ? "" : `, now environment ${sibling.environment.number ?? sibling.environment.xwingEnvironmentId} here`}: ${repository.name} on '${repository.branch}' at ${repository.worktreePath}${repository.uncommittedEdits ? " with its uncommitted edits" : ""}.`,
+            ],
+      ),
+    ),
+    input.evidence === undefined ? null : `- ${counted(input.evidence.merged, "evidence file")}.`,
+    recordsLine(input.records),
+    input.nativeRestored === null
+      ? null
+      : `- The ${driverLabel(input.nativeRestored)} session, which the next turn resumes.`,
+  ].filter((line) => line !== null);
   const lines = [
+    carried.length === 0 ? null : `Carried from ${source}:\n${carried.join("\n")}`,
     receipt.worktreePath === null
       ? `The files arrived, but no checkout was made: ${receipt.problem ?? "the checkout failed."} The commits are in ${input.repositoryPath}: \`git branch ${peerText(receipt.branch)} ${plan.commit}\` recreates the branch${plan.restoreSnapshot === null ? "" : `, and commit ${plan.restoreSnapshot} holds the uncommitted edits`}.`
       : null,
@@ -458,23 +666,31 @@ function workspaceNotice(input: {
     input.evidence === undefined || input.evidence.skipped.length === 0
       ? null
       : `These evidence files were already present when this attempt ran and were kept as they were: ${listed(input.evidence.skipped)}.`,
-    input.evidence === undefined || input.evidence.filtered.length === 0
+    filteredCount === 0
       ? null
-      : `These evidence files were not copied: ${listed(input.evidence.filtered)}.`,
+      : `${counted(filteredCount, "evidence file")} stayed on ${source}, such as ${filtered
+          .filter((entry) => !CLOSING_COUNT.test(entry))
+          .slice(0, REPORTED_FILTERED_PATHS)
+          .map(peerText)
+          .join(", ")}.`,
+    siblingFailures.length === 0
+      ? null
+      : `Some work from other Xwing environments did not land here, and stays on ${source}: ${siblingFailures.join("; ")}`,
     input.otherEnvironments.length === 0
       ? null
-      : `On ${source}, this thread also edited Xwing environments ${listed(input.otherEnvironments)}. They stay there. An agent here can copy one with t3_xwing_environment_pull, which needs this machine's own link to ${source} with full access.${pullCalls(input.sourceEnvironmentId, input.otherEnvironments)}`,
+      : `On ${source}, this thread also worked in Xwing environments ${listed(input.otherEnvironments)}, which stay there: they hold no unpushed or uncommitted work, or it could not travel. An agent here can copy one with t3_xwing_environment_pull, which needs this machine's own link to ${source} with full access.${pullCalls(input.sourceEnvironmentId, input.otherEnvironments)}`,
     input.nativeProblem,
+    input.runtimeMode === null || input.runtimeMode.here === input.runtimeMode.source
+      ? null
+      : `Runs at ${input.runtimeMode.here} here, narrower than ${input.runtimeMode.source} on ${source}.`,
   ].filter((line) => line !== null);
-  return lines.length === 0
-    ? null
-    : {
-        message: lines.join("\n\n"),
-        level:
-          receipt.worktreePath === null || input.evidenceProblem !== null
-            ? ("warning" as const)
-            : ("info" as const),
-      };
+  return {
+    message: lines.join("\n\n"),
+    level:
+      receipt.worktreePath === null || input.evidenceProblem !== null || siblingFailures.length > 0
+        ? ("warning" as const)
+        : ("info" as const),
+  };
 }
 
 /** The native session a handoff could carry, before its files are read. */
@@ -556,6 +772,7 @@ function unusableHere(
   provider: ServerProvider | undefined,
   currentSettings: Parameters<typeof resolveProjectProviderInstanceEnabled>[0],
   projectId: ProjectId,
+  runtimeMode: RuntimeMode,
 ) {
   if (provider === undefined) return "is not set up here";
   if (!provider.enabled) return "is turned off here";
@@ -564,9 +781,11 @@ function unusableHere(
   if (provider.auth.status === "unauthenticated") return "is signed out here";
   if (
     provider.supportedRuntimeModes?.length &&
-    !provider.supportedRuntimeModes.includes("approval-required")
+    !provider.supportedRuntimeModes.includes(runtimeMode)
   ) {
-    return "cannot ask for approval here";
+    return runtimeMode === "approval-required"
+      ? "cannot ask for approval here"
+      : `cannot run at ${runtimeMode} here`;
   }
   if (!resolveProjectProviderInstanceEnabled(currentSettings, projectId, provider.instanceId)) {
     return "is turned off for this project";
@@ -578,7 +797,8 @@ const usableHere = (
   provider: ServerProvider,
   currentSettings: Parameters<typeof resolveProjectProviderInstanceEnabled>[0],
   projectId: ProjectId,
-) => unusableHere(provider, currentSettings, projectId) === null;
+  runtimeMode: RuntimeMode,
+) => unusableHere(provider, currentSettings, projectId, runtimeMode) === null;
 
 /**
  * Why this machine would not take a provider session of this shape, or null when it would. The
@@ -627,6 +847,9 @@ const make = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+  const workspaces = yield* ThreadWorkspace.ThreadWorkspace;
+  const notes = yield* ThreadNotes.ThreadNotes;
+  const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<ThreadId>();
@@ -801,7 +1024,11 @@ const make = Effect.gen(function* () {
   }) =>
     ({
       environmentId: input.destination,
-      limits: { runtimeMode: "approval-required", interactionMode: input.thread.interactionMode },
+      // The destination takes the narrower of this and the link's own access.
+      limits: {
+        runtimeMode: input.thread.runtimeMode,
+        interactionMode: input.thread.interactionMode,
+      },
       sender: { environmentId: input.here, threadId: input.thread.id, title: input.thread.title },
       conversation: {
         projectId: input.projectId,
@@ -812,6 +1039,7 @@ const make = Effect.gen(function* () {
             instanceId: input.thread.modelSelection.instanceId,
             model: input.thread.modelSelection.model,
           },
+          runtimeMode: input.thread.runtimeMode,
         },
       },
     }) as const;
@@ -867,6 +1095,34 @@ const make = Effect.gen(function* () {
       remote,
       nativeDrivers: resolved.capabilities.threadHandoffNativeSessions ?? [],
     };
+  });
+
+  /**
+   * Closes the thread's provider process when it is idle, as its idle timeout would, since
+   * Claude Code keeps one open after each turn, so the session's files settle and can travel.
+   * Returns the snapshot taken after the close, which the release's own events move past, or
+   * null when the process stays.
+   */
+  const closeIdleSession = Effect.fn("ThreadHandoff.closeIdleSession")(function* (
+    threadId: ThreadId,
+    providerSessionId: ProviderSessionId,
+  ) {
+    // Under the thread's lock, so no turn starts between the check and the snapshot.
+    return yield* threadCommands.withLock(
+      threadId,
+      Effect.gen(function* () {
+        if (threadWorkInFlight((yield* snapshotOf(threadId)).projection)) return null;
+        const released = yield* sessions
+          .releaseIfIdle({
+            providerSessionId,
+            threadId,
+            detail: "Closed to continue the thread on another machine.",
+          })
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!released || (yield* sessions.isRunning(providerSessionId))) return null;
+        return yield* snapshotOf(threadId);
+      }),
+    );
   });
 
   /** Reads a candidate session's files, or says why the destination continues from text. */
@@ -931,18 +1187,175 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** Uploads the conversation's packed messages through the link the destination issued. */
-  const sendHistory = Effect.fn("ThreadHandoff.sendHistory")(function* (
+  /**
+   * The JSON of the thread's records as they travel, and its sha256: its question cards,
+   * checklist, artifacts, notes and linked pull requests.
+   */
+  const recordsJson = Effect.fn("ThreadHandoff.recordsJson")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const unreadable = (what: string) => () =>
+      refused(`This thread's ${what} could not be read for the handoff. Try again.`);
+    const workspace = yield* workspaces
+      .get({ threadId: thread.id })
+      .pipe(Effect.mapError(unreadable("questions, checklist and artifacts")));
+    const note = yield* notes
+      .get({ threadId: thread.id })
+      .pipe(Effect.mapError(unreadable("notes")));
+    const lastTaskRef = Math.max(
+      workspace.lastTaskRef ?? 0,
+      ...workspace.items.map((item) => Number(/^T(\d+)$/.exec(item.ref ?? "")?.[1] ?? 0)),
+    );
+    const records = withoutMessageRefs({
+      questions: workspace.questions,
+      checklist: {
+        items: workspace.items,
+        summaryNotes: workspace.summaryNotes,
+        childPreamble: workspace.childPreamble,
+        // Older workspaces numbered tasks without keeping the counter.
+        ...(lastTaskRef > 0 && { lastTaskRef }),
+      },
+      artifacts: workspace.artifacts,
+      notes: note.text,
+      pullRequests: threadPullRequestsOf(thread)
+        .filter((link) => link.source !== "stack-dismissed")
+        .map((link) => ({
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          url: link.url,
+          ...(link.repositoryWebUrl !== undefined && { repositoryWebUrl: link.repositoryWebUrl }),
+          source: link.source,
+        })),
+    });
+    const json = new TextEncoder().encode(
+      yield* encodeRecords(records).pipe(Effect.mapError(unavailable)),
+    );
+    if (json.byteLength > RECORDS_MAX_BYTES) {
+      return yield* refused(
+        `This thread's questions, checklist, artifacts and notes hold more than ${RECORDS_MAX_BYTES / (1024 * 1024)} MiB, too much to hand off.`,
+      );
+    }
+    const hash = yield* digest.digest(Digest.sha256, json).pipe(Effect.mapError(unavailable));
+    return { json, sha256: Hex.encode(hash) };
+  });
+
+  /** The thread's records packed in this call's scope, read after any stop so they are its last. */
+  const packRecords = Effect.fn("ThreadHandoff.packRecords")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const { json, sha256 } = yield* recordsJson(thread);
+    const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
+    return { packed, sha256 };
+  });
+
+  /** Uploads one packed blob of the conversation through the link the destination issued. */
+  const sendBlob = Effect.fn("ThreadHandoff.sendBlob")(function* (
     link: (typeof ThreadHandoffAcceptance.Type)["history"],
-    history: HandoffBlobs.PackedBlob,
+    packed: HandoffBlobs.PackedBlob,
+    peerUrl: string,
+    label: string,
+    what: string,
+  ) {
+    if (link === undefined) return yield* refused(`${label} did not offer to take ${what}.`);
+    yield* upload(peerUrl, link.relativeUrl, packed.path, label);
+    return { blobId: link.blobId, sizeBytes: packed.sizeBytes, sha256: packed.sha256 };
+  });
+
+  /** Uploads the conversation's messages and the thread's records. */
+  const sendConversation = Effect.fn("ThreadHandoff.sendConversation")(function* (
+    answer: typeof ThreadHandoffAcceptance.Type,
+    packed: {
+      readonly history: HandoffBlobs.PackedBlob;
+      readonly records: HandoffBlobs.PackedBlob;
+    },
     peerUrl: string,
     label: string,
   ) {
-    if (link === undefined) {
-      return yield* refused(`${label} did not offer to take the conversation.`);
+    return {
+      historyBlob: yield* sendBlob(
+        answer.history,
+        packed.history,
+        peerUrl,
+        label,
+        "the conversation",
+      ),
+      recordsBlob: yield* sendBlob(
+        answer.records,
+        packed.records,
+        peerUrl,
+        label,
+        "this thread's records",
+      ),
+    };
+  });
+
+  const outsideWritesOf = (projection: OrchestrationV2ThreadProjection) =>
+    EvidenceTransfer.threadOutsideWrites({
+      items: projection.visibleTurnItems,
+      home,
+      ownEnvironments: ownEnvironments(projection.thread),
+    });
+
+  /**
+   * The other Xwing environments the thread worked in, captured here: those with unpushed or
+   * uncommitted work travel, and the rest, with any whose work cannot travel, are listed.
+   */
+  const collectSiblings = Effect.fn("ThreadHandoff.collectSiblings")(function* (
+    detected: ReadonlyArray<string>,
+  ) {
+    const listedHere: Array<string> = [];
+    const live: Array<{
+      readonly environment: XwingEnvironmentPull.CollectedEnvironment;
+      readonly repositories: ReadonlyArray<
+        XwingEnvironmentPull.CollectedRepository & {
+          readonly repositoryKey: string;
+          readonly captured: NonNullable<XwingEnvironmentPull.CollectedRepository["captured"]>;
+        }
+      >;
+    }> = [];
+    const seen = new Set<string>();
+    for (const id of detected) {
+      const environment = yield* pulls.collect({
+        environmentsRoot: path.join(home, ".xwing", "envs"),
+        folder: id,
+      });
+      if (environment === null) {
+        listedHere.push(id);
+        continue;
+      }
+      if (seen.has(environment.xwingEnvironmentId)) continue;
+      seen.add(environment.xwingEnvironmentId);
+      const carried = environment.repositories.flatMap((repository) =>
+        repository.captured?.live === true && repository.repositoryKey !== null
+          ? [
+              {
+                ...repository,
+                repositoryKey: repository.repositoryKey,
+                captured: repository.captured,
+              },
+            ]
+          : [],
+      );
+      if (carried.length > THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX) {
+        return yield* refused(
+          `Xwing environment ${id} holds unpushed or uncommitted work in ${carried.length} repositories, more than the ${THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX} one handoff carries. Push or finish the work in some of them, then try again.`,
+        );
+      }
+      if (
+        carried.length === 0 ||
+        environment.repositories.some((repository) => repository.problem !== undefined)
+      ) {
+        listedHere.push(id);
+      }
+      if (carried.length > 0) live.push({ environment, repositories: carried });
     }
-    yield* upload(peerUrl, link.relativeUrl, history.path, label);
-    return { blobId: link.blobId, sizeBytes: history.sizeBytes, sha256: history.sha256 };
+    if (live.length > THREAD_HANDOFF_SIBLINGS_MAX) {
+      return yield* refused(
+        `This thread worked in ${live.length} other Xwing environments with unpushed or uncommitted work, more than the ${THREAD_HANDOFF_SIBLINGS_MAX} one handoff carries. Push or finish the work in some of them, then try again.`,
+      );
+    }
+    return { listed: listedHere, live };
   });
 
   /**
@@ -959,17 +1372,16 @@ const make = Effect.gen(function* () {
     label: string,
     candidate: NativeCandidate | null,
     peerUrl: string,
-    history: HandoffBlobs.PackedBlob,
+    packedConversation: {
+      readonly history: HandoffBlobs.PackedBlob;
+      readonly records: HandoffBlobs.PackedBlob;
+    },
   ) {
     const { thread } = projection;
     const captured = yield* transfer
       .capture({ cwd: plan.checkout, remote: plan.remote, sourceThreadId: thread.id })
       .pipe(Effect.mapError(fromCaptureError));
-    const outside = EvidenceTransfer.threadOutsideWrites({
-      items: projection.visibleTurnItems,
-      home,
-      ownEnvironments: ownEnvironments(thread),
-    });
+    const outside = outsideWritesOf(projection);
     const packed = yield* evidence
       .pack(outside.evidenceFolders)
       .pipe(
@@ -980,6 +1392,10 @@ const make = Effect.gen(function* () {
     const files = yield* Effect.forEach(
       [captured.bundlePath, ...(packed === null ? [] : [packed.path])],
       packFile,
+    );
+    const siblings = yield* collectSiblings(outside.otherEnvironments);
+    const siblingFiles = siblings.live.flatMap(({ repositories }) =>
+      repositories.map((repository) => repository.captured.packed),
     );
     const collected =
       candidate === null ? null : yield* collectNativeSession(candidate, projection, plan.checkout);
@@ -995,6 +1411,9 @@ const make = Effect.gen(function* () {
           files: nativeFiles.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
         },
       }),
+      ...(siblingFiles.length > 0 && {
+        siblings: siblingFiles.map(({ sizeBytes, sha256 }) => ({ sizeBytes, sha256 })),
+      }),
     });
     if (answer.workspace === undefined) {
       return yield* conversationOnly(`${label} runs an older version that cannot receive files.`);
@@ -1007,8 +1426,65 @@ const make = Effect.gen(function* () {
     for (const [index, file] of files.entries()) {
       yield* upload(peerUrl, uploads[index]!.relativeUrl, file.path, label);
     }
-    // Before the session's files, which may fail without failing the handoff.
-    const historyBlob = yield* sendHistory(answer.history, history, peerUrl, label);
+    // Before the session's and siblings' files, which may fail without failing the handoff.
+    const conversation = yield* sendConversation(answer, packedConversation, peerUrl, label);
+    // Sibling environments travel whole or not at all; any that do not are listed instead.
+    const siblingUploads = answer.workspace.siblings;
+    let siblingProblem: string | null = null;
+    let sentSiblings: Array<ThreadHandoffSibling> = [];
+    if (siblingFiles.length > 0) {
+      if (siblingUploads === undefined || "refused" in siblingUploads) {
+        siblingProblem =
+          siblingUploads === undefined
+            ? `${label} did not offer to take them.`
+            : siblingUploads.refused;
+      } else if (siblingUploads.uploads.length !== siblingFiles.length) {
+        siblingProblem = `${label} answered with the wrong number of upload links.`;
+      } else {
+        const sent = yield* Effect.forEach(siblingFiles, (file, index) =>
+          upload(peerUrl, siblingUploads.uploads[index]!.relativeUrl, file.path, label),
+        ).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!sent) siblingProblem = "their files could not be sent.";
+        let index = 0;
+        sentSiblings = siblings.live.map(({ environment, repositories }) => ({
+          xwingEnvironmentId: environment.xwingEnvironmentId,
+          ...(environment.number !== undefined && { number: environment.number }),
+          name: environment.name,
+          repositories: repositories.map((repository) => {
+            const upload = siblingUploads.uploads[index]!;
+            const file = siblingFiles[index++]!;
+            return {
+              name: repository.name,
+              repositoryKey: repository.repositoryKey,
+              tip: repository.captured.tip,
+              branch: repository.captured.branch,
+              snapshot: repository.captured.snapshot,
+              bundle: { blobId: upload.blobId, sizeBytes: file.sizeBytes, sha256: file.sha256 },
+            };
+          }),
+        }));
+      }
+    }
+    const listedEnvironments =
+      siblingProblem === null
+        ? siblings.listed
+        : [
+            ...siblings.listed,
+            ...siblings.live.map(({ environment }) =>
+              String(environment.number ?? environment.xwingEnvironmentId),
+            ),
+          ];
+    if (siblingProblem !== null) {
+      sentSiblings = [];
+      siblingProblem = `${label} did not take the work of this thread's other Xwing environments: ${peerText(siblingProblem)} This thread stays here with it.`;
+      yield* Effect.logInfo("thread-handoff.siblings-stay", {
+        threadId: thread.id,
+        reason: siblingProblem,
+      });
+    }
     const blobOf = (index: number) => ({
       blobId: uploads[index]!.blobId,
       sizeBytes: files[index]!.sizeBytes,
@@ -1075,15 +1551,17 @@ const make = Effect.gen(function* () {
       ...(packed !== null && {
         evidence: { archive: blobOf(1), filtered: EvidenceTransfer.listedPaths(packed.filtered) },
       }),
-      ...(outside.otherEnvironments.length > 0 && {
-        otherEnvironments: outside.otherEnvironments.slice(0, 50),
+      ...(listedEnvironments.length > 0 && {
+        otherEnvironments: [...new Set(listedEnvironments)].sort().slice(0, 50),
       }),
+      ...(sentSiblings.length > 0 && { siblings: sentSiblings }),
       ...(nativeSession !== undefined && { nativeSession }),
     } satisfies ThreadHandoffWorkspace;
     return {
       workspace,
       native: candidate === null ? null : { driver: candidate.driver, problem: nativeProblem },
-      historyBlob,
+      siblingProblem,
+      ...conversation,
     };
   });
 
@@ -1170,6 +1648,10 @@ const make = Effect.gen(function* () {
                 return yield* conversationOnly(acceptance.workspace.refused);
               }
             }
+            if (stoppable && workspacePlan !== null) {
+              // Counted before the stop, so a thread past the limits is refused still running.
+              yield* Effect.scoped(collectSiblings(outsideWritesOf(projection).otherEnvironments));
+            }
             if (stoppable) {
               ({ snapshotSequence, projection } = yield* stopForHandoff(
                 projection,
@@ -1193,8 +1675,13 @@ const make = Effect.gen(function* () {
             candidate.providerSessionId !== null &&
             (yield* sessions.isRunning(candidate.providerSessionId))
           ) {
-            nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
-            candidate = null;
+            const closed = yield* closeIdleSession(input.threadId, candidate.providerSessionId);
+            if (closed === null) {
+              nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
+              candidate = null;
+            } else {
+              ({ snapshotSequence, projection } = closed);
+            }
           }
           const chosenFrom = projection;
           const { thread } = projection;
@@ -1225,25 +1712,43 @@ const make = Effect.gen(function* () {
             thread,
             history,
           });
-          // The messages travel as one more blob, so their size never rides in a tool call.
-          const packedHistory = inline
+          // The messages and records travel as blobs, so their size never rides in a tool call.
+          const packedRecords = inline
             ? null
-            : yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
+            : yield* packRecords(thread).pipe(
+                Effect.mapError((error) => (stopped ? afterStop(error) : error)),
+              );
+          const packedConversation =
+            packedRecords === null
+              ? null
+              : {
+                  history: yield* blobs
+                    .pack(Stream.succeed(json))
+                    .pipe(Effect.mapError(unavailable)),
+                  records: packedRecords.packed,
+                };
           const ask = (workspace?: typeof ThreadHandoffWorkspaceRequest.Type) =>
             peer.call({
               ...receiver,
               tool: "t3_thread_handoff_check",
               arguments: {
                 ...conversation,
-                ...(packedHistory !== null && {
-                  history: { sizeBytes: packedHistory.sizeBytes, sha256: packedHistory.sha256 },
+                ...(packedConversation !== null && {
+                  history: {
+                    sizeBytes: packedConversation.history.sizeBytes,
+                    sha256: packedConversation.history.sha256,
+                  },
+                  records: {
+                    sizeBytes: packedConversation.records.sizeBytes,
+                    sha256: packedConversation.records.sha256,
+                  },
                 }),
                 ...(workspace !== undefined && { workspace }),
               },
               success: ThreadHandoffAcceptance,
             });
           const sending =
-            workspacePlan === null || packedHistory === null
+            workspacePlan === null || packedConversation === null
               ? null
               : yield* sendWorkspace(
                   workspacePlan,
@@ -1252,7 +1757,7 @@ const make = Effect.gen(function* () {
                   label,
                   candidate,
                   resolved.url,
-                  packedHistory,
+                  packedConversation,
                 ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           let sent = sending?.workspace ?? null;
           let native =
@@ -1273,26 +1778,27 @@ const make = Effect.gen(function* () {
               };
             }
           }
-          const historyBlob =
-            packedHistory === null
+          const sentConversation =
+            packedConversation === null
               ? null
               : sending !== null
-                ? sending.historyBlob
+                ? sending
                 : yield* ask().pipe(
                     Effect.flatMap((answer) =>
-                      sendHistory(answer.history, packedHistory, resolved.url, label),
+                      sendConversation(answer, packedConversation, resolved.url, label),
                     ),
                     Effect.mapError((error) => (stopped ? afterStop(error) : error)),
                   );
           const landed = yield* peer
             .call({
               ...receiver,
-              ...(historyBlob !== null
+              ...(sentConversation !== null
                 ? {
                     tool: "t3_thread_handoff_receive",
                     arguments: {
                       ...conversation,
-                      history: historyBlob,
+                      history: sentConversation.historyBlob,
+                      records: sentConversation.recordsBlob,
                       ...(sent !== null && { workspace: sent }),
                     },
                   }
@@ -1307,7 +1813,27 @@ const make = Effect.gen(function* () {
               success: ThreadTransferTarget,
             })
             .pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
-          const problem = sent === null ? null : uncovered(sent, landed, label);
+          // Only records the destination saved from exactly what was sent let this thread go.
+          const recordsProblem =
+            packedRecords === null || landed.records?.sha256 === packedRecords.sha256
+              ? null
+              : `${label} did not confirm it holds this thread's question cards, checklist and other records as they are here, so this thread stays here.`;
+          // Workspace and note writes do not move the thread's sequence, which guards the archive,
+          // so the records are read again: an edit made while they travelled stays here.
+          const changedSince =
+            packedRecords === null
+              ? false
+              : yield* recordsJson(thread).pipe(
+                  Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
+                  Effect.orElseSucceed(() => true),
+                );
+          const problem =
+            (sent === null ? null : uncovered(sent, landed, label)) ??
+            sending?.siblingProblem ??
+            recordsProblem ??
+            (changedSince
+              ? `This thread's question cards, checklist, artifacts or notes changed while they were sent, so this thread stays here. Continue it on ${label} again to send the latest.`
+              : null);
           const target = {
             environmentId: input.destination,
             threadId: landed.targetThreadId,
@@ -1353,6 +1879,8 @@ const make = Effect.gen(function* () {
               environmentLabel: target.environmentLabel,
               workspace: sent === null ? null : (landed.workspace ?? null),
               ...(landed.evidence !== undefined && { evidence: landed.evidence }),
+              ...(landed.records !== undefined && { records: landed.records }),
+              ...(landed.siblings !== undefined && { siblings: landed.siblings }),
               ...(nativeOutcome !== undefined && { nativeSession: nativeOutcome }),
               ...(notice !== null && { notice }),
             },
@@ -1382,7 +1910,13 @@ const make = Effect.gen(function* () {
     input: IncomingConversation,
   ) {
     const { projectId, title, modelSelection } = input;
-    const named = { projectId, title, ...(modelSelection !== undefined && { modelSelection }) };
+    const runtimeMode = "runtimeMode" in input ? input.runtimeMode : undefined;
+    const named = {
+      projectId,
+      title,
+      ...(modelSelection !== undefined && { modelSelection }),
+      ...(runtimeMode !== undefined && { runtimeMode }),
+    };
     if (!("messages" in input)) return { ...named, history: input.history };
     if (!hasValidTimestamps(input.messages)) {
       return yield* refused("Each imported message needs a valid timestamp.");
@@ -1422,11 +1956,113 @@ const make = Effect.gen(function* () {
     return messages;
   });
 
+  /** The records an incoming conversation carries, checked whole before anything is imported. */
+  const incomingRecords = Effect.fn("ThreadHandoff.incomingRecords")(function* (
+    input: IncomingConversation,
+  ) {
+    if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
+    const file = yield* takeBlob(input.recordsBlob, "thread's records", RECORDS_MAX_BYTES);
+    const bytes = yield* fileSystem.readFile(file).pipe(Effect.mapError(unavailable));
+    const sha256 = Hex.encode(
+      yield* digest.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable)),
+    );
+    const json = new TextDecoder().decode(bytes);
+    const records = withoutMessageRefs(
+      yield* decodeRecords(json).pipe(
+        Effect.mapError(() =>
+          refused("The thread's records did not arrive intact, so nothing was imported."),
+        ),
+      ),
+    );
+    const problem = ThreadWorkspace.carriedRecordsProblem(carriedWorkspace(records));
+    if (problem !== null) {
+      return yield* refused(
+        `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
+      );
+    }
+    return { records, sha256 } satisfies IncomingRecords;
+  });
+
+  /**
+   * Gives a thread its carried records through each store's own create path, and answers for
+   * what the thread holds: the receipt of the records it accepted first, whatever digest they
+   * had, or null when its stores hold other data than these records. A store that already holds
+   * exactly these records, as an earlier delivery cut short left them, counts as saved.
+   */
+  const importRecords = Effect.fn("ThreadHandoff.importRecords")(function* (
+    threadId: ThreadId,
+    incoming: IncomingRecords,
+  ) {
+    const failed = () =>
+      new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "The thread's records could not be saved on the destination. Try again.",
+      });
+    const accepted = yield* records.readRecords(threadId).pipe(Effect.mapError(failed));
+    if (accepted !== null) return accepted;
+    const carried = incoming.records;
+    const notOurs = (store: string) =>
+      Effect.logWarning("thread-handoff.records-not-saved", { threadId, store }).pipe(
+        Effect.as(null),
+      );
+    const adopted = yield* workspaces
+      .adopt({ threadId, records: carriedWorkspace(carried) })
+      .pipe(Effect.mapError(failed));
+    if (adopted === "different") return yield* notOurs("workspace");
+    if (carried.notes.trim() !== "") {
+      const note = yield* notes.get({ threadId }).pipe(Effect.mapError(failed));
+      if (note.revision === null) {
+        yield* notes
+          .save({ threadId, expectedRevision: null, text: carried.notes, includeThreadId: true })
+          .pipe(Effect.mapError(failed));
+      } else if (note.text !== carried.notes) {
+        return yield* notOurs("notes");
+      }
+    }
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    const linked = shell === null ? [] : threadPullRequestsOf(shell);
+    let dropped = 0;
+    for (const pullRequest of carried.pullRequests) {
+      // The URL is what a person opens, so it must name the pull request the link claims.
+      const target = yield* resolveTarget({ url: pullRequest.url }, undefined).pipe(Effect.option);
+      if (Option.isNone(target) || !threadPullRequestKeysEqual(target.value, pullRequest)) {
+        dropped++;
+        continue;
+      }
+      if (linked.some((link) => threadPullRequestKeysEqual(link, target.value))) continue;
+      yield* threads
+        .dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(
+            `thread-handoff:${threadId}:pull-request:${target.value.host}/${target.value.repository}#${target.value.number}`,
+          ),
+          threadId,
+          host: target.value.host,
+          repository: target.value.repository,
+          number: target.value.number,
+          url: target.value.url,
+          source: pullRequest.source,
+          ...(pullRequest.repositoryWebUrl !== undefined && {
+            repositoryWebUrl: pullRequest.repositoryWebUrl,
+          }),
+        })
+        .pipe(Effect.mapError(failed));
+    }
+    const receipt: ThreadHandoffRecordsReceipt = {
+      ...recordsReceiptOf(carried, incoming.sha256),
+      pullRequests: carried.pullRequests.length - dropped,
+      ...(dropped > 0 && { droppedPullRequests: dropped }),
+    };
+    yield* records.writeRecords(threadId, receipt).pipe(Effect.mapError(failed));
+    return receipt;
+  });
+
   /** Whether this link already imported the conversation, or the model a new import uses. */
   const admit = Effect.fn("ThreadHandoff.admit")(function* (
     input: AdmittedConversation,
     threadId: ThreadId,
     origin: OrchestrationV2LinkOrigin,
+    linkRuntimeMode: RuntimeMode,
   ) {
     const existing = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     if (existing !== null) {
@@ -1447,6 +2083,11 @@ const make = Effect.gen(function* () {
     }
     const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
     const resolved = resolveProjectSettings(currentSettings, input.projectId, project.value);
+    // The source's mode, never broader than a new thread here gets or the link allows.
+    const runtimeMode = [resolved.settings.defaultRuntimeMode, linkRuntimeMode].reduce(
+      (narrowest, mode) => (runtimeModeRank(mode) < runtimeModeRank(narrowest) ? mode : narrowest),
+      input.runtimeMode ?? "approval-required",
+    );
     const stored = resolved.overrides.defaultModelSelection ?? null;
     // A default the project turned off stays a candidate so the refusal can say so; a hidden
     // model is skipped, as new threads skip it.
@@ -1490,11 +2131,12 @@ const make = Effect.gen(function* () {
         continue;
       }
       const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-      const reason = unusableHere(provider, currentSettings, input.projectId);
+      const reason = unusableHere(provider, currentSettings, input.projectId, runtimeMode);
       if (reason === null) {
         return {
           imported: false,
           selection: { instanceId: selection.instanceId, model: selection.model },
+          runtimeMode,
         } as const;
       }
       reasons.push(`${name}, ${provider?.displayName ?? selection.instanceId}, ${reason}`);
@@ -1514,10 +2156,12 @@ const make = Effect.gen(function* () {
     sourceInstanceId: ProviderInstanceId,
     projectId: ProjectId,
     projectDefault: ProviderInstanceId,
+    runtimeMode: RuntimeMode,
   ) {
     const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
     const usable = (yield* registry.getProviders).filter(
-      (provider) => provider.driver === driver && usableHere(provider, currentSettings, projectId),
+      (provider) =>
+        provider.driver === driver && usableHere(provider, currentSettings, projectId, runtimeMode),
     );
     return (
       usable.find((provider) => provider.instanceId === sourceInstanceId) ??
@@ -1702,6 +2346,7 @@ const make = Effect.gen(function* () {
     source: OrchestrationV2LinkedSender,
     origin: OrchestrationV2LinkOrigin,
     workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
+    linkRuntimeMode: RuntimeMode = "approval-required",
   ) {
     const projectId =
       "repository" in checked ? yield* localProject(checked.repository, origin) : checked.projectId;
@@ -1709,12 +2354,13 @@ const make = Effect.gen(function* () {
       title: checked.title,
       history: checked.history,
       ...(checked.modelSelection === undefined ? {} : { modelSelection: checked.modelSelection }),
+      ...(checked.runtimeMode === undefined ? {} : { runtimeMode: checked.runtimeMode }),
       projectId,
     };
     // The source learns which project it found or added, and names it from then on.
     const named = "repository" in checked ? { projectId } : {};
     const threadId = yield* incomingThreadId(input, source);
-    const admitted = yield* admit(input, threadId, origin);
+    const admitted = yield* admit(input, threadId, origin, linkRuntimeMode);
     const issue = (blob: typeof ThreadHandoffBlobRequest.Type) =>
       blobs.issueUpload({ ...blob, owner: origin.sessionId }).pipe(
         Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
@@ -1722,9 +2368,14 @@ const make = Effect.gen(function* () {
       );
     // Issued only once the rest is accepted, so a refusal leaves no upload reserved.
     const historyLink = Effect.gen(function* () {
-      return checked.historyUpload === undefined
-        ? {}
-        : { history: yield* issue(checked.historyUpload) };
+      return {
+        ...(checked.historyUpload !== undefined && {
+          history: yield* issue(checked.historyUpload),
+        }),
+        ...(checked.recordsUpload !== undefined && {
+          records: yield* issue(checked.recordsUpload),
+        }),
+      };
     });
     if (workspace === undefined) {
       return { accepted: true, ...named, ...(yield* historyLink) } as const;
@@ -1740,25 +2391,37 @@ const make = Effect.gen(function* () {
     ) {
       return yield* conversationOnlyImported();
     }
+    // The conversation's own blobs are reserved first, so optional ones never crowd them out.
+    const conversationLinks = yield* historyLink;
     const uploads = yield* Effect.forEach(workspace.blobs, issue);
-    if (workspace.nativeSession === undefined) {
-      return { accepted: true, ...named, ...(yield* historyLink), workspace: { uploads } } as const;
-    }
-    const nativeRefusal = nativeSessionRefusal(workspace.nativeSession);
-    // The session is optional, so links it cannot have, such as over the link's quota, refuse
-    // only the session.
+    // The session and sibling environments are optional, so links they cannot have, such as
+    // over the link's quota, refuse only them.
+    const optionalLinks = (requests: ReadonlyArray<typeof ThreadHandoffBlobRequest.Type>) =>
+      Effect.forEach(requests, issue).pipe(
+        Effect.map((issued) => ({ uploads: issued })),
+        Effect.catch((error) => Effect.succeed({ refused: error.message })),
+      );
+    const nativeRefusal =
+      workspace.nativeSession === undefined ? null : nativeSessionRefusal(workspace.nativeSession);
     const nativeSession =
-      nativeRefusal !== null
-        ? { refused: nativeRefusal }
-        : yield* Effect.forEach(workspace.nativeSession.files, issue).pipe(
-            Effect.map((nativeUploads) => ({ uploads: nativeUploads })),
-            Effect.catch((error) => Effect.succeed({ refused: error.message })),
-          );
+      workspace.nativeSession === undefined
+        ? undefined
+        : nativeRefusal !== null
+          ? { refused: nativeRefusal }
+          : yield* optionalLinks(workspace.nativeSession.files);
+    const siblings =
+      workspace.siblings === undefined || workspace.siblings.length === 0
+        ? undefined
+        : yield* optionalLinks(workspace.siblings);
     return {
       accepted: true,
       ...named,
-      ...(yield* historyLink),
-      workspace: { uploads, nativeSession },
+      ...conversationLinks,
+      workspace: {
+        uploads,
+        ...(nativeSession !== undefined && { nativeSession }),
+        ...(siblings !== undefined && { siblings }),
+      },
     } as const;
   });
 
@@ -1858,6 +2521,7 @@ const make = Effect.gen(function* () {
         nativeSession.providerInstanceId,
         input.projectId,
         shell.modelSelection.instanceId,
+        shell.runtimeMode,
       );
       if (instance === null) return yield* notRestored(`no usable ${label} provider is set up.`);
       const providerThreadId = idAllocator.derive.providerThread({
@@ -1989,6 +2653,7 @@ const make = Effect.gen(function* () {
     readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
     readonly selection: Selection;
+    readonly runtimeMode: RuntimeMode;
     readonly messages: HandoffMessages;
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
@@ -2003,7 +2668,7 @@ const make = Effect.gen(function* () {
       title: conversation.title,
       providerInstanceId: selection.instanceId,
       modelSelection: { instanceId: selection.instanceId, model: selection.model },
-      runtimeMode: "approval-required",
+      runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       branch: input.branch,
       worktreePath: null,
@@ -2099,12 +2764,18 @@ const make = Effect.gen(function* () {
     readonly conversation: AdmittedConversation;
     readonly threadId: ThreadId;
     /** What a new thread starts with, or null when this link already imported it. */
-    readonly created: { readonly selection: Selection; readonly messages: HandoffMessages } | null;
+    readonly created: {
+      readonly selection: Selection;
+      readonly runtimeMode: RuntimeMode;
+      readonly messages: HandoffMessages;
+    } | null;
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
     readonly workspace: ThreadHandoffWorkspace;
     readonly target: { readonly repositoryPath: string; readonly remote: string };
+    /** The thread's carried records, or null when none were sent. */
+    readonly records: IncomingRecords | null;
   }) {
     const { conversation, threadId, workspace, target, origin } = input;
     const sentNative = workspace.nativeSession;
@@ -2143,6 +2814,7 @@ const make = Effect.gen(function* () {
         payload.nativeSessionSha256 === null) &&
       record.payload.sessionId === payload.sessionId;
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    const modeHere = input.created?.runtimeMode ?? shell?.runtimeMode;
     const launchKey = CommandId.make(`thread-handoff:${threadId}:workspace`);
     const launchHash = yield* digest
       .digest(Digest.sha256, new TextEncoder().encode(launchKey))
@@ -2158,12 +2830,67 @@ const make = Effect.gen(function* () {
       if (!samePayload) return yield* changedFiles();
     }
     const noticeOrdinal = conversation.history.messageCount + 1;
-    /** What the receipt says of a sent session; a checkout that never bound restores none. */
-    /** What the receipt says of the session: one an earlier attempt bound counts, sent or not. */
-    const nativeReceipt = (next: HandoffImportRecords.HandoffImportRecord) =>
-      sentNative === undefined && next.nativeSession === undefined
+    /**
+     * What the receipt says of an import: its checkout, evidence, records and sibling
+     * environments, and the session, where one an earlier attempt bound counts, sent or not.
+     */
+    let recordsReceipt: ThreadHandoffRecordsReceipt | null = null;
+    /** Imports the carried records once the thread exists; their own record makes it once. */
+    const withRecords = Effect.fn("ThreadHandoff.withRecords")(function* () {
+      if (input.records !== null) recordsReceipt = yield* importRecords(threadId, input.records);
+    });
+    const receiptOf = (next: HandoffImportRecords.HandoffImportRecord) => ({
+      ...(next.receipt !== undefined && { workspace: next.receipt }),
+      ...(next.evidence !== undefined && { evidence: next.evidence }),
+      ...(recordsReceipt !== null && { records: recordsReceipt }),
+      ...(next.siblings !== undefined && {
+        siblings: next.siblings.map((entry) => entry.result),
+      }),
+      ...(sentNative === undefined && next.nativeSession === undefined
         ? {}
-        : { nativeSession: next.nativeSession?.receipt ?? null };
+        : { nativeSession: next.nativeSession?.receipt ?? null }),
+    });
+    /**
+     * Rebuilds the sibling environments sent, each in a new Xwing environment, once the thread's
+     * own checkout is bound. Their outcome is recorded, so a retry never rebuilds them again.
+     */
+    const withSiblings = Effect.fn("ThreadHandoff.withSiblings")(function* (
+      bound: HandoffImportRecords.HandoffImportRecord,
+    ) {
+      const sent = workspace.siblings ?? [];
+      if (sent.length === 0) return bound;
+      const saved = bound.siblings ?? [];
+      if (
+        sent.every((sibling) =>
+          saved.some((entry) => entry.key === siblingKey(sibling) && landedWhole(entry.result)),
+        )
+      ) {
+        return bound;
+      }
+      const landed = yield* Effect.forEach(sent, (sibling) => {
+        const key = siblingKey(sibling);
+        const earlier = saved.find((entry) => entry.key === key);
+        // A rebuild cut short resumes in the environment it recorded.
+        return earlier !== undefined && landedWhole(earlier.result)
+          ? Effect.succeed(earlier)
+          : pulls
+              .land({
+                source: input.source.environmentId,
+                label: origin.label,
+                sibling,
+                bundleOf: (blob) =>
+                  takeBlob(
+                    blob,
+                    "sibling environment's bundle",
+                    WorkspaceTransfer.WORKSPACE_BUNDLE_MAX_BYTES,
+                  ),
+              })
+              .pipe(Effect.map((result) => ({ key, result })));
+      });
+      const next = { ...bound, siblings: landed };
+      yield* records.write(threadId, next).pipe(Effect.mapError(unavailable));
+      return next;
+    });
     /** Restores the sent provider session once the checkout is bound, once per import. */
     const withNativeSession = Effect.fn("ThreadHandoff.withNativeSession")(function* (
       bound: HandoffImportRecords.HandoffImportRecord,
@@ -2196,14 +2923,13 @@ const make = Effect.gen(function* () {
           : null);
       yield* records.write(threadId, { ...next, notice }).pipe(Effect.mapError(unavailable));
       if (notice !== null) yield* writeNotice(threadId, noticeOrdinal, notice);
-      return {
-        ...(next.receipt !== undefined && { workspace: next.receipt }),
-        ...(next.evidence !== undefined && { evidence: next.evidence }),
-        ...nativeReceipt(next),
-      };
+      return receiptOf(next);
     });
     const noticeFor = (
-      next: Pick<HandoffImportRecords.HandoffImportRecord, "plan" | "receipt" | "nativeSession">,
+      next: Pick<
+        HandoffImportRecords.HandoffImportRecord,
+        "plan" | "receipt" | "nativeSession" | "siblings"
+      >,
       evidence: ThreadHandoffEvidenceReceipt | undefined,
       evidenceProblem: string | null,
     ) =>
@@ -2215,14 +2941,22 @@ const make = Effect.gen(function* () {
         plan: next.plan,
         evidence,
         evidenceProblem,
+        records: recordsReceipt ?? undefined,
+        siblings: (next.siblings ?? []).map((entry) => entry.result),
         otherEnvironments: workspace.otherEnvironments ?? [],
+        nativeRestored: next.nativeSession?.receipt?.driver ?? null,
         nativeProblem: next.nativeSession?.problem ?? null,
+        runtimeMode:
+          conversation.runtimeMode === undefined || modeHere === undefined
+            ? null
+            : { here: modeHere, source: conversation.runtimeMode },
       });
     /** Publishes the evidence of a bound import, and records the import complete when it lands. */
     const publishBound = Effect.fn("ThreadHandoff.publishBound")(function* (
       boundCheckout: HandoffImportRecords.HandoffImportRecord,
     ) {
-      const bound = yield* withNativeSession(boundCheckout);
+      yield* withRecords();
+      const bound = yield* withSiblings(yield* withNativeSession(boundCheckout));
       const staged = yield* stageEvidence(workspace);
       const published = yield* publishEvidence(workspace, staged);
       const notice = noticeFor(bound, published.receipt, published.problem);
@@ -2240,12 +2974,16 @@ const make = Effect.gen(function* () {
 
     if (record !== null && samePayload && record.stage === "complete") {
       // A lost answer: replay what the first attempt applied.
+      yield* withRecords();
+      const finished = yield* withSiblings(record);
+      if (finished !== record) {
+        return yield* finish({
+          ...finished,
+          notice: noticeFor(finished, finished.evidence, null),
+        });
+      }
       if (record.notice !== null) yield* writeNotice(threadId, noticeOrdinal, record.notice);
-      return {
-        ...(record.receipt !== undefined && { workspace: record.receipt }),
-        ...(record.evidence !== undefined && { evidence: record.evidence }),
-        ...nativeReceipt(record),
-      };
+      return receiptOf(record);
     }
     if (record !== null && samePayload && record.stage === "bound") {
       // The checkout is bound; only its evidence is left to publish.
@@ -2351,6 +3089,7 @@ const make = Effect.gen(function* () {
     if (input.created !== null) {
       yield* createThread({ ...input, ...input.created, branch: plan.checkout.branch });
     }
+    yield* withRecords();
     const launched = yield* worktrees
       .launchIntoXwingEnvironment({
         threadId,
@@ -2389,7 +3128,7 @@ const make = Effect.gen(function* () {
       },
     };
     yield* records.write(threadId, checkout).pipe(Effect.mapError(unavailable));
-    const bound = yield* withNativeSession(checkout);
+    const bound = yield* withSiblings(yield* withNativeSession(checkout));
     const published = yield* publishEvidence(workspace, staged);
     const notice = noticeFor(bound, published.receipt, published.problem);
     return yield* finish(
@@ -2410,6 +3149,7 @@ const make = Effect.gen(function* () {
     origin: OrchestrationV2LinkOrigin,
     interactionMode: ProviderInteractionMode,
     workspace?: ThreadHandoffWorkspace,
+    linkRuntimeMode: RuntimeMode = "approval-required",
   ) {
     const conversation = yield* admissionOf(input);
     const threadId = yield* incomingThreadId(conversation, source);
@@ -2417,21 +3157,41 @@ const make = Effect.gen(function* () {
       threadId,
       Effect.scoped(
         Effect.gen(function* () {
-          const admitted = yield* admit(conversation, threadId, origin);
+          const admitted = yield* admit(conversation, threadId, origin, linkRuntimeMode);
           const target =
             workspace === undefined ? null : yield* workspaceTarget(input.projectId, origin);
           if (target !== null && "refused" in target) return yield* refused(target.refused);
-          // Read before anything is written, so messages that did not arrive whole import nothing.
+          // Read before anything is written, so messages or records that did not arrive whole
+          // import nothing.
           const created = admitted.imported
             ? null
-            : { selection: admitted.selection, messages: yield* incomingMessages(input) };
+            : {
+                selection: admitted.selection,
+                runtimeMode: admitted.runtimeMode,
+                messages: yield* incomingMessages(input),
+              };
+          const carried = yield* incomingRecords(input);
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
           const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
             if (created !== null) yield* createThread({ ...common, ...created, branch: null });
-            return { targetThreadId: threadId, sequence: yield* latest };
+            const imported = carried === null ? null : yield* importRecords(threadId, carried);
+            if (carried !== null && imported === null) {
+              yield* Effect.logWarning("thread-handoff.records-not-acknowledged", { threadId });
+            }
+            return {
+              targetThreadId: threadId,
+              sequence: yield* latest,
+              ...(imported !== null && { records: imported }),
+            };
           }
-          const applied = yield* receiveWithWorkspace({ ...common, created, workspace, target });
+          const applied = yield* receiveWithWorkspace({
+            ...common,
+            created,
+            workspace,
+            target,
+            records: carried,
+          });
           return { targetThreadId: threadId, sequence: yield* latest, ...applied };
         }),
       ),

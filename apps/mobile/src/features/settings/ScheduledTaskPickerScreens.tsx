@@ -42,6 +42,7 @@ import {
 } from "./scheduled-task-editor";
 import {
   moveDraftToThread,
+  eventTriggerForRunProject,
   toggleEventTriggerThread,
   toggleReviewThread,
   unbindDraftFromThread,
@@ -350,7 +351,17 @@ function SelectedThreadRow(props: {
 
 export function ScheduledTaskEventThreadPickerRouteScreen() {
   const { editor, setEditor } = useScheduledTaskEditor();
-  const event = editor?.draft.schedule.mode === "event" ? editor.draft.schedule.event : undefined;
+  const boundThread = useScheduledTaskThread(
+    editor?.environmentId ?? null,
+    editor?.draft.threadId ?? null,
+  );
+  const event =
+    editor?.draft.schedule.mode === "event" && editor.draft.schedule.event
+      ? eventTriggerForRunProject(
+          editor.draft.schedule.event,
+          boundThread?.projectId ?? editor.draft.projectId,
+        )
+      : undefined;
   const savedEvent = event?.saved.event;
   return (
     <ThreadFilterPicker

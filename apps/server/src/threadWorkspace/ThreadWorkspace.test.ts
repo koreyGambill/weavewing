@@ -19,6 +19,7 @@ import {
   type OrchestrationV2ServerCommand,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
+  THREAD_QUESTION_LIST_LIMIT,
   type WaitingItemContextRecord,
   type WaitingItemSummary,
   waitingMirror,
@@ -1021,6 +1022,134 @@ it.effect(
 
 const choice = (id: string, label: string) => ({ id, label });
 const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.flip);
+
+it.effect("adopts carried records once, recognizes a repeat, and keeps anything else", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const carried = {
+      questions: [
+        {
+          id: "Q1",
+          prompt: "Collapse the interim agent messages?",
+          options: [{ ...choice("yes", "Collapse them"), description: "" }],
+          recommendedOptionIds: [],
+          multiSelect: false,
+          state: "open" as const,
+          createdAt: "2026-12-01T10:00:00.000Z",
+          closedAt: null,
+          answer: null,
+          answeredBy: null,
+          replacedBy: null,
+        },
+      ],
+      items: [],
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+    };
+    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("adopted");
+    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("same");
+    const other = { ...carried, questions: [{ ...carried.questions[0]!, prompt: "Other?" }] };
+    expect(yield* h.service.adopt({ threadId, records: other })).toBe("different");
+    // The next question asked here follows the carried ones.
+    const asked = yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
+    expect(asked.questions.map((question) => [question.id, question.prompt])).toEqual([
+      ["Q1", "Collapse the interim agent messages?"],
+      ["Q2", "Ship it?"],
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("refuses carried tasks whose refs repeat or pass the task counter", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const task = (id: string, ref: string) => ({
+      id,
+      text: `Task ${id}`,
+      state: "open" as const,
+      owner: "you" as const,
+      createdAt: "2026-12-01T10:00:00.000Z",
+      doneAt: null,
+      details: "",
+      parentId: null,
+      links: [],
+      ref,
+    });
+    const carried = (items: ReadonlyArray<ReturnType<typeof task>>, lastTaskRef: number) => ({
+      questions: [],
+      items,
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+      lastTaskRef,
+    });
+    const refusal = (items: ReadonlyArray<ReturnType<typeof task>>, lastTaskRef: number) =>
+      h.service.adopt({ threadId, records: carried(items, lastTaskRef) }).pipe(
+        Effect.flip,
+        Effect.map((error) => error.message),
+      );
+    expect(yield* refusal([task("a", "T2"), task("b", "T2")], 2)).toBe(
+      "Task refs must be unique and numbered T1, T2, ...",
+    );
+    expect(yield* refusal([task("a", "T02")], 2)).toBe(
+      "Task refs must be unique and numbered T1, T2, ...",
+    );
+    expect(yield* refusal([task("a", "T3")], 2)).toBe(
+      "The task counter must count every task ref.",
+    );
+    expect(yield* refusal([task("T1", "T1")], 1)).toBe("Item IDs must not read as task refs.");
+    expect(yield* h.service.adopt({ threadId, records: carried([task("a", "T2")], 2) })).toBe(
+      "adopted",
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("lists the calling thread's waiting questions, or all of them, newest twenty", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const ask = (thread: ThreadId, prompts: ReadonlyArray<string>) =>
+      h.service.questionAsk({
+        threadId: thread,
+        questions: prompts.map((prompt) => ({ prompt, options: [choice("yes", "Yes")] })),
+      });
+    const listed = (input: { readonly all?: boolean }) =>
+      h.service
+        .questionList({ threadId, ...input })
+        .pipe(Effect.map(({ questions, more }) => [questions.map((q) => q.id), more]));
+    yield* ask(threadId, ["Open?", "Deferred?", "Answered?", "Withdrawn?", "Replaced?", "Later?"]);
+    yield* ask(ThreadId.make("other-thread"), ["Another thread's question?"]);
+    yield* h.service.questionUpdate({ threadId, id: "Q2", state: "deferred" }, "user");
+    yield* h.service.questionUpdate(
+      { threadId, id: "Q3", state: "answered", answer: { chosenOptionIds: ["yes"] } },
+      "agent",
+    );
+    yield* h.service.questionUpdate({ threadId, id: "Q4", state: "withdrawn" }, "agent");
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Again?", replaces: "Q5" }] });
+
+    expect(yield* listed({})).toEqual([["Q1", "Q2", "Q6", "Q7"], 0]);
+    expect(yield* listed({ all: true })).toEqual([["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"], 0]);
+    const { questions } = yield* h.service.questionList({ threadId, all: true });
+    expect(questions.map((q) => q.state)).toEqual([
+      "open",
+      "deferred",
+      "answered",
+      "withdrawn",
+      "replaced",
+      "open",
+      "open",
+    ]);
+
+    yield* ask(
+      threadId,
+      Array.from({ length: 20 }, (_, index) => `Later ${index}?`),
+    );
+    const bounded = yield* h.service.questionList({ threadId });
+    expect(bounded.questions).toHaveLength(THREAD_QUESTION_LIST_LIMIT);
+    expect(bounded.questions.at(-1)?.id).toBe("Q27");
+    expect(bounded.more).toBe(4);
+    expect((yield* h.service.questionList({ threadId, all: true })).more).toBe(7);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("asks a task with the task answers ahead of the agent's own", () =>
   Effect.gen(function* () {

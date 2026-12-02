@@ -448,10 +448,20 @@ messages in a fresh session in its project for the same repository. The thread
 keeps its provider and model when the destination has that provider set up,
 signed in and turned on for the project; otherwise it takes the project's
 default provider, then the machine's. When none of those can run it, the
-handoff is refused with the reason for each. Attachments and turn checkpoints
-stay on the source machine. A thread with more than 12,500 messages, more than
-16 MiB of message text or more than 64 MiB of tool output is too large to hand
-off.
+handoff is refused with the reason for each. It keeps its runtime mode, such as
+full access, unless the destination project's default runtime mode or the
+link's access is narrower; then it takes the narrowest, and the destination
+thread says so. The thread's own records go with
+the messages: its question cards, answered and open, with their Q-numbers, its
+checklist, every version of its artifacts, its notes, and the pull requests
+linked to it, as links. Open questions stay open on the destination, where you
+answer them as before. A link whose URL names a different pull request than it
+claims stays behind, and the destination says how many. The thread stays open
+on the source when its records change while they are sent, or when the
+destination already holds other records for it. Attachments and turn checkpoints stay on the source
+machine. A thread with more than 12,500 messages, more than 16 MiB of message
+text, more than 64 MiB of tool output or more than 64 MiB of records is too
+large to hand off.
 
 When the destination has no project for the repository, it adds one before the
 source stops or sends anything, as long as the link is paired with full access:
@@ -497,7 +507,7 @@ Over a link paired with full access, the thread's work goes with it:
   `*.app`, `*.apk`, `*.aab`), files that usually hold credentials (`.env`,
   `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*.p12`, `.npmrc`,
   `.netrc`), `.git` and `.t3` folders, files over 25 MiB and anything past
-  10,000 files stay behind, and the destination thread lists them. Symlinks
+  10,000 files stay behind, and the destination thread counts them. Symlinks
   are never followed, and a file with more than one name (a hard link) stays
   behind.
 
@@ -513,9 +523,10 @@ Over a link paired with full access, the thread's work goes with it:
   are left out.
 
   The session goes only while its provider process is not running on the
-  source, so it travels once that process has ended on its own or the thread
-  was stopped. A session over 100 MiB, or with a file over 64 MiB, stays behind,
-  as do one whose provider session is still open, one with a rollback or rewind
+  source. When no turn is running, the handoff closes the process the provider
+  keeps open between turns, as Claude Code does, then carries the session. A
+  session over 100 MiB, or with a file over 64 MiB, stays behind, as do one
+  whose provider process another thread is using, one with a rollback or rewind
   it has not taken yet, one that changes while its files are sent, and a forked
   Codex session. A rewind's summary of the turns it removed always goes with the
   message text. When the session
@@ -532,8 +543,25 @@ your own linked machine and lands in that machine's provider folder. Untick
 **Carry provider session** to keep it on the source machine; an agent's
 `t3_thread_transfer` handoff does the same with `nativeSession: "skip"`.
 
-The destination thread names any other Xwing environments the thread edited;
-those stay on the source machine. To bring one over later, ask an agent on the
+- **Other Xwing environments.** An environment the thread worked in besides its
+  own, named by a path in its file changes or commands (including `cd <path>`,
+  `git -C <path>` and `env -C <path>`), goes too when it holds unpushed commits
+  or uncommitted edits. Each lands in a new Xwing environment of its own on the
+  destination, rebuilt as an Xwing pull would, and no thread is bound to it. The
+  source environment is left exactly as it was. Only environments inside
+  `~/.xwing/envs` count, and a checkout that links out of that folder stays
+  behind. A handoff carries at most 10 such environments, each with work in at
+  most 20 repositories, and refuses a thread with more before it stops anything.
+  When one does not arrive or land, the destination keeps everything else and
+  says why, and the thread stays open on the source; continuing it again
+  finishes the rest.
+
+The destination thread's notice lists what came: the branch and where it is
+checked out, each other environment and its new path, how many evidence files,
+the records, and the provider session. It counts the evidence files that stayed
+behind and names the first three. It also names the other Xwing environments
+that stay on the source: those with nothing unpushed or uncommitted, and any
+whose work could not travel. To bring one over later, ask an agent on the
 destination to pull it. When the destination has its own link to the source,
 the notice also shows a copyable `t3_xwing_environment_pull` call for each of
 the first five whose ids are plain letters, digits, `-` and `_`.
@@ -641,7 +669,16 @@ this machine confirms what arrived.
 **Settings → Environments** lists who comes in to each server, the pairing
 links it has handed out, and what it reaches elsewhere. With full access to a
 server, remove a device or link there, or revoke an unused pairing link to
-prevent new pairings. **Devices** lists your phones, browsers and outside agents
+prevent new pairings. On mobile, open an environment, choose **Show clients and
+links** under **Clients with access**, and tap **Revoke** on another client; it must
+pair again to reconnect. On a direct bearer connection, **Sign out everyone
+else…** below the list ends every other session on that server and keeps
+your current phone session signed in. It removes trust for other T3 Connect
+devices. Pending Connect requests from other devices are canceled. While **Require approval for new devices** is off, a T3 Connect
+device can sign straight back in. Ordinary unused pairing links keep working.
+The **Unused pairing links** list shows each link's permissions and age, and
+**Revoke** there stops new pairings with that link. Manage new T3 Connect requests
+in the approval prompt. **Devices** lists your phones, browsers and outside agents
 with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
 `weavewing auth --help`.

@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
   EnvironmentId,
+  MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,14 +13,17 @@ import {
   ThreadId,
   TurnItemId,
   OrchestrationV2ContextHandoff,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import {
   contextUsageForHandoff,
+  estimateTextTokens,
   handoffBudget,
   handoffCoverage,
   historyCost,
@@ -27,8 +31,10 @@ import {
   selectHistory,
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
+import * as ContextHandoffService from "./ContextHandoffService.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
@@ -74,6 +80,8 @@ const messages = [
   message("item:one", "user", "Preserve every line.\n\n  And this indentation.\n"),
   message("item:two", "assistant", "Partial work: 日本語 🧪 مرحبا\n" + "x".repeat(600)),
 ];
+// Records from older servers carry their selected messages and are never read back from the store.
+const readSources = () => Effect.die("stored messages need no read");
 const handoff: OrchestrationV2ContextHandoff = {
   id: ContextHandoffId.make("handoff:one"),
   threadId,
@@ -188,11 +196,36 @@ describe("handoff budget", () => {
     const selected = selectHistory({
       messages: candidates,
       coverage: "thread:handoff runs 1-4",
-      budget: 3_000,
+      budget: 1_000,
     });
     assert.deepEqual(selected.messages, messages);
     assert.equal(selected.omittedItems, 2);
-    assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
+    assert.isAtMost(historyCost(selected.messages, selected.context), 1_000);
+  });
+
+  it("keeps what was said ahead of newer tool output when both cannot fit", () => {
+    const output = (id: string): OrchestrationV2HistoricalMessage => ({
+      ...message(id, "assistant", `Command: bench\nExit code: 0\n${"o".repeat(900)}`),
+      kind: "command_execution",
+    });
+    const selected = selectHistory({
+      messages: [
+        message("ask", "user", "Find the slow path."),
+        message(
+          "decision",
+          "assistant",
+          `Decision: the controller owns retries. ${"d".repeat(1_000)}`,
+        ),
+        output("output:one"),
+        output("output:two"),
+      ],
+      coverage: "thread:handoff runs 1-4",
+      budget: 1_500,
+    });
+    assert.deepEqual(
+      selected.messages.map((item) => item.itemId),
+      ["ask", "decision", "output:two"],
+    );
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
@@ -204,7 +237,7 @@ describe("handoff budget", () => {
         ...Array.from({ length: 3 }, (_, i) => message(`item:recent-${i}`, "assistant", "recent")),
       ],
       coverage: handoffCoverage({ threadId, coveredRunOrdinals: { from: 1, to: 46 }, items: [] }),
-      budget: 3_000,
+      budget: 1_000,
     });
     assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
     assert.include(selected.context, omitted.itemId);
@@ -229,7 +262,7 @@ describe("handoff budget", () => {
     const candidates = Array.from({ length: 20 }, (_, index) =>
       message(`boundary:${index}`, "user", "Short request"),
     );
-    for (let budget = 4_000; budget <= 9_000; budget++) {
+    for (let budget = 1_300; budget <= 3_000; budget++) {
       const selected = selectHistory({
         messages: candidates,
         coverage: "Recover history",
@@ -240,10 +273,25 @@ describe("handoff budget", () => {
     }
   });
 
+  it("keeps a whole history whose complete envelope exactly fills the budget", () => {
+    const candidates = Array.from({ length: 30 }, (_, index) =>
+      message(
+        `whole:${index}`,
+        index % 2 ? "assistant" : "user",
+        `Turn ${index} ${"w".repeat(200)}`,
+      ),
+    );
+    const whole = selectHistory({ messages: candidates, coverage: "Recover history", budget: 1e9 });
+    const budget = historyCost(whole.messages, whole.context);
+    const selected = selectHistory({ messages: candidates, coverage: "Recover history", budget });
+    assert.lengthOf(selected.messages, candidates.length);
+    assert.equal(selected.omittedItems, 0);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+  });
+
   it("subtracts native usage, input, attachments, instructions and space for work", () => {
     const base = {
-      tokenCap: 16_000,
-      userText: "Continue",
+      prompt: "Continue",
       attachments: [],
       providerThread,
       nativeContextEstimate: 0,
@@ -251,7 +299,7 @@ describe("handoff budget", () => {
     };
     assert.isBelow(handoffBudget(base), 16_000);
     assert.isBelow(handoffBudget({ ...base, nativeContextEstimate: 8_000 }), handoffBudget(base));
-    assert.equal(handoffBudget({ ...base, userText: "界".repeat(30_000) }), 0);
+    assert.equal(handoffBudget({ ...base, prompt: "界".repeat(30_000) }), 0);
     assert.equal(
       handoffBudget({
         ...base,
@@ -276,32 +324,28 @@ describe("handoff budget", () => {
       assert.isAbove(withImage, 4_000);
       assert.isBelow(withImage, handoffBudget(base));
       assert.equal(handoffBudget({ ...base, attachments: [...attachments, ...attachments] }), 0);
+      // A large window leaves history whatever the window, input and work reserve leave.
       assert.equal(
         handoffBudget({
           ...base,
-          tokenCap: 64_000,
           modelContextWindow: 1_000_000,
-          userText: "x".repeat(70_000),
+          prompt: "x".repeat(70_000),
           attachments,
           providerThread: {
             ...providerThread,
             contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
           },
         }),
-        64_000,
+        1_000_000 - 250_000 - 23_334 - 8_192,
       );
     }
-    assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 2_000);
     // The work reserve never takes more than half of a small local window.
     for (const [modelContextWindow, nativeContextEstimate, expected] of [
-      [8_192, 0, 4_086],
-      [32_768, 0, 16_758],
-      [131_072, 50_000, 48_294],
+      [8_192, 0, 4_092],
+      [32_768, 0, 16_764],
+      [131_072, 50_000, 48_300],
     ] as const) {
-      assert.equal(
-        handoffBudget({ ...base, tokenCap: 64_000, modelContextWindow, nativeContextEstimate }),
-        expected,
-      );
+      assert.equal(handoffBudget({ ...base, modelContextWindow, nativeContextEstimate }), expected);
     }
   });
 
@@ -365,8 +409,7 @@ describe("handoff budget", () => {
     });
     assert.equal(
       handoffBudget({
-        tokenCap: 16_000,
-        userText: "Continue work",
+        prompt: "Continue work",
         attachments: [
           {
             type: "image",
@@ -387,12 +430,12 @@ describe("handoff budget", () => {
         nativeContextEstimate: 0,
         modelContextWindow: preserved?.maxTokens,
       }),
-      16_000,
+      // Window less measured use, two images, the request and a quarter of the window for work.
+      258_400 - 37_321 - 2 * 8_192 - 5 - 64_600,
     );
     assert.equal(
       handoffBudget({
-        tokenCap: 16_000,
-        userText: "Continue work",
+        prompt: "Continue work",
         attachments: [],
         providerThread,
         nativeContextEstimate: 120_000,
@@ -401,11 +444,9 @@ describe("handoff budget", () => {
     );
   });
   it("reserves context for image batches up to the attachment limit, honoring smaller known windows", () => {
-    let previousBudget = 16_000;
     for (let count = 1; count <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS; count++) {
       const input = {
-        tokenCap: 16_000,
-        userText: "Compare these screenshots",
+        prompt: "Compare these screenshots",
         providerThread,
         nativeContextEstimate: 0,
         attachments: Array.from({ length: count }, (_, index) => ({
@@ -416,23 +457,19 @@ describe("handoff budget", () => {
           sizeBytes: 100_000,
         })),
       };
+      // The default 128k window reserves 32k for work and 9 tokens for the request.
       const budget = handoffBudget(input);
-      assert.isAtLeast(budget, 0);
-      assert.isAtMost(budget, previousBudget);
-      previousBudget = budget;
-      if (count <= 8) assert.equal(budget, 16_000);
-      if (count === 10) {
-        assert.isAbove(budget, 0);
-        assert.isBelow(budget, 16_000);
-      }
-      if (count === PROVIDER_SEND_TURN_MAX_ATTACHMENTS) assert.equal(budget, 0);
+      assert.equal(budget, Math.max(0, 128_000 - 32_000 - 9 - 8_192 * count));
       if (budget > 0) {
         const selected = selectHistory({ messages, coverage: "Recover omitted history", budget });
         assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       }
-      assert.equal(handoffBudget({ ...input, modelContextWindow: 2_000_000 }), 16_000);
-      // 20k window: half is reserved for work, then 27 prompt bytes and 8,192 per image.
-      const smallWindowBudget = count === 1 ? 1_781 : 0;
+      assert.equal(
+        handoffBudget({ ...input, modelContextWindow: 2_000_000 }),
+        2_000_000 - 500_000 - 9 - 8_192 * count,
+      );
+      // 20k window: half is reserved for work, then 9 request tokens and 8,192 per image.
+      const smallWindowBudget = count === 1 ? 1_799 : 0;
       assert.equal(handoffBudget({ ...input, modelContextWindow: 20_000 }), smallWindowBudget);
       assert.equal(
         handoffBudget({
@@ -457,13 +494,154 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
+  // 702 runs of a request, a command and an answer: about 480k estimated tokens of history.
+  const longThread = Array.from(
+    { length: 702 },
+    (_, run): ReadonlyArray<OrchestrationV2TurnItem> => {
+      const base = {
+        threadId,
+        runId: RunId.make(`run:${run}`),
+        nodeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:source"),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      return [
+        {
+          ...base,
+          id: TurnItemId.make(`item:${run}:ask`),
+          ordinal: run * 3,
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          messageId: MessageId.make(`message:${run}`),
+          text: `ASK-${run} ${"r".repeat(100)}`,
+          attachments: [],
+        },
+        {
+          ...base,
+          id: TurnItemId.make(`item:${run}:command`),
+          ordinal: run * 3 + 1,
+          type: "command_execution",
+          input: "vp test",
+          output: `OUTPUT-${run} ${"o".repeat(900)}`,
+          exitCode: 0,
+        },
+        {
+          ...base,
+          id: TurnItemId.make(`item:${run}:answer`),
+          ordinal: run * 3 + 2,
+          type: "assistant_message",
+          messageId: MessageId.make(`message:${run}:answer`),
+          text: `ANSWER-${run} ${"a".repeat(400)}`,
+          streaming: false,
+        },
+      ];
+    },
+  ).flat();
+  const storeOf = (items: ReadonlyArray<OrchestrationV2TurnItem>) => ({
+    getHandoffSourceItems: (_threadId: ThreadId, itemIds: ReadonlyArray<string>) => {
+      const wanted = new Set(itemIds);
+      return Effect.succeed(
+        items
+          .filter((item) => wanted.has(item.id))
+          .map((item) => ({ item, runStatus: "completed" as const })),
+      );
+    },
+  });
+  const deliverLongThread = (input: {
+    readonly modelContextWindow: number;
+    readonly storedItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  }) =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const prepared = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId: RunId.make("run:target"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 702 },
+        strategy: "full_thread_summary",
+        items: longThread,
+        createdAt: now,
+      });
+      const target = { ...providerThread, nativeThreadRef: null };
+      const delivery = yield* deliverContextHandoffs({
+        handoffs: [prepared],
+        providerThread: target,
+        budget: handoffBudget({
+          prompt: "Continue",
+          attachments: [],
+          providerThread: target,
+          nativeContextEstimate: 0,
+          modelContextWindow: input.modelContextWindow,
+        }),
+        readSources: (sources) =>
+          ContextHandoffService.readHandoffSources(storeOf(input.storedItems), null, sources),
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      return { prepared, context: delivery.context };
+    }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer))));
+
+  it.effect("delivers a long thread whole, in order, when the target window holds it", () =>
+    Effect.gen(function* () {
+      const { prepared, context } = yield* deliverLongThread({
+        modelContextWindow: 1_000_000,
+        storedItems: longThread,
+      });
+      // The record names its items; their text is read at delivery.
+      assert.isBelow(Buffer.byteLength(JSON.stringify(prepared)), 100_000);
+      assert.include(context, "Selected 2106 intact items; omitted 0 items.");
+      let position = 0;
+      for (let run = 0; run < 702; run++)
+        for (const marker of [`ASK-${run} `, `OUTPUT-${run} `, `ANSWER-${run} `]) {
+          const next = context.indexOf(marker, position);
+          assert.isAbove(next, position - 1, marker);
+          position = next;
+        }
+      const { context: withDeletion } = yield* deliverLongThread({
+        modelContextWindow: 1_000_000,
+        storedItems: longThread.filter((item) => item.id !== "item:5:command"),
+      });
+      assert.include(withDeletion, "Selected 2105 intact items; omitted 1 items.");
+      assert.include(withDeletion, "item:5:command");
+    }),
+  );
+
+  it.effect("ranks a long thread and counts omissions when the target window is small", () =>
+    Effect.gen(function* () {
+      const { context } = yield* deliverLongThread({
+        modelContextWindow: 128_000,
+        storedItems: longThread,
+      });
+      const selected = Number(/Selected (\d+) intact items; omitted (\d+) items/.exec(context)![1]);
+      assert.include(context, `omitted ${2106 - selected} items.`);
+      assert.isBelow(selected, 2106);
+      for (const kept of ["ASK-701 ", "ANSWER-701 ", "ASK-0 "]) assert.include(context, kept);
+      // Requests and answers outrank tool output, so no output is kept while an answer is dropped.
+      assert.notInclude(context, "ANSWER-1 ");
+      assert.notInclude(context, "OUTPUT-");
+    }),
+  );
+
   it.effect.each([
     { native: true, label: "injected" },
     { native: false, label: "inline" },
   ])("records omitted recovery coverage separately from $label text", ({ native }) =>
     Effect.gen(function* () {
       const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
-      const oversized = message("item:oversized", "user", "x".repeat(20_000));
+      const oversized = message("item:oversized", "user", "x".repeat(60_000));
       let durable: OrchestrationV2ContextHandoff = {
         ...handoff,
         history: {
@@ -478,6 +656,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set(),
+        readSources,
         inject: (value) => {
           assert.include(value.context, "omitted 2 items");
           assert.notInclude(
@@ -512,6 +691,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
+        readSources,
         inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
           Effect.sync(() => {
             history.push(...historyResponseItems(value.messages, value.context));
@@ -543,6 +723,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          readSources,
           inject: () => Effect.succeed(false),
           persist: (value) =>
             Effect.sync(() => {
@@ -571,6 +752,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          readSources,
           deferInline: true,
           inject: () => Effect.succeed(false),
           persist,
@@ -583,6 +765,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          readSources,
           inject: () => Effect.succeed(false),
           persist,
         });
@@ -597,6 +780,11 @@ describe("handoff delivery", () => {
       const many = Array.from({ length: 100 }, (_, index) => ({
         ...handoff,
         id: ContextHandoffId.make(`handoff:retry:${index}`),
+        coveredRunOrdinals: { from: index + 1, to: index + 1 },
+        history: {
+          ...handoff.history!,
+          messages: [message(`item:retry:${index}`, "user", `Retry ${index}`)],
+        },
       }));
       let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
       const result = yield* deliverContextHandoffs({
@@ -604,6 +792,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 2_500,
         alreadyDeliveredItemIds: new Set(),
+        readSources,
         inject: (history) =>
           Effect.sync(() => {
             captured = history;
@@ -629,6 +818,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
+        readSources,
         inject: () =>
           Effect.sync(() => {
             calls++;
@@ -664,6 +854,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 2_500,
         alreadyDeliveredItemIds: new Set(["item:one"]),
+        readSources,
         inject: (value) =>
           Effect.sync(() => {
             delivered = historyResponseItems(value.messages, value.context);
@@ -672,11 +863,149 @@ describe("handoff delivery", () => {
         persist: () => Effect.void,
       });
       const serialized = yield* encodeJson(delivered);
-      assert.isAtMost(Buffer.byteLength(serialized), 2_500);
+      assert.isAtMost(estimateTextTokens(serialized), 2_500);
       assert.notInclude(serialized, "Preserve every line");
       assert.equal(serialized.split("Partial work").length - 1, 1);
       assert.include(serialized, "Latest result");
     }),
+  );
+
+  it.effect("names the covered runs once when a pending handoff repeats an undelivered one", () =>
+    Effect.gen(function* () {
+      const covering = (id: string, to: number): OrchestrationV2ContextHandoff => ({
+        ...handoff,
+        id: ContextHandoffId.make(id),
+        coveredRunOrdinals: { from: 1, to },
+        history: {
+          ...handoff.history!,
+          coverage: `Provider context handoff. Thread: thread:handoff. Covered app runs: 1-${to}.`,
+        },
+      });
+      const result = yield* deliverContextHandoffs({
+        handoffs: [covering("handoff:earlier", 215), covering("handoff:restart", 216)],
+        providerThread: { ...providerThread, nativeThreadRef: null },
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        readSources,
+        persist: () => Effect.void,
+      });
+      assert.equal(result.context.split("Context handoff (").length - 1, 1);
+      assert.include(result.context, "Covered app runs: 1-216.");
+      assert.notInclude(result.context, "Covered app runs: 1-215.");
+    }),
+  );
+
+  it.effect.each([
+    { native: true, label: "injected history whole" },
+    { native: false, label: "inline history within the prompt limit" },
+  ])("keeps $label", ({ native }) =>
+    Effect.gen(function* () {
+      const items = longThread.slice(0, 60);
+      const sourced: OrchestrationV2ContextHandoff = {
+        ...handoff,
+        history: {
+          sources: [{ threadId, itemIds: items.map((item) => item.id) }],
+          coverage: "Recover history",
+          omittedItems: 0,
+        },
+      };
+      let injected: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+      const maxInlineChars = 20_000;
+      const result = yield* deliverContextHandoffs({
+        handoffs: [sourced],
+        providerThread,
+        budget: 100_000,
+        maxInlineChars,
+        readSources: (sources) =>
+          ContextHandoffService.readHandoffSources(storeOf(items), null, sources),
+        alreadyDeliveredItemIds: new Set(),
+        inject: (history) =>
+          Effect.sync(() => {
+            injected = history;
+            return native;
+          }),
+        persist: () => Effect.void,
+      });
+      // Injection travels in its own request, so the prompt limit never trims it.
+      assert.lengthOf(injected!.messages, items.length);
+      if (native) assert.equal(result.context, "");
+      else {
+        assert.isAtMost(result.context.length, maxInlineChars);
+        assert.include(result.context, "ASK-19 ");
+        assert.notInclude(result.context, "omitted 0 items");
+      }
+    }),
+  );
+
+  it.effect.each([
+    { deleted: "item:4:command", label: "both name" },
+    { deleted: "item:3:command", label: "only the delta names" },
+  ])(
+    "merges a pending delta into a wider recovery handoff in source order and counts a deleted item $label once",
+    ({ deleted: deletedId }) =>
+      Effect.gen(function* () {
+        const runItems = (from: number, to: number) =>
+          longThread
+            .filter((item) => {
+              const run = Number(item.runId!.split(":")[1]);
+              return run >= from && run <= to;
+            })
+            .map((item) => item.id);
+        const deleted = TurnItemId.make(deletedId);
+        const sourced = (
+          id: string,
+          strategy: OrchestrationV2ContextHandoff["strategy"],
+          from: number,
+          to: number,
+          itemIds = runItems(from, to),
+        ): OrchestrationV2ContextHandoff => ({
+          ...handoff,
+          id: ContextHandoffId.make(id),
+          strategy,
+          coveredRunOrdinals: { from: from + 1, to: to + 1 },
+          history: {
+            sources: [{ threadId, itemIds }],
+            coverage: `Provider context handoff. Thread: ${threadId}. Covered app runs: ${from + 1}-${to + 1}.`,
+            omittedItems: 0,
+          },
+        });
+        // A recovery prepared after the deletion does not name the item.
+        const recoveryItems = runItems(0, 5).filter(
+          (id) => deletedId === "item:4:command" || id !== deleted,
+        );
+        const result = yield* deliverContextHandoffs({
+          handoffs: [
+            sourced("handoff:delta", "delta_since_target_last_seen", 3, 4),
+            sourced("handoff:recovery", "full_thread_summary", 0, 5, recoveryItems),
+          ],
+          providerThread: { ...providerThread, nativeThreadRef: null },
+          budget: 100_000,
+          readSources: (sources) => {
+            const stored = new Map(longThread.slice(0, 18).map((item) => [item.id, item]));
+            stored.delete(deleted);
+            return Effect.succeed(
+              sources.flatMap((source) =>
+                source.itemIds.flatMap((itemId) => {
+                  const item = stored.get(itemId);
+                  const read = item === undefined ? null : historicalMessage(item, null);
+                  return read === null ? [] : [read];
+                }),
+              ),
+            );
+          },
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.equal(result.context.split("Context handoff (").length - 1, 1);
+        assert.include(result.context, "Covered app runs: 1-6.");
+        const positions = [0, 1, 2, 3, 4, 5].map((run) => result.context.indexOf(`ASK-${run} `));
+        assert.deepEqual(
+          positions,
+          positions.toSorted((a, b) => a - b),
+        );
+        assert.include(result.context, "Selected 17 intact items; omitted 1 items.");
+        assert.equal(result.context.split(deleted).length - 1, 1);
+      }),
   );
 
   it.effect("fails before delivery when even the coverage marker cannot fit", () =>
@@ -687,6 +1016,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 0,
         alreadyDeliveredItemIds: new Set(),
+        readSources,
         inject: () =>
           Effect.sync(() => {
             calls++;

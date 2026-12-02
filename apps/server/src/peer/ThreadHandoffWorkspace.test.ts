@@ -28,6 +28,10 @@ import {
   type EnvironmentId,
   type PeerLink,
   type RepositoryIdentity,
+  type RuntimeMode,
+  DevelopmentEnvironmentLifecycleError,
+  XwingEnvironmentId,
+  type XwingEnvironmentSummary,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -48,6 +52,7 @@ import * as Stream from "effect/Stream";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
@@ -55,6 +60,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import {
@@ -76,8 +82,12 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
@@ -87,6 +97,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
+import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
 
 const now = "2026-11-30T10:00:00.000Z";
 const provider = ProviderInstanceId.make("codex");
@@ -226,10 +237,13 @@ const identityMocks = (
   providerHomes: ProviderHomes,
   worktreeProvider: "xwing" | "t3" = "xwing",
   identity: RepositoryIdentity = appIdentity,
+  /** The project's default runtime mode, which new threads here start at. */
+  projectRuntimeMode?: RuntimeMode,
 ) =>
   Layer.mergeAll(
     Layer.mock(ProjectService.ProjectService)({
       getById: () => Effect.succeedSome(projectAt(workspaceRoot)),
+      listShells: () => Effect.succeed([projectAt(workspaceRoot)]),
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () => Effect.succeed(identity),
@@ -237,6 +251,9 @@ const identityMocks = (
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
+        ...(projectRuntimeMode !== undefined && {
+          projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: projectRuntimeMode } },
+        }),
         providerInstances: {
           [claudeInstance]: {
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -268,18 +285,52 @@ const identityMocks = (
 
 /**
  * Whether the thread's provider process is running when the handoff asks: `closed` never,
- * `open` always, `opens` from the second time on, as a turn started while files upload would.
+ * `open` always, as one kept busy would be, `opens` from the second time on, as a turn started
+ * while files upload would, and `idle` until it is released, as Claude Code's kept process is.
  */
-type SessionProcess = "closed" | "open" | "opens";
+type SessionProcess = "closed" | "open" | "opens" | "idle";
+
+/**
+ * The events a release writes on the machine's own thread store, which the harness connects once
+ * that store exists, as a real release writes the session's stopped status to each thread.
+ */
+interface ReleaseEvents {
+  write: (threadId: ThreadId, providerSessionId: ProviderSessionId) => Effect.Effect<void>;
+}
 
 /** What a machine's handoff needs beyond the thread store, Git and the link. */
-const layerSessionImport = (providerHomes: ProviderHomes, process: SessionProcess = "closed") =>
+const layerSessionImport = (
+  providerHomes: ProviderHomes,
+  process: SessionProcess = "closed",
+  releaseEvents: ReleaseEvents = { write: () => Effect.void },
+) =>
   Layer.mergeAll(
     Layer.sync(ProviderSessionManager.ProviderSessionManagerV2, () => {
       let asked = 0;
+      let released = false;
       return {
         isRunning: () =>
-          Effect.sync(() => (++asked > 1 ? process !== "closed" : process === "open")),
+          Effect.sync(() =>
+            process === "idle"
+              ? !released
+              : ++asked > 1
+                ? process !== "closed"
+                : process === "open",
+          ),
+        // Only an idle process is released; a busy one is kept.
+        releaseIfIdle: (input: { threadId: ThreadId; providerSessionId: ProviderSessionId }) =>
+          process !== "idle"
+            ? Effect.succeed(false)
+            : Effect.suspend(() =>
+                releaseEvents.write(input.threadId, input.providerSessionId),
+              ).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    released = true;
+                    return true;
+                  }),
+                ),
+              ),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
     }),
     NativeSessionTransfer.layer,
@@ -305,6 +356,10 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
       const sink = yield* EventSink.EventSinkV2;
       const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
         getTranscriptByteFloor: () => Effect.succeed(0),
+        getThreadRecords: (threadId, fields, filter) =>
+          projections.getThreadRecords(threadId, fields, filter).pipe(Effect.orDie),
+        // The user message an agent records an answer from, which names a message only here.
+        getCurrentUserMessageId: () => Effect.succeed(MessageId.make("message:here:answer")),
       });
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
@@ -334,6 +389,83 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
     Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provide(Sqlite.layerMemory),
+  );
+
+/** A machine's question cards, checklist, artifacts and notes, kept under its state folder. */
+const layerRecords = Layer.mergeAll(ThreadWorkspace.layer, ThreadNotes.layer).pipe(
+  Layer.provide(Layer.mock(TicketTracker.TicketTracker)({ get: () => Effect.succeed(null) })),
+);
+
+/**
+ * Stands in for Xwing on the box for the sibling environments a handoff rebuilds: each launch is
+ * a new environment holding a `git worktree add` of the box's checkout.
+ */
+const layerSiblingXwing = (
+  machines: Machines,
+  environments: Array<XwingEnvironmentSummary>,
+  /** Launches that fail before making anything, each used up as it happens. */
+  faults: { failedLaunches: number },
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const path = yield* Path.Path;
+      return Layer.mergeAll(
+        Layer.mock(DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle)({
+          prepareLaunch: (input) => {
+            if (faults.failedLaunches > 0) {
+              faults.failedLaunches--;
+              return Effect.fail(
+                new DevelopmentEnvironmentLifecycleError({
+                  operation: "attach",
+                  reason: "xwing-unavailable",
+                }),
+              );
+            }
+            return Effect.gen(function* () {
+              const number = 40 + environments.length;
+              const id = XwingEnvironmentId.make(`0b0c0d${number.toString(16)}`);
+              const worktreePath = path.join(machines.root, "box", "envs", String(number), "repo");
+              yield* driver.execute({
+                operation: "ThreadHandoff.test.siblingXwing",
+                cwd: machines.boxRepo,
+                args: [
+                  "worktree",
+                  "add",
+                  "--quiet",
+                  "-b",
+                  input.branch!,
+                  worktreePath,
+                  input.baseRef,
+                ],
+              });
+              environments.push({
+                id,
+                number,
+                name: input.title,
+                status: "active",
+                rootPath: path.dirname(worktreePath),
+                createdAt: now,
+                updatedAt: now,
+                repositories: [
+                  {
+                    name: "repo",
+                    sourcePath: machines.boxRepo,
+                    path: worktreePath,
+                    branch: input.branch!,
+                    present: true,
+                  },
+                ],
+              });
+              return { xwingEnvironmentId: id, created: true };
+            }).pipe(Effect.orDie);
+          },
+        }),
+        Layer.mock(XwingEnvironments.XwingEnvironments)({
+          list: () => Effect.succeed([...environments]),
+        }),
+      );
+    }),
   );
 
 /** The environment Xwing makes for a launch, named with the launch's marker. */
@@ -466,13 +598,31 @@ const serveBox = (
     readonly linkedBackTo?: EnvironmentId;
     /** Each upload's bytes as they arrived on the route. */
     readonly received?: Array<Array<Uint8Array>>;
+    /** Commands the box's threads dispatched, such as pull request links. */
+    readonly dispatched?: Array<OrchestrationV2ServerCommand>;
+    /** The Xwing environments the box made for sibling environments. */
+    readonly siblingEnvironments?: Array<XwingEnvironmentSummary>;
+    /** Sibling environment launches that fail first. */
+    readonly failedSiblingLaunches?: number;
+    /** The project's default runtime mode here. */
+    readonly projectRuntimeMode?: RuntimeMode;
   } = {},
 ) =>
   Effect.gen(function* () {
     const worktreeProvider = options.worktreeProvider ?? "xwing";
-    const threadsContext = yield* Layer.build(layerThreads());
+    const threadsContext = yield* Layer.build(layerThreads(options.dispatched));
     const box = yield* Layer.build(
       ThreadHandoff.layer.pipe(
+        Layer.provideMerge(
+          XwingEnvironmentPull.layer.pipe(
+            Layer.provide(
+              layerSiblingXwing(machines, options.siblingEnvironments ?? [], {
+                failedLaunches: options.failedSiblingLaunches ?? 0,
+              }),
+            ),
+          ),
+        ),
+        Layer.provideMerge(layerRecords.pipe(Layer.provide(Layer.succeedContext(threadsContext)))),
         Layer.provideMerge(Layer.succeedContext(threadsContext)),
         Layer.provideMerge(
           HandoffBlobs.layer.pipe(
@@ -487,7 +637,15 @@ const serveBox = (
         Layer.provide(Layer.merge(EvidenceTransfer.layer, HandoffImportRecords.layer)),
         Layer.provide(layerSessionImport(machines.boxProviders)),
         Layer.provideMerge(layerGit),
-        Layer.provide(identityMocks(machines.boxRepo, machines.boxProviders, worktreeProvider)),
+        Layer.provide(
+          identityMocks(
+            machines.boxRepo,
+            machines.boxProviders,
+            worktreeProvider,
+            appIdentity,
+            options.projectRuntimeMode,
+          ),
+        ),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(PeerLinks.PeerLinks)({
@@ -571,7 +729,15 @@ interface SourceSession {
  * A laptop thread in its own checkout whose agent wrote evidence and edited another environment,
  * and, with `session`, whose turns ran in that native provider session.
  */
-const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
+const sourceThreadEvents = (
+  machines: Machines,
+  session?: SourceSession,
+  extra: {
+    readonly commands: ReadonlyArray<string>;
+    readonly pullRequests: OrchestrationV2AppThread["pullRequests"];
+    readonly runtimeMode?: RuntimeMode;
+  } = { commands: [], pullRequests: undefined },
+) => {
   const at = DateTime.makeUnsafe(now);
   const providerThread =
     session === undefined
@@ -613,11 +779,12 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
       instanceId: session?.instanceId ?? provider,
       model: session?.model ?? "gpt-5.4",
     },
-    runtimeMode: "approval-required",
+    runtimeMode: extra.runtimeMode ?? "approval-required",
     interactionMode: "default",
     branch: "feature",
     worktreePath: machines.laptopRepo,
     linkedPullRequest: null,
+    ...(extra.pullRequests !== undefined && { pullRequests: extra.pullRequests }),
     branchPullRequest: null,
     activeProviderThreadId: providerThread?.id ?? null,
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: sourceThreadId },
@@ -689,6 +856,13 @@ const sourceThreadEvents = (machines: Machines, session?: SourceSession) => {
         fileName: `${machines.laptopHome}/.xwing/envs/2064/weavewing/apps/web/src/main.tsx`,
       },
     },
+    ...extra.commands.map((input, index) => ({
+      id: EventId.make(`laptop:sibling-command:${index}`),
+      type: "turn-item.updated" as const,
+      threadId: sourceThreadId,
+      occurredAt: at,
+      payload: { ...toolItem(20 + index), type: "command_execution" as const, input },
+    })),
     ...importedMessageEvents({
       prefix: "laptop",
       threadId: sourceThreadId,
@@ -782,6 +956,14 @@ const laptopHandoff = (
     readonly identity?: RepositoryIdentity;
     /** Messages the thread holds after its own, as a long conversation would. */
     readonly laterMessages?: ReadonlyArray<ImportedHistoryMessage>;
+    /** The laptop's other Xwing environments, and commands the thread ran in them. */
+    readonly xwing?: {
+      readonly catalog: ReadonlyArray<XwingEnvironmentSummary>;
+      readonly commands: ReadonlyArray<string>;
+    };
+    /** Pull requests linked to the thread. */
+    readonly pullRequests?: OrchestrationV2AppThread["pullRequests"];
+    readonly runtimeMode?: RuntimeMode;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -799,10 +981,21 @@ const laptopHandoff = (
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, access);
     const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+    const releaseEvents: ReleaseEvents = { write: () => Effect.void };
     let lose = options.loseReceipts ?? 0;
+    // Runs once, as the destination receives the thread, as a person editing it then would.
+    const whileReceiving: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const lossy = PeerMcpClient.PeerMcpClient.of({
       call: (input) =>
-        client.call(input).pipe(
+        (input.tool === "t3_thread_handoff_receive"
+          ? Effect.suspend(() => {
+              const effect = whileReceiving.effect;
+              whileReceiving.effect = Effect.void;
+              return effect;
+            })
+          : Effect.void
+        ).pipe(
+          Effect.andThen(client.call(input)),
           Effect.flatMap((answer) => {
             if (input.tool !== "t3_thread_handoff_receive" || lose === 0) {
               return Effect.succeed(answer);
@@ -819,9 +1012,29 @@ const laptopHandoff = (
     });
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
+        Layer.provideMerge(
+          XwingEnvironmentPull.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(XwingEnvironments.XwingEnvironments)({
+                  list: () => Effect.succeed(options.xwing?.catalog ?? []),
+                }),
+                Layer.mock(DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle)({}),
+              ),
+            ),
+          ),
+        ),
+        Layer.provideMerge(layerRecords),
         Layer.provideMerge(layerThreads(dispatched)),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-laptop-state-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
         Layer.provide(EvidenceTransfer.layer),
-        Layer.provide(layerSessionImport(machines.laptopProviders, options.sessionProcess)),
+        Layer.provide(
+          layerSessionImport(machines.laptopProviders, options.sessionProcess, releaseEvents),
+        ),
         Layer.provideMerge(layerGit),
         Layer.provide(
           identityMocks(machines.laptopRepo, machines.laptopProviders, "xwing", options.identity),
@@ -852,10 +1065,41 @@ const laptopHandoff = (
         Layer.fresh,
       ),
     );
+    releaseEvents.write = (threadId, providerSessionId) =>
+      Context.get(context, EventSink.EventSinkV2)
+        .write({
+          events: [
+            {
+              id: EventId.make(`laptop:released:${providerSessionId}`),
+              type: "provider-session.updated",
+              threadId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: claudeInstance,
+              occurredAt: DateTime.makeUnsafe(now),
+              payload: {
+                id: providerSessionId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: claudeInstance,
+                status: "stopped",
+                cwd: machines.laptopRepo,
+                model: "claude-opus-5-5",
+                capabilities: ClaudeProviderCapabilitiesV2,
+                createdAt: DateTime.makeUnsafe(now),
+                updatedAt: DateTime.makeUnsafe(now),
+                lastError: null,
+              },
+            },
+          ],
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
     yield* Context.get(context, EventSink.EventSinkV2)
       .write({
         events: [
-          ...sourceThreadEvents(machines, options.session),
+          ...sourceThreadEvents(machines, options.session, {
+            commands: options.xwing?.commands ?? [],
+            pullRequests: options.pullRequests,
+            ...(options.runtimeMode !== undefined && { runtimeMode: options.runtimeMode }),
+          }),
           ...(options.laterMessages ?? []).flatMap((message, index) =>
             importedMessageEvents({
               prefix: "laptop-later",
@@ -870,6 +1114,9 @@ const laptopHandoff = (
       .pipe(Effect.orDie);
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
+      whileReceiving,
+      workspace: Context.get(context, ThreadWorkspace.ThreadWorkspace),
+      notes: Context.get(context, ThreadNotes.ThreadNotes),
       move: (
         request: {
           readonly workspace?: "skip";
@@ -1113,6 +1360,222 @@ const noticeFor = Effect.fn("test.noticeFor")(function* (
   return notice?.type === "system_notice" ? notice.message : "";
 });
 
+/** Records with nothing in them, for a test to fill in. */
+const emptyRecords = {
+  questions: [],
+  checklist: { items: [], summaryNotes: "", childPreamble: "" },
+  artifacts: [],
+  notes: "",
+  pullRequests: [],
+};
+
+/** A pull request the laptop thread linked. */
+const linkedPullRequest = {
+  host: "github.com",
+  repository: "acme/app",
+  number: 7,
+  url: "https://github.com/acme/app/pull/7",
+  source: "agent" as const,
+  linkedAt: now,
+  snapshot: null,
+  stack: null,
+};
+
+/**
+ * Gives the laptop thread one answered and one open question card, a checklist, an artifact with
+ * two versions and notes, as an agent and a person working in it would.
+ */
+const seedRecords = Effect.fn("test.seedRecords")(function* (laptopSide: {
+  readonly workspace: ThreadWorkspace.ThreadWorkspace["Service"];
+  readonly notes: ThreadNotes.ThreadNotes["Service"];
+}) {
+  const { workspace, notes } = laptopSide;
+  const threadId = sourceThreadId;
+  yield* workspace.questionAsk({
+    threadId,
+    questions: [
+      {
+        prompt: "Collapse the interim agent messages?",
+        details: "Only the final message stays expanded.",
+        options: [
+          { id: "yes", label: "Collapse them" },
+          { id: "no", label: "Keep them" },
+        ],
+      },
+      {
+        prompt: "Which upstream client keeps the old shape?",
+        options: [
+          { id: "web", label: "Web" },
+          { id: "mobile", label: "Mobile" },
+        ],
+      },
+    ],
+  });
+  yield* workspace.questionUpdate(
+    { threadId, id: "Q1", state: "answered", answer: { chosenOptionIds: ["yes"], notes: "fold" } },
+    "agent",
+  );
+  const listed = yield* workspace.get({ threadId });
+  yield* workspace.update(
+    {
+      threadId,
+      expectedRevision: listed.revision,
+      changes: [
+        { text: "Fold interim text", owner: "agent", state: "done" },
+        { text: "Answer the upstream question", owner: "agent", state: "open" },
+      ],
+    },
+    { by: "user" },
+  );
+  for (const content of ["# Plan\n\nFirst draft.", "# Plan\n\nSecond draft."]) {
+    const current = yield* workspace.get({ threadId });
+    yield* workspace.artifactWrite({
+      threadId,
+      expectedRevision: current.revision,
+      id: "plan",
+      title: "Plan",
+      format: "markdown",
+      content,
+    });
+  }
+  yield* notes.save({
+    threadId,
+    expectedRevision: null,
+    text: "Remember the commit in 970.",
+    includeThreadId: true,
+  });
+});
+
+/**
+ * Two other Xwing environments on the laptop: 970 holds an unpushed commit and an uncommitted
+ * edit, and 971 sits clean at the origin's main. Returns the catalog and the commands the thread
+ * ran in them, as the thread that lost its work did.
+ */
+const siblingEnvironments = Effect.fn("test.siblingEnvironments")(function* (machines: Machines) {
+  const path = yield* Path.Path;
+  const envs = path.join(machines.laptopHome, ".xwing", "envs");
+  const busy = path.join(envs, "970", "weavewing");
+  const clean = path.join(envs, "971", "weavewing");
+  yield* git(
+    machines.laptopRepo,
+    "worktree",
+    "add",
+    "--quiet",
+    "-b",
+    "fold-interim-text",
+    busy,
+    "origin/main",
+  );
+  yield* write(path.join(busy, "fold.txt"), "folded\n");
+  yield* git(busy, "add", "--all");
+  yield* git(busy, "commit", "--quiet", "--no-verify", "-m", "fold interim text");
+  yield* write(path.join(busy, "README.md"), "hello, folding\n");
+  yield* git(
+    machines.laptopRepo,
+    "worktree",
+    "add",
+    "--quiet",
+    "-b",
+    "clean-971",
+    clean,
+    "origin/main",
+  );
+  const entry = (id: string, number: number, name: string, checkout: string, branch: string) =>
+    ({
+      id: XwingEnvironmentId.make(id),
+      number,
+      name,
+      status: "active",
+      rootPath: path.dirname(checkout),
+      createdAt: now,
+      updatedAt: now,
+      repositories: [
+        {
+          name: "weavewing",
+          sourcePath: machines.laptopRepo,
+          path: checkout,
+          branch,
+          present: true,
+        },
+      ],
+    }) satisfies XwingEnvironmentSummary;
+  return {
+    busy,
+    clean,
+    xwing: {
+      catalog: [
+        entry("0970abcd", 970, "fold interim text", busy, "fold-interim-text"),
+        entry("0971abcd", 971, "clean", clean, "clean-971"),
+      ],
+      commands: [
+        `cd ${busy} && git add -A && git commit -m "fold interim text"`,
+        `git -C ${clean} status`,
+      ],
+    },
+  };
+});
+
+/**
+ * Xwing environments in the laptop's folder, each holding checkouts with an uncommitted edit, and
+ * one command per environment that works in it.
+ */
+const liveEnvironments = Effect.fn("test.liveEnvironments")(function* (
+  machines: Machines,
+  shape: ReadonlyArray<{ readonly number: number; readonly repositories: number }>,
+) {
+  const path = yield* Path.Path;
+  const catalog: Array<XwingEnvironmentSummary> = [];
+  const commands: Array<string> = [];
+  for (const { number, repositories } of shape) {
+    const root = path.join(machines.laptopHome, ".xwing", "envs", String(number));
+    const checkouts = [];
+    for (let index = 0; index < repositories; index++) {
+      const checkout = path.join(root, `repo-${index}`);
+      const branch = `live-${number}-${index}`;
+      yield* git(
+        machines.laptopRepo,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        branch,
+        checkout,
+        "origin/main",
+      );
+      yield* write(path.join(checkout, "README.md"), `hello from ${branch}\n`);
+      checkouts.push({
+        name: `repo-${index}`,
+        sourcePath: machines.laptopRepo,
+        path: checkout,
+        branch,
+        present: true,
+      });
+    }
+    catalog.push({
+      id: XwingEnvironmentId.make(`0${number}abcd`),
+      number,
+      name: String(number),
+      status: "active",
+      rootPath: root,
+      createdAt: now,
+      updatedAt: now,
+      repositories: checkouts,
+    });
+    commands.push(`cd ${root}/repo-0 && git status`);
+  }
+  return { catalog, commands };
+});
+
+const noticeOn = Effect.fn("test.noticeOn")(function* (
+  box: Context.Context<ProjectionStore.ProjectionStoreV2>,
+  threadId: ThreadId,
+) {
+  const notice = (yield* boxThreads(box).getThreadProjection(threadId)).visibleTurnItems
+    .map(({ item }) => item)
+    .find((item) => item.type === "system_notice");
+  return notice?.type === "system_notice" ? notice.message : "";
+});
+
 // Real sockets and Git subprocesses, so these run on the wall clock.
 it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
   excludeTestServices: true,
@@ -1199,6 +1662,494 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           "weavewing/pc/README.md",
         );
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("carries question cards, checklist, artifacts, notes and pull request links", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const boxDispatched: Array<OrchestrationV2ServerCommand> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+        dispatched: boxDispatched,
+      });
+      // A link whose URL names another pull request than its key, as a peer could send.
+      const misnamed = { ...linkedPullRequest, number: 9 };
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        pullRequests: [linkedPullRequest, misnamed],
+      });
+      yield* seedRecords(laptopSide);
+
+      const moved = yield* laptopSide.move();
+
+      const threadId = moved.targetThreadId;
+      const workspace = Context.get(box, ThreadWorkspace.ThreadWorkspace);
+      const arrived = yield* workspace.get({ threadId });
+      // Message ids name messages only on the laptop, so they stay there.
+      assert.isTrue(arrived.questions.every((question) => !("settledFromMessageId" in question)));
+      assert.deepStrictEqual(
+        arrived.questions.map(({ id, state, prompt, details, answer, answeredBy }) => ({
+          id,
+          state,
+          prompt,
+          details,
+          choice: answer?.chosenOptionIds,
+          notes: answer?.notes,
+          answeredBy,
+        })),
+        [
+          {
+            id: "Q1",
+            state: "answered",
+            prompt: "Collapse the interim agent messages?",
+            details: "Only the final message stays expanded.",
+            choice: ["yes"],
+            notes: "fold",
+            answeredBy: "agent",
+          },
+          {
+            id: "Q2",
+            state: "open",
+            prompt: "Which upstream client keeps the old shape?",
+            details: undefined,
+            choice: undefined,
+            notes: undefined,
+            answeredBy: null,
+          },
+        ],
+      );
+      assert.deepStrictEqual(
+        arrived.items.map(({ text, state }) => [text, state]),
+        [
+          ["Fold interim text", "done"],
+          ["Answer the upstream question", "open"],
+        ],
+      );
+      assert.deepStrictEqual(
+        arrived.artifacts.map(({ id, versions }) => [id, versions.map(({ content }) => content)]),
+        [["plan", ["# Plan\n\nFirst draft.", "# Plan\n\nSecond draft."]]],
+      );
+      const note = yield* Context.get(box, ThreadNotes.ThreadNotes).get({ threadId });
+      assert.strictEqual(note.text, "Remember the commit in 970.");
+      assert.deepStrictEqual(
+        boxDispatched.flatMap((command) =>
+          command.type === "thread.pull-request.link"
+            ? [{ threadId: command.threadId, number: command.number, url: command.url }]
+            : [],
+        ),
+        [{ threadId, number: 7, url: linkedPullRequest.url }],
+      );
+      assert.deepStrictEqual(moved.continuation!.records, {
+        sha256: moved.continuation!.records!.sha256,
+        questions: 2,
+        openQuestions: 1,
+        checklistItems: 2,
+        artifacts: 1,
+        notes: true,
+        pullRequests: 1,
+        droppedPullRequests: 1,
+      });
+      assert.include(
+        yield* noticeOn(box, threadId),
+        "- 2 question cards (1 still open), 2 checklist items, 1 artifact, its notes, 1 linked pull request. 1 linked pull request stayed behind, because its link does not name the pull request sent.",
+      );
+
+      // The open question waits on the user here, and takes their answer.
+      const waiting = yield* workspace.waitingItems(threadId);
+      assert.include(
+        waiting.items.map((item) => item.ref),
+        "Q2",
+      );
+      yield* workspace.questionDraft({
+        threadId,
+        answers: { Q2: { chosenOptionIds: ["web"], notes: "web only" } },
+      });
+      const drafted = (yield* workspace.get({ threadId })).questions.find(({ id }) => id === "Q2");
+      assert.deepStrictEqual(drafted?.answer?.chosenOptionIds, ["web"]);
+      assert.strictEqual(drafted?.state, "open");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when its records change while they are sent", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", []);
+      yield* seedRecords(laptopSide);
+      laptopSide.whileReceiving.effect = laptopSide.workspace
+        .questionAsk({ threadId: sourceThreadId, questions: [{ prompt: "Ship it today?" }] })
+        .pipe(Effect.asVoid, Effect.orDie);
+
+      const moved = yield* laptopSide.move();
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.include(moved.continuation!.notice ?? "", "changed while they were sent");
+      const arrived = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+        threadId: moved.targetThreadId,
+      });
+      assert.strictEqual(arrived.questions.length, 2);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when the destination holds older records than it sends", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        loseReceipts: 1,
+      });
+      yield* seedRecords(laptopSide);
+      yield* laptopSide.move().pipe(Effect.flip);
+      // The destination took the records; the source then asks one more question.
+      yield* laptopSide.workspace.questionAsk({
+        threadId: sourceThreadId,
+        questions: [{ prompt: "Ship it today?" }],
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.include(moved.continuation!.notice ?? "", "did not confirm it holds this thread's");
+      const arrived = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+        threadId: moved.targetThreadId,
+      });
+      assert.deepStrictEqual(
+        arrived.questions.map(({ id }) => id),
+        ["Q1", "Q2"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "rebuilds another environment's unpushed work in its own environment and lists a clean one",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const siblings = yield* siblingEnvironments(machines);
+        const made: Array<XwingEnvironmentSummary> = [];
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+          linkedBackTo: laptop.environmentId,
+          siblingEnvironments: made,
+        });
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+          xwing: siblings.xwing,
+        });
+        const committed = yield* git(siblings.busy, "rev-parse", "HEAD");
+        const before = yield* checkoutState(siblings.busy);
+
+        const moved = yield* laptopSide.move();
+
+        assert.isTrue(moved.continuation!.sourceArchived);
+        // Only 970 had work to carry; it landed in a new environment, its edit uncommitted.
+        assert.strictEqual(made.length, 1);
+        const landedAt = made[0]!.repositories[0]!.path;
+        const after = yield* checkoutState(landedAt);
+        assert.strictEqual(after.head, committed);
+        assert.strictEqual(after.branch, "fold-interim-text");
+        assert.deepStrictEqual(after.status, [" M README.md"]);
+        // The source environment is exactly as it was, and nothing reached the origin.
+        assert.deepStrictEqual(yield* checkoutState(siblings.busy), before);
+        assert.strictEqual(
+          yield* git(siblings.busy, "ls-remote", "origin", "refs/heads/fold-interim-text"),
+          "",
+        );
+        assert.deepStrictEqual(moved.continuation!.siblings, [
+          {
+            source: {
+              xwingEnvironmentId: XwingEnvironmentId.make("0970abcd"),
+              number: 970,
+              name: "fold interim text",
+            },
+            environment: { xwingEnvironmentId: made[0]!.id, number: 40, name: made[0]!.name },
+            repositories: [
+              {
+                name: "weavewing",
+                status: "pulled",
+                projectId,
+                branch: "fold-interim-text",
+                worktreePath: landedAt,
+                uncommittedEdits: true,
+                repositoryKey: "example.com/acme/app",
+                sourceBranch: "fold-interim-text",
+                // The snapshot of the uncommitted edit, made on top of the unpushed commit.
+                tip: yield* git(
+                  siblings.busy,
+                  "rev-parse",
+                  "refs/t3/handoff/xwing-pull%3A0970abcd%3Aweavewing",
+                ),
+              },
+            ],
+          },
+        ]);
+        const notice = yield* noticeOn(box, moved.targetThreadId);
+        assert.include(
+          notice,
+          `- Xwing environment 970 (fold interim text), now environment 40 here: weavewing on 'fold-interim-text' at ${landedAt} with its uncommitted edits.`,
+        );
+        assert.include(notice, "environments 2064, 971, which stay there");
+        assert.include(
+          notice,
+          '`t3_xwing_environment_pull {"source":"laptop","xwingEnvironment":"971"}`',
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("carries only sibling environments whose checkouts stay in the Xwing folder", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const siblings = yield* siblingEnvironments(machines);
+      const envs = path.join(machines.laptopHome, ".xwing", "envs");
+      // An older environment Xwing keeps outside its folder, whose number a command names.
+      const legacy = path.join(machines.laptopHome, "legacy", "973", "weavewing");
+      yield* git(
+        machines.laptopRepo,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "legacy-973",
+        legacy,
+        "origin/main",
+      );
+      yield* write(path.join(legacy, "README.md"), "hello, legacy\n");
+      // An environment in the folder whose checkout links to one outside it.
+      const elsewhere = path.join(machines.laptopHome, "elsewhere", "weavewing");
+      yield* git(
+        machines.laptopRepo,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "linked-974",
+        elsewhere,
+        "origin/main",
+      );
+      yield* write(path.join(elsewhere, "README.md"), "hello, elsewhere\n");
+      const linked = path.join(envs, "974", "weavewing");
+      yield* fileSystem.makeDirectory(path.dirname(linked), { recursive: true });
+      yield* fileSystem.symlink(elsewhere, linked);
+      const outside = (number: number, root: string, checkout: string, branch: string) =>
+        ({
+          id: XwingEnvironmentId.make(`0${number}abcd`),
+          number,
+          name: String(number),
+          status: "active",
+          rootPath: root,
+          createdAt: now,
+          updatedAt: now,
+          repositories: [
+            {
+              name: "weavewing",
+              sourcePath: machines.laptopRepo,
+              path: checkout,
+              branch,
+              present: true,
+            },
+          ],
+        }) satisfies XwingEnvironmentSummary;
+      const made: Array<XwingEnvironmentSummary> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+        siblingEnvironments: made,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: {
+          catalog: [
+            ...siblings.xwing.catalog,
+            outside(973, path.dirname(legacy), legacy, "legacy-973"),
+            outside(974, path.dirname(linked), linked, "linked-974"),
+          ],
+          commands: [
+            ...siblings.xwing.commands,
+            `git -C ${envs}/973/weavewing commit -am "legacy"`,
+            `git -C ${linked} commit -am "linked"`,
+          ],
+        },
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isTrue(moved.continuation!.sourceArchived);
+      assert.deepStrictEqual(
+        moved.continuation!.siblings?.map(({ source }) => source.number),
+        [970],
+      );
+      assert.strictEqual(made.length, 1);
+      assert.include(
+        yield* noticeOn(box, moved.targetThreadId),
+        "environments 2064, 971, 973, 974, which stay there",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses 11 sibling environments with work before stopping the thread", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const xwing = yield* liveEnvironments(
+        machines,
+        Array.from({ length: 11 }, (_, index) => ({ number: 900 + index, repositories: 1 })),
+      );
+      const { peer } = yield* serveBox(machines, workspaceCapable, []);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        xwing,
+        running: true,
+      });
+
+      const refusal = yield* laptopSide.move({ stopFirst: true }).pipe(Effect.flip);
+
+      assert.include(refusal.message, "11 other Xwing environments");
+      assert.notInclude(refusal.message, "already stopped");
+      assert.deepStrictEqual(dispatched, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses a sibling environment with work in 21 repositories", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const xwing = yield* liveEnvironments(machines, [{ number: 950, repositories: 21 }]);
+      const { peer } = yield* serveBox(machines, workspaceCapable, []);
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, { xwing });
+
+      const refusal = yield* laptopSide.move().pipe(Effect.flip);
+
+      assert.include(refusal.message, "in 21 repositories, more than the 20");
+      assert.deepStrictEqual(dispatched, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source until every sibling environment lands, then finishes it", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const siblings = yield* siblingEnvironments(machines);
+      const made: Array<XwingEnvironmentSummary> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], {
+        siblingEnvironments: made,
+        failedSiblingLaunches: 1,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: siblings.xwing,
+      });
+
+      const first = yield* laptopSide.move();
+
+      assert.isFalse(first.continuation!.sourceArchived);
+      assert.include(first.continuation!.notice ?? "", "did not land the work of other Xwing");
+      assert.strictEqual(first.continuation!.siblings?.[0]?.repositories[0]?.status, "failed");
+      assert.strictEqual(made.length, 0);
+
+      const retried = yield* laptopSide.move();
+
+      assert.isTrue(retried.continuation!.sourceArchived);
+      assert.strictEqual(retried.continuation!.siblings?.[0]?.repositories[0]?.status, "pulled");
+      assert.strictEqual(made.length, 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("keeps the source when a sibling environment's files fail to upload", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const siblings = yield* siblingEnvironments(machines);
+      const made: Array<XwingEnvironmentSummary> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, [], {
+        siblingEnvironments: made,
+      });
+      // The bundle, the evidence, the conversation and its records arrive; the sibling's do not.
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: siblings.xwing,
+        uploadsBeforeFailure: 4,
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isFalse(moved.continuation!.sourceArchived);
+      assert.strictEqual(moved.continuation!.workspace?.branch, "feature");
+      assert.include(
+        moved.continuation!.notice ?? "",
+        "did not take the work of this thread's other Xwing environments",
+      );
+      assert.strictEqual(made.length, 0);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("imports records and sibling environments once when a cut-short move is retried", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const siblings = yield* siblingEnvironments(machines);
+      const made: Array<XwingEnvironmentSummary> = [];
+      const boxDispatched: Array<OrchestrationV2ServerCommand> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+        interrupt: { afterBind: 1 },
+        dispatched: boxDispatched,
+        siblingEnvironments: made,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: siblings.xwing,
+        pullRequests: [linkedPullRequest],
+      });
+      yield* seedRecords(laptopSide);
+
+      yield* laptopSide.move().pipe(Effect.flip);
+      const moved = yield* laptopSide.move();
+
+      assert.isTrue(moved.continuation!.sourceArchived);
+      const arrived = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+        threadId: moved.targetThreadId,
+      });
+      assert.deepStrictEqual(
+        arrived.questions.map(({ id }) => id),
+        ["Q1", "Q2"],
+      );
+      assert.strictEqual(arrived.items.length, 2);
+      assert.strictEqual(arrived.artifacts[0]?.versions.length, 2);
+      assert.strictEqual(
+        boxDispatched.filter((command) => command.type === "thread.pull-request.link").length,
+        1,
+      );
+      assert.strictEqual(made.length, 1);
+      assert.strictEqual(moved.continuation!.records?.questions, 2);
+      assert.strictEqual(moved.continuation!.siblings?.[0]?.repositories[0]?.status, "pulled");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "keeps full access where the project defaults to it",
+      source: "full-access" as const,
+      projectDefault: "full-access" as const,
+      arrives: "full-access" as const,
+    },
+    {
+      name: "narrows full access to the project's approval-required default",
+      source: "full-access" as const,
+      projectDefault: "approval-required" as const,
+      arrives: "approval-required" as const,
+    },
+    {
+      name: "keeps approval-required where the project defaults to full access",
+      source: "approval-required" as const,
+      projectDefault: "full-access" as const,
+      arrives: "approval-required" as const,
+    },
+  ])("$name", ({ source, projectDefault, arrives }) =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+        projectRuntimeMode: projectDefault,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        runtimeMode: source,
+      });
+
+      const moved = yield* laptopSide.move();
+
+      const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+      assert.strictEqual(target.thread.runtimeMode, arrives);
+      const narrowed = `Runs at ${arrives} here, narrower than ${source} on`;
+      if (arrives === source)
+        assert.notInclude(yield* noticeOn(box, moved.targetThreadId), narrowed);
+      else assert.include(yield* noticeOn(box, moved.targetThreadId), narrowed);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("carries upstream commits a fork's fresh clone lacks when gh marks the upstream", () =>
@@ -1835,6 +2786,46 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("closes a Claude process kept open after its turn and carries the session", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      yield* write(
+        path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+          `${claudeSessionId}.jsonl`,
+        ),
+        claudeTranscript(claudeSessionId, machines.laptopRepo),
+      );
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        session: {
+          instanceId: claudeInstance,
+          nativeId: claudeSessionId,
+          model: "claude-opus-5-5",
+        },
+        sessionProcess: "idle",
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.deepStrictEqual(moved.continuation!.nativeSession, {
+        driver: ProviderDriverKind.make("claudeAgent"),
+      });
+      assert.isTrue(moved.continuation!.sourceArchived);
+      const landed = path.join(
+        machines.boxProviders.claude,
+        "projects",
+        claudeFolder(launches[0]!.worktreePath),
+        `${claudeSessionId}.jsonl`,
+      );
+      assert.include(yield* read(landed), claudeSessionId);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("carries a conversation past the inline limits and lands every message", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
@@ -1900,7 +2891,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       });
       // Every blob travelled as zstd, the rollout among them, smaller than its text.
       const uploads = received.map((chunks) => Buffer.concat(chunks));
-      assert.strictEqual(uploads.length, 4);
+      // The bundle, evidence, conversation, records and rollout.
+      assert.strictEqual(uploads.length, 5);
       for (const upload of uploads) {
         assert.deepStrictEqual([...upload.subarray(0, 4)], [0x28, 0xb5, 0x2f, 0xfd]);
       }
@@ -1961,8 +2953,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     },
     {
       name: "its files fail to upload",
-      // The bundle, the evidence archive and the conversation arrive; the session's files do not.
-      options: { uploadsBeforeFailure: 3 },
+      // The bundle, the evidence, the conversation and its records arrive; the session's do not.
+      options: { uploadsBeforeFailure: 4 },
       boxHasSession: false,
       notice: "The Claude session stayed here: its files could not be sent.",
     },
@@ -2075,6 +3067,61 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.notProperty(moved.continuation!, "nativeSession");
       assert.isTrue(moved.continuation!.sourceArchived);
       assert.isFalse(yield* fileSystem.exists(path.join(machines.boxProviders.claude, "projects")));
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses records whose question ids the next question asked here would repeat", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const messages = [{ role: "user" as const, text: "Continue", createdAt: now }];
+      const json = new TextEncoder().encode(JSON.stringify(messages));
+      const historyBlob = yield* stageOn(box, json);
+      // A lone Q2: the next question asked here would be numbered Q2 as well.
+      const recordsBlob = yield* stageOn(
+        box,
+        new TextEncoder().encode(
+          JSON.stringify({
+            ...emptyRecords,
+            questions: [
+              {
+                id: "Q2",
+                prompt: "Which upstream client keeps the old shape?",
+                options: [],
+                recommendedOptionIds: [],
+                multiSelect: false,
+                state: "open",
+                createdAt: now,
+                closedAt: null,
+                answer: null,
+                answeredBy: null,
+                replacedBy: null,
+              },
+            ],
+          }),
+        ),
+      );
+
+      const refusal = yield* Context.get(box, ThreadHandoff.ThreadHandoff)
+        .receive(
+          {
+            projectId,
+            title: "Ship the handoff",
+            history: {
+              sha256: NodeCrypto.createHash("sha256").update(json).digest("hex"),
+              messageCount: 1,
+            },
+            historyBlob,
+            recordsBlob,
+          },
+          { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+          { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+          "default",
+        )
+        .pipe(Effect.flip);
+
+      assert.include(refusal.message, "Question 1 is not numbered Q1");
+      assert.strictEqual(yield* boxThreads(box).countThreads(), 0);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

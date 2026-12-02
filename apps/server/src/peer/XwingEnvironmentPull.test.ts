@@ -644,7 +644,17 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
 
       const appCheckout = path.join(machines.root, "box", "envs", "7", "app");
       const apiCheckout = path.join(machines.root, "box", "envs", "7", "api");
-      const renamed = `feature-from-laptop-${(yield* git(machines.laptopApp, "rev-parse", "refs/t3/handoff/xwing-pull%3A0f0e0d0c%3Aapp")).slice(0, 7)}`;
+      const appTip = yield* git(
+        machines.laptopApp,
+        "rev-parse",
+        "refs/t3/handoff/xwing-pull%3A0f0e0d0c%3Aapp",
+      );
+      const apiTip = yield* git(
+        machines.laptopApi,
+        "rev-parse",
+        "refs/t3/handoff/xwing-pull%3A0f0e0d0c%3Aapi",
+      );
+      const renamed = `feature-from-laptop-${appTip.slice(0, 7)}`;
       assert.deepStrictEqual(pulled, {
         source: { xwingEnvironmentId: sourceEnvironmentId, number: 2064, name: "Ship the pull" },
         environment: {
@@ -661,6 +671,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             worktreePath: appCheckout,
             renamedFrom: "feature",
             uncommittedEdits: true,
+            repositoryKey: appKey,
+            sourceBranch: "feature",
+            tip: appTip,
           },
           {
             name: "api",
@@ -669,6 +682,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             branch: "api-work",
             worktreePath: apiCheckout,
             uncommittedEdits: true,
+            repositoryKey: apiKey,
+            sourceBranch: "api-work",
+            tip: apiTip,
           },
           {
             name: "docs",
@@ -787,6 +803,21 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         yield* read(path.join(machines.root, "box", "envs", "7", "api", "README.md")),
         "api, edited\n",
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("reports a landed repository not pulled when its work changed before a retry", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { machines, boxSide } = yield* partialPull;
+      yield* write(path.join(machines.laptopApp, "later.txt"), "later\n");
+      yield* git(machines.laptopApp, "add", "later.txt");
+      yield* git(machines.laptopApp, "commit", "--quiet", "--no-verify", "-m", "later work");
+
+      const second = yield* boxSide.pull();
+
+      assert.include(reasonOf(second, "app"), "Its work changed on Laptop");
+      assert.strictEqual(reasonOf(second, "api"), "pulled");
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

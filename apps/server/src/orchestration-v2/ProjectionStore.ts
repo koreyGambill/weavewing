@@ -436,26 +436,6 @@ export interface ProjectionRecordFilter {
   };
 }
 
-// A fork inherits its source's history before it has messages of its own,
-// unless a portable handoff's budget left none of that history to deliver.
-const inheritsForkConversation = ({
-  thread,
-  contextTransfers,
-  contextHandoffs,
-}: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers" | "contextHandoffs">) => {
-  if (thread.forkedFrom?.type !== "run") return false;
-  const resolution = contextTransfers.find(
-    (transfer) => transfer.type === "fork" && transfer.targetThreadId === thread.id,
-  )?.resolution;
-  return (
-    resolution?.strategy !== "portable_context" ||
-    contextHandoffs.some(
-      (handoff) =>
-        handoff.id === resolution.contextHandoffId && (handoff.history?.messages.length ?? 0) > 0,
-    )
-  );
-};
-
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
   "thread" | "updatedAt" | "visibleTurnItems"
@@ -759,6 +739,17 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  /** The named items of one thread, in no particular order, with the status of each item's run. */
+  readonly getHandoffSourceItems: (
+    threadId: ThreadId,
+    itemIds: ReadonlyArray<TurnItemId>,
+  ) => Effect.Effect<
+    ReadonlyArray<{
+      readonly item: OrchestrationV2TurnItem;
+      readonly runStatus: OrchestrationV2Run["status"] | undefined;
+    }>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
@@ -1475,6 +1466,7 @@ const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
 const decodeReplyText = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
+const decodeRunStatus = Schema.decodeUnknownEffect(OrchestrationV2RunJsonSchema.fields.status);
 const decodePlanJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
@@ -5492,6 +5484,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const javascriptTrimWhitespace =
       " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
+    // A fork inherits its source's history before it has messages of its own, unless its portable
+    // handoff names none of that history that can still be read.
+    const inheritsForkConversation = Effect.fn("ProjectionStore.inheritsForkConversation")(
+      function* ({
+        thread,
+        contextTransfers,
+        contextHandoffs,
+      }: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers" | "contextHandoffs">) {
+        if (thread.forkedFrom?.type !== "run") return false;
+        const resolution = contextTransfers.find(
+          (transfer) => transfer.type === "fork" && transfer.targetThreadId === thread.id,
+        )?.resolution;
+        if (resolution?.strategy !== "portable_context") return true;
+        const history = contextHandoffs.find(
+          (handoff) => handoff.id === resolution.contextHandoffId,
+        )?.history;
+        if (history?.messages !== undefined) return history.messages.length > 0;
+        for (const source of history?.sources ?? []) {
+          const [row] = yield* sql<{ readonly present: number }>`
+            SELECT EXISTS(
+              SELECT 1 FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${source.threadId}
+                AND turn_item_id IN (SELECT value FROM json_each(${encodeIdList(source.itemIds)}))
+            ) AS present
+          `;
+          if (row?.present === 1) return true;
+        }
+        return false;
+      },
+    );
+
     const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (threadId, runId) =>
       sql
         .withTransaction(
@@ -5602,7 +5625,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 previousUserMessageAt === null ? null : DateTime.makeUnsafe(previousUserMessageAt),
               hasConversation:
                 conversation[0]?.present === 1 ||
-                inheritsForkConversation({ thread, contextTransfers, contextHandoffs }),
+                (yield* inheritsForkConversation({ thread, contextTransfers, contextHandoffs })),
               thread,
               runs,
               attempts,
@@ -5644,6 +5667,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       },
       (effect, threadId, _runIds) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
+    const getHandoffSourceItems: ProjectionStoreV2Shape["getHandoffSourceItems"] = Effect.fn(
+      "ProjectionStore.getHandoffSourceItems",
+    )(
+      function* (threadId, itemIds) {
+        const rows = yield* sql<PayloadRow & { readonly run_status: string | null }>`
+          -- CROSS JOIN keeps the requested IDs as the outer loop, so each is a primary-key lookup.
+          SELECT item.payload_json, run.status AS run_status
+          FROM json_each(${encodeIdList(itemIds)}) AS wanted
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            ON item.turn_item_id = wanted.value
+          LEFT JOIN orchestration_v2_projection_runs AS run
+            ON run.thread_id = item.thread_id AND run.run_id = item.run_id
+          WHERE item.thread_id = ${threadId}
+        `;
+        const items = yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
+        const runStatuses = yield* Effect.forEach(rows, (row) =>
+          row.run_status === null ? Effect.undefined : decodeRunStatus(row.run_status),
+        );
+        return items.map((item, index) => ({ item, runStatus: runStatuses[index] }));
+      },
+      (effect, threadId, _itemIds) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
@@ -10208,6 +10255,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
+      getHandoffSourceItems: readOnReader(getHandoffSourceItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getProviderThreadSession: readOnReader(getProviderThreadSession),
