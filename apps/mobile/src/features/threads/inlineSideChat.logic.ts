@@ -58,6 +58,13 @@ export function isNonArchiveSideChat(sideChat: Pick<EnvironmentThreadShell, "lin
   return sideChat.lineage.contextArchive === undefined;
 }
 
+export function hasVisibleMessageContent(
+  renderedText: string,
+  attachments: ReadonlyArray<unknown> | undefined,
+): boolean {
+  return renderedText.trim().length > 0 || (attachments?.length ?? 0) > 0;
+}
+
 /**
  * Extracts assistant messages that render in the feed so side chats only attach
  * to messages actually present in the loaded history page.
@@ -73,8 +80,7 @@ export function collectInlineSideChatSourceMessages(
     const renderedText = renderAssistantCitationsAsText(
       resolveUserMessagePresentation(message).text,
     );
-    const hasVisibleContent =
-      renderedText.trim().length > 0 || (message.attachments?.length ?? 0) > 0;
+    const hasVisibleContent = hasVisibleMessageContent(renderedText, message.attachments);
     messages.push({
       id: message.id,
       role: message.role,

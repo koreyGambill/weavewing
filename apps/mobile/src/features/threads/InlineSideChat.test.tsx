@@ -437,7 +437,17 @@ function projectedMessage(
   id: string,
   role: "user" | "assistant",
   text: string,
-  options?: { readonly threadId?: string; readonly visibility?: "local" | "inherited" },
+  options?: {
+    readonly threadId?: string;
+    readonly visibility?: "local" | "inherited";
+    readonly attachments?: ReadonlyArray<{
+      readonly type: "image" | "file";
+      readonly id: string;
+      readonly name: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+    }>;
+  },
 ): OrchestrationV2ProjectedTurnItem {
   const sourceThreadId = ThreadId.make(options?.threadId ?? "side-1");
   const at = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
@@ -453,7 +463,7 @@ function projectedMessage(
     completedAt: at,
     messageId: MessageId.make(id),
     text,
-    attachments: [],
+    attachments: options?.attachments ?? [],
   };
   return {
     sourceThreadId,
@@ -886,5 +896,48 @@ describe("InlineSideChat", () => {
 
     await act(async () => finishSend());
     expect(harness.draftTextByKey.get(draftKey)).toBe("Second follow-up");
+  });
+
+  it("renders attachment-only replies and preserves nested side chats placed on them", async () => {
+    const outer = makeShell("side-1", { title: "Outer with attachment" });
+    const nested = makeShell("side-2", {
+      title: "Nested on diagram",
+      parentId: "side-1",
+    });
+    const nestedFromRun: EnvironmentThreadShell = {
+      ...nested,
+      forkedFrom: {
+        type: "run",
+        threadId: ThreadId.make("side-1"),
+        runId: RunId.make("run-1"),
+      },
+    };
+    harness.sideChatsByParent.set("side-1", [nestedFromRun]);
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(
+        makeProjection("side-1", [
+          projectedMessage("a-att", "assistant", "", {
+            attachments: [
+              {
+                type: "image",
+                id: "att-diagram",
+                name: "diagram.png",
+                mimeType: "image/png",
+                sizeBytes: 512,
+              },
+            ],
+          }),
+        ]),
+      ),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([outer]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Outer with attachment"));
+
+    expect(view.text()).toContain("diagram.png");
+    expect(view.text()).toContain("Nested on diagram");
   });
 });

@@ -25,6 +25,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ChatAttachment,
   type EnvironmentId,
   type RuntimeRequestId,
   type ScopedThreadRef,
@@ -32,7 +33,7 @@ import {
 } from "@t3tools/contracts";
 import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
 import * as Option from "effect/Option";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -83,6 +84,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import {
   canRefreshSideChatContext,
   collectInlineSideChatSourceMessages,
+  hasVisibleMessageContent,
   inlineSideChatRailColor,
   isNonArchiveSideChat,
   placeInlineSideChats,
@@ -99,6 +101,7 @@ export interface InlineSideChatGroupProps {
   readonly depth?: number;
   readonly expandedSideChatIds: ReadonlySet<ThreadId>;
   readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
+  readonly renderAttachments?: (attachments: ReadonlyArray<ChatAttachment>) => ReactNode;
   readonly anchorKey?: string;
   readonly ancestorIds?: ReadonlySet<ThreadId>;
 }
@@ -117,6 +120,7 @@ export function InlineSideChatGroup(props: InlineSideChatGroupProps) {
           depth={depth}
           expandedSideChatIds={props.expandedSideChatIds}
           onToggleSideChat={props.onToggleSideChat}
+          renderAttachments={props.renderAttachments}
           anchorKey={props.anchorKey}
           ancestorIds={props.ancestorIds}
         />
@@ -132,6 +136,7 @@ export interface InlineSideChatProps {
   readonly depth: number;
   readonly expandedSideChatIds: ReadonlySet<ThreadId>;
   readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
+  readonly renderAttachments?: (attachments: ReadonlyArray<ChatAttachment>) => ReactNode;
   readonly anchorKey?: string;
   readonly ancestorIds?: ReadonlySet<ThreadId>;
 }
@@ -218,6 +223,7 @@ export function InlineSideChat(props: InlineSideChatProps) {
           nestedSideChats={nestedSideChats}
           expandedSideChatIds={expandedSideChatIds}
           onToggleSideChat={onToggleSideChat}
+          renderAttachments={props.renderAttachments}
           anchorKey={props.anchorKey}
           ancestorIds={visitedAncestors}
         />
@@ -229,10 +235,28 @@ export function InlineSideChat(props: InlineSideChatProps) {
           depth={depth + 1}
           expandedSideChatIds={expandedSideChatIds}
           onToggleSideChat={onToggleSideChat}
+          renderAttachments={props.renderAttachments}
           anchorKey={props.anchorKey}
           ancestorIds={visitedAncestors}
         />
       ) : null}
+    </View>
+  );
+}
+
+function InlineAttachmentFallback(props: { readonly attachments: ReadonlyArray<ChatAttachment> }) {
+  return (
+    <View className="gap-1 pt-1">
+      {props.attachments.map((attachment) => (
+        <View
+          key={attachment.id}
+          className="self-start rounded-xl border border-border bg-subtle px-2.5 py-1"
+        >
+          <Text className="font-sans text-xs text-foreground-secondary" numberOfLines={1}>
+            {attachment.name}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -246,6 +270,7 @@ function InlineSideChatConversation(props: {
   readonly nestedSideChats: ReadonlyArray<EnvironmentThreadShell>;
   readonly expandedSideChatIds: ReadonlySet<ThreadId>;
   readonly onToggleSideChat: (sideChatId: ThreadId, anchorKey?: string) => void;
+  readonly renderAttachments?: (attachments: ReadonlyArray<ChatAttachment>) => ReactNode;
   readonly anchorKey?: string;
   readonly ancestorIds: ReadonlySet<ThreadId>;
 }) {
@@ -632,26 +657,41 @@ function InlineSideChatConversation(props: {
               const { message } = entry;
               const presentation = resolveUserMessagePresentation(message);
               const renderedText = renderAssistantCitationsAsText(presentation.text).trim();
-              if (renderedText.length === 0) return null;
+              const attachments = message.attachments ?? [];
+              if (!hasVisibleMessageContent(renderedText, attachments)) return null;
+              const renderedAttachments =
+                attachments.length > 0 ? (
+                  props.renderAttachments ? (
+                    props.renderAttachments(attachments)
+                  ) : (
+                    <InlineAttachmentFallback attachments={attachments} />
+                  )
+                ) : null;
               if (message.role === "user") {
                 return (
                   <View
                     key={entry.id}
-                    className="max-w-[90%] self-end rounded-2xl bg-user-bubble px-3 py-2"
+                    className="max-w-[90%] self-end gap-1.5 rounded-2xl bg-user-bubble px-3 py-2"
                   >
-                    <Text selectable className="font-sans text-sm text-user-bubble-foreground">
-                      {renderedText}
-                    </Text>
+                    {renderedText.length > 0 ? (
+                      <Text selectable className="font-sans text-sm text-user-bubble-foreground">
+                        {renderedText}
+                      </Text>
+                    ) : null}
+                    {renderedAttachments}
                   </View>
                 );
               }
               const nestedForMessage = nestedPlacement.byMessageId.get(message.id) ?? [];
               return (
                 <View key={entry.id} className="min-w-0 gap-1">
-                  <SelectableMarkdownText
-                    markdown={renderedText}
-                    textStyle={markdownStyles.nativeTextStyle}
-                  />
+                  {renderedText.length > 0 ? (
+                    <SelectableMarkdownText
+                      markdown={renderedText}
+                      textStyle={markdownStyles.nativeTextStyle}
+                    />
+                  ) : null}
+                  {renderedAttachments}
                   {nestedForMessage.length > 0 ? (
                     <InlineSideChatGroup
                       environmentId={environmentId}
@@ -660,6 +700,7 @@ function InlineSideChatConversation(props: {
                       depth={depth + 1}
                       expandedSideChatIds={props.expandedSideChatIds}
                       onToggleSideChat={props.onToggleSideChat}
+                      renderAttachments={props.renderAttachments}
                       anchorKey={props.anchorKey}
                       ancestorIds={props.ancestorIds}
                     />
@@ -746,6 +787,7 @@ function InlineSideChatConversation(props: {
           depth={depth + 1}
           expandedSideChatIds={props.expandedSideChatIds}
           onToggleSideChat={props.onToggleSideChat}
+          renderAttachments={props.renderAttachments}
           anchorKey={props.anchorKey}
           ancestorIds={props.ancestorIds}
         />

@@ -29,7 +29,7 @@ import {
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { InlineSideChatGroup } from "./InlineSideChat";
-import { collectUnrenderedPlacedSideChats } from "./inlineSideChat.logic";
+import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./inlineSideChat.logic";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
@@ -2508,7 +2508,7 @@ function renderFeedEntry(
       );
     }
 
-    if (renderedText.trim().length === 0 && attachments.length === 0) {
+    if (!hasVisibleMessageContent(renderedText, attachments)) {
       return null;
     }
 
@@ -2553,6 +2553,14 @@ function renderFeedEntry(
             sideChats={props.inlineSideChats.get(message.id)!}
             expandedSideChatIds={props.expandedSideChatIds}
             onToggleSideChat={props.onToggleSideChat}
+            renderAttachments={(items) => (
+              <MessageAttachmentList
+                attachments={items}
+                environmentId={props.environmentId}
+                onPressPreview={props.onPressPreview}
+                onPlaybackStart={props.onPlaybackStart}
+              />
+            )}
             anchorKey={entry.id}
           />
         ) : null}
@@ -4223,6 +4231,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                         sideChats={hiddenInlineSideChats}
                         expandedSideChatIds={expandedSideChatIds}
                         onToggleSideChat={onToggleSideChat}
+                        renderAttachments={(items) => (
+                          <MessageAttachmentList
+                            attachments={items}
+                            environmentId={props.environmentId}
+                            onPressPreview={onPressPreview}
+                            onPlaybackStart={onInlinePlaybackStart}
+                          />
+                        )}
                       />
                     </View>
                   ) : null}
