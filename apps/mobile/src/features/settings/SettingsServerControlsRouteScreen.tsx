@@ -422,6 +422,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                <SettingsSection>
+                  <SettingsSwitchRow
+                    icon="text.bubble"
+                    label="Summarize incoming messages"
+                    subtitle={managedSubtitle(
+                      "incomingCardSummaries",
+                      projectSelected
+                        ? "Environment-wide setting. Select All projects to change it."
+                        : "Use the text generation model to summarize long messages from other threads, delegated tasks, and scheduled tasks, up to 100 a day. When off, show the first line.",
+                    )}
+                    value={uniform("incomingCardSummaries")}
+                    disabled={disabledFor("incomingCardSummaries")}
+                    onValueChange={(value) => write({ incomingCardSummaries: value })}
+                  />
+                </SettingsSection>
                 <ThreadTitleInstructionsSettings
                   key={targetsKey}
                   value={uniform("threadTitleInstructions")}

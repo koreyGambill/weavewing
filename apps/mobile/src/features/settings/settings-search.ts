@@ -91,6 +91,8 @@ const SETTINGS_SEARCH_TERMS = {
     "usage limits",
     "auto-resume",
     "thread behavior",
+    "summarize incoming messages",
+    "message summaries",
     "privacy",
     "remote images",
     "remote media",

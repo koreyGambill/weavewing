@@ -201,6 +201,25 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
+  it("writes incoming message summaries at environment scope only", async () => {
+    const summariesSwitch = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')).find(
+        (button) => button.textContent === "Summarize incoming messages",
+      );
+
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(summariesSwitch()?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => summariesSwitch()?.click());
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { incomingCardSummaries: true } },
+    });
+
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(summariesSwitch()?.disabled).toBe(true);
+  });
+
   it("sends a draft saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);

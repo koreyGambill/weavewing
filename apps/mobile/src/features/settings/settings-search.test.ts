@@ -64,15 +64,18 @@ describe("filterSettingsSections", () => {
     expect(visible(query)).toEqual(expected);
   });
 
-  it.each(["title instructions", "thread titles", "text generation", "text generation model"])(
-    "finds Threads for %s",
-    (query) => {
-      const threads = [
-        { title: "Server settings", rows: [{ id: "SettingsThreads", label: "Threads" }] },
-      ];
-      expect(filterSettingsSections(threads, query)).toEqual(threads);
-    },
-  );
+  it.each([
+    "title instructions",
+    "thread titles",
+    "text generation",
+    "text generation model",
+    "summarize incoming messages",
+  ])("finds Threads for %s", (query) => {
+    const threads = [
+      { title: "Server settings", rows: [{ id: "SettingsThreads", label: "Threads" }] },
+    ];
+    expect(filterSettingsSections(threads, query)).toEqual(threads);
+  });
 
   it("drops sections that start empty", () => {
     expect(filterSettingsSections([{ rows: [] }, ...SECTIONS], "").length).toBe(SECTIONS.length);
