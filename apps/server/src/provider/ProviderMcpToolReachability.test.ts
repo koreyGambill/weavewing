@@ -56,6 +56,7 @@ import { runAcpMcpStdioBridge } from "../mcp/AcpMcpStdioBridge.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as McpToolCatalog from "../mcp/McpToolCatalog.ts";
 import * as McpToolExposure from "../mcp/McpToolExposure.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
@@ -157,7 +158,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadWorkspace)({}),
   Layer.mock(ThreadMarks)({}),
   Layer.mock(ScheduledTaskService)({}),
-  Layer.mock(StatusSources)({}),
+  Layer.mock(StatusSources)({ list: () => Effect.succeed([]) }),
   Layer.mock(HostResources)({}),
   Layer.mock(SecretRequests)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-mcp-reachability-" }),
@@ -167,7 +168,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadLaunchService)({}),
   Layer.mock(Terminal.TerminalManager)({}),
-  Layer.mock(ThreadManagementService)({}),
+  Layer.mock(ThreadManagementService)({
+    getThreadShell: (threadId) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(threadId)),
+  }),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(ContextRecords.ContextRecords)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
@@ -303,7 +306,7 @@ it("every registered provider driver is covered for T3 MCP tool reachability", (
 });
 
 it.effect(
-  "every ACP flavor defers T3 tools by default and every provider can reach every T3 tool",
+  "only verified ACP flavors defer T3 tools and every provider can reach every T3 tool",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -558,21 +561,42 @@ it.effect(
           }),
         );
 
-        // Every ACP flavor enables deferred tool exposure across its configured transports
-        // and keeps user MCP servers separate from t3-code's HTTP headers.
-        for (const [label, input, expectsHttp] of [
-          ["antigravity", antigravityInput, true],
-          ["copilot", copilotInput, true],
-          ["command-code", commandCodeInput, true],
-          ["gemini", geminiInput, false],
-          ["kiro", kiroInput, false],
-          ["grok", grokInput, false],
-          ["fx", fxInput, false],
+        const localSettings = yield* decodeAcpRegistrySettings({
+          source: "local",
+          commandPath: "/usr/local/bin/custom-acp-agent",
+          commandArgs: ["acp"],
+        });
+        const localInput = yield* captureFlavor("local-agent", (captured) =>
+          makeAcpRegistryAdapterV2({
+            instanceId: ProviderInstanceId.make("local-agent"),
+            selfInvocation,
+            settings: localSettings,
+            environment: {},
+            makeRuntime: makeCapturingRuntime(captured),
+          }).pipe(Effect.provide(acpRegistryCatalogMock)),
+        );
+
+        // Only flavors verified to relist on notifications/tools/list_changed defer T3 tools.
+        // Unverified ACP flavors (including arbitrary local registry agents) stay eager so they
+        // never lose optional tools when caching tools/list, and user MCP servers stay out of
+        // t3-code's HTTP headers.
+        for (const [label, input, expectsHttp, expectsDeferred] of [
+          ["antigravity", antigravityInput, true, true],
+          ["copilot", copilotInput, true, true],
+          ["command-code", commandCodeInput, true, false],
+          ["gemini", geminiInput, false, false],
+          ["kiro", kiroInput, false, false],
+          ["grok", grokInput, false, false],
+          ["fx", fxInput, false, false],
+          ["local-agent", localInput, false, false],
         ] as const) {
           const stdioT3 = input.mcpServers?.find((server) => server.name === "t3-code");
-          expect(stdioT3 && "args" in stdioT3 ? stdioT3.args : [], `${label} stdio args`).toContain(
-            "--defer-tools",
-          );
+          const stdioArgs = stdioT3 && "args" in stdioT3 ? stdioT3.args : [];
+          if (expectsDeferred) {
+            expect(stdioArgs, `${label} stdio args`).toContain("--defer-tools");
+          } else {
+            expect(stdioArgs, `${label} stdio args`).not.toContain("--defer-tools");
+          }
           if (expectsHttp) {
             const httpT3 = input.httpMcpServers?.find((server) => server.name === "t3-code");
             expect(
@@ -580,33 +604,10 @@ it.effect(
               `${label} http headers`,
             ).toEqual([
               { name: "Authorization", value: `Bearer token-${label}` },
-              { name: MCP_TOOL_EXPOSURE_HEADER, value: "deferred" },
+              ...(expectsDeferred ? [{ name: MCP_TOOL_EXPOSURE_HEADER, value: "deferred" }] : []),
             ]);
           }
         }
-
-        // Verify the explicit opt-out still works for a flavor proven to need eager tools.
-        const eagerOptOut = yield* captureFlavor("eager-opt-out", (captured) =>
-          makeAcpAdapterV2({
-            instanceId: ProviderInstanceId.make("eager-opt-out"),
-            selfInvocation,
-            flavor: {
-              driver: ProviderDriverKind.make("antigravity"),
-              capabilities: AcpProviderCapabilitiesV2,
-              mcpOverHttp: true,
-              deferMcpTools: false,
-              makeRuntime: makeCapturingRuntime(captured),
-            },
-          }),
-        );
-        const eagerHttp = eagerOptOut.httpMcpServers?.find((server) => server.name === "t3-code");
-        expect(eagerHttp && "headers" in eagerHttp ? eagerHttp.headers : []).toEqual([
-          { name: "Authorization", value: "Bearer token-eager-opt-out" },
-        ]);
-        const eagerStdio = eagerOptOut.mcpServers?.find((server) => server.name === "t3-code");
-        expect(eagerStdio && "args" in eagerStdio ? eagerStdio.args : []).not.toContain(
-          "--defer-tools",
-        );
 
         // Deferred HTTP session (Antigravity / Copilot / Command Code): small initial payload,
         // and every T3 tool becomes listed via tool_search + notifications/tools/list_changed.
@@ -790,6 +791,163 @@ it.effect(
         })) as { tools: ReadonlyArray<{ name: string }> };
         expect(tunnelAfter.tools.map((tool) => tool.name)).toContain("schedule_task");
         yield* tunnel.dispose;
+
+        // Drive the wired ACP adapter MCP handlers end-to-end: search -> adapter-forwarded
+        // list_changed notification -> relist -> invoke the newly listed deferred tool.
+        registerScope("wired-acp-deferred", "antigravity");
+        const wiredThreadId = ThreadId.make("thread-wired-acp-deferred");
+        yield* mcpSessions.set({
+          environmentId,
+          threadId: wiredThreadId,
+          providerSessionId: "wired-acp-deferred",
+          providerInstanceId: ProviderInstanceId.make("wired-acp-deferred"),
+          endpoint: liveMcpUrl,
+          authorizationHeader: "Bearer wired-acp-deferred",
+          browserToolsAvailable: true,
+        });
+        type WiredConnect = Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleMcpConnect"]
+        >[0];
+        type WiredMessage = Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleMcpMessage"]
+        >[0];
+        type WiredNotification = Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleMcpNotification"]
+        >[0];
+        type WiredDisconnect = Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleMcpDisconnect"]
+        >[0];
+        let onConnect: WiredConnect | undefined;
+        let onMessage: WiredMessage | undefined;
+        let onNotification: WiredNotification | undefined;
+        let onDisconnect: WiredDisconnect | undefined;
+        const wiredNotifications: Array<unknown> = [];
+        const wiredAdapter = yield* makeAcpAdapterV2({
+          instanceId: ProviderInstanceId.make("wired-acp-deferred"),
+          selfInvocation,
+          flavor: {
+            driver: ProviderDriverKind.make("antigravity"),
+            capabilities: AcpProviderCapabilitiesV2,
+            mcpOverHttp: true,
+            mcpToolExposure: "deferred",
+            makeRuntime: (input) =>
+              makeCapturingRuntime([])(input).pipe(
+                Effect.map((base) => ({
+                  ...base,
+                  handleMcpConnect: (handler: WiredConnect) =>
+                    Effect.sync(() => {
+                      onConnect = handler;
+                    }),
+                  handleMcpMessage: (handler: WiredMessage) =>
+                    Effect.sync(() => {
+                      onMessage = handler;
+                    }),
+                  handleMcpNotification: (handler: WiredNotification) =>
+                    Effect.sync(() => {
+                      onNotification = handler;
+                    }),
+                  handleMcpDisconnect: (handler: WiredDisconnect) =>
+                    Effect.sync(() => {
+                      onDisconnect = handler;
+                    }),
+                  notifyMcp: (notification: unknown) =>
+                    Effect.sync(() => {
+                      wiredNotifications.push(notification);
+                    }),
+                })),
+              ),
+          },
+        });
+        const wiredModel = {
+          instanceId: ProviderInstanceId.make("wired-acp-deferred"),
+          model: "default",
+        };
+        const wiredPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          cwd: process.cwd(),
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        });
+        const reqCtx = { requestId: "wired-test", method: "mcp/message" };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* wiredAdapter.openSession({
+              threadId: wiredThreadId,
+              providerSessionId: ProviderSessionId.make("provider-session-wired-acp-deferred"),
+              modelSelection: wiredModel,
+              runtimePolicy: wiredPolicy,
+            });
+            yield* session.ensureThread({
+              threadId: wiredThreadId,
+              modelSelection: wiredModel,
+              runtimePolicy: wiredPolicy,
+            });
+            expect(onConnect).toBeDefined();
+            expect(onMessage).toBeDefined();
+            expect(onNotification).toBeDefined();
+            expect(onDisconnect).toBeDefined();
+
+            const wiredConn = yield* onConnect!({ serverId: "t3-code" }, reqCtx);
+            yield* onMessage!(
+              {
+                connectionId: wiredConn.connectionId,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-06-18",
+                  capabilities: {},
+                  clientInfo: { name: "wired-acp-agent", version: "1.0.0" },
+                },
+              },
+              reqCtx,
+            );
+            yield* onNotification!({
+              connectionId: wiredConn.connectionId,
+              method: "notifications/initialized",
+            });
+            const before = (yield* onMessage!(
+              { connectionId: wiredConn.connectionId, method: "tools/list", params: {} },
+              reqCtx,
+            )) as { tools: ReadonlyArray<{ name: string }> };
+            expect(before.tools.map((tool) => tool.name).toSorted()).toEqual([
+              "delegate_task",
+              "orchestrator_capabilities",
+              "task_status",
+              "tool_search",
+            ]);
+
+            yield* onMessage!(
+              {
+                connectionId: wiredConn.connectionId,
+                method: "tools/call",
+                params: { name: "tool_search", arguments: { query: "t3_status_sources" } },
+              },
+              reqCtx,
+            );
+            expect(wiredNotifications).toContainEqual({
+              connectionId: wiredConn.connectionId,
+              method: "notifications/tools/list_changed",
+              params: {},
+            });
+
+            const relisted = (yield* onMessage!(
+              { connectionId: wiredConn.connectionId, method: "tools/list", params: {} },
+              reqCtx,
+            )) as { tools: ReadonlyArray<{ name: string }> };
+            expect(relisted.tools.map((tool) => tool.name)).toContain("t3_status_sources");
+
+            const called = (yield* onMessage!(
+              {
+                connectionId: wiredConn.connectionId,
+                method: "tools/call",
+                params: { name: "t3_status_sources", arguments: {} },
+              },
+              reqCtx,
+            )) as { isError?: boolean; content?: ReadonlyArray<{ type?: string; text?: string }> };
+            expect(called.isError).toBe(false);
+            expect(JSON.parse(called.content?.[0]?.text ?? "null")).toEqual([]);
+
+            yield* onDisconnect!({ connectionId: wiredConn.connectionId }, reqCtx);
+          }),
+        );
 
         // Non-ACP eager HTTP providers (Claude Code, Codex, Cursor, OpenCode, Muse) receive every
         // T3 tool directly from McpHttpServer (with Claude/Codex using their native tool search).

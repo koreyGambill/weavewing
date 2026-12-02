@@ -383,11 +383,12 @@ export interface AcpAdapterV2Flavor {
   >["_meta"];
   readonly mcpOverHttp?: boolean;
   /**
-   * ACP agents defer optional T3 tools behind `tool_search` by default so large
-   * tool lists stay within client budgets. Set `false` only when a provider is
-   * proven to require eager tool declarations.
+   * How T3 exposes its MCP tools to this flavor. Defaults to `"eager"` so
+   * unverified ACP clients never lose tools when they cache `tools/list`.
+   * Set `"deferred"` only for flavors proven to relist on
+   * `notifications/tools/list_changed`.
    */
-  readonly deferMcpTools?: boolean;
+  readonly mcpToolExposure?: "eager" | "deferred";
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
@@ -952,13 +953,13 @@ function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp: boolean | undefined,
-  deferMcpToolsSetting: boolean | undefined,
+  mcpToolExposure: "eager" | "deferred" | undefined,
   resolveCommand: (command: string) => string = (command) => command,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
-  const deferMcpTools = deferMcpToolsSetting !== false;
+  const deferMcpTools = mcpToolExposure === "deferred";
   // Both lists carry them: an agent that takes T3's server over ACP gets
   // only `acpServers`, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
@@ -1891,7 +1892,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     command;
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
-      ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools))
+      ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.mcpToolExposure))
       : mcpSessions
           .read(threadId)
           .pipe(
@@ -1900,7 +1901,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 session,
                 self,
                 flavor.mcpOverHttp,
-                flavor.deferMcpTools,
+                flavor.mcpToolExposure,
                 resolveCommand,
               ),
             ),

@@ -1357,6 +1357,14 @@ describe("AcpRegistryAdapterV2", () => {
         };
         return { new: sent("session/new"), load: sent("session/load") };
       });
+      const plainHttp = (authorization: string) => [
+        {
+          type: "http",
+          name: "t3-code",
+          url: endpoint,
+          headers: [{ name: "Authorization", value: authorization }],
+        },
+      ];
       const http = (authorization: string) => [
         {
           type: "http",
@@ -1368,11 +1376,16 @@ describe("AcpRegistryAdapterV2", () => {
           ],
         },
       ];
-      const stdio = (authorization: string) => [
+      const stdio = (authorization: string, deferred = false) => [
         {
           name: "t3-code",
           command: selfInvocation.command,
-          args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge", "--defer-tools"])],
+          args: [
+            ...selfInvocationArgs(
+              selfInvocation,
+              deferred ? ["acp-mcp-bridge", "--defer-tools"] : ["acp-mcp-bridge"],
+            ),
+          ],
           env: [
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
@@ -1394,8 +1407,8 @@ describe("AcpRegistryAdapterV2", () => {
         { new: acp, load: acp },
       );
       assert.deepEqual(yield* sessionMcpServers({ agentId: "github-copilot-cli" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: stdio("Bearer opened-token", true),
+        load: stdio("Bearer rotated-token", true),
       });
       assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { T3_ACP_MCP_HTTP: "1" }), {
         new: stdio("Bearer opened-token"),
@@ -1408,10 +1421,10 @@ describe("AcpRegistryAdapterV2", () => {
         commandPath: "C:\\tools\\cmdc.exe",
         commandArgs: ["acp"],
       };
-      // Every ACP provider shares deferred tool exposure by default.
+      // Command Code is unverified for deferred list_changed relisting, so it stays eager.
       assert.deepEqual(yield* sessionMcpServers(commandCode, { T3_ACP_MCP_HTTP: "1" }), {
-        new: http("Bearer opened-token"),
-        load: http("Bearer rotated-token"),
+        new: plainHttp("Bearer opened-token"),
+        load: plainHttp("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers(commandCode), {
         new: stdio("Bearer opened-token"),
