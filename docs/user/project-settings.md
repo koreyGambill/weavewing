@@ -335,13 +335,11 @@ hold a change missed; while Xwing cannot be reached, those passes come less ofte
 release as activity, so it archives the environment only after it has been idle for its
 `maintenance.archive_after_days` setting from then.
 
-Restoring an archived environment, from **Restore environment** or when a thread next runs there,
-runs the project's setup script, the action set to **Run automatically on worktree creation**, in
-each checkout a thread uses, because archiving drops installed dependencies. As for a new worktree,
-turns in that checkout wait for the script when it is set to **Wait for it to finish before the
-agent starts**. The script's output and any failure show in its terminal, and the environment stays
-restored when it fails. A turn that restored the environment and waited for a failing script
-reports the failure instead of starting.
+Archiving removes an environment's installed dependencies, such as `node_modules`, and the
+`.t3/setup-done` marker that setup leaves. Restoring it, from **Restore environment** or when a
+thread next runs there, brings back the checkouts but not those files, so the environment needs its
+setup run again. An agent whose project instructions check for that marker runs setup when it is
+missing; you can also run the project's setup action again from the thread.
 
 ## Fast worktree checkout on macOS
 
