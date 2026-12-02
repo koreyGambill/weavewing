@@ -22,6 +22,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   type AuthEnvironmentScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
@@ -60,6 +61,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -1354,6 +1356,132 @@ it.effect.each([
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
       if (direct) yield* Deferred.await(directStopped);
     }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "server.getConfig gates OS homeDirectory on filesystem:read independently of --base-dir",
+  () =>
+    Effect.gen(function* () {
+      const keybindings = yield* Keybindings.Keybindings;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const baseConfig = yield* ServerConfigModule.ServerConfig;
+      const getConfigRpc = WsRpcGroup.requests.get(WS_METHODS.serverGetConfig);
+      assert(getConfigRpc?._tag === WS_METHODS.serverGetConfig);
+      const configRpcServices = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.succeed(ServerConfigModule.ServerConfig, {
+          ...baseConfig,
+          baseDir: "/opt/worker-one/.t3",
+        }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed([]),
+          resolve: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("worker-one"),
+            label: "Worker one",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "worker-one-session",
+            }),
+        }),
+        Layer.succeed(Keybindings.Keybindings, keybindings),
+        Layer.succeed(ServerSettings.ServerSettingsService, settings),
+      );
+      const fetchConfigForScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        Effect.gen(function* () {
+          const unaryConfig = yield* Deferred.make<unknown>();
+          const unaryRequestId = RpcMessage.RequestId(`home-dir-config-${scopes.join(",")}`);
+          const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(getConfigRpc), {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: (response) =>
+              response._tag === "Exit" &&
+              response.requestId === unaryRequestId &&
+              response.exit._tag === "Success"
+                ? Deferred.succeed(unaryConfig, response.exit.value).pipe(Effect.asVoid)
+                : Effect.void,
+          }).pipe(
+            Effect.provide(
+              layerWsRpc(
+                {
+                  sessionId: AuthSessionId.make("home-dir-test"),
+                  subject: "home-dir-test",
+                  method: "browser-session-cookie",
+                  scopes,
+                },
+                {},
+                yield* ServerBrowser.ServerBrowser,
+                () => Effect.void,
+                {
+                  secretReferences: true,
+                  scheduledTaskSkippedStatus: true,
+                  peerLinkUnauthorizedStatus: true,
+                  terminalWorkspaceChangedError: true,
+                  scheduledTaskEventSchedule: true,
+                  automations: true,
+                  bookmarkReminderNotifications: true,
+                },
+              ).pipe(Layer.merge(RpcAuthorization.layer(scopes)), Layer.provide(configRpcServices)),
+            ),
+          );
+          yield* server.write(0, {
+            _tag: "Request",
+            id: unaryRequestId,
+            tag: WS_METHODS.serverGetConfig,
+            payload: {},
+            headers: Headers.empty,
+          });
+          return (yield* Deferred.await(unaryConfig)) as ServerConfig;
+        });
+
+      const orchestrationOnly = yield* fetchConfigForScopes([AuthOrchestrationReadScope]);
+      assert.equal(orchestrationOnly.legacyScratchWorkspaceRoot, "/opt/worker-one/.t3/scratch");
+      assert.isFalse("homeDirectory" in orchestrationOnly);
+      assert.isUndefined(orchestrationOnly.homeDirectory);
+
+      const withFilesystemRead = yield* fetchConfigForScopes([
+        AuthOrchestrationReadScope,
+        AuthFilesystemReadScope,
+      ]);
+      assert.equal(withFilesystemRead.legacyScratchWorkspaceRoot, "/opt/worker-one/.t3/scratch");
+      assert.equal(withFilesystemRead.homeDirectory, "/home/devbox");
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.HomeDirectory, "/home/devbox"),
       Effect.provide(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),

@@ -738,6 +738,8 @@ export const ServerConfig = Schema.Struct({
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   legacyScratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** OS account home directory reported by the server for cross-machine home-relative matching. */
+  homeDirectory: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after

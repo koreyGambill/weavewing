@@ -41,6 +41,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -1902,6 +1903,9 @@ export const layerWsRpc = (
         const environment = yield* serverEnvironment.getDescriptor;
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
+        const homeDirectory = currentSession.scopes.includes(AuthFilesystemReadScope)
+          ? (yield* HostProcess.HomeDirectory).trim()
+          : "";
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
         const discovery = yield* resolveOpenDiscoveryForConfig({
           deferEditors: options.deferNetworkDiscovery,
@@ -1974,6 +1978,7 @@ export const layerWsRpc = (
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           legacyScratchWorkspaceRoot: path.resolve(config.baseDir, "scratch"),
+          ...(homeDirectory.length > 0 ? { homeDirectory } : {}),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
