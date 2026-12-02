@@ -216,7 +216,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
 
     mocks.projectSelected = true;
-    act(() => root.render(<SettingsThreadsRouteScreen />));
+    act(() => root.render(<SettingsThreadsRouteScreen key="project" />));
     expect(summariesSwitch()?.disabled).toBe(true);
   });
 
