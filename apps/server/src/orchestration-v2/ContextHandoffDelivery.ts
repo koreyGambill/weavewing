@@ -33,8 +33,10 @@ export function handoffDeliveryCoverage(input: {
   readonly totalRecords?: number;
   readonly appThreadId?: ThreadId | null | undefined;
   readonly budget: number;
+  /** `"cheapest"` picks the smallest envelope any budget at or below `budget` can select. */
+  readonly coverageMode?: "budget" | "cheapest";
 }): string {
-  const coverage = input.handoffs
+  const detailed = input.handoffs
     .map(
       (handoff) =>
         `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${
@@ -43,12 +45,17 @@ export function handoffDeliveryCoverage(input: {
         }`,
     )
     .join("\n");
-  if (historyCost([], coverage) <= Math.min(4_000, input.budget / 2)) return coverage;
+  const detailedEligible = historyCost([], detailed) <= Math.min(4_000, input.budget / 2);
+  if (detailedEligible && input.coverageMode !== "cheapest") return detailed;
   const strategies = Array.from(
     new Set(input.allStrategies ?? input.handoffs.map((handoff) => handoff.strategy)),
   );
   const count = input.totalRecords ?? input.handoffs.length;
-  return `Context handoff (${strategies.join(", ")}). ${count} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.appThreadId ?? input.handoffs[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
+  const compact = `Context handoff (${strategies.join(", ")}). ${count} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.appThreadId ?? input.handoffs[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
+  if (!detailedEligible) return compact;
+  return Buffer.byteLength(JSON.stringify(detailed)) <= Buffer.byteLength(JSON.stringify(compact))
+    ? detailed
+    : compact;
 }
 
 /** The items a delivery carried. A record that names its sources stores only what it omitted. */
@@ -91,6 +98,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
      * messages first, as it does for absent choices.
      */
     readonly carry?: OrchestrationV2ContextCarry | undefined;
+    readonly coverageMode?: "budget" | "cheapest";
     /**
      * What the delivering run carried for its provider switch records, or why it stopped, reported
      * once against the newest of them for that run's own handoff row.
@@ -157,6 +165,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       totalRecords: pending.length,
       appThreadId: input.providerThread.appThreadId,
       budget,
+      ...(input.coverageMode === undefined ? {} : { coverageMode: input.coverageMode }),
     });
     // A covered record's items appear in the record that covers it, in that record's order.
     const seen = new Set(input.alreadyDeliveredItemIds);

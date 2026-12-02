@@ -351,9 +351,9 @@ export class WholeCarryDoesNotFitError extends Schema.TaggedError<WholeCarryDoes
 
 /**
  * What the whole conversation costs and the most room its switch can have, when even that room
- * cannot hold it; undefined when it may fit. History reading, coverage framing, request projection
- * and delivery selection are turn start's own, with the largest window, no native context and only
- * the projected request, so turn start never finds more room.
+ * cannot hold it; undefined when it may fit. Uses turn start's own framing and delivery selection
+ * with the cheapest eligible coverage envelope, largest window and no native context, so no
+ * smaller turn-start budget can fit what preflight refuses.
  */
 export const wholeCarryOverflow = Effect.fn("orchestrationV2.contextHandoff.wholeCarryOverflow")(
   function* (input: {
@@ -400,6 +400,7 @@ export const wholeCarryOverflow = Effect.fn("orchestrationV2.contextHandoff.whol
         ),
       alreadyDeliveredItemIds,
       carry: { mode: "whole" },
+      coverageMode: "cheapest",
       reportCarry: (_, carry) =>
         Effect.sync(() => {
           reportedCarry = carry;
@@ -416,6 +417,7 @@ export const wholeCarryOverflow = Effect.fn("orchestrationV2.contextHandoff.whol
       handoffs: [input.handoff],
       appThreadId: input.providerThread.appThreadId,
       budget: roomTokens,
+      coverageMode: "cheapest",
     });
     const whole = selectHistory({
       messages,
