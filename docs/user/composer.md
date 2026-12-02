@@ -66,8 +66,10 @@ On web and desktop, choose **Settings → Chat → Follow-up behavior** to queue
 new messages for a later turn or steer the running turn immediately. The setting
 applies to this client; already queued messages keep their place. Queued messages
 are saved on the server and can be edited or removed before they send.
-A message sent with another provider selected waits for the current turn to finish,
-then starts on that provider. Pending approvals stay open; to switch sooner, stop the turn.
+A message sent with another provider selected is queued even when your default is Steer,
+and starts on that provider after the current turn ends. Sending it answers no pending
+approval, and **Send now** is unavailable for it. Stopping the turn holds the queue, as
+described in [Queued messages](#queued-messages).
 When Enter sends, `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux uses
 the opposite action: it steers when your default is Queue and queues when your
 default is Steer.
