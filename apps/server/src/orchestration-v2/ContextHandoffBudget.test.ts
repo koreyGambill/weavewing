@@ -937,9 +937,12 @@ describe("handoff delivery", () => {
     }),
   );
 
-  it.effect(
-    "merges a pending delta into a wider recovery handoff in source order and counts a deleted item once",
-    () =>
+  it.effect.each([
+    { deleted: "item:4:command", label: "both name" },
+    { deleted: "item:3:command", label: "only the delta names" },
+  ])(
+    "merges a pending delta into a wider recovery handoff in source order and counts a deleted item $label once",
+    ({ deleted: deletedId }) =>
       Effect.gen(function* () {
         const runItems = (from: number, to: number) =>
           longThread
@@ -948,27 +951,32 @@ describe("handoff delivery", () => {
               return run >= from && run <= to;
             })
             .map((item) => item.id);
+        const deleted = TurnItemId.make(deletedId);
         const sourced = (
           id: string,
           strategy: OrchestrationV2ContextHandoff["strategy"],
           from: number,
           to: number,
+          itemIds = runItems(from, to),
         ): OrchestrationV2ContextHandoff => ({
           ...handoff,
           id: ContextHandoffId.make(id),
           strategy,
           coveredRunOrdinals: { from: from + 1, to: to + 1 },
           history: {
-            sources: [{ threadId, itemIds: runItems(from, to) }],
+            sources: [{ threadId, itemIds }],
             coverage: `Provider context handoff. Thread: ${threadId}. Covered app runs: ${from + 1}-${to + 1}.`,
             omittedItems: 0,
           },
         });
-        const deleted = TurnItemId.make("item:4:command");
+        // A recovery prepared after the deletion does not name the item.
+        const recoveryItems = runItems(0, 5).filter(
+          (id) => deletedId === "item:4:command" || id !== deleted,
+        );
         const result = yield* deliverContextHandoffs({
           handoffs: [
             sourced("handoff:delta", "delta_since_target_last_seen", 3, 4),
-            sourced("handoff:recovery", "full_thread_summary", 0, 5),
+            sourced("handoff:recovery", "full_thread_summary", 0, 5, recoveryItems),
           ],
           providerThread: { ...providerThread, nativeThreadRef: null },
           budget: 100_000,

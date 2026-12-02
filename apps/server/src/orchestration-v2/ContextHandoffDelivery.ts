@@ -89,12 +89,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         ],
       };
     });
+    // Coverage compares deliverable items only, so an item deleted between two records cannot
+    // keep the narrower one apart; its missing IDs are counted below.
     const members = histories.map(
-      (history) =>
-        new Set<string>([
-          ...history.messages.map((message) => message.itemId),
-          ...history.priorOmittedIds,
-        ]),
+      (history) => new Set<string>(history.messages.map((message) => message.itemId)),
     );
     // A restart or recovery prepares a handoff that repeats the items of one still undelivered.
     const covers = (wide: number, narrow: number) =>
@@ -129,7 +127,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         seen.add(message.itemId);
         return true;
       });
-    const priorOmittedIds = new Set(covering.flatMap((index) => histories[index]!.priorOmittedIds));
+    const priorOmittedIds = new Set(histories.flatMap((history) => history.priorOmittedIds));
     const oldContext = pending
       .filter((handoff) => handoff.history === undefined)
       .map((handoff) => handoff.summaryText)
