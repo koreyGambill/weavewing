@@ -16,13 +16,23 @@ import { connectionAtomRuntime } from "../connection/runtime";
 
 const NO_TRANSPORT = Atom.make(AsyncResult.initial<ReadonlyArray<AuthClientSession>>());
 
+export function environmentClientsConnectionAtom(environmentId: EnvironmentId) {
+  return environmentConnectionAtom(connectionAtomRuntime, environmentId);
+}
+
+/** The transport the client list is read on, or null while the environment is not connected. */
+export function connectedTransport(
+  result: Atom.Type<ReturnType<typeof environmentClientsConnectionAtom>>,
+) {
+  return result._tag === "Success" && result.value?.[0].phase === "connected"
+    ? Option.getOrNull(result.value[1])
+    : null;
+}
+
 export function useEnvironmentClientSessions(environmentId: EnvironmentId) {
   const transport = useAtomValue(
-    environmentConnectionAtom(connectionAtomRuntime, environmentId),
-    (result) =>
-      result._tag === "Success" && result.value?.[0].phase === "connected"
-        ? Option.getOrNull(result.value[1])
-        : null,
+    environmentClientsConnectionAtom(environmentId),
+    connectedTransport,
   );
   const atom = useMemo(() => {
     if (transport === null) return NO_TRANSPORT;
@@ -50,5 +60,5 @@ export function useEnvironmentClientSessions(environmentId: EnvironmentId) {
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel("mobile-environment-client-sessions"));
   }, [environmentId, transport]);
-  return { result: useAtomValue(atom), refresh: useAtomRefresh(atom) };
+  return { atom, transport, result: useAtomValue(atom), refresh: useAtomRefresh(atom) };
 }

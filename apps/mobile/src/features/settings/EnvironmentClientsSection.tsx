@@ -1,13 +1,30 @@
-import { useIsFocused } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useState, useSyncExternalStore } from "react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
+import {
+  AuthAccessWriteScope,
+  type AuthSessionState,
+  type EnvironmentId,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
+import type { AsyncResult } from "effect/reactivity";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { StatusPill } from "../../components/StatusPill";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
-import { useEnvironmentClientSessions } from "../../state/environment-clients";
+import { relativeTime } from "../../lib/time";
+import { authEnvironment } from "../../state/auth";
+import {
+  connectedTransport,
+  environmentClientsConnectionAtom,
+  useEnvironmentClientSessions,
+} from "../../state/environment-clients";
+import { environmentSession } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { connectionTone } from "../connection/connectionTone";
 import { SettingsSection } from "./components/SettingsSection";
 import {
@@ -20,6 +37,7 @@ import {
 /** Who holds a session on this environment, read while the section is open. */
 export function EnvironmentClientsSection(props: {
   readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
   readonly connected: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -33,7 +51,10 @@ export function EnvironmentClientsSection(props: {
       />
       {open && focused ? (
         props.connected ? (
-          <EnvironmentClients environmentId={props.environmentId} />
+          <EnvironmentClients
+            environmentId={props.environmentId}
+            environmentLabel={props.environmentLabel}
+          />
         ) : (
           <Note text="Connect this environment to see its clients." />
         )
@@ -42,10 +63,92 @@ export function EnvironmentClientsSection(props: {
   );
 }
 
-function EnvironmentClients({ environmentId }: { readonly environmentId: EnvironmentId }) {
+// A revalidating answer may still be the previous route's, so only a settled one counts.
+function grantsAccessWrite(result: AsyncResult.AsyncResult<AuthSessionState, unknown>) {
+  return (
+    result._tag === "Success" &&
+    !result.waiting &&
+    sessionGrantsScope(result.value, AuthAccessWriteScope)
+  );
+}
+
+function clientStatus(row: EnvironmentClientRow): string {
+  if (row.connected) return "Connected now";
+  if (row.lastConnectedAt === null) return "Never connected";
+  return `Last connected ${relativeTime(row.lastConnectedAt)} ago`;
+}
+
+function EnvironmentClients(props: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+}) {
+  const { environmentId } = props;
   const [showAll, setShowAll] = useState(false);
-  const { result, refresh } = useEnvironmentClientSessions(environmentId);
+  const registry = useContext(RegistryContext);
+  const navigation = useNavigation();
+  const { atom, transport, result, refresh } = useEnvironmentClientSessions(environmentId);
   const view = environmentClientsView(result);
+  const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+  const canRevoke = useAtomValue(sessionStateAtom, grantsAccessWrite);
+  // Failures stay off the console because the cause can carry request details.
+  const revokeClient = useAtomCommand(authEnvironment.revokeClient, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const sending = useRef(false);
+  // Each confirmation gets a number; only the latest one shown may send.
+  const confirmation = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native confirmation can outlive this list; unmounting retires it so its button sends nothing
+  useEffect(
+    () => () => {
+      confirmation.current += 1;
+    },
+    [],
+  );
+
+  const requestRevoke = (row: EnvironmentClientRow) => {
+    if (sending.current) return;
+    const presented = ++confirmation.current;
+    const listAtom = atom;
+    const listTransport = transport;
+    Dialog.confirm({
+      title: `Revoke ${row.label}?`,
+      message: `${row.label} (${clientStatus(row)}) loses access to ${props.environmentLabel} and must pair again to reconnect.`,
+      confirmText: "Revoke",
+      destructive: true,
+      onConfirm: () => {
+        if (presented !== confirmation.current || sending.current) return;
+        confirmation.current += 1;
+        const latest = registry.get(listAtom);
+        const target =
+          latest._tag === "Success"
+            ? latest.value.find((session) => session.sessionId === row.key && !session.current)
+            : undefined;
+        if (
+          target === undefined ||
+          !navigation.isFocused() ||
+          listTransport === null ||
+          connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) !==
+            listTransport ||
+          !grantsAccessWrite(registry.get(sessionStateAtom))
+        ) {
+          return;
+        }
+        sending.current = true;
+        setRevoking(row.key);
+        void revokeClient({ environmentId, input: { sessionId: target.sessionId } }).then(
+          (outcome) => {
+            sending.current = false;
+            setRevoking(null);
+            if (outcome._tag === "Failure") {
+              Dialog.alert("Could not revoke access", "Check the client list and try again.");
+            }
+          },
+        );
+      },
+    });
+  };
 
   switch (view.kind) {
     case "denied":
@@ -68,7 +171,13 @@ function EnvironmentClients({ environmentId }: { readonly environmentId: Environ
       return (
         <>
           {shown.map((row) => (
-            <ClientRow key={row.key} row={row} />
+            <ClientRow
+              key={row.key}
+              row={row}
+              revoking={revoking === row.key}
+              busy={revoking !== null}
+              onRevoke={canRevoke && !row.current ? () => requestRevoke(row) : undefined}
+            />
           ))}
           {shown.length < view.rows.length ? (
             <SettingsActionRow
@@ -91,27 +200,46 @@ function Note({ text }: { readonly text: string }) {
   );
 }
 
-function ClientRow({ row }: { readonly row: EnvironmentClientRow }) {
+function ClientRow(props: {
+  readonly row: EnvironmentClientRow;
+  readonly revoking: boolean;
+  readonly busy: boolean;
+  readonly onRevoke: (() => void) | undefined;
+}) {
+  const { row } = props;
   return (
-    <View accessible className="min-h-14 gap-1 px-4 py-3">
-      <View className="flex-row flex-wrap items-center gap-2">
-        <Text className="shrink text-base text-foreground">{row.label}</Text>
-        {row.current ? (
-          <StatusPill {...connectionTone("connected")} label="This device" size="compact" />
-        ) : null}
+    <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+      <View accessible className="min-w-0 flex-1 gap-1">
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Text className="shrink text-base text-foreground">{row.label}</Text>
+          {row.current ? (
+            <StatusPill {...connectionTone("connected")} label="This device" size="compact" />
+          ) : null}
+        </View>
+        <Text className="text-sm text-foreground-muted">
+          {row.connected ? (
+            "Connected now"
+          ) : row.lastConnectedAt === null ? (
+            "Never connected"
+          ) : (
+            <>
+              Last connected <RelativeTime timestamp={row.lastConnectedAt} /> ago
+            </>
+          )}
+          <ClientExpiry expiresAtMs={row.expiresAtMs} />
+        </Text>
       </View>
-      <Text className="text-sm text-foreground-muted">
-        {row.connected ? (
-          "Connected now"
-        ) : row.lastConnectedAt === null ? (
-          "Never connected"
-        ) : (
-          <>
-            Last connected <RelativeTime timestamp={row.lastConnectedAt} /> ago
-          </>
-        )}
-        <ClientExpiry expiresAtMs={row.expiresAtMs} />
-      </Text>
+      {props.onRevoke ? (
+        <Button
+          label="Revoke"
+          accessibilityLabel={`Revoke ${row.label}`}
+          tone="text"
+          size="compact"
+          loading={props.revoking}
+          disabled={props.busy}
+          onPress={props.onRevoke}
+        />
+      ) : null}
     </View>
   );
 }

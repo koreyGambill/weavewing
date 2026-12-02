@@ -1,11 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
+  AuthAccessReadScope,
   type AuthAccessStreamEvent,
+  AuthAccessWriteScope,
+  type AuthClientSession,
+  type AuthEnvironmentScope,
   AuthSessionId,
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +28,18 @@ const connection = Atom.make<AsyncResult.AsyncResult<Connection>>(AsyncResult.in
 const oldAccess = Atom.make<AsyncResult.AsyncResult<AuthAccessStreamEvent>>(
   AsyncResult.initial(),
 ).pipe(Atom.keepAlive);
-const mocks = vi.hoisted(() => ({ subscribe: vi.fn() }));
+type SessionGrant = { readonly authenticated: true; readonly permissions: AuthEnvironmentScope[] };
+const sessionState = Atom.make<AsyncResult.AsyncResult<SessionGrant>>(AsyncResult.initial()).pipe(
+  Atom.keepAlive,
+);
+type ConfirmRequest = { readonly title: string; readonly message: string; onConfirm(): void };
+const mocks = vi.hoisted(() => ({
+  subscribe: vi.fn(),
+  revoke: vi.fn(),
+  confirm: vi.fn<(request: ConfirmRequest) => void>(),
+  alert: vi.fn(),
+  focused: true,
+}));
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   environmentConnectionAtom: () => connection,
@@ -32,14 +48,28 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 vi.mock("@t3tools/client-runtime/rpc", () => ({ subscribeDynamic: mocks.subscribe }));
 vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: Atom.runtime(Layer.empty) }));
 vi.mock("../../state/auth", () => ({
-  authEnvironment: { accessChanges: () => oldAccess },
+  authEnvironment: { accessChanges: () => oldAccess, revokeClient: {} },
 }));
 vi.mock("../../state/session", () => ({
-  environmentSession: { sessionStateAtom: () => oldAccess },
-  useEnvironmentScope: () => true,
-  useEnvironmentScopeDenied: () => false,
+  environmentSession: { sessionStateAtom: () => sessionState },
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.revoke }));
+vi.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: {
+    accessibilityLabel: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button aria-label={props.accessibilityLabel} disabled={props.disabled} onClick={props.onPress}>
+      Revoke
+    </button>
+  ),
+}));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
+  useNavigation: () => ({ isFocused: () => mocks.focused }),
+}));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -147,4 +177,215 @@ it("waits for the new route's access decision and recovers from its denial on th
     await act(() => root.unmount());
     registry.dispose();
   }
+});
+
+const phone: AuthClientSession = {
+  sessionId: AuthSessionId.make("fixture-phone"),
+  subject: "fixture",
+  scopes: ["access:read"],
+  method: "bearer-access-token",
+  client: { deviceType: "mobile" },
+  issuedAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(1),
+  lastConnectedAt: null,
+  connected: true,
+  current: true,
+};
+const desktop: AuthClientSession = {
+  ...phone,
+  sessionId: AuthSessionId.make("fixture-desktop"),
+  client: { deviceType: "desktop", browser: "Safari", os: "macOS", ipAddress: "192.0.2.10" },
+  connected: false,
+  current: false,
+};
+const clientsSnapshot = (clientSessions: ReadonlyArray<AuthClientSession>): AuthAccessStreamEvent => ({
+  version: 1,
+  revision: 1,
+  type: "snapshot",
+  payload: { pairingLinks: [], clientSessions },
+});
+const grant = (...permissions: AuthEnvironmentScope[]) =>
+  AsyncResult.success<SessionGrant>({ authenticated: true, permissions });
+const revalidating = (...permissions: AuthEnvironmentScope[]) =>
+  AsyncResult.success<SessionGrant>({ authenticated: true, permissions }, { waiting: true });
+
+async function renderClients() {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mocks.revoke.mockReset();
+  mocks.confirm.mockReset();
+  mocks.alert.mockReset();
+  mocks.focused = true;
+  // Each transport replays its own snapshot, then whatever the test pushes.
+  const later = new Map<RpcSession, PromiseWithResolvers<AuthAccessStreamEvent>>();
+  mocks.subscribe.mockImplementation(
+    (_method: unknown, makeInput: (session: RpcSession) => Effect.Effect<unknown>) => {
+      const transport = current;
+      const next = Promise.withResolvers<AuthAccessStreamEvent>();
+      later.set(transport, next);
+      return Stream.unwrap(
+        makeInput(transport).pipe(
+          Effect.as(
+            Stream.succeed(clientsSnapshot([phone, desktop])).pipe(
+              Stream.concat(Stream.fromEffect(Effect.promise(() => next.promise))),
+              Stream.concat(Stream.never),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  let current = {} as RpcSession;
+  const connect = (transport: RpcSession) => {
+    current = transport;
+    registry.set(connection, AsyncResult.success([{ phase: "connected" }, Option.some(transport)]));
+  };
+  connect(current);
+  registry.set(sessionState, grant(AuthAccessReadScope, AuthAccessWriteScope));
+  await act(() =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <EnvironmentClientsSection
+          environmentId={EnvironmentId.make("fixture")}
+          environmentLabel="Fixture host"
+          connected
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(() => container.querySelector("button")?.click());
+  await vi.waitFor(() => expect(container.textContent).toContain("Safari on macOS"));
+  const revokeButton = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Revoke Safari on macOS"]');
+  const requestRevoke = async (): Promise<ConfirmRequest> => {
+    await act(() => revokeButton()?.click());
+    const request = mocks.confirm.mock.lastCall?.[0];
+    if (request === undefined) throw new Error("No confirmation was shown.");
+    return request;
+  };
+  return {
+    registry,
+    container,
+    connect,
+    revokeButton,
+    requestRevoke,
+    push: (event: AuthAccessStreamEvent) => later.get(current)?.resolve(event),
+    [Symbol.asyncDispose]: async () => {
+      await act(() => root.unmount());
+      registry.dispose();
+    },
+  };
+}
+
+it("offers revoke only on another client while this connection may manage access", async () => {
+  await using view = await renderClients();
+  expect(view.revokeButton()).not.toBeNull();
+  expect(view.container.querySelectorAll('button[aria-label^="Revoke"]')).toHaveLength(1);
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  expect(view.revokeButton()).toBeNull();
+
+  await act(() => view.registry.set(sessionState, revalidating(AuthAccessWriteScope)));
+  expect(view.revokeButton()).toBeNull();
+});
+
+it("names the client and environment and sends one revoke for a repeated confirmation", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.success({ revoked: true }));
+  const request = await view.requestRevoke();
+  expect(request.title).toBe("Revoke Safari on macOS?");
+  expect(request.message).toContain("Fixture host");
+  expect(request.message).toContain("must pair again");
+  expect(request.message).not.toContain("fixture-desktop");
+  expect(request.message).not.toContain("192.0.2.10");
+
+  await act(() => {
+    request.onConfirm();
+    request.onConfirm();
+  });
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("fixture"),
+    input: { sessionId: desktop.sessionId },
+  });
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("sends nothing from a confirmation another one replaced", async () => {
+  await using view = await renderClients();
+  const stale = await view.requestRevoke();
+  await view.requestRevoke();
+  await act(() => stale.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing once the screen loses focus", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  mocks.focused = false;
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing after the connection moves to another route", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  await act(() => view.connect({} as RpcSession));
+  await vi.waitFor(() => expect(view.revokeButton()).not.toBeNull());
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing once the manage grant is gone or unsettled", async () => {
+  await using view = await renderClients();
+  const lost = await view.requestRevoke();
+  await act(() => view.registry.set(sessionState, grant(AuthAccessReadScope)));
+  await act(() => lost.onConfirm());
+
+  await act(() => view.registry.set(sessionState, grant(AuthAccessWriteScope)));
+  const unsettled = await view.requestRevoke();
+  await act(() => view.registry.set(sessionState, revalidating(AuthAccessWriteScope)));
+  await act(() => unsettled.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing when the client left the list", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  await act(() =>
+    view.push({
+      version: 1,
+      revision: 2,
+      type: "clientRemoved",
+      payload: { sessionId: desktop.sessionId },
+    }),
+  );
+  await vi.waitFor(() => expect(view.container.textContent).not.toContain("Safari on macOS"));
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("sends nothing when the chosen client is now this device", async () => {
+  await using view = await renderClients();
+  const request = await view.requestRevoke();
+  await act(() => view.push(clientsSnapshot([{ ...desktop, current: true }])));
+  await vi.waitFor(() => expect(view.revokeButton()).toBeNull());
+  await act(() => request.onConfirm());
+  expect(mocks.revoke).not.toHaveBeenCalled();
+});
+
+it("reports a failed revoke with neutral copy", async () => {
+  await using view = await renderClients();
+  mocks.revoke.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("private detail"))));
+  const request = await view.requestRevoke();
+  await act(() => request.onConfirm());
+  await vi.waitFor(() =>
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Could not revoke access",
+      "Check the client list and try again.",
+    ),
+  );
+  expect(view.revokeButton()?.disabled).toBe(false);
 });
