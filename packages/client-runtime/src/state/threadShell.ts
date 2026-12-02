@@ -11,6 +11,7 @@ import {
   isProviderNativeSubagentThread,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { threadBackgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
@@ -585,8 +586,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   );
 
-  // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
-  // streaming updates keep the old array.
+  // A parent's side chats. Rows read ids, titles, attention and working state, so
+  // streaming ticks that leave those unchanged keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     let previous = EMPTY_THREAD_SHELLS;
@@ -602,14 +603,22 @@ export function createEnvironmentThreadShellAtoms(input: {
       );
       if (
         previous.length === next.length &&
-        previous.every(
-          (thread, index) =>
-            thread.id === next[index]?.id &&
-            thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
-            thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
-            thread.pendingSubagentRequest === next[index]?.pendingSubagentRequest,
-        )
+        previous.every((thread, index) => {
+          const candidate = next[index];
+          return (
+            candidate !== undefined &&
+            thread.id === candidate.id &&
+            thread.title === candidate.title &&
+            thread.hasPendingApprovals === candidate.hasPendingApprovals &&
+            thread.hasPendingUserInput === candidate.hasPendingUserInput &&
+            thread.pendingSubagentRequest === candidate.pendingSubagentRequest &&
+            thread.runtime?.status === candidate.runtime?.status &&
+            thread.blockedOnThreadWait === candidate.blockedOnThreadWait &&
+            threadBackgroundWorkHoldsCompletion(thread) ===
+              threadBackgroundWorkHoldsCompletion(candidate) &&
+            Boolean(thread.latestUserMessageAt) === Boolean(candidate.latestUserMessageAt)
+          );
+        })
       ) {
         return previous;
       }

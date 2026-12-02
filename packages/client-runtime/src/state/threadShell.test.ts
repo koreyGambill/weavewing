@@ -284,6 +284,65 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("updates sideChatsAtom when a side chat transitions between idle and working while staying quiet on streaming ticks", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = v2ThreadShell;
+    const idleSideChat = {
+      ...root,
+      id: ThreadId.make("side-chat-working"),
+      status: "completed" as const,
+      activityRunStatus: null,
+      latestRunId: RunId.make("side-chat-run"),
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const parentRef = { environmentId, threadId: root.id };
+    const sideChats = threads.sideChatsAtom(parentRef);
+    const disposeSideChats = registry.mount(sideChats);
+
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, idleSideChat],
+    });
+    expect(registry.get(sideChats)[0]?.runtime?.status).not.toBe("running");
+
+    const runningSideChat = {
+      ...idleSideChat,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, runningSideChat],
+    });
+    const whileRunning = registry.get(sideChats);
+    expect(whileRunning[0]?.runtime?.status).toBe("running");
+
+    // Streaming timestamp updates without status change reuse the previous array.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        root,
+        { ...runningSideChat, updatedAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z") },
+      ],
+    });
+    expect(registry.get(sideChats)).toBe(whileRunning);
+
+    // Completing the run updates the shell so the Working badge clears.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, idleSideChat],
+    });
+    expect(registry.get(sideChats)[0]?.runtime?.status).not.toBe("running");
+
+    disposeSideChats();
+    registry.dispose();
+  });
+
   it("brings a parent back from Working while a nested subagent waits for approval", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const child = {
