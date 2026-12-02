@@ -73,9 +73,7 @@ export const QuestionToolkit = Toolkit.make(
   })
     .annotate(Tool.Readonly, true)
     .annotate(Tool.Destructive, false)
-    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
-    // A deferred tool goes unused when its decision can wait, so Claude gets these up front.
-    .annotate(Tool.Meta, { "anthropic/alwaysLoad": true }),
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   Tool.make("question_update", {
     ...common,
     description:

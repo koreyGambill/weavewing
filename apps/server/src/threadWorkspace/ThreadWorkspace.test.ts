@@ -1127,10 +1127,7 @@ it.effect("lists the calling thread's waiting questions, or all of them, newest 
     yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Again?", replaces: "Q5" }] });
 
     expect(yield* listed({})).toEqual([["Q1", "Q2", "Q6", "Q7"], 0]);
-    expect(yield* listed({ all: true })).toEqual([
-      ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"],
-      0,
-    ]);
+    expect(yield* listed({ all: true })).toEqual([["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"], 0]);
     const { questions } = yield* h.service.questionList({ threadId, all: true });
     expect(questions.map((q) => q.state)).toEqual([
       "open",

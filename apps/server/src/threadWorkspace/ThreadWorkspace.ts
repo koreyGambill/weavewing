@@ -186,7 +186,9 @@ export class ThreadWorkspace extends Context.Service<
      * The thread's open and deferred questions, or every question with `all`, newest last and
      * at most `THREAD_QUESTION_LIST_LIMIT` of them; `more` counts the older ones left out.
      */
-    readonly questionList: (input: ThreadQuestionListInput) => Effect.Effect<
+    readonly questionList: (
+      input: ThreadQuestionListInput,
+    ) => Effect.Effect<
       { readonly questions: ReadonlyArray<ThreadQuestion>; readonly more: number },
       ThreadWorkspaceError
     >;
