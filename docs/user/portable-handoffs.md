@@ -44,13 +44,26 @@ and activity such as command outcomes, in their original order with their full t
 assistant role. That includes partial work from failed or interrupted turns. Your new request stays
 separate and is never shortened to make history fit.
 
-When the whole conversation does not fit the receiving model's context window, Weavewing keeps the
-latest request and answer and the original request, then recent requests, answers and plans, and
-only then activity. The handoff says how many items it left out and, when space allows, lists up to
-20 of their IDs, so the agent can read them back with Weavewing's thread-reading tool, including the
-remainder of a long item. An item left out of a merge back lives in the child thread, so reading it
-back may need the child thread's ID. For an important constraint, you can still repeat it in your
-next message. A handoff copies saved messages; it is not an agent-written summary.
+When you switch providers or move a chat to another folder or machine, you choose how much of the
+conversation goes with it:
+
+- **Whole conversation** sends everything. If it does not fit the receiving model's context window,
+  the message is not sent to the new provider: the handoff row says it did not fit, and you choose
+  again and send your message again.
+- **Messages first** keeps the latest request and answer and the original request, then recent
+  requests, answers and plans, and only then activity, as much as fits. It always sends.
+- **Recent** sends the newest part of the conversation up to the size you pick, with nothing missing
+  inside it, and leaves out everything older.
+
+Messages sent by agents, scheduled tasks and delegated tasks, and messages from apps that do not
+offer the choice, carry messages first. Forks, merge backs and rewind summaries also carry messages
+first. The handoff row shows what was carried and what was left out.
+
+When a handoff leaves items out, it says how many and, when space allows, lists up to 20 of their
+IDs, so the agent can read them back with Weavewing's thread-reading tool, including the remainder
+of a long item. An item left out of a merge back lives in the child thread, so reading it back may
+need the child thread's ID. For an important constraint, you can still repeat it in your next
+message. A handoff copies saved messages; it is not an agent-written summary.
 
 Codex receives historical messages directly when its installed version supports that operation.
 Other providers receive the same messages as attributed conversation context. A handoff does not

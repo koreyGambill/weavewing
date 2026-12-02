@@ -19,9 +19,8 @@ history. `ProviderTurnStartService` builds that prompt in one function (the user
 origin header, rewind and side-chat context, restart note, related-chat excerpts and waiting work),
 measures it with a one-character stand-in for history, and sends the same function's output, so no
 block is appended after the budget is set. There is no fixed cap. When the whole history fits its
-complete envelope, every item goes in order. Otherwise `selectHistory` keeps the latest request, the
-latest answer and the first request, then conversation newest first, then tool output newest first,
-and the context text counts what it omitted and lists up to 20 omitted IDs when space allows. A
+complete envelope, every item goes in order. Otherwise the carry decides what goes, and the context
+text counts what it omitted and lists up to 20 omitted IDs, newest last, when space allows. A
 pending record whose items another pending record also names adds no header or items of its own, so
 a delta and a wider recovery handoff deliver once, in the wider record's order. `estimateTextTokens`
 charges one token per three UTF-8 bytes. The native-context estimate counts accepted native input as
@@ -64,3 +63,39 @@ Nothing returns the summarized turns to that conversation: Bring back adds the a
 and a merge back from the archive sends only work done there after its fork point, which is the
 summary turn. A crash between the provider accepting a prompt and the delivery record can send the
 summary twice, and a fork made before delivery starts without it.
+
+## Carry
+
+A provider switch's record (`create_with_handoff`, including a move to another folder or machine)
+stores the send's `contextCarry` as `history.carry`. The orchestrator copies it from the
+`message.dispatch` command, or from `run.contextCarry` when a queued run starts, so a queued send
+keeps its choice. A send without one, such as one from an older client, `t3_thread_send`, a
+scheduled task or a delegated task, stores `messages`, because nobody is there to choose again.
+`message.dispatch` rejects `summary` until the server can write one, and the `contextCarry`
+capability covers only `whole`, `messages` and `recent`.
+
+Delivery applies the delivering run's `run.contextCarry` when any pending record stores a carry,
+and keeps messages first otherwise, so fork, merge-back, rewind-summary, side-chat and imported
+records deliver as they did before carries existed:
+
+- `messages` uses `selectHistory`: the latest request, the latest answer and the first request,
+  then conversation newest first, then tool output newest first. It never fails for size.
+- `recent` uses `selectRecentHistory` within the smaller of the budget and its `tokens`: the newest
+  unbroken stretch of items, so nothing inside it is missing, and every older item is omitted.
+- `whole` uses `selectHistory` and fails with `ContextHandoffDoesNotFitError` when that leaves
+  anything out. The provider turn never starts.
+
+A failed `whole` delivery writes `carry.failure = "does_not_fit"` on the record's `handoff` turn
+item and fails the run. The run-start failure path skips its generic error row for that error,
+because the handoff row already says why. The record stays `ready` and undelivered on the target
+provider thread, and the thread stays on the target provider, so the next send to that provider is
+not a switch: it picks the pending record up and delivers it with that send's carry. The old
+provider's session and its background work are untouched, as with any handoff.
+
+The `handoff` turn item is what clients read, because the wire drops a record's `history` and
+`delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems`. When delivery
+settles, `injected` or `inline`, the item gains `omittedItems` (equal to the record's
+`delivery.omittedItemIds`), `omittedToolItems` (the omitted items that are not requests, answers,
+plans or handoff summaries) and `estimatedTokens` for the whole delivery, and the record's
+`history.carry` becomes the carry that applied. The item belongs to the run that created the record,
+so a delivery after a failed run updates that run's row and clears its failure.
