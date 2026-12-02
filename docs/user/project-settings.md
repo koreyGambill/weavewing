@@ -329,16 +329,19 @@ keeping its worktree settings. To run it, choose an existing checkout or re-enab
 
 Weavewing holds each Xwing environment a thread works in, so Xwing's automatic cleanup skips it.
 A thread holds its environment until it settles, and a delegated task holds its environment while
-the task runs. Settling, deleting or moving the thread releases the hold within seconds, or within
-five minutes if Xwing could not be reached, and reopening the thread holds the environment again.
-Xwing counts the release as activity, so it archives the environment only after it has been idle
-for its `maintenance.archive_after_days` setting from then.
+the task runs. Settling, deleting or moving the thread usually releases the hold within seconds,
+and reopening the thread holds the environment again. A pass about every five minutes repairs any
+hold a change missed; while Xwing cannot be reached, those passes come less often. Xwing counts the
+release as activity, so it archives the environment only after it has been idle for its
+`maintenance.archive_after_days` setting from then.
 
 Restoring an archived environment, from **Restore environment** or when a thread next runs there,
-reinstalls the dependencies that archiving dropped, and the thread waits until that finishes. If
-the reinstall fails, the environment is still restored: the restore button shows a warning, a
-thread that restored it on its own shows a warning in its next turn, and you run the project's
-install command in the environment yourself.
+runs the project's setup script, the action set to **Run automatically on worktree creation**, in
+each checkout a thread uses, because archiving drops installed dependencies. As for a new worktree,
+turns in that checkout wait for the script when it is set to **Wait for it to finish before the
+agent starts**. The script's output and any failure show in its terminal, and the environment stays
+restored when it fails. A turn that restored the environment and waited for a failing script
+reports the failure instead of starting.
 
 ## Fast worktree checkout on macOS
 
