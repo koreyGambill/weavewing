@@ -120,7 +120,9 @@ import {
   threadSteersDuringCompaction,
   threadAnswerToolSession,
   threadSupportsProviderHandoff,
+  resolveActiveThreadRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { providerSwitchWaitPlaceholder } from "@t3tools/client-runtime/state/thread-requests";
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
@@ -2644,6 +2646,11 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
   );
+  const sendWaitPlaceholder = providerSwitchWaitPlaceholder({
+    activeRun: serverProjection === null ? null : resolveActiveThreadRun(serverProjection),
+    selection: pendingHandoffSelection,
+    providers: providerStatuses,
+  });
   const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
   // A send with no choice carries the whole conversation; startThreadTurn names it.
   const pendingContextCarry = pendingHandoff === null ? undefined : composerContextCarry;
@@ -4131,7 +4138,8 @@ export default function ChatView(props: ChatViewProps) {
                                 isLocalDraftThread && activeProject === null
                               }
                               phase={phase}
-                              canSteer={!compactionBlocksSteer}
+                              canSteer={!compactionBlocksSteer && sendWaitPlaceholder === null}
+                              waitPlaceholder={sendWaitPlaceholder}
                               canInterrupt={canInterruptRunningThread}
                               isSendBusy={
                                 (isSendBusy && !sendQueuesBehindSetup) ||

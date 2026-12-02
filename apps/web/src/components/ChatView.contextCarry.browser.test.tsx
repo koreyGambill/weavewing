@@ -27,6 +27,7 @@ import {
   ENVIRONMENT_ID,
   dispatchedCommands,
   installFakeEnvironment,
+  runningRun,
   threadWithHistory,
   userItem,
   type FakeDriver,
@@ -271,6 +272,29 @@ it("returns the pending row after a whole carry did not fit and resumes with the
       },
     ]),
   );
+});
+
+it("says a send for another provider queues until the running turn ends", async () => {
+  const idle = codexThread("thread-carry-running");
+  // Picking a model saves it on the thread, so a Claude pick with a Codex run still active.
+  const thread = {
+    ...idle,
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+    },
+    runs: [...idle.runs, runningRun(idle.id, "thread-carry-running-active", 2, "active-user")],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    contextCarry: true,
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+  });
+  const { app } = await renderThread(thread.id);
+  await using _app = app;
+  await expect.element(page.getByText("Message for Claude, sent when this run ends")).toBeVisible();
+  await userEvent.type(page.getByTestId("composer-editor"), "After this run");
+  await expect.element(page.getByRole("button", { name: "Queue message" })).toBeVisible();
 });
 
 it("leaves the carry choice out when the server cannot honor it", async () => {

@@ -181,6 +181,7 @@ import {
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
+import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -323,6 +324,8 @@ export interface ThreadDetailScreenProps {
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
+  /** Replaces the prompt when a send would wait for the run to switch providers. */
+  readonly sendWaitPlaceholder: string | null;
   readonly isSavingQueuedEdit: boolean;
   readonly onCancelQueuedRunEdit: () => void;
   readonly onRemoveQueuedEditAttachment: (attachmentId: string) => void;
@@ -2194,13 +2197,10 @@ function ThreadDetailBody(
                         }
                         onOpenAgents={openAgents}
                         editorRef={composerEditorRef}
-                        placeholder={
-                          props.activePendingApproval
-                            ? props.activePendingApproval.supportsFeedback
-                              ? "Send feedback to decline this request"
-                              : "Send a message to decline and redirect the agent"
-                            : "Ask anything"
-                        }
+                        placeholder={composerPlaceholder({
+                          waitPlaceholder: props.sendWaitPlaceholder,
+                          approval: props.activePendingApproval,
+                        })}
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}
                         connectionState={props.connectionStateLabel}
@@ -2252,7 +2252,9 @@ function ThreadDetailBody(
                             ? "steer"
                             : props.followUpBehavior
                         }
-                        canSteerActiveTurn={props.canSteerActiveTurn}
+                        canSteerActiveTurn={
+                          props.canSteerActiveTurn && props.sendWaitPlaceholder === null
+                        }
                         hidden={composerSlotHidden}
                         queuedEdit={
                           props.queuedRunEdit === null

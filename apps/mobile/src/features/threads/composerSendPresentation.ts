@@ -18,6 +18,18 @@ export interface ComposerSendPresentation {
   readonly offersFollowUpChoice: boolean;
 }
 
+/** The composer's prompt: a send waiting for a provider switch says so before an approval's. */
+export function composerPlaceholder(input: {
+  readonly waitPlaceholder: string | null;
+  readonly approval: { readonly supportsFeedback?: boolean | undefined } | null | undefined;
+}): string {
+  if (input.waitPlaceholder !== null) return input.waitPlaceholder;
+  if (!input.approval) return "Ask anything";
+  return input.approval.supportsFeedback
+    ? "Send feedback to decline this request"
+    : "Send a message to decline and redirect the agent";
+}
+
 const ACTION_LABEL: Record<ActiveTurnComposerAction, string> = {
   queue: "Queue",
   steer: "Steer",

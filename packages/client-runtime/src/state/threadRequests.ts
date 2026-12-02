@@ -11,9 +11,11 @@ import type {
   ProviderApprovalDecision,
   ProviderRequestKind,
   RuntimeRequestId,
+  ServerProvider,
 } from "@t3tools/contracts";
 import { approvalDiscussionMessageId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -45,6 +47,24 @@ export function sendWaitsForProviderSwitch(input: {
     input.selection != null &&
     input.selection.instanceId !== input.activeRun.providerInstanceId
   );
+}
+
+/**
+ * The composer's prompt for a send that waits for the active run because it picks another
+ * provider, or null when the send would not wait. Composers show it in place of their own prompt,
+ * approval prompts included, and label the send as queued, because it neither steers nor answers.
+ */
+export function providerSwitchWaitPlaceholder(input: {
+  readonly activeRun: { readonly providerInstanceId: string } | null | undefined;
+  readonly selection: { readonly instanceId: string } | null | undefined;
+  readonly providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "displayName">>;
+}): string | null {
+  if (!sendWaitsForProviderSwitch(input)) return null;
+  const provider = input.providers.find(
+    (candidate) => candidate.instanceId === input.selection?.instanceId,
+  );
+  const name = provider ? resolveProviderInstanceDisplayName(provider) : "the new provider";
+  return `Message for ${name}, sent when this run ends`;
 }
 
 /** Feedback belongs to the displayed request, which may be a native child's tool call. */

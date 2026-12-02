@@ -10,6 +10,8 @@ import {
   ThreadId,
   type ScopedThreadRef,
   NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -48,6 +50,7 @@ import {
   pruneResolvedUserInputDrafts,
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
+  providerSwitchWaitPlaceholder,
   sendWaitsForProviderSwitch,
   userInputDraftKey,
   type ApprovalResponder,
@@ -174,6 +177,25 @@ describe("sending for another provider while a run is active", () => {
     );
     expect(sendWaitsForProviderSwitch({ activeRun: null, selection: claude })).toBe(false);
     expect(sendWaitsForProviderSwitch({ activeRun, selection: undefined })).toBe(false);
+  });
+
+  it("says a waiting send goes to the picked provider when the run ends", () => {
+    const providers = [
+      {
+        instanceId: ProviderInstanceId.make("claude"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+      },
+    ];
+    expect(providerSwitchWaitPlaceholder({ activeRun, selection: claude, providers })).toBe(
+      "Message for Claude, sent when this run ends",
+    );
+    expect(providerSwitchWaitPlaceholder({ activeRun, selection: claude, providers: [] })).toBe(
+      "Message for the new provider, sent when this run ends",
+    );
+    // A send that would steer or answer keeps the composer's own prompt.
+    expect(
+      providerSwitchWaitPlaceholder({ activeRun, selection: { instanceId: "codex" }, providers }),
+    ).toBeNull();
   });
 });
 

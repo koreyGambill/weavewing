@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveComposerSendPresentation } from "./composerSendPresentation";
+import { composerPlaceholder, resolveComposerSendPresentation } from "./composerSendPresentation";
 
 const idle = {
   editingQueuedMessage: false,
@@ -45,5 +45,26 @@ describe("resolveComposerSendPresentation", () => {
       alternate: null,
       offersFollowUpChoice: false,
     });
+  });
+});
+
+describe("composerPlaceholder", () => {
+  const waiting = "Message for Claude, sent when this run ends";
+
+  it("says a send for another provider waits, even over a pending approval", () => {
+    expect(composerPlaceholder({ waitPlaceholder: waiting, approval: null })).toBe(waiting);
+    expect(
+      composerPlaceholder({ waitPlaceholder: waiting, approval: { supportsFeedback: true } }),
+    ).toBe(waiting);
+  });
+
+  it("keeps the approval prompts for a send that answers the approval", () => {
+    expect(
+      composerPlaceholder({ waitPlaceholder: null, approval: { supportsFeedback: true } }),
+    ).toBe("Send feedback to decline this request");
+    expect(composerPlaceholder({ waitPlaceholder: null, approval: {} })).toBe(
+      "Send a message to decline and redirect the agent",
+    );
+    expect(composerPlaceholder({ waitPlaceholder: null, approval: null })).toBe("Ask anything");
   });
 });

@@ -5,7 +5,11 @@ import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { threadSteersDuringCompaction } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  resolveActiveThreadRun,
+  threadSteersDuringCompaction,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import { providerSwitchWaitPlaceholder } from "@t3tools/client-runtime/state/thread-requests";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -368,6 +372,13 @@ export function useThreadComposerState(input: {
   );
   // A send with no choice carries the whole conversation; startThreadTurn names it.
   const pendingContextCarry = pendingHandoff === null ? undefined : selectedDraft.contextCarry;
+  const sendWaitPlaceholder = providerSwitchWaitPlaceholder({
+    activeRun: selectedThreadProjection
+      ? resolveActiveThreadRun(selectedThreadProjection.projection)
+      : null,
+    selection: modelSelection,
+    providers: serverConfig?.providers ?? [],
+  });
   const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -966,6 +977,7 @@ export function useThreadComposerState(input: {
     modelSelection,
     pendingHandoff,
     pendingContextCarry,
+    sendWaitPlaceholder,
     canSwitchThreadProvider,
     runtimeMode,
     interactionMode,
