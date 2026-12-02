@@ -1243,6 +1243,15 @@ const noticeFor = Effect.fn("test.noticeFor")(function* (
   return notice?.type === "system_notice" ? notice.message : "";
 });
 
+/** Records with nothing in them, for a test to fill in. */
+const emptyRecords = {
+  questions: [],
+  checklist: { items: [], summaryNotes: "", childPreamble: "" },
+  artifacts: [],
+  notes: "",
+  pullRequests: [],
+};
+
 /** A pull request the laptop thread linked. */
 const linkedPullRequest = {
   host: "github.com",
@@ -2568,6 +2577,61 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.notProperty(moved.continuation!, "nativeSession");
       assert.isTrue(moved.continuation!.sourceArchived);
       assert.isFalse(yield* fileSystem.exists(path.join(machines.boxProviders.claude, "projects")));
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("refuses records whose question ids the next question asked here would repeat", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const messages = [{ role: "user" as const, text: "Continue", createdAt: now }];
+      const json = new TextEncoder().encode(JSON.stringify(messages));
+      const historyBlob = yield* stageOn(box, json);
+      // A lone Q2: the next question asked here would be numbered Q2 as well.
+      const recordsBlob = yield* stageOn(
+        box,
+        new TextEncoder().encode(
+          JSON.stringify({
+            ...emptyRecords,
+            questions: [
+              {
+                id: "Q2",
+                prompt: "Which upstream client keeps the old shape?",
+                options: [],
+                recommendedOptionIds: [],
+                multiSelect: false,
+                state: "open",
+                createdAt: now,
+                closedAt: null,
+                answer: null,
+                answeredBy: null,
+                replacedBy: null,
+              },
+            ],
+          }),
+        ),
+      );
+
+      const refusal = yield* Context.get(box, ThreadHandoff.ThreadHandoff)
+        .receive(
+          {
+            projectId,
+            title: "Ship the handoff",
+            history: {
+              sha256: NodeCrypto.createHash("sha256").update(json).digest("hex"),
+              messageCount: 1,
+            },
+            historyBlob,
+            recordsBlob,
+          },
+          { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+          { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+          "default",
+        )
+        .pipe(Effect.flip);
+
+      assert.include(refusal.message, "Question 1 is not numbered Q1");
+      assert.strictEqual(yield* boxThreads(box).countThreads(), 0);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 

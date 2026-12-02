@@ -113,10 +113,7 @@ export class ThreadWorkspace extends Context.Service<
      */
     readonly adopt: (input: {
       readonly threadId: ThreadId;
-      readonly records: Pick<
-        Workspace,
-        "questions" | "items" | "artifacts" | "summaryNotes" | "childPreamble" | "lastTaskRef"
-      >;
+      readonly records: CarriedRecords;
     }) => Effect.Effect<boolean, ThreadWorkspaceError>;
     readonly trackMessage: (
       input: ThreadTrackMessageInput,
@@ -292,6 +289,74 @@ export const emptyWorkspace = (threadId: ThreadId): Workspace => ({
   updatedAt: null,
 });
 const invalid = (message: string) => new ThreadWorkspaceError({ code: "invalid", message });
+
+/** Why a list's items cannot be stored beside these artifacts, or null when they can. */
+function listStructureProblem(workspace: Pick<Workspace, "items" | "artifacts">): string | null {
+  const { items, artifacts } = workspace;
+  if (new Set(items.map((item) => item.id)).size !== items.length)
+    return "Item IDs must be unique.";
+  for (const item of items) {
+    if (!item.text.trim() || /[\r\n]/.test(item.text))
+      return "Item text must be one nonempty line.";
+    const ancestors = new Set([item.id]);
+    let parentId = item.parentId;
+    while (parentId !== null) {
+      if (ancestors.has(parentId)) return "List items cannot form a cycle.";
+      ancestors.add(parentId);
+      if (ancestors.size > LIST_MAX_DEPTH)
+        return "List items support only root, child, and grandchild levels.";
+      const parent = items.find((entry) => entry.id === parentId);
+      if (!parent) return "Parent item does not exist.";
+      parentId = parent.parentId;
+    }
+    if (
+      item.links.some(
+        (link) =>
+          link.type === "artifact" && !artifacts.some((artifact) => artifact.id === link.target),
+      )
+    )
+      return "Artifact link does not exist in this thread.";
+  }
+  return null;
+}
+
+/** The records another machine carried for a thread, as `adopt` takes them. */
+export type CarriedRecords = Pick<
+  Workspace,
+  "questions" | "items" | "artifacts" | "summaryNotes" | "childPreamble" | "lastTaskRef"
+>;
+
+/**
+ * Why carried records cannot be stored as this machine would have written them, or null when
+ * they can: questions numbered Q1, Q2, ... in order, so the next ask's id follows every one, with
+ * choices that fit; a well-formed list; and artifacts whose versions count up from 1.
+ */
+export function carriedRecordsProblem(records: CarriedRecords): string | null {
+  for (const [index, question] of records.questions.entries()) {
+    if (question.id !== `Q${index + 1}`)
+      return `Question ${index + 1} is not numbered Q${index + 1}.`;
+    if (!artifactQuestionIsConsistent(question))
+      return `The options of ${question.id} do not match its recommendations.`;
+    if (question.answer !== null && !artifactAnswerFits(question, question.answer.chosenOptionIds))
+      return `The answer to ${question.id} is not among its options.`;
+  }
+  const listProblem = listStructureProblem(records);
+  if (listProblem !== null) return listProblem;
+  if (new Set(records.artifacts.map((artifact) => artifact.id)).size !== records.artifacts.length)
+    return "Artifact IDs must be unique.";
+  for (const artifact of records.artifacts) {
+    for (const [index, version] of artifact.versions.entries()) {
+      if (version.version !== index + 1)
+        return `The versions of artifact ${artifact.id} do not count up from 1.`;
+      for (const [questionId, answer] of Object.entries(version.answers)) {
+        const question = version.questions.find((entry) => entry.id === questionId);
+        if (question === undefined || !artifactAnswerFits(question, answer.chosenOptionIds))
+          return `An answer in artifact ${artifact.id} is not among its questions' options.`;
+      }
+    }
+  }
+  return null;
+}
 const isTrackedAnswerText = Schema.is(TrackedAnswerText);
 const isTrackedAnswerMore = Schema.is(TrackedAnswerMore);
 const isWorkspaceError = Schema.is(ThreadWorkspaceError);
@@ -672,31 +737,8 @@ const make = Effect.gen(function* () {
         message: "List changed. Read it again before writing.",
         currentRevision: current.revision,
       });
-    if (new Set(next.items.map((item) => item.id)).size !== next.items.length)
-      return yield* invalid("Item IDs must be unique.");
-    for (const item of next.items) {
-      if (!item.text.trim() || /[\r\n]/.test(item.text))
-        return yield* invalid("Item text must be one nonempty line.");
-      const ancestors = new Set([item.id]);
-      let parentId = item.parentId;
-      while (parentId !== null) {
-        if (ancestors.has(parentId)) return yield* invalid("List items cannot form a cycle.");
-        ancestors.add(parentId);
-        if (ancestors.size > LIST_MAX_DEPTH)
-          return yield* invalid("List items support only root, child, and grandchild levels.");
-        const parent = next.items.find((entry) => entry.id === parentId);
-        if (!parent) return yield* invalid("Parent item does not exist.");
-        parentId = parent.parentId;
-      }
-      if (
-        item.links.some(
-          (link) =>
-            link.type === "artifact" &&
-            !next.artifacts.some((artifact) => artifact.id === link.target),
-        )
-      )
-        return yield* invalid("Artifact link does not exist in this thread.");
-    }
+    const listProblem = listStructureProblem(next);
+    if (listProblem !== null) return yield* invalid(listProblem);
     const ticketsToCheck = [
       ...new Set(
         next.items
@@ -1078,6 +1120,8 @@ const make = Effect.gen(function* () {
   return ThreadWorkspace.of({
     get,
     adopt: Effect.fn("ThreadWorkspace.adopt")(function* ({ threadId, records }) {
+      const problem = carriedRecordsProblem(records);
+      if (problem !== null) return yield* invalid(problem);
       yield* requireThread(threadId);
       const current = yield* load(threadId);
       if (

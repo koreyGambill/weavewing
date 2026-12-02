@@ -363,6 +363,18 @@ function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords
   };
 }
 
+/** The part of the records a thread's workspace holds. */
+const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.CarriedRecords => ({
+  questions: records.questions,
+  items: records.checklist.items,
+  artifacts: records.artifacts,
+  summaryNotes: records.checklist.summaryNotes,
+  childPreamble: records.checklist.childPreamble,
+  ...(records.checklist.lastTaskRef !== undefined && {
+    lastTaskRef: records.checklist.lastTaskRef,
+  }),
+});
+
 function recordsReceiptOf(records: ThreadHandoffRecords): ThreadHandoffRecordsReceipt {
   return {
     questions: records.questions.length,
@@ -1778,12 +1790,20 @@ const make = Effect.gen(function* () {
     if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
     const file = yield* takeBlob(input.recordsBlob, "thread's records", RECORDS_MAX_BYTES);
     const json = yield* fileSystem.readFileString(file).pipe(Effect.mapError(unavailable));
-    const records = yield* decodeRecords(json).pipe(
-      Effect.mapError(() =>
-        refused("The thread's records did not arrive intact, so nothing was imported."),
+    const records = withoutMessageRefs(
+      yield* decodeRecords(json).pipe(
+        Effect.mapError(() =>
+          refused("The thread's records did not arrive intact, so nothing was imported."),
+        ),
       ),
     );
-    return withoutMessageRefs(records);
+    const problem = ThreadWorkspace.carriedRecordsProblem(carriedWorkspace(records));
+    if (problem !== null) {
+      return yield* refused(
+        `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
+      );
+    }
+    return records;
   });
 
   /**
@@ -1800,19 +1820,7 @@ const make = Effect.gen(function* () {
         message: "The thread's records could not be saved on the destination. Try again.",
       });
     yield* workspaces
-      .adopt({
-        threadId,
-        records: {
-          questions: records.questions,
-          items: records.checklist.items,
-          artifacts: records.artifacts,
-          summaryNotes: records.checklist.summaryNotes,
-          childPreamble: records.checklist.childPreamble,
-          ...(records.checklist.lastTaskRef !== undefined && {
-            lastTaskRef: records.checklist.lastTaskRef,
-          }),
-        },
-      })
+      .adopt({ threadId, records: carriedWorkspace(records) })
       .pipe(Effect.mapError(failed));
     if (records.notes.trim() !== "") {
       const note = yield* notes.get({ threadId }).pipe(Effect.mapError(failed));
