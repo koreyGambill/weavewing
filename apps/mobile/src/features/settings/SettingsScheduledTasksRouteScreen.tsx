@@ -1447,6 +1447,38 @@ function TaskForm({
     draft.schedule.mode === "event" ||
     !createsEventTrigger ||
     (draft.task === null && config?.environment.capabilities.eventTriggers === true);
+  const scheduleOptions = [
+    { value: "fixed_time" as const, label: "At a time" },
+    // Older servers reject one-time schedules on save.
+    ...(offersOnce || draft.schedule.mode === "once"
+      ? [{ value: "once" as const, label: "Once" }]
+      : []),
+    { value: "interval" as const, label: "Interval" },
+    ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
+      ? [{ value: "webhook" as const, label: "On webhook" }]
+      : []),
+    ...(offersEvent ? [{ value: "event" as const, label: "Event" }] : []),
+  ];
+  const selectScheduleMode = (mode: Draft["schedule"]["mode"]) => {
+    setTimePickerOpen(false);
+    setRunAtPicker(null);
+    setDraft((current) => ({
+      ...current,
+      prompt:
+        mode === "webhook" && !current.prompt.trim() ? DEFAULT_WEBHOOK_PROMPT : current.prompt,
+      schedule: {
+        ...current.schedule,
+        mode,
+        ...(mode === "event" && current.schedule.event === undefined
+          ? { event: newEventTriggerDraft() }
+          : {}),
+        runAt:
+          mode === "once" && !current.schedule.runAt
+            ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
+            : current.schedule.runAt,
+      },
+    }));
+  };
   // No review runner without automations, but edits made before it went away stay undoable.
   const offersReviewSettings = offersLimits || reviewSettingsEdited(draft);
   const grantTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? draft.task;
@@ -1947,51 +1979,36 @@ function TaskForm({
         </SettingsSection>
 
         <SettingsSection title="Schedule">
-          <View className="px-4 py-3">
-            <SegmentedControl
-              variant="card"
-              options={[
-                { value: "fixed_time", label: "At a time" },
-                // Older servers reject one-time schedules on save.
-                ...(offersOnce || draft.schedule.mode === "once"
-                  ? [{ value: "once" as const, label: "Once" }]
-                  : []),
-                { value: "interval", label: "Interval" },
-                ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
-                  ? [
-                      {
-                        value: "webhook" as const,
-                        label: offersEvent ? "Webhook" : "On webhook",
-                      },
-                    ]
-                  : []),
-                ...(offersEvent ? [{ value: "event" as const, label: "Event" }] : []),
-              ]}
-              selected={draft.schedule.mode}
-              onSelect={(mode) => {
-                setTimePickerOpen(false);
-                setRunAtPicker(null);
-                setDraft((current) => ({
-                  ...current,
-                  prompt:
-                    mode === "webhook" && !current.prompt.trim()
-                      ? DEFAULT_WEBHOOK_PROMPT
-                      : current.prompt,
-                  schedule: {
-                    ...current.schedule,
-                    mode,
-                    ...(mode === "event" && current.schedule.event === undefined
-                      ? { event: newEventTriggerDraft() }
-                      : {}),
-                    runAt:
-                      mode === "once" && !current.schedule.runAt
-                        ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
-                        : current.schedule.runAt,
-                  },
-                }));
+          {offersEvent ? (
+            <SelectRow
+              label="Schedule type"
+              value={
+                scheduleOptions.find(({ value }) => value === draft.schedule.mode)?.label ?? ""
+              }
+              actions={
+                saving
+                  ? []
+                  : scheduleOptions.map(({ value, label }) => ({
+                      id: value,
+                      title: label,
+                      state: value === draft.schedule.mode ? ("on" as const) : undefined,
+                    }))
+              }
+              onSelect={(id) => {
+                const option = scheduleOptions.find(({ value }) => value === id);
+                if (option) selectScheduleMode(option.value);
               }}
             />
-          </View>
+          ) : (
+            <View className="px-4 py-3">
+              <SegmentedControl
+                variant="card"
+                options={scheduleOptions}
+                selected={draft.schedule.mode}
+                onSelect={selectScheduleMode}
+              />
+            </View>
+          )}
           {draft.schedule.mode === "fixed_time" ? (
             <>
               <Pressable

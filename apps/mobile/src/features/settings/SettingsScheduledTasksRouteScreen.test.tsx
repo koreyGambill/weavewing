@@ -643,7 +643,7 @@ describe("event trigger creation", () => {
 
   it("creates a trigger that follows the run project and the chosen kind", async () => {
     startNewTask();
-    act(() => button("Event").click());
+    act(() => button("Select Event").click());
     act(() => lastButton("Select When a thread settles").click());
     act(() => button("Select Moved project").click());
     await act(async () => button("Create task").click());
@@ -664,12 +664,12 @@ describe("event trigger creation", () => {
     act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
     const offersEvent = () =>
       Array.from(container.querySelectorAll("button")).some(
-        (element) => element.textContent === "Event",
+        (element) => element.textContent === "Event" || element.textContent === "Select Event",
       );
     expect(offersEvent()).toBe(false);
     startNewTask();
     expect(offersEvent()).toBe(true);
-    act(() => button("Event").click());
+    act(() => button("Select Event").click());
     mocks.capabilities = {};
     await act(async () => button("Create task").click());
     expect(mocks.upsert).not.toHaveBeenCalled();
@@ -681,7 +681,7 @@ describe("event trigger creation", () => {
 
   it("keeps trigger references cleared when an old menu fires after changing environments", () => {
     startNewTask();
-    act(() => button("Event").click());
+    act(() => button("Select Event").click());
     act(() => lastButton("Select All projects").click());
     act(() => {
       button("Select Target").click();
@@ -701,7 +701,7 @@ describe("event trigger creation", () => {
   it("lists trigger threads in the bound thread's current project", () => {
     act(() => bindExistingThread(ProjectId.make("project")));
     startNewTask();
-    act(() => button("Event").click());
+    act(() => button("Select Event").click());
     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.projectId).toBe(
       "project",
     );
@@ -723,7 +723,7 @@ describe("event trigger creation", () => {
 
   it("uses the new run project when a trigger project is selected before React commits", async () => {
     startNewTask({ eventTriggers: true, automationTriggerProjects: true });
-    act(() => button("Event").click());
+    act(() => button("Select Event").click());
     act(() => {
       button("Select Moved project").click();
       lastButton("Select Project").click();
@@ -746,7 +746,7 @@ describe("event trigger creation", () => {
 
   it("refuses multiple trigger projects when the environment loses support before save", async () => {
     startNewTask({ eventTriggers: true, automationTriggerProjects: true });
-    act(() => button("Event").click());
+    act(() => button("Select Event").click());
     act(() => lastButton("Select Moved project").click());
     expect(
       appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.event
