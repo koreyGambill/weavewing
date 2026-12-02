@@ -954,6 +954,19 @@ export type OrchestrationV2ThreadLaunchRequestWorkspaceStrategy =
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
+/**
+ * What a provider switch hands the new provider. Absent means `whole`: every item, failing the send
+ * when it does not fit. `messages` keeps every message and fills with tool output newest first,
+ * `summary` sends an agent-written summary, and `recent` the newest stretch up to `tokens`.
+ */
+export const OrchestrationV2ContextCarry = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal("whole") }),
+  Schema.Struct({ mode: Schema.Literal("messages") }),
+  Schema.Struct({ mode: Schema.Literal("summary") }),
+  Schema.Struct({ mode: Schema.Literal("recent"), tokens: PositiveInt }),
+]);
+export type OrchestrationV2ContextCarry = typeof OrchestrationV2ContextCarry.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -999,6 +1012,8 @@ export const OrchestrationV2Run = Schema.Struct({
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
+  /** What this run's provider switch carries; absent means whole. */
+  contextCarry: Schema.optional(OrchestrationV2ContextCarry),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1503,6 +1518,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      /** Absent means whole. */
+      carry: Schema.optional(OrchestrationV2ContextCarry),
     }),
   ),
   delivery: Schema.optional(
@@ -1954,6 +1971,24 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
+/**
+ * What a provider handoff carried, for its timeline row; clients never receive the record's history.
+ * The item's `running` status marks a summary being generated. Counts after `coveredItems` are set at
+ * delivery, and the items delivered are `coveredItems - omittedItems`.
+ */
+export const OrchestrationV2HandoffCarry = Schema.Struct({
+  mode: Schema.Literals(["whole", "messages", "summary", "recent"]),
+  recentTokens: Schema.optional(PositiveInt),
+  coveredItems: NonNegativeInt,
+  omittedItems: Schema.optional(NonNegativeInt),
+  /** The tool-output items among `omittedItems`. */
+  omittedToolItems: Schema.optional(NonNegativeInt),
+  estimatedTokens: Schema.optional(NonNegativeInt),
+  /** Why the send failed before the provider started, so the client can offer the choices again. */
+  failure: Schema.optional(Schema.Literals(["does_not_fit", "summary_failed"])),
+});
+export type OrchestrationV2HandoffCarry = typeof OrchestrationV2HandoffCarry.Type;
+
 const OrchestrationV2TurnItemBaseFields = {
   /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
   deferredWork: Schema.optionalKey(
@@ -2232,6 +2267,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
       "manual_context",
     ]),
     summary: Schema.optional(Schema.String),
+    carry: Schema.optional(OrchestrationV2HandoffCarry),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3185,6 +3221,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
       "manual_context",
     ]),
     summary: Schema.optional(Schema.String),
+    carry: Schema.optional(OrchestrationV2HandoffCarry),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3858,6 +3895,7 @@ export const OrchestrationV2Command = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
+    contextCarry: OrchestrationV2Run.fields.contextCarry,
     /** Capture recent messages from the side-chat tree for this send. */
     refreshSideChatContext: Schema.optional(Schema.Boolean),
     commandId: CommandId,

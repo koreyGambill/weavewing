@@ -874,3 +874,89 @@ describe("upstream client payloads", () => {
     expect(decoded.initialMessage?.origin).toEqual({ kind: "user" });
   });
 });
+
+describe("context carry", () => {
+  const decodeDispatchCommand = Schema.decodeUnknownSync(
+    OrchestrationV2RpcSchemas.dispatchCommand.input,
+  );
+  const dispatch = {
+    type: "message.dispatch",
+    commandId: "command-1",
+    threadId: "thread-1",
+    messageId: "message-1",
+    text: "hello",
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+    dispatchMode: { type: "start_immediately" },
+  };
+
+  it("decodes each carry on a send, absent meaning whole, and rejects a recent carry without a size", () => {
+    const carryOf = (payload: object) => {
+      const command = decodeDispatchCommand(payload);
+      return command.type === "message.dispatch" ? command.contextCarry : "other";
+    };
+    expect(carryOf(dispatch)).toBeUndefined();
+    for (const contextCarry of [
+      { mode: "whole" },
+      { mode: "messages" },
+      { mode: "summary" },
+      { mode: "recent", tokens: 64_000 },
+    ]) {
+      expect(carryOf({ ...dispatch, contextCarry })).toEqual(contextCarry);
+    }
+    for (const contextCarry of [
+      { mode: "recent" },
+      { mode: "recent", tokens: 0 },
+      { mode: "everything" },
+    ]) {
+      expect(() => carryOf({ ...dispatch, contextCarry })).toThrow();
+    }
+  });
+
+  it("reads handoff items with and without a carry block", () => {
+    const handoffItem = {
+      id: "handoff-item",
+      threadId: "thread-1",
+      runId: "run-1",
+      nodeId: null,
+      providerThreadId: "provider-thread-2",
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 99,
+      status: "completed",
+      title: "Provider handoff",
+      startedAt: DateTime.formatIso(now),
+      completedAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+      type: "handoff",
+      contextHandoffId: "handoff-1",
+      fromProviderThreadIds: ["provider-thread-1"],
+      toProviderThreadId: "provider-thread-2",
+      fromProviderInstanceIds: ["codex"],
+      toProviderInstanceId: "claudeAgent",
+      strategy: "full_thread_summary",
+    };
+    const older = decodeOrchestrationV2TurnItemJson(handoffItem);
+    expect(older.type === "handoff" ? older.carry : "other").toBeUndefined();
+
+    const carry = {
+      mode: "recent",
+      recentTokens: 32_000,
+      coveredItems: 214,
+      omittedItems: 156,
+      omittedToolItems: 120,
+      estimatedTokens: 31_400,
+    };
+    const item = decodeOrchestrationV2TurnItemJson({ ...handoffItem, carry });
+    expect(item).toMatchObject({ type: "handoff", carry });
+    expect(encodeOrchestrationV2TurnItemJson(item)).toMatchObject({ carry });
+    expect(() =>
+      decodeOrchestrationV2TurnItemJson({
+        ...handoffItem,
+        carry: { mode: "whole", coveredItems: 214, failure: "timed_out" },
+      }),
+    ).toThrow();
+  });
+});
