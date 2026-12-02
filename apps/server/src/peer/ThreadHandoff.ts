@@ -13,6 +13,7 @@ import {
   ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   ThreadHandoffAcceptance,
   type ThreadHandoffBlob,
@@ -1069,6 +1070,36 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /**
+   * Closes the thread's provider process when no turn runs on it, as Claude Code keeps one open
+   * after each turn, so the session's files settle and can travel. Whether it is closed now.
+   */
+  const closeIdleSession = Effect.fn("ThreadHandoff.closeIdleSession")(function* (
+    threadId: ThreadId,
+    providerSessionId: ProviderSessionId,
+  ) {
+    // Under the thread's lock, so no turn starts between the check and the close.
+    return yield* threadCommands.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const { projection } = yield* snapshotOf(threadId);
+        if (threadWorkInFlight(projection)) return false;
+        const others = yield* sessions.otherWorkingThreads({ providerSessionId, threadId });
+        if (others.length > 0) return false;
+        const released = yield* sessions
+          .releaseUnlessBusy({
+            providerSessionId,
+            ownProviderThreadIds: [],
+            throughRunOrdinal: 0,
+            reason: "idle_timeout",
+            detail: "Closed to continue the thread on another machine.",
+          })
+          .pipe(Effect.orElseSucceed(() => false));
+        return released && !(yield* sessions.isRunning(providerSessionId));
+      }),
+    );
+  });
+
   /** Reads a candidate session's files, or says why the destination continues from text. */
   const collectNativeSession = Effect.fn("ThreadHandoff.collectNativeSession")(function* (
     candidate: NativeCandidate,
@@ -1612,7 +1643,8 @@ const make = Effect.gen(function* () {
           } else if (
             candidate !== null &&
             candidate.providerSessionId !== null &&
-            (yield* sessions.isRunning(candidate.providerSessionId))
+            (yield* sessions.isRunning(candidate.providerSessionId)) &&
+            !(yield* closeIdleSession(input.threadId, candidate.providerSessionId))
           ) {
             nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
             candidate = null;

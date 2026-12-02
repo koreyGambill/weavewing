@@ -278,18 +278,33 @@ const identityMocks = (
 
 /**
  * Whether the thread's provider process is running when the handoff asks: `closed` never,
- * `open` always, `opens` from the second time on, as a turn started while files upload would.
+ * `open` always, as one kept busy would be, `opens` from the second time on, as a turn started
+ * while files upload would, and `idle` until it is released, as Claude Code's kept process is.
  */
-type SessionProcess = "closed" | "open" | "opens";
+type SessionProcess = "closed" | "open" | "opens" | "idle";
 
 /** What a machine's handoff needs beyond the thread store, Git and the link. */
 const layerSessionImport = (providerHomes: ProviderHomes, process: SessionProcess = "closed") =>
   Layer.mergeAll(
     Layer.sync(ProviderSessionManager.ProviderSessionManagerV2, () => {
       let asked = 0;
+      let released = false;
       return {
         isRunning: () =>
-          Effect.sync(() => (++asked > 1 ? process !== "closed" : process === "open")),
+          Effect.sync(() =>
+            process === "idle"
+              ? !released
+              : ++asked > 1
+                ? process !== "closed"
+                : process === "open",
+          ),
+        otherWorkingThreads: () => Effect.succeed([]),
+        // Only an idle process is released; a busy one is kept.
+        releaseUnlessBusy: () =>
+          Effect.sync(() => {
+            released = process === "idle";
+            return released;
+          }),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
     }),
     NativeSessionTransfer.layer,
@@ -2652,6 +2667,46 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           strength: "strong",
         });
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("closes a Claude process kept open after its turn and carries the session", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const launches: Array<{ branch: string; worktreePath: string }> = [];
+      const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+      yield* write(
+        path.join(
+          machines.laptopProviders.claude,
+          "projects",
+          claudeFolder(machines.laptopRepo),
+          `${claudeSessionId}.jsonl`,
+        ),
+        claudeTranscript(claudeSessionId, machines.laptopRepo),
+      );
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        session: {
+          instanceId: claudeInstance,
+          nativeId: claudeSessionId,
+          model: "claude-opus-5-5",
+        },
+        sessionProcess: "idle",
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.deepStrictEqual(moved.continuation!.nativeSession, {
+        driver: ProviderDriverKind.make("claudeAgent"),
+      });
+      assert.isTrue(moved.continuation!.sourceArchived);
+      const landed = path.join(
+        machines.boxProviders.claude,
+        "projects",
+        claudeFolder(launches[0]!.worktreePath),
+        `${claudeSessionId}.jsonl`,
+      );
+      assert.include(yield* read(landed), claudeSessionId);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("carries a conversation past the inline limits and lands every message", () =>
