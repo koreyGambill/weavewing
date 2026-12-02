@@ -88,6 +88,7 @@ import {
   type MessageId,
   type RunId,
   type ModelSelection,
+  type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ServerProvider,
   type ScopedThreadRef,
@@ -123,6 +124,7 @@ import {
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
+import { ContextCarryMenu, contextCarrySummaryAvailable } from "./chat/ContextCarryMenu";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -705,6 +707,10 @@ export default function ChatView(props: ChatViewProps) {
   const composerModelSelectionExplicit = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.modelSelectionExplicit === true,
   );
+  const composerContextCarry = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.contextCarry,
+  );
+  const setComposerContextCarry = useComposerDraftStore((store) => store.setContextCarry);
   const composerSelectedModelSelection = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft?.activeProvider
@@ -2637,6 +2643,13 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
   );
+  const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
+  // A carry answers the pending switch only; a send without one hands nothing off.
+  const pendingContextCarry =
+    pendingHandoff !== null && contextCarryAvailable ? composerContextCarry : undefined;
+  const onContextCarryChange = (carry: OrchestrationV2ContextCarry) =>
+    setComposerContextCarry(composerDraftTarget, carry);
+  const onContextCarryChangeStable = useStableCallback(onContextCarryChange);
   const compactThreadUnavailable =
     !canOperateThread ||
     !activeThread ||
@@ -3117,6 +3130,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationsActive,
     panelAnimationDurationMs,
     freshSessionAvailable: freshSessionCommandAvailable,
+    contextCarry: pendingContextCarry,
     sideChatRefreshAvailable,
     usageLimitsKey,
     usageLimitsOffered,
@@ -3306,6 +3320,17 @@ export default function ChatView(props: ChatViewProps) {
               endpoints={pendingHandoff}
               providers={providerStatuses}
               pending
+              control={
+                contextCarryAvailable ? (
+                  <ContextCarryMenu
+                    carry={composerContextCarry}
+                    summaryAvailable={contextCarrySummaryAvailable(
+                      serverConfig?.environment.capabilities,
+                    )}
+                    onCarryChange={onContextCarryChangeStable}
+                  />
+                ) : null
+              }
             />
           </div>
         )}

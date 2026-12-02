@@ -13,6 +13,10 @@ export function TimelineSystemDivider(props: {
   readonly wrapDetail?: boolean;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
+  /** A control after the label, such as a menu trigger; separate from the whole-row action. */
+  readonly control?: ReactNode;
+  /** A second line under the label. */
+  readonly caption?: ReactNode;
 }) {
   const Icon = props.icon;
   const content = (
@@ -42,33 +46,37 @@ export function TimelineSystemDivider(props: {
     </>
   );
 
-  return (
+  const row = (
     <div
       className={cn(
-        "flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground",
+        "flex min-w-0 items-center gap-2 text-2xs text-muted-foreground",
+        props.caption ? "pt-2" : "py-2",
         props.tone === "danger" && "text-destructive",
       )}
     >
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
       {props.onAction ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={props.actionLabel}
-                onClick={props.onAction}
-                className={cn(
-                  "min-w-0 cursor-pointer rounded-full border border-border/70 bg-background px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-                  props.wrapDetail ? "text-center" : "flex items-center gap-1.5",
-                )}
-              />
-            }
-          >
-            {content}
-          </TooltipTrigger>
-          <TooltipPopup side="top">{props.actionLabel}</TooltipPopup>
-        </Tooltip>
+        <>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={props.actionLabel}
+                  onClick={props.onAction}
+                  className={cn(
+                    "min-w-0 cursor-pointer rounded-full border border-border/70 bg-background px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+                    props.wrapDetail ? "text-center" : "flex items-center gap-1.5",
+                  )}
+                />
+              }
+            >
+              {content}
+            </TooltipTrigger>
+            <TooltipPopup side="top">{props.actionLabel}</TooltipPopup>
+          </Tooltip>
+          {props.control}
+        </>
       ) : (
         <span
           className={cn(
@@ -77,9 +85,24 @@ export function TimelineSystemDivider(props: {
           )}
         >
           {content}
+          {props.control}
         </span>
       )}
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+    </div>
+  );
+  if (!props.caption) return row;
+  return (
+    <div>
+      {row}
+      <div
+        className={cn(
+          "flex justify-center px-2 pb-2 text-center text-2xs text-muted-foreground",
+          props.tone === "danger" && "text-destructive",
+        )}
+      >
+        {props.caption}
+      </div>
     </div>
   );
 }

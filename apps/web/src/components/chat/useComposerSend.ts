@@ -25,6 +25,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
   type ThreadId,
@@ -227,6 +228,8 @@ interface ComposerSendInput {
   readonly panelAnimationDurationMs: number;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** What the pending provider switch carries; undefined when none is pending or it is whole. */
+  readonly contextCarry: OrchestrationV2ContextCarry | undefined;
   readonly waitingCardsEnabled?: boolean;
   readonly sideChatRefreshAvailable: boolean;
   readonly usageLimitsKey: string | null;
@@ -326,6 +329,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationsActive,
     panelAnimationDurationMs,
     freshSessionAvailable,
+    contextCarry,
     usageLimitsKey,
     usageLimitsOffered,
     openUsageLimits,
@@ -411,6 +415,7 @@ export function useComposerSend(input: ComposerSendInput) {
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
+  const setComposerContextCarry = useComposerDraftStore((store) => store.setContextCarry);
   const sendToMultipleModels = useMultipleModelSend({
     environmentId,
     routeThreadKey,
@@ -1561,6 +1566,7 @@ export function useComposerSend(input: ComposerSendInput) {
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
+          ...(contextCarry === undefined ? {} : { contextCarry }),
           ...(refreshArm === undefined ? {} : { refreshSideChatContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
@@ -1614,6 +1620,7 @@ export function useComposerSend(input: ComposerSendInput) {
           );
         }
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+        if (contextCarry !== undefined) setComposerContextCarry(composerDraftTarget, null);
         if (refreshArm !== undefined) consumeSideChatRefresh(routeThreadKey, refreshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) {

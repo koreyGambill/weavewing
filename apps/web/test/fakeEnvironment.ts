@@ -419,6 +419,17 @@ const json = (body: unknown, status = 200) =>
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
 let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
+const serverConfigSubscribers = new Set<Queue.Queue<ReturnType<typeof serverConfigSnapshot>>>();
+const serverConfigSnapshot = () => ({
+  version: 1 as const,
+  type: "snapshot" as const,
+  config: serverConfig(),
+});
+const subscribeServerConfig = () =>
+  subscribe([serverConfigSnapshot()], (queue) => {
+    serverConfigSubscribers.add(queue);
+    return () => serverConfigSubscribers.delete(queue);
+  });
 
 function shellSnapshot(): OrchestrationV2ShellStreamItem {
   return {
@@ -536,8 +547,7 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+  [WS_METHODS.subscribeServerConfig]: subscribeServerConfig,
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -553,8 +563,7 @@ const client = new Proxy(handlers, {
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+  subscribeServerConfig,
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -596,6 +605,7 @@ export function installFakeEnvironment(
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
     readonly rewindToReply?: boolean;
+    readonly contextCarry?: boolean;
     readonly vcsStatus?: typeof vcsStatusSnapshot;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -616,7 +626,12 @@ export function installFakeEnvironment(
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
   };
-  if (options?.threadStop || options?.rewindToReply || options?.messageBookmarks) {
+  if (
+    options?.threadStop ||
+    options?.rewindToReply ||
+    options?.messageBookmarks ||
+    options?.contextCarry
+  ) {
     baseServerConfig = {
       ...baseServerConfig,
       environment: {
@@ -626,6 +641,7 @@ export function installFakeEnvironment(
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
+          ...(options.contextCarry ? { contextCarry: true } : {}),
         },
       },
     };
@@ -644,6 +660,10 @@ export function installFakeEnvironment(
   // A shell subscription from an earlier test outlives it in the app's atom registry; send it the
   // new fixtures, or that test's threads keep answering for this one's.
   if (shellSubscriber !== null) Effect.runSync(Queue.offer(shellSubscriber, shellSnapshot()));
+  // The config subscription outlives a test too, so it would keep the last test's capabilities.
+  for (const queue of serverConfigSubscribers) {
+    Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));
+  }
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
