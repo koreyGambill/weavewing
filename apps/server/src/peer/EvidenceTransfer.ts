@@ -252,11 +252,9 @@ function commandWriteTargets(command: string): {
 }
 
 /**
- * The evidence folders a thread wrote to, and the other Xwing environments it worked in. Evidence
- * counts the paths of its file changes and what its commands write; paths it only read do not
- * count. An environment counts wherever a file change or a command names a path inside it, as
- * `cd`, `git -C` and `env -C` do. A path counts in any spelling of the home folder: `~`, `$HOME`,
- * `${HOME}` or its absolute path.
+ * The evidence folders a thread's file changes and commands wrote to, never ones it only read, and
+ * the other Xwing environments any file change or command names a path in, as `cd` or `git -C` do.
+ * A path counts in any spelling of home: `~`, `$HOME`, `${HOME}` or its absolute path.
  */
 export function threadOutsideWrites(input: {
   readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
