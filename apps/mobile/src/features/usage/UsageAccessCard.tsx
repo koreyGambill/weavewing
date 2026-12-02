@@ -19,7 +19,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { useGT } from "../../i18n/I18nProvider";
+import { I18nProvider, useGT } from "../../i18n/I18nProvider";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -34,7 +34,15 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
-export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+export function UsageAccessCard(props: { readonly prompts: readonly UsageAccessPrompt[] }) {
+  return (
+    <I18nProvider>
+      <UsageAccessPromptContent prompts={props.prompts} />
+    </I18nProvider>
+  );
+}
+
+function UsageAccessPromptContent({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
