@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   MessageId,
   OrchestrationDispatchCommandError,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -1372,6 +1373,19 @@ describe("thread outbox", () => {
         error: deterministicFailure,
         interrupted: false,
       }),
+    ).toBe("restore");
+  });
+
+  it("restores a send refused for its carry instead of retrying it", () => {
+    const refusal = new OrchestrationV2DispatchCommandError({
+      commandId: CommandId.make("command-refused"),
+      commandType: "message.dispatch",
+      message:
+        "The whole conversation (~212k tokens) doesn't fit this model's ~150k of room. Choose Messages first or Recent, then send again.",
+      carryRefused: "whole_does_not_fit",
+    });
+    expect(
+      resolveThreadOutboxFailureAction({ stage: "start-turn", error: refusal, interrupted: false }),
     ).toBe("restore");
   });
 });
