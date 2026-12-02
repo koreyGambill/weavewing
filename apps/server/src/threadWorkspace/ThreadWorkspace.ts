@@ -105,6 +105,19 @@ export class ThreadWorkspace extends Context.Service<
     readonly get: (
       input: ThreadWorkspaceGetInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    /**
+     * Gives a thread whose workspace was never written the questions, checklist and artifacts
+     * another machine carried for it, keeping their ids, so Q-numbers and task refs continue.
+     * Writes nothing and returns false once the workspace holds anything, so a repeated delivery
+     * never duplicates them.
+     */
+    readonly adopt: (input: {
+      readonly threadId: ThreadId;
+      readonly records: Pick<
+        Workspace,
+        "questions" | "items" | "artifacts" | "summaryNotes" | "childPreamble" | "lastTaskRef"
+      >;
+    }) => Effect.Effect<boolean, ThreadWorkspaceError>;
     readonly trackMessage: (
       input: ThreadTrackMessageInput,
     ) => Effect.Effect<TrackedAsk, ThreadWorkspaceError>;
@@ -1064,6 +1077,32 @@ const make = Effect.gen(function* () {
   }, lock.withPermit);
   return ThreadWorkspace.of({
     get,
+    adopt: Effect.fn("ThreadWorkspace.adopt")(function* ({ threadId, records }) {
+      yield* requireThread(threadId);
+      const current = yield* load(threadId);
+      if (
+        current.revision !== 0 ||
+        current.questions.length > 0 ||
+        current.items.length > 0 ||
+        current.artifacts.length > 0
+      ) {
+        return false;
+      }
+      yield* write({
+        ...current,
+        questions: records.questions,
+        artifacts: records.artifacts,
+        summaryNotes: records.summaryNotes,
+        childPreamble: records.childPreamble,
+        ...withTaskRefs({
+          items: records.items,
+          ...(records.lastTaskRef === undefined ? {} : { lastTaskRef: records.lastTaskRef }),
+        }),
+        revision: 1,
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      return true;
+    }, lock.withPermit),
     recordTrackedMessages,
     requeueTrackedMessage: Effect.fn("ThreadWorkspace.requeueTrackedMessage")(function* (
       threadId,

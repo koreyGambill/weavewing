@@ -62,6 +62,8 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { localRepositoryIdentity } from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -73,6 +75,7 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
 import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
+import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
@@ -138,6 +141,18 @@ const blobCapable = {
   threadHandoffWorkspace: true,
 } as const;
 const historyLink = { blobId: "history-blob", relativeUrl: "/api/handoff-blobs/history-token" };
+const recordsLink = { blobId: "records-blob", relativeUrl: "/api/handoff-blobs/records-token" };
+const blobOf = (
+  link: typeof historyLink,
+  uploads: ReadonlyArray<{ readonly url: string; readonly bytes: Uint8Array }>,
+) => {
+  const upload = uploads.findLast(({ url }) => url === `http://laptop.test${link.relativeUrl}`)!;
+  return {
+    blobId: link.blobId,
+    sizeBytes: upload.bytes.byteLength,
+    sha256: NodeCrypto.createHash("sha256").update(upload.bytes).digest("hex"),
+  };
+};
 
 type ThreadManagementMocks = Partial<
   Pick<
@@ -242,6 +257,26 @@ const layerFor = (options?: {
         Layer.mock(HandoffImportRecords.HandoffImportRecords)({}),
         Layer.mock(WorktreeMcpService.WorktreeMcpService)({}),
         Layer.mock(NativeSessionTransfer.NativeSessionTransfer)({}),
+        // A thread with no records and no other Xwing environments.
+        Layer.mock(ThreadWorkspace.ThreadWorkspace)({
+          get: ({ threadId }) => Effect.succeed(ThreadWorkspace.emptyWorkspace(threadId)),
+          adopt: () => Effect.succeed(true),
+        }),
+        Layer.mock(ThreadNotes.ThreadNotes)({
+          get: ({ threadId }) =>
+            Effect.succeed({
+              threadId,
+              path: "",
+              text: "",
+              revision: null,
+              includeThreadId: true,
+              resumeCommand: null,
+              resumeExplanation: "",
+            }),
+        }),
+        Layer.mock(XwingEnvironmentPull.XwingEnvironmentPull)({
+          collect: () => Effect.succeed(null),
+        }),
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         IdAllocator.layer,
@@ -421,25 +456,35 @@ it.effect("archives only after the linked server accepts the conversation", () =
         if (request.tool === "t3_thread_handoff_check") {
           expect(request.arguments).toMatchObject({ projectId: project.id, conversation });
           expect(request.arguments).not.toHaveProperty("workspace");
-          return { accepted: true, history: historyLink } as typeof request.success.Type;
+          return {
+            accepted: true,
+            history: historyLink,
+            records: recordsLink,
+          } as typeof request.success.Type;
         }
         expect(request.tool).toBe("t3_thread_handoff_receive");
         expect(request.arguments).not.toHaveProperty("workspace");
-        // The messages travel only in the upload; the call names them.
+        // The messages and records travel only in uploads; the call names them.
         expect(request.arguments).not.toHaveProperty("conversation.messages");
-        const upload = uploads.at(-1)!;
-        expect(upload.url).toBe(`http://laptop.test${historyLink.relativeUrl}`);
-        expect(JSON.parse(NodeZlib.zstdDecompressSync(upload.bytes).toString("utf8"))).toEqual(
-          input.messages,
-        );
+        const unpacked = (link: typeof historyLink) =>
+          JSON.parse(
+            NodeZlib.zstdDecompressSync(
+              uploads.findLast(({ url }) => url === `http://laptop.test${link.relativeUrl}`)!.bytes,
+            ).toString("utf8"),
+          );
+        expect(unpacked(historyLink)).toEqual(input.messages);
+        expect(unpacked(recordsLink)).toEqual({
+          questions: [],
+          checklist: { items: [], summaryNotes: "", childPreamble: "" },
+          artifacts: [],
+          notes: "",
+          pullRequests: [],
+        });
         expect(request.arguments).toEqual({
           projectId: project.id,
           conversation,
-          history: {
-            blobId: historyLink.blobId,
-            sizeBytes: upload.bytes.byteLength,
-            sha256: NodeCrypto.createHash("sha256").update(upload.bytes).digest("hex"),
-          },
+          history: blobOf(historyLink, uploads),
+          records: blobOf(recordsLink, uploads),
         });
         expect(archives).toEqual([]);
         if (!reachable)
@@ -1593,7 +1638,12 @@ it.effect("asks the destination to add the project before handing off to it", ()
           request.tool === "t3_project_list"
             ? { projects: [], nextCursor: null }
             : request.tool === "t3_thread_handoff_check"
-              ? { accepted: true, projectId: ProjectId.make("added"), history: historyLink }
+              ? {
+                  accepted: true,
+                  projectId: ProjectId.make("added"),
+                  history: historyLink,
+                  records: recordsLink,
+                }
               : { sequence: 1, targetThreadId: ThreadId.make("arrived") }
         ) as typeof request.success.Type;
       }),

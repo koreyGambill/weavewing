@@ -344,12 +344,13 @@ const NotifyTool = Tool.make("t3_notify", {
 const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
   ...commandTool,
   description:
-    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. With history, an upload link for its messages. With workspace, whether its files would be, and upload links for them. Imports nothing. With repository in place of projectId, first finds this machine's project for it, or registers or clones its checkout, and returns its projectId.",
+    "For linked servers: whether a t3_thread_transfer handoff of this conversation would be accepted now. With history, an upload link for its messages; with records, one for its records. With workspace, whether its files would be, and upload links for them. Imports nothing. With repository in place of projectId, first finds this machine's project for it, or registers or clones its checkout, and returns its projectId.",
   parameters: Schema.Struct({
     projectId: Schema.optionalKey(ProjectId),
     repository: Schema.optionalKey(RepositoryIdentity),
     conversation: ThreadHandoffLinkedConversation,
     history: Schema.optionalKey(ThreadHandoffBlobRequest),
+    records: Schema.optionalKey(ThreadHandoffBlobRequest),
     workspace: Schema.optionalKey(ThreadHandoffWorkspaceRequest),
   }),
   success: ThreadHandoffAcceptance,
@@ -359,11 +360,12 @@ const ThreadHandoffCheckTool = Tool.make("t3_thread_handoff_check", {
 const ThreadHandoffReceiveTool = Tool.make("t3_thread_handoff_receive", {
   ...commandTool,
   description:
-    "For linked servers: continue a handed-off conversation here, with its messages and any workspace staged through t3_thread_handoff_check.",
+    "For linked servers: continue a handed-off conversation here, with its messages, records and any workspace staged through t3_thread_handoff_check.",
   parameters: Schema.Struct({
     projectId: ProjectId,
     conversation: ThreadHandoffLinkedConversation,
     history: ThreadHandoffBlob,
+    records: Schema.optionalKey(ThreadHandoffBlob),
     workspace: Schema.optionalKey(ThreadHandoffWorkspace),
   }),
   success: ThreadTransferTarget,

@@ -6,6 +6,8 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2LinkOrigin,
   ProjectId,
+  type ThreadHandoffBlob,
+  type ThreadHandoffSibling,
   XwingEnvironmentCapture,
   type XwingEnvironmentCapturedRepository,
   type XwingEnvironmentPullRepository,
@@ -26,7 +28,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -41,7 +45,7 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 import { requireForkAwarePeer, updateFirst } from "./linkedProjects.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import { peerText } from "./ThreadHandoff.ts";
+import { peerText } from "./peerText.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 
 /** The linked-only tool a pulling machine calls on the machine it pulls from. */
@@ -154,8 +158,68 @@ export class XwingEnvironmentPull extends Context.Service<
       },
       origin: OrchestrationV2LinkOrigin,
     ) => Effect.Effect<XwingEnvironmentCapture, OrchestratorMcpFailure>;
+    /**
+     * Captures every repository of the active environment `xwingEnvironment` here, without
+     * touching its checkouts, for a handoff to carry: each packed bundle, and whether it holds
+     * unpushed commits or uncommitted edits. Null when this machine has no such environment. The
+     * bundles stay in the caller's scope.
+     */
+    readonly collect: (
+      xwingEnvironment: string,
+    ) => Effect.Effect<CollectedEnvironment | null, never, Scope.Scope>;
+    /**
+     * Rebuilds an environment a handoff from `source` carried in one new Xwing environment here,
+     * bound to no thread, taking each repository's bundle with `bundleOf`. Never fails: what did
+     * not land is reported per repository. A retry of a partial rebuild finishes it in the same
+     * environment.
+     */
+    readonly land: (input: {
+      readonly source: EnvironmentId;
+      readonly label: string;
+      readonly sibling: ThreadHandoffSibling;
+      readonly bundleOf: (
+        blob: ThreadHandoffBlob,
+      ) => Effect.Effect<string, OrchestratorMcpFailure, Scope.Scope>;
+    }) => Effect.Effect<XwingEnvironmentPullResult>;
   }
 >()("t3/peer/XwingEnvironmentPull") {}
+
+/** One repository of an environment this machine captured for a handoff. */
+export interface CollectedRepository {
+  readonly name: string;
+  readonly repositoryKey: string | null;
+  readonly captured?: {
+    readonly tip: string;
+    readonly branch: string | null;
+    readonly snapshot: boolean;
+    /** It holds unpushed commits or uncommitted edits. */
+    readonly live: boolean;
+    readonly packed: HandoffBlobs.PackedBlob;
+  };
+  /** Why its work could not be captured. */
+  readonly problem?: string;
+}
+
+export interface CollectedEnvironment {
+  readonly xwingEnvironmentId: XwingEnvironmentId;
+  readonly number?: number;
+  readonly name: string;
+  readonly repositories: ReadonlyArray<CollectedRepository>;
+}
+
+/** A repository a rebuild may import, with the effect that yields its bundle when it does. */
+interface IncomingRepository {
+  readonly name: string;
+  readonly repositoryKey: string | null;
+  readonly problem?: string;
+  readonly workspace?: WorkspaceTransfer.IncomingWorkspace & {
+    readonly bundle: Effect.Effect<
+      string,
+      OrchestratorMcpFailure | PlatformError.PlatformError,
+      Scope.Scope
+    >;
+  };
+}
 
 type LocalRepository = {
   readonly projectId: ProjectId;
@@ -214,6 +278,21 @@ const make = Effect.gen(function* () {
       );
   }, Effect.mapError(recordUnavailable));
 
+  /** Captures one repository without touching its checkout; the bundle stays in the caller's scope. */
+  const packRepository = Effect.fn("XwingEnvironmentPull.packRepository")(function* (
+    found: XwingEnvironmentSummary,
+    repository: XwingEnvironmentSummary["repositories"][number],
+    identity: NonNullable<Effect.Success<ReturnType<typeof repositoryIdentities.resolve>>>,
+  ) {
+    const captured = yield* transfer.capture({
+      cwd: repository.path,
+      remote: repositoryGroupingRemoteOf(identity),
+      sourceThreadId: `xwing-pull:${found.id}:${repository.name}`,
+    });
+    const packed = yield* blobs.pack(fileSystem.stream(captured.bundlePath));
+    return { captured, packed };
+  });
+
   const captureRepository = Effect.fn("XwingEnvironmentPull.captureRepository")(function* (
     found: XwingEnvironmentSummary,
     repository: XwingEnvironmentSummary["repositories"][number],
@@ -239,12 +318,7 @@ const make = Effect.gen(function* () {
     taken.add(repositoryKey);
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const captured = yield* transfer.capture({
-          cwd: repository.path,
-          remote: repositoryGroupingRemoteOf(identity),
-          sourceThreadId: `xwing-pull:${found.id}:${repository.name}`,
-        });
-        const packed = yield* blobs.pack(fileSystem.stream(captured.bundlePath));
+        const { captured, packed } = yield* packRepository(found, repository, identity);
         const offered = yield* blobs.offer({
           file: packed.path,
           sizeBytes: packed.sizeBytes,
@@ -316,6 +390,55 @@ const make = Effect.gen(function* () {
       name: found.name,
       repositories,
     };
+  });
+
+  const collect: XwingEnvironmentPull["Service"]["collect"] = Effect.fn(
+    "XwingEnvironmentPull.collect",
+  )(function* (xwingEnvironment) {
+    const found = findEnvironment(
+      yield* xwing.list().pipe(Effect.orElseSucceed(() => [])),
+      xwingEnvironment,
+    );
+    if (found === undefined || found === "ambiguous") return null;
+    const repositories = yield* Effect.forEach(found.repositories, (repository) =>
+      Effect.gen(function* () {
+        const name = repository.name;
+        if (!repository.present) {
+          return { name, repositoryKey: null, problem: "Its checkout is missing." };
+        }
+        const identity = yield* repositoryIdentities.resolve(repository.path);
+        const repositoryKey = identity === null ? null : repositoryGroupingKeyOf(identity);
+        if (identity === null || repositoryKey === null) {
+          return { name, repositoryKey, problem: "It has no Git remote." };
+        }
+        const packed = yield* packRepository(found, repository, identity).pipe(Effect.result);
+        if (packed._tag === "Failure") {
+          return {
+            name,
+            repositoryKey,
+            problem: messageOf(packed.failure, "Its work could not be read."),
+          };
+        }
+        const { captured } = packed.success;
+        return {
+          name,
+          repositoryKey,
+          captured: {
+            tip: captured.tip,
+            branch: captured.branch,
+            snapshot: captured.snapshot,
+            live: captured.snapshot || captured.unpushedCommits,
+            packed: packed.success.packed,
+          },
+        } satisfies CollectedRepository;
+      }),
+    );
+    return {
+      xwingEnvironmentId: found.id,
+      ...(found.number === undefined ? {} : { number: found.number }),
+      name: found.name,
+      repositories,
+    } satisfies CollectedEnvironment;
   });
 
   /**
@@ -450,9 +573,10 @@ const make = Effect.gen(function* () {
   const rebuild = Effect.fn("XwingEnvironmentPull.rebuild")(function* (input: {
     readonly source: EnvironmentId;
     readonly label: string;
-    readonly peerUrl: string;
     readonly local: ReadonlyMap<string, LocalRepository | "ambiguous">;
-    readonly captured: XwingEnvironmentCapture;
+    readonly captured: Omit<XwingEnvironmentCapture, "repositories"> & {
+      readonly repositories: ReadonlyArray<IncomingRepository>;
+    };
   }) {
     const { captured, label } = input;
     const recordKey = `${input.source}\n${captured.xwingEnvironmentId}`;
@@ -506,7 +630,7 @@ const make = Effect.gen(function* () {
     const pullRepository = Effect.fn("XwingEnvironmentPull.pullRepository")(function* (
       name: string,
       identity: string,
-      workspace: NonNullable<XwingEnvironmentCapturedRepository["workspace"]>,
+      workspace: NonNullable<IncomingRepository["workspace"]>,
       local: LocalRepository,
     ) {
       let plan = planned.get(identity);
@@ -532,7 +656,7 @@ const make = Effect.gen(function* () {
         } satisfies XwingEnvironmentPullRepository;
       }
       if (plan === undefined || plan.tip !== workspace.tip || plan.projectId !== local.projectId) {
-        const bundle = yield* download(input.peerUrl, workspace.download, label);
+        const bundle = yield* workspace.bundle;
         const imported = yield* transfer.import({
           repositoryPath: local.topLevel,
           remote: local.remote,
@@ -747,12 +871,79 @@ const make = Effect.gen(function* () {
       });
       return yield* locks.withLock(
         `${input.source}\n${captured.xwingEnvironmentId}`,
-        rebuild({ source: input.source, label, peerUrl: resolved.url, local, captured }),
+        rebuild({
+          source: input.source,
+          label,
+          local,
+          captured: {
+            ...captured,
+            repositories: captured.repositories.map(({ workspace, ...repository }) =>
+              workspace === undefined
+                ? repository
+                : {
+                    ...repository,
+                    workspace: {
+                      tip: workspace.tip,
+                      branch: workspace.branch,
+                      snapshot: workspace.snapshot,
+                      bundle: download(resolved.url, workspace.download, label),
+                    },
+                  },
+            ),
+          },
+        }),
       );
     },
   );
 
-  return XwingEnvironmentPull.of({ pull, capture });
+  const land: XwingEnvironmentPull["Service"]["land"] = Effect.fn("XwingEnvironmentPull.land")(
+    function* (input) {
+      const { sibling, label } = input;
+      const source = {
+        xwingEnvironmentId: sibling.xwingEnvironmentId,
+        ...(sibling.number === undefined ? {} : { number: sibling.number }),
+        name: peerText(sibling.name),
+      };
+      const failedAll = (error: unknown): XwingEnvironmentPullResult => ({
+        source,
+        repositories: sibling.repositories.map((repository) => ({
+          name: peerText(repository.name),
+          status: "failed",
+          reason: messageOf(error, "Its work could not be rebuilt here."),
+        })),
+      });
+      return yield* Effect.gen(function* () {
+        const local = yield* localRepositories();
+        // The source sends every repository with work; one with no project here only says so.
+        const repositories = sibling.repositories.map(
+          ({ bundle, repositoryKey, ...repository }): IncomingRepository =>
+            local.has(repositoryKey)
+              ? {
+                  name: repository.name,
+                  repositoryKey,
+                  workspace: {
+                    tip: repository.tip,
+                    branch: repository.branch,
+                    snapshot: repository.snapshot,
+                    bundle: input.bundleOf(bundle),
+                  },
+                }
+              : { name: repository.name, repositoryKey },
+        );
+        return yield* locks.withLock(
+          `${input.source}\n${sibling.xwingEnvironmentId}`,
+          rebuild({
+            source: input.source,
+            label,
+            local,
+            captured: { ...source, name: sibling.name, repositories },
+          }),
+        );
+      }).pipe(Effect.catch((error) => Effect.succeed(failedAll(error))));
+    },
+  );
+
+  return XwingEnvironmentPull.of({ pull, capture, collect, land });
 });
 
 const pulledFrom = (name: string, plan: PlannedRepository, worktreePath: string) =>

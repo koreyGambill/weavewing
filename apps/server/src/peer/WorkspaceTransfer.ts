@@ -140,6 +140,8 @@ export interface CapturedWorkspace {
   readonly branch: string | null;
   /** Whether `tip` is a snapshot of uncommitted edits whose parent is HEAD. */
   readonly snapshot: boolean;
+  /** Whether HEAD holds commits the remote's heads lack, or the remote could not be asked. */
+  readonly unpushedCommits: boolean;
   /** The remote-tracking ref the work is based on, when the checkout has one on the remote. */
   readonly baseRemoteRef: string | null;
   /** The branch the remote's HEAD names, when this repository records it. */
@@ -571,7 +573,7 @@ const make = Effect.gen(function* () {
     const boundary = yield* liveRemoteHeads(cwd, remote);
     const exclude = boundary.length === 0 ? [] : ["--not", ...boundary];
     const unpushed = yield* source.run("unpushed", ["rev-list", "--count", tip, ...exclude]);
-    if (unpushed !== "0") return exclude;
+    if (unpushed !== "0") return { exclusions: exclude, unpushed: true };
     const parent = yield* source.execute(
       "parent",
       ["rev-parse", "--verify", "--quiet", `${tip}^`],
@@ -579,7 +581,10 @@ const make = Effect.gen(function* () {
         allowNonZeroExit: true,
       },
     );
-    return parent.exitCode === 0 ? ["--not", parent.stdout.trim()] : [];
+    return {
+      exclusions: parent.exitCode === 0 ? ["--not", parent.stdout.trim()] : [],
+      unpushed: false,
+    };
   });
 
   const preflight: WorkspaceTransfer["Service"]["preflight"] = Effect.fn(
@@ -603,11 +608,8 @@ const make = Effect.gen(function* () {
           return yield* new WorkspaceCaptureError({ reason: "no-commits" });
         }
         const head = resolved.stdout.trim();
-        yield* inspectRange(
-          source,
-          head,
-          yield* committedRange(source, input.cwd, head, input.remote),
-        );
+        const range = yield* committedRange(source, input.cwd, head, input.remote);
+        yield* inspectRange(source, head, range.exclusions);
       }),
     );
   });
@@ -659,8 +661,14 @@ const make = Effect.gen(function* () {
         yield* source.run("storeSnapshot", ["update-ref", bundleRef, tip]);
       }
 
-      const exclusions = yield* committedRange(source, input.cwd, tip, input.remote);
+      const { exclusions, unpushed } = yield* committedRange(source, input.cwd, tip, input.remote);
       yield* inspectRange(source, tip, exclusions);
+      // A snapshot is never on the remote, so HEAD answers whether the branch holds commits.
+      const unpushedCommits =
+        unpushed &&
+        (!snapshot ||
+          (yield* source.run("unpushedHead", ["rev-list", "--count", head, ...exclusions])) !==
+            "0");
 
       const bundlePath = path.join(scratch, "workspace.bundle");
       yield* source.execute("bundle", [
@@ -684,6 +692,7 @@ const make = Effect.gen(function* () {
         tip,
         branch,
         snapshot,
+        unpushedCommits,
         ...(yield* remoteRefsOf(source, input.remote)),
         bundlePath,
       } satisfies CapturedWorkspace;

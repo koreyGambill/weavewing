@@ -4,8 +4,10 @@ import * as NodeCrypto from "node:crypto";
 import {
   ProviderDriverKind,
   ThreadHandoffEvidenceReceipt,
+  ThreadHandoffRecordsReceipt,
   ThreadHandoffWorkspaceReceipt,
   type ThreadId,
+  XwingEnvironmentPullResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -73,6 +75,13 @@ const HandoffImportRecord = Schema.Struct({
       problem: Schema.NullOr(Schema.String),
     }),
   ),
+  /** The thread's records once imported, so a retry never imports them again. */
+  records: Schema.optionalKey(ThreadHandoffRecordsReceipt),
+  /**
+   * What landed of each sibling environment sent, once the checkout is bound and they were
+   * rebuilt, so a retry never rebuilds them in a second environment.
+   */
+  siblings: Schema.optionalKey(Schema.Array(XwingEnvironmentPullResult)),
   /** The notice the thread shows for this import, kept with the outcome it describes. */
   notice: Schema.NullOr(Notice),
 });

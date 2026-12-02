@@ -448,10 +448,14 @@ messages in a fresh session in its project for the same repository. The thread
 keeps its provider and model when the destination has that provider set up,
 signed in and turned on for the project; otherwise it takes the project's
 default provider, then the machine's. When none of those can run it, the
-handoff is refused with the reason for each. Attachments and turn checkpoints
-stay on the source machine. A thread with more than 12,500 messages, more than
-16 MiB of message text or more than 64 MiB of tool output is too large to hand
-off.
+handoff is refused with the reason for each. The thread's own records go with
+the messages: its question cards, answered and open, with their Q-numbers, its
+checklist, every version of its artifacts, its notes, and the pull requests
+linked to it, as links. Open questions stay open on the destination, where you
+answer them as before. Attachments and turn checkpoints stay on the source
+machine. A thread with more than 12,500 messages, more than 16 MiB of message
+text, more than 64 MiB of tool output or more than 64 MiB of records is too
+large to hand off.
 
 When the destination has no project for the repository, it adds one before the
 source stops or sends anything, as long as the link is paired with full access:
@@ -497,7 +501,7 @@ Over a link paired with full access, the thread's work goes with it:
   `*.app`, `*.apk`, `*.aab`), files that usually hold credentials (`.env`,
   `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*.p12`, `.npmrc`,
   `.netrc`), `.git` and `.t3` folders, files over 25 MiB and anything past
-  10,000 files stay behind, and the destination thread lists them. Symlinks
+  10,000 files stay behind, and the destination thread counts them. Symlinks
   are never followed, and a file with more than one name (a hard link) stays
   behind.
 
@@ -532,8 +536,22 @@ your own linked machine and lands in that machine's provider folder. Untick
 **Carry provider session** to keep it on the source machine; an agent's
 `t3_thread_transfer` handoff does the same with `nativeSession: "skip"`.
 
-The destination thread names any other Xwing environments the thread edited;
-those stay on the source machine. To bring one over later, ask an agent on the
+- **Other Xwing environments.** An environment the thread worked in besides its
+  own, named by a path in its file changes or commands (including `cd <path>`,
+  `git -C <path>` and `env -C <path>`), goes too when it holds unpushed commits
+  or uncommitted edits. Each lands in a new Xwing environment of its own on the
+  destination, rebuilt as an Xwing pull would, and no thread is bound to it. The
+  source environment is left exactly as it was. A handoff carries at most 10
+  such environments and refuses a thread with more. One that fails to land does
+  not stop the handoff: the destination thread says why, and it stays on the
+  source.
+
+The destination thread's notice lists what came: the branch and where it is
+checked out, each other environment and its new path, how many evidence files,
+the records, and the provider session. It counts the evidence files that stayed
+behind and names the first three. It also names the other Xwing environments
+that stay on the source: those with nothing unpushed or uncommitted, and any
+whose work could not travel. To bring one over later, ask an agent on the
 destination to pull it. When the destination has its own link to the source,
 the notice also shows a copyable `t3_xwing_environment_pull` call for each of
 the first five whose ids are plain letters, digits, `-` and `_`.
