@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type OrchestrationV2ContextCarry,
   type ProviderInteractionMode,
   type RunId,
   type RuntimeMode,
@@ -13,6 +14,7 @@ import {
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
+import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -36,6 +38,9 @@ interface ComposerResumeInput {
   readonly runtimeMode: RuntimeMode;
   readonly localCheckoutBranchMismatch: { readonly currentBranch: string } | null;
   readonly composerRef: ComposerHandleRef;
+  readonly composerDraftTarget: ComposerThreadTarget;
+  /** What the pending provider switch carries; undefined when none is pending or it is whole. */
+  readonly contextCarry: OrchestrationV2ContextCarry | undefined;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: EnvironmentThreadShell["id"];
     createdAt: string;
@@ -68,6 +73,8 @@ export function useComposerResume(input: ComposerResumeInput) {
     runtimeMode,
     localCheckoutBranchMismatch,
     composerRef,
+    composerDraftTarget,
+    contextCarry,
     persistThreadSettingsForNextTurn,
     clearUsageLimitsFor,
     scrollToEnd,
@@ -79,6 +86,7 @@ export function useComposerResume(input: ComposerResumeInput) {
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
     reportFailure: false,
   });
+  const setComposerContextCarry = useComposerDraftStore((store) => store.setContextCarry);
   const [resumingThreadKeys, setResumingThreadKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -127,6 +135,7 @@ export function useComposerResume(input: ComposerResumeInput) {
           threadId,
           manualContinuationOfRunId: resumableRunId,
           ...(modelSelection ? { modelSelection } : {}),
+          ...(contextCarry === undefined ? {} : { contextCarry }),
           message: {
             messageId: newMessageId(),
             origin: { kind: "system" as const, event: "manual continuation" },
@@ -139,6 +148,9 @@ export function useComposerResume(input: ComposerResumeInput) {
           dispatchMode: "start",
         },
       });
+      if (turnResult._tag === "Success" && contextCarry !== undefined) {
+        setComposerContextCarry(composerDraftTarget, null);
+      }
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);
       return resumeThreadQueue({ environmentId, input: { threadId } });

@@ -3083,6 +3083,8 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     localCheckoutBranchMismatch,
     composerRef,
+    composerDraftTarget,
+    contextCarry: pendingContextCarry,
     persistThreadSettingsForNextTurn,
     clearUsageLimitsFor,
     scrollToEnd,
@@ -3321,7 +3323,8 @@ export default function ChatView(props: ChatViewProps) {
               providers={providerStatuses}
               pending
               control={
-                contextCarryAvailable ? (
+                // A queued message's edit keeps the carry it was queued with.
+                contextCarryAvailable && !queuedRunEdit.isEditing ? (
                   <ContextCarryMenu
                     carry={composerContextCarry}
                     summaryAvailable={contextCarrySummaryAvailable(
