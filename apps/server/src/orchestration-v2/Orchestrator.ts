@@ -7,7 +7,6 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import {
-  handoffCarryFailed,
   latestExecutedRun,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
@@ -146,6 +145,7 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import {
   ContextHandoffServiceV2,
+  readCarryStoppedRunIds,
   handoffItemCarry,
   readForkHistoryItems,
   restoreArchivedRunsForFork,
@@ -3001,13 +3001,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun !== null &&
         failedRun.id === failedRunId &&
         failureClass === undefined &&
-        handoffCarryFailed(
-          failedRun,
-          (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-            turnItemTypes: ["handoff"],
-            turnItemRunIds: [failedRun.id],
-          })).turnItems,
-        );
+        (yield* readCarryStoppedRunIds(projectionStore, threadId, [failedRun])).has(failedRun.id);
       const worktreeMissing =
         worktreeSetupPending(projection) ||
         (endedRunId !== undefined &&
@@ -3283,7 +3277,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         queuedProviderThread.id,
       );
-      const coveredRuns =
+      const coveredCandidates =
         freshContext ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
@@ -3296,6 +3290,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 run.ordinal > (targetLastCompletedRun?.ordinal ?? 0) &&
                 run.ordinal <= latestHandoffRun.ordinal,
             );
+      // A request a carry stopped reached no provider, so it is not history to hand off.
+      const stoppedRunIds = yield* readCarryStoppedRunIds(
+        projectionStore,
+        threadId,
+        coveredCandidates,
+      );
+      const coveredRuns = coveredCandidates.filter((run) => !stoppedRunIds.has(run.id));
       const needsFullContext = deliveryProviderThread.nativeThreadRef === null;
       const legacyImportItems =
         projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
@@ -3348,7 +3349,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ),
                 ),
                 toProviderThreadId: queuedProviderThread.id,
-                fromProviderInstanceId: latestHandoffRun.providerInstanceId,
+                fromProviderInstanceId: coveredRuns.at(-1)!.providerInstanceId,
                 toProviderInstanceId: queuedRun.providerInstanceId,
                 coveredRunOrdinals: {
                   from: coveredRuns[0]!.ordinal,
@@ -8520,17 +8521,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
       // The command read leaves out handoff items; a failed carry is the source run's own.
       const carryFailed =
-        source?.status === "failed" &&
+        source !== undefined &&
         limited?.class !== "usage_limit" &&
-        handoffCarryFailed(
-          source,
-          (yield* projectionStore
-            .getThreadRecords(command.threadId, ["turnItems"], {
-              turnItemTypes: ["handoff"],
-              turnItemRunIds: [source.id],
-            })
-            .pipe(mapDispatchError(command))).turnItems,
-        );
+        (yield* readCarryStoppedRunIds(projectionStore, command.threadId, [source]).pipe(
+          mapDispatchError(command),
+        )).has(source.id);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
@@ -10521,7 +10516,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetProviderThread === undefined
         ? undefined
         : lastDeliveredRunForProviderThread(projection, targetProviderThread.id);
-    const providerSwitchCoveredRuns =
+    const providerSwitchCandidates =
       (!isProviderSwitch && !workspaceChanged) ||
       canResumeAcrossInstances ||
       latestHandoffRun === undefined
@@ -10534,6 +10529,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (requiresFullProviderSwitchContext ? 0 : (targetLastCompletedRun?.ordinal ?? 0)) &&
               run.ordinal <= latestHandoffRun.ordinal,
           );
+    // A request a carry stopped reached no provider, so it is not history to hand off.
+    const providerSwitchStopped = yield* readCarryStoppedRunIds(
+      projectionStore,
+      command.threadId,
+      providerSwitchCandidates,
+    ).pipe(mapDispatchError(command));
+    const providerSwitchCoveredRuns = providerSwitchCandidates.filter(
+      (run) => !providerSwitchStopped.has(run.id),
+    );
     const providerSwitchNeedsFullContext =
       targetProviderThread === undefined ||
       targetProviderThread.nativeThreadRef === null ||
@@ -10590,7 +10594,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ),
               toProviderThreadId: ensuredProviderThread.id,
-              fromProviderInstanceId: latestHandoffRun.providerInstanceId,
+              fromProviderInstanceId: providerSwitchCoveredRuns.at(-1)!.providerInstanceId,
               toProviderInstanceId: modelSelection.instanceId,
               coveredRunOrdinals: {
                 from: providerSwitchCoveredRuns[0]!.ordinal,

@@ -1042,6 +1042,12 @@ describe("context carry on a provider switch", () => {
     readonly queueFirstSwitch?: boolean;
     /** Queues this message for the old provider behind the queued first switch. */
     readonly queueBehindSwitch?: string;
+    /** Queues this plain message for the new provider behind the queued first switch. */
+    readonly queueWithSwitch?: string;
+    /** The provider the sends after the first one pick; the new one by default. */
+    readonly laterSendsTo?: ModelSelection;
+    /** The provider Resume picks; the new one by default. */
+    readonly resumeOn?: ModelSelection;
     /** Resumes the latest run, after the sends, with this carry. */
     readonly resumeWith?: OrchestrationV2ContextCarry;
     /** The outgoing session has no background work, so a switch may release it. */
@@ -1136,6 +1142,9 @@ describe("context carry on a provider switch", () => {
           (yield* orchestrator.getThreadProjection(carryThreadId)).runs.at(-1)?.contextCarry,
           firstSwitch,
         );
+        if (input.queueWithSwitch !== undefined) {
+          yield* dispatch(input.queueWithSwitch, CODEX_MODEL_SELECTION, undefined, true);
+        }
         if (input.queueBehindSwitch !== undefined) {
           yield* dispatch(input.queueBehindSwitch, CLAUDE_MODEL_SELECTION, undefined, true);
         }
@@ -1157,7 +1166,7 @@ describe("context carry on a provider switch", () => {
       ).length;
       const closedAfterFirst = yield* Ref.get(closedSessions);
       for (const [index, carry] of laterSwitches.entries()) {
-        yield* dispatch(`Switch ${index + 2}`, CODEX_MODEL_SELECTION, carry);
+        yield* dispatch(`Switch ${index + 2}`, input.laterSendsTo ?? CODEX_MODEL_SELECTION, carry);
         yield* settle;
       }
       if (input.resumeWith !== undefined) {
@@ -1168,7 +1177,7 @@ describe("context carry on a provider switch", () => {
           messageId: MessageId.make("context-carry:resume"),
           text: "",
           attachments: [],
-          modelSelection: CODEX_MODEL_SELECTION,
+          modelSelection: input.resumeOn ?? CODEX_MODEL_SELECTION,
           origin: { kind: "system", event: "manual continuation" },
           createdBy: "user",
           creationSource: "web",
@@ -1186,6 +1195,9 @@ describe("context carry on a provider switch", () => {
         closedAfterFirst,
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
+        claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
+          .filter((turn) => turn.driver === CLAUDE_DRIVER)
+          .slice(6),
       };
     }).pipe(
       Effect.provide(
@@ -1363,6 +1375,47 @@ describe("context carry on a provider switch", () => {
         assert.equal(occurrences(turn?.text, "Switch 1"), 0);
         assert.equal(assertCountsMatchDelivery(result.projection).mode, "messages");
       }),
+  );
+
+  it.live("resumes every message batched into a stopped switch, once and in order", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "batched-resume",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        queueFirstSwitch: true,
+        queueWithSwitch: "Also check the logs",
+        resumeWith: { mode: "messages" },
+      });
+      const stopped = latestRunOf(result.afterFirst);
+      assert.equal(handoffOf(result.afterFirst).carry?.failure, "does_not_fit");
+      assert.lengthOf(stopped.inputMessageIds ?? [], 2);
+      assert.equal(latestRunOf(result.projection).status, "completed");
+      assert.lengthOf(result.codexTurns, 1);
+      const text = result.codexTurns[0]!.text;
+      assert.equal(occurrences(text, "Switch 1"), 1);
+      assert.equal(occurrences(text, "Also check the logs"), 1);
+      assert.isBelow(text.indexOf("Switch 1"), text.indexOf("Also check the logs"));
+    }),
+  );
+
+  it.live.each([
+    { label: "a new message", resume: false },
+    { label: "Resume", resume: true },
+  ])("sends no stopped request as history when $label goes to another provider", ({ resume }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `stopped-then-elsewhere-${resume ? "resume" : "send"}`,
+        codexWindow: 32_000,
+        sends: resume ? [{ mode: "whole" }] : [{ mode: "whole" }, undefined],
+        laterSendsTo: CLAUDE_MODEL_SELECTION,
+        ...(resume ? { resumeWith: { mode: "messages" }, resumeOn: CLAUDE_MODEL_SELECTION } : {}),
+      });
+      assert.equal(latestRunOf(result.projection).status, "completed");
+      assert.lengthOf(result.claudeTurnsAfterFirst, 1);
+      // Resume sends the stopped request once, as the request; a new message never sends it.
+      assert.equal(occurrences(result.claudeTurnsAfterFirst[0]!.text, "Switch 1"), resume ? 1 : 0);
+    }),
   );
 
   it.live("holds the queue behind a switch its whole carry stopped", () =>

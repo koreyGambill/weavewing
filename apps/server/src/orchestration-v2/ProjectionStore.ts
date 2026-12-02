@@ -5599,8 +5599,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ...[run, unsentSource].flatMap((source) =>
                 source === undefined ? [] : [source.userMessageId],
               ),
-              // A batched run also answers the queued messages it absorbed.
+              // A batched run also answers the queued messages it absorbed, as does its Resume.
               ...(run?.inputMessageIds ?? []),
+              ...(unsentSource?.inputMessageIds ?? []),
             ];
             const messages = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_messages

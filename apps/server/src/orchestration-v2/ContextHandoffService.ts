@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import { handoffCoverage, historicalMessage } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { handoffCarryFailed } from "@t3tools/shared/orchestrationV2ThreadError";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -326,6 +327,27 @@ export function handoffItemCarry(handoff: OrchestrationV2ContextHandoff): {
     },
   };
 }
+
+/**
+ * The runs among `runs` that a provider switch's carry stopped before their provider started.
+ * Their requests reached no provider, so only Resume sends them: no history, retry or queue treats
+ * them as delivered or waiting. Reads handoff rows only for failed runs among those given.
+ */
+export const readCarryStoppedRunIds = Effect.fn("orchestrationV2.contextHandoff.readCarryStopped")(
+  function* (
+    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+    threadId: ThreadId,
+    runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
+  ) {
+    const failed = runs.filter((run) => run.status === "failed");
+    if (failed.length === 0) return new Set<RunId>();
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["handoff"],
+      turnItemRunIds: failed.map((run) => run.id),
+    });
+    return new Set(failed.filter((run) => handoffCarryFailed(run, turnItems)).map((run) => run.id));
+  },
+);
 
 /** Handoff source items as they read now, in source order, each with its run's current status. */
 export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.readHandoffSources")(

@@ -7,7 +7,6 @@ import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@t3tools/shared/messageReactions";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { handoffCarryFailed } from "@t3tools/shared/orchestrationV2ThreadError";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
@@ -531,7 +530,14 @@ export const layer: Layer.Layer<
       );
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
-      const inputMessages = (run.inputMessageIds ?? [run.userMessageId]).flatMap((id) => {
+      const manualResume =
+        run.manualContinuationOfRunId !== undefined && attempt?.reason !== "steering_restart";
+      const resumeSource = manualResume
+        ? unsentManualContinuationSource(run, projection)
+        : undefined;
+      // Resume sends a stopped run's whole input, each message it batched included.
+      const inputIds = resumeSource?.inputMessageIds ?? run.inputMessageIds ?? [run.userMessageId];
+      const inputMessages = inputIds.flatMap((id) => {
         const input = messagesById.get(id);
         return input === undefined ? [] : [input];
       });
@@ -639,11 +645,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      const manualResume =
-        run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
-        : undefined;
       const unsentResumeMessage =
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
@@ -1314,20 +1315,12 @@ export const layer: Layer.Layer<
               // Resume sends this run's own message as the request.
               source.id !== resumeSource?.id,
           );
-          // A send whose carry stopped it was never made; Resume sends it, and nothing else does.
-          const failedRunIds = unsentRuns.flatMap((source) =>
-            source.status === "failed" ? [source.id] : [],
+          const carryStopped = yield* ContextHandoffService.readCarryStoppedRunIds(
+            projectionStore,
+            projection.thread.id,
+            unsentRuns,
           );
-          const carryStopped =
-            failedRunIds.length === 0
-              ? []
-              : (yield* projectionStore.getThreadRecords(projection.thread.id, ["turnItems"], {
-                  turnItemTypes: ["handoff"],
-                  turnItemRunIds: failedRunIds,
-                })).turnItems;
-          const missedRuns = unsentRuns.filter(
-            (source) => !handoffCarryFailed(source, carryStopped),
-          );
+          const missedRuns = unsentRuns.filter((source) => !carryStopped.has(source.id));
           const missedRunIds = new Set(missedRuns.map((source) => source.id));
           return {
             sameNativeThread,
@@ -1400,6 +1393,11 @@ export const layer: Layer.Layer<
             targetThreadId: projection.thread.id,
             type: "provider_resume_fallback",
           });
+          const carryStoppedBefore = yield* ContextHandoffService.readCarryStoppedRunIds(
+            projectionStore,
+            projection.thread.id,
+            projection.runs.filter((source) => source.ordinal < run.ordinal),
+          );
           const createdAt = yield* DateTime.now;
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
@@ -1422,6 +1420,7 @@ export const layer: Layer.Layer<
                   )
                 : []),
               // Rolled-back turns, including those a rewind to a reply archived, left the conversation.
+              // A stopped request was never sent; Resume sends it as the request, not history.
               ...(yield* projectionStore.getTurnStartHistory(input.threadId)).filter((item) =>
                 item.runId === null
                   ? rewind === undefined
@@ -1431,6 +1430,8 @@ export const layer: Layer.Layer<
                       item.contextHandoffId === rewindSummaryFor(providerThread)?.id
                     ) &&
                     !archivedRunIds?.has(item.runId) &&
+                    !carryStoppedBefore.has(item.runId) &&
+                    item.runId !== resumeSource?.id &&
                     projection.runs.some(
                       (source) =>
                         source.id === item.runId &&
