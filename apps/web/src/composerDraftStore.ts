@@ -29,6 +29,7 @@ import {
   WaitingItemContextRecord,
   TrackedAskId,
   TrackedQuestion,
+  type OrchestrationV2ContextCarry,
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -624,6 +625,11 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  /**
+   * What a provider switch on the next send carries; absent means the whole conversation. Kept in
+   * memory only, because it answers the switch pending now.
+   */
+  contextCarry?: OrchestrationV2ContextCarry;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -811,6 +817,11 @@ interface ComposerDraftStoreState {
   ) => void;
   /** Lets the thread's model show again once the server accepted this exact pick. */
   releaseModelSelection: (threadRef: ScopedThreadRef, modelSelection: ModelSelection) => void;
+  /** Sets what the next provider switch carries; whole or null clears the choice. */
+  setContextCarry: (
+    threadRef: ComposerThreadTarget,
+    contextCarry: OrchestrationV2ContextCarry | null,
+  ) => void;
   applyStickyState: (threadRef: ComposerThreadTarget) => void;
   setProviderModelOptions: (
     threadRef: ComposerThreadTarget,
@@ -1118,6 +1129,7 @@ function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
+  contextCarry: _contextCarry,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
@@ -1225,6 +1237,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
+    draft.contextCarry === undefined &&
     draft.runtimeMode === null &&
     draft.interactionMode === null
   );
@@ -3717,12 +3730,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             ) {
               return state;
             }
-            const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
+            const { modelSelectionExplicit: _previousExplicit, contextCarry, ...restBase } = base;
             const nextDraft: ComposerThreadDraftState = {
               ...restBase,
               modelSelectionByProvider: nextMap,
               activeProvider: nextActiveProvider,
               ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
+              // A carry answers one destination; another provider starts from the whole conversation.
+              ...(contextCarry !== undefined && nextActiveProvider === base.activeProvider
+                ? { contextCarry }
+                : {}),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -3750,6 +3767,29 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (shouldRemoveDraft(next)) delete draftsByThreadKey[threadKey];
             else draftsByThreadKey[threadKey] = next;
             return { draftsByThreadKey };
+          });
+        },
+        setContextCarry: (threadRef, contextCarry) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          const next = contextCarry?.mode === "whole" ? null : contextCarry;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (Equal.equals(existing?.contextCarry ?? null, next)) {
+              return state;
+            }
+            const { contextCarry: _previous, ...base } = existing ?? createEmptyThreadDraft();
+            const nextDraft: ComposerThreadDraftState =
+              next === null ? base : { ...base, contextCarry: next };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
         setProviderModelOptions: (threadRef, provider, nextProviderOptions, options) => {

@@ -2092,6 +2092,36 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 
+  it("keeps a context carry for its destination and clears it on send or another provider", () => {
+    const store = useComposerDraftStore.getState();
+    const claude = (model: string) => createModelSelection(CLAUDE_AGENT_INSTANCE, model);
+    const carryOf = () => draftFor(threadId, TEST_ENVIRONMENT_ID)?.contextCarry;
+    store.setModelSelection(threadRef, claude("claude-opus-4-6"), { explicit: true });
+    store.setContextCarry(threadRef, { mode: "recent", tokens: 64_000 });
+    expect(carryOf()).toEqual({ mode: "recent", tokens: 64_000 });
+
+    store.setModelSelection(threadRef, claude("claude-sonnet-4-6"), { explicit: true });
+    expect(carryOf()).toEqual({ mode: "recent", tokens: 64_000 });
+    // Clearing the composer for an optimistic send keeps the choice until the send succeeds.
+    store.clearComposerContent(threadRef);
+    expect(carryOf()).toEqual({ mode: "recent", tokens: 64_000 });
+    store.setContextCarry(threadRef, null);
+    expect(carryOf()).toBeUndefined();
+
+    store.setContextCarry(threadRef, { mode: "messages" });
+    store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"), {
+      explicit: true,
+    });
+    expect(carryOf()).toBeUndefined();
+
+    // A carry alone keeps an otherwise empty draft, and whole is the absence of a choice.
+    resetComposerDraftStore();
+    useComposerDraftStore.getState().setContextCarry(threadRef, { mode: "summary" });
+    expect(carryOf()).toEqual({ mode: "summary" });
+    useComposerDraftStore.getState().setContextCarry(threadRef, { mode: "whole" });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+
   it("marks picker writes explicit and seeding writes non-explicit", () => {
     const store = useComposerDraftStore.getState();
     store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));
