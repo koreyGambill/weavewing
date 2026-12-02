@@ -82,7 +82,7 @@ const harness = vi.hoisted(() => ({
   mergeComposerDraftContent: vi.fn(async (_key: string, _patch: unknown) => {}),
   appendComposerDraftAttachments: vi.fn(),
   enqueueThreadOutboxMessage: vi.fn(
-    async (_input?: { readonly messageId: MessageId; readonly text: string }) => {},
+    async (_input: { readonly messageId: MessageId; readonly text: string }) => {},
   ),
   openLinkedThread: vi.fn(),
   stageThreadContextInDraft: vi.fn(async () => true),
@@ -1206,6 +1206,7 @@ describe("InlineSideChat", () => {
       );
       await mergeComposerDraftContent(childThreadKey, {
         text: "Try the deprecated model",
+        attachments: [],
       });
     });
 
