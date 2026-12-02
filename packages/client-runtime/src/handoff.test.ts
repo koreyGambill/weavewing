@@ -5,14 +5,19 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  CONTEXT_CARRY_CHOICES,
+  contextCarryForSend,
+  contextCarryLabel,
   describeHandoffCarry,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
+import { deriveResumableRunId } from "./state/threadExecution.ts";
 
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");
@@ -141,37 +146,62 @@ describe("pending context handoff", () => {
     },
   );
 
-  it("returns after a carry failure, even when the failed run started", () => {
+  it("returns after a whole carry did not fit, with Resume offered for the stopped send", () => {
+    // The state ProviderSwitch.integration.test.ts leaves when a whole carry does not fit: the
+    // failed run counts as started, and its handoff item is completed with a carry failure.
     const selection = { instanceId: to, model: "destination" };
-    const failedRun = {
-      ...projection.runs[0]!,
-      ...run("target", 2, to, "destination"),
-      status: "failed" as const,
-      startedAt: "2026-10-11T00:01:00Z",
-      contextHandoffId: ContextHandoffId.make("handoff"),
-    };
-    const handoffItem = (failure: "does_not_fit" | undefined) => ({
-      item: {
-        type: "handoff",
-        runId: RunId.make("target"),
-        carry: { mode: "whole", coveredItems: 3, ...(failure ? { failure } : {}) },
-      },
-    });
-    const withHandoff = (failure: "does_not_fit" | undefined) =>
+    const failedRunId = RunId.make("switch-run");
+    const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 2, 16, 23, second));
+    const afterFailure = (failure: "does_not_fit" | undefined) =>
       ({
-        ...projection,
-        runs: [...projection.runs, failedRun],
-        visibleTurnItems: [...projection.visibleTurnItems, handoffItem(failure)],
-      }) as unknown as OrchestrationV2ThreadProjection;
+        runs: [
+          {
+            ...run("source", 6, from, "source"),
+            status: "completed",
+            startedAt: at(40),
+            completedAt: at(41),
+            contextHandoffId: null,
+          },
+          {
+            ...run("switch-run", 7, to, "destination"),
+            status: "failed",
+            startedAt: at(42),
+            completedAt: at(43),
+            contextHandoffId: ContextHandoffId.make("handoff"),
+            contextCarry: { mode: "whole" },
+          },
+        ],
+        turnItems: [
+          { type: "user_message", runId: failedRunId, status: "completed" },
+          {
+            type: "handoff",
+            runId: failedRunId,
+            status: "completed",
+            fromProviderInstanceIds: [from],
+            toProviderInstanceId: to,
+            carry: { mode: "whole", coveredItems: 12, ...(failure ? { failure } : {}) },
+          },
+        ],
+      }) as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">;
+    const withVisible = (failure: "does_not_fit" | undefined) => {
+      const state = afterFailure(failure);
+      return {
+        ...state,
+        visibleTurnItems: state.turnItems.map((item) => ({ item })),
+      } as unknown as OrchestrationV2ThreadProjection;
+    };
 
-    expect(resolvePendingHandoff(withHandoff("does_not_fit"), selection, [])).toEqual({
+    expect(resolvePendingHandoff(withVisible("does_not_fit"), selection, [])).toEqual({
       from: [{ instanceId: from, model: "source" }],
       to: selection,
     });
-    expect(resolvePendingHandoff(withHandoff(undefined), selection, [])).toBeNull();
+    expect(deriveResumableRunId(afterFailure("does_not_fit"), null)).toBe(failedRunId);
+    // Once a later send or Resume delivers the record, the server clears the failure.
+    expect(resolvePendingHandoff(withVisible(undefined), selection, [])).toBeNull();
+    expect(deriveResumableRunId(afterFailure(undefined), null)).toBeNull();
     // Choosing the old provider again needs no handoff.
     expect(
-      resolvePendingHandoff(withHandoff("does_not_fit"), { instanceId: from, model: "source" }, []),
+      resolvePendingHandoff(withVisible("does_not_fit"), { instanceId: from, model: "source" }, []),
     ).toBeNull();
   });
 
@@ -362,15 +392,48 @@ describe("handoff carry line shared by web and mobile", () => {
       "a whole conversation that did not fit",
       "failed",
       { mode: "whole", ...covered, failure: "does_not_fit" },
-      "Did not fit · choose Messages first, Summary or Recent",
+      "Did not fit · choose Messages first or Recent, then Resume",
     ],
     [
       "a summary that failed",
       "failed",
       { mode: "summary", ...covered, failure: "summary_failed" },
-      "Summary failed · choose again",
+      "Summary failed · choose again, then Resume",
     ],
   ] as const)("describes %s", (_state, status, carry, expected) => {
     expect(describeHandoffCarry({ status, carry })?.join(" · ") ?? null).toBe(expected);
+  });
+});
+
+describe("context carry choice shared by web and mobile", () => {
+  const capable = { contextCarry: true };
+
+  it("sends the whole conversation explicitly when nothing was chosen", () => {
+    expect(
+      contextCarryForSend({ pending: true, chosen: undefined, capabilities: capable }),
+    ).toEqual({ mode: "whole" });
+    const recent = { mode: "recent", tokens: 64_000 } as const;
+    expect(contextCarryForSend({ pending: true, chosen: recent, capabilities: capable })).toBe(
+      recent,
+    );
+  });
+
+  it("sends nothing without a pending switch or a server that honors it", () => {
+    const chosen = { mode: "messages" } as const;
+    expect(contextCarryForSend({ pending: false, chosen, capabilities: capable })).toBeUndefined();
+    expect(contextCarryForSend({ pending: true, chosen, capabilities: {} })).toBeUndefined();
+    expect(contextCarryForSend({ pending: true, chosen, capabilities: undefined })).toBeUndefined();
+  });
+
+  it("offers whole, messages and recent, and names each choice", () => {
+    expect(CONTEXT_CARRY_CHOICES.map((choice) => choice.mode)).toEqual([
+      "whole",
+      "messages",
+      "recent",
+    ]);
+    expect(CONTEXT_CARRY_CHOICES[2].detail).toBe("32k · 64k · 128k · 256k · 512k tokens");
+    expect(contextCarryLabel(undefined)).toBe("Whole conversation");
+    expect(contextCarryLabel({ mode: "messages" })).toBe("Messages first");
+    expect(contextCarryLabel({ mode: "recent", tokens: 128_000 })).toBe("Last 128k tokens");
   });
 });

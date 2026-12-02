@@ -1,4 +1,5 @@
 import {
+  handoffCarryFailed,
   latestExecutedRun,
   latestRootProviderFailure,
   latestUnheldRun,
@@ -315,8 +316,9 @@ export function deriveResumableRunId(
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
-  if (run?.status === "interrupted") return run.id;
-  return run?.status === "failed" &&
+  if (run === null) return null;
+  if (run.status === "interrupted" || handoffCarryFailed(run, projection.turnItems)) return run.id;
+  return run.status === "failed" &&
     runtime?.lastErrorClass === "usage_limit" &&
     latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit"
     ? run.id

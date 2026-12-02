@@ -1,5 +1,7 @@
 import type {
+  ExecutionEnvironmentCapabilities,
   ModelSelection,
+  OrchestrationV2ContextCarry,
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
@@ -148,12 +150,66 @@ function resolveEffort(
   return { value, label: descriptor.options.find((option) => option.id === value)?.label ?? value };
 }
 
-/**
- * The `recent` carry sizes clients offer, smallest first.
- *
- * @public Web and mobile pickers import it.
- */
+/** The `recent` carry sizes clients offer, smallest first. */
 export const RECENT_CARRY_TOKEN_PRESETS = [32_000, 64_000, 128_000, 256_000, 512_000] as const;
+
+/**
+ * The carries a provider switch offers, in menu order; `recent` opens the token presets. Summary is
+ * left out until servers announce that they can write one.
+ */
+export const CONTEXT_CARRY_CHOICES = [
+  {
+    mode: "whole",
+    label: "Whole conversation",
+    detail: "Everything, including tool output. Stops if it does not fit.",
+  },
+  {
+    mode: "messages",
+    label: "Messages first",
+    detail: "Every message, then tool output while it fits.",
+  },
+  {
+    mode: "recent",
+    label: "Recent",
+    detail: `${RECENT_CARRY_TOKEN_PRESETS.map(formatContextWindowTokens).join(" · ")} tokens`,
+  },
+] as const satisfies ReadonlyArray<{
+  readonly mode: OrchestrationV2ContextCarry["mode"];
+  readonly label: string;
+  readonly detail: string;
+}>;
+
+/** A carry's name on the pending row's control; no choice reads as the whole conversation. */
+export function contextCarryLabel(carry: OrchestrationV2ContextCarry | undefined): string {
+  switch (carry?.mode) {
+    case undefined:
+    case "whole":
+      return "Whole conversation";
+    case "messages":
+      return "Messages first";
+    case "summary":
+      return "Summary";
+    case "recent":
+      return `Last ${formatContextWindowTokens(carry.tokens)} tokens`;
+  }
+}
+
+/**
+ * The carry a send names while a provider switch is pending: the chosen one, else the whole
+ * conversation. Whole goes on the wire because servers carry messages first for a send without a
+ * carry. Undefined when no switch is pending or the server cannot honor a carry.
+ *
+ * @example
+ * contextCarryForSend({ pending: true, chosen: undefined, capabilities }); // { mode: "whole" }
+ */
+export function contextCarryForSend(input: {
+  readonly pending: boolean;
+  readonly chosen: OrchestrationV2ContextCarry | undefined;
+  readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "contextCarry"> | undefined;
+}): OrchestrationV2ContextCarry | undefined {
+  if (!input.pending || input.capabilities?.contextCarry !== true) return undefined;
+  return input.chosen ?? { mode: "whole" };
+}
 
 /**
  * The parts of a handoff row's carry line, which clients join with " · ". Null for an item without
@@ -168,9 +224,9 @@ export function describeHandoffCarry(
   const carry = item.carry;
   if (carry === undefined) return null;
   if (carry.failure === "does_not_fit") {
-    return ["Did not fit", "choose Messages first, Summary or Recent"];
+    return ["Did not fit", "choose Messages first or Recent, then Resume"];
   }
-  if (carry.failure === "summary_failed") return ["Summary failed", "choose again"];
+  if (carry.failure === "summary_failed") return ["Summary failed", "choose again, then Resume"];
   const covered = countOf(carry.coveredItems, "item");
   const tokens =
     carry.estimatedTokens === undefined
