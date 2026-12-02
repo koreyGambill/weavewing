@@ -228,9 +228,8 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     threadId: command.threadId,
     request: { type: "preview.cleanup" },
   });
-  // A deleted child never settles its task, so its delegation hold is released here.
   const environment = projection.thread.developmentEnvironment;
-  if (projection.thread.lineage.relationshipToParent === "subagent" && environment != null) {
+  if (environment != null) {
     effects.push({
       id: `effect:${command.commandId}:development-environment.release-holds`,
       commandId: command.commandId,

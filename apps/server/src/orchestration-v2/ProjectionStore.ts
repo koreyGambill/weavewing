@@ -849,10 +849,11 @@ export interface ProjectionStoreV2Shape {
     ProjectionStoreV2Error
   >;
   /**
-   * Threads whose Xwing binding holds its environment: every bound thread that is not deleted,
-   * except a provider's own subagents, which never hold. A delegated child holds while one of its
-   * tasks is unfinished, or when no task finished since its current binding was selected, since
-   * each finished task released its hold. An environment the thread unlinked does not count.
+   * Threads whose Xwing binding holds its environment: every bound thread that is not deleted
+   * or settled, except a provider's own subagents, which never hold. A delegated child's hold
+   * follows its tasks instead of settlement: it holds while one of its tasks is unfinished, or
+   * when no task finished since its current binding was selected, since each finished task
+   * released its hold. An environment the thread unlinked does not count.
    */
   readonly listDevelopmentEnvironmentHoldBindings: (filter?: {
     readonly threadId?: ThreadId | undefined;
@@ -6520,9 +6521,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             WHERE value = environment_id
           )
           AND (
-            json_extract(bound.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+            (
+              json_extract(bound.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+              AND json_extract(bound.payload_json, '$.settledAt') IS NULL
+            )
             OR (
-              json_extract(bound.payload_json, '$.creationSource') IS NOT 'provider'
+              json_extract(bound.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              AND json_extract(bound.payload_json, '$.creationSource') IS NOT 'provider'
               AND (
                 EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_subagents AS task

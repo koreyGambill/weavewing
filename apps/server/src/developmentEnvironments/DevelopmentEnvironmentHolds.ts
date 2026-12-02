@@ -1,5 +1,6 @@
 import {
   DevelopmentEnvironmentCheckoutUnavailableError,
+  type ThreadId,
   XwingEnvironmentId,
   type XwingOperationError,
 } from "@t3tools/contracts";
@@ -41,8 +42,9 @@ export const holdThread = <Id extends string>(
 ): Id | null => threadIds.find((threadId) => key.startsWith(threadKeyPrefix(threadId))) ?? null;
 
 /**
- * The period of a hold `reconcile` registers for a binding that has none. The binding's command
- * is not recorded on the thread, so one fixed period keeps a repeated reconcile on the same key.
+ * The period of a hold registered outside the command that bound the thread, by `registerThread`
+ * or `reconcile`. That command is not recorded on the thread, so one fixed period keeps a repeated
+ * registration on the same key.
  */
 const RECONCILED_PERIOD = "reconciled";
 
@@ -89,6 +91,14 @@ export class DevelopmentEnvironmentHolds extends Context.Service<
       readonly xwingEnvironmentId: XwingEnvironmentId;
       readonly threadId: string;
     }) => Effect.Effect<void, XwingOperationError>;
+    /**
+     * Registers this server's hold on the environment for `threadId` if the thread should hold it
+     * now, checked under the lock `releaseThread` takes. Failures are logged; `reconcile` retries.
+     */
+    readonly registerThread: (input: {
+      readonly xwingEnvironmentId: XwingEnvironmentId;
+      readonly threadId: ThreadId;
+    }) => Effect.Effect<void>;
     /**
      * Registers a hold for every binding that should hold an active environment and has none of
      * this server's holds for its thread there. Failures are logged; the next reconcile retries.
@@ -176,6 +186,40 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  // True when this call left the thread holding the environment.
+  const registerIfHolding = (input: {
+    readonly xwingEnvironmentId: string;
+    readonly threadId: ThreadId;
+  }) =>
+    locks.withLock(
+      input.xwingEnvironmentId,
+      Effect.gen(function* () {
+        // A release that ran after a caller read eligibility had no hold to release, so it is read
+        // again under the lock releases take.
+        const current = yield* projections.listDevelopmentEnvironmentHoldBindings({
+          threadId: input.threadId,
+        });
+        const binding = current.find(
+          (entry) => entry.xwingEnvironmentId === input.xwingEnvironmentId,
+        );
+        if (binding === undefined) return false;
+        const { hold, registered } = yield* register({ ...binding, period: RECONCILED_PERIOD });
+        if (registered.hold.environmentStatus === "active") return true;
+        // An archived environment stays archived; holding the archive would keep it forever.
+        if (registered.result === "created") yield* operations.releaseHold(hold);
+        return false;
+      }),
+    );
+
+  const registerThread: DevelopmentEnvironmentHolds["Service"]["registerThread"] = (input) =>
+    registerIfHolding(input).pipe(
+      Effect.asVoid,
+      Effect.catch((cause) =>
+        Effect.logWarning("A thread's development environment hold was not registered", cause),
+      ),
+      Effect.withSpan("DevelopmentEnvironmentHolds.registerThread"),
+    );
+
   const reconcile = Effect.gen(function* () {
     const bindings = yield* projections.listDevelopmentEnvironmentHoldBindings();
     if (bindings.length === 0) return;
@@ -197,28 +241,7 @@ const make = Effect.gen(function* () {
       ) {
         continue;
       }
-      const exit = yield* Effect.exit(
-        locks.withLock(
-          binding.xwingEnvironmentId,
-          Effect.gen(function* () {
-            // A release that ran after the listing had no hold to release, so eligibility is read
-            // again under the lock releases take.
-            const current = yield* projections.listDevelopmentEnvironmentHoldBindings({
-              threadId: binding.threadId,
-            });
-            if (!current.some((entry) => entry.xwingEnvironmentId === binding.xwingEnvironmentId))
-              return false;
-            const { hold, registered } = yield* register({
-              ...binding,
-              period: RECONCILED_PERIOD,
-            });
-            if (registered.hold.environmentStatus === "active") return true;
-            // Archived since the catalog was read; holding the archive would keep it forever.
-            if (registered.result === "created") yield* operations.releaseHold(hold);
-            return false;
-          }),
-        ),
-      );
+      const exit = yield* Effect.exit(registerIfHolding(binding));
       if (Exit.isFailure(exit)) {
         yield* Effect.logWarning("A development environment hold was not reconciled", exit.cause);
       } else if (exit.value) {
@@ -242,6 +265,7 @@ const make = Effect.gen(function* () {
     retain,
     exclusive: locks.withLock,
     releaseThread,
+    registerThread,
     reconcile,
   });
 });

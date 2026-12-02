@@ -225,3 +225,93 @@ it.effect.each(["xwing", "shared"] as const)(
       );
     }).pipe(Effect.provide(layer)),
 );
+
+const boundThread = (key: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make(`thread:holds-bound:${key}`);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:bound:${key}`),
+      threadId,
+      projectId: ProjectId.make("project:holds"),
+      title: "Bound",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: checkout.checkoutPath,
+      developmentEnvironment: checkout,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return threadId;
+  });
+
+const holdRequests = (commandId: CommandId) =>
+  EffectOutbox.EffectOutboxV2.pipe(
+    Effect.flatMap((outbox) => outbox.listByCommandId(commandId)),
+    Effect.map((effects) =>
+      effects.flatMap((effect) =>
+        effect.request.type === "development-environment.release-holds" ||
+        effect.request.type === "development-environment.register-hold"
+          ? [{ threadId: effect.threadId, request: effect.request }]
+          : [],
+      ),
+    ),
+  );
+
+it.effect("settling a bound thread releases its hold and reopening it registers it again", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* boundThread("settle");
+    const release = { type: "development-environment.release-holds", xwingEnvironmentId };
+    const register = { type: "development-environment.register-hold", xwingEnvironmentId };
+    const dispatched = (type: "thread.settle" | "thread.unsettle", key: string) =>
+      Effect.gen(function* () {
+        const commandId = CommandId.make(`${type}:${key}`);
+        yield* orchestrator.dispatch(
+          type === "thread.settle"
+            ? { type, commandId, threadId }
+            : { type, commandId, threadId, reason: "user" },
+        );
+        return yield* holdRequests(commandId);
+      });
+
+    assert.deepEqual(yield* dispatched("thread.settle", "first"), [{ threadId, request: release }]);
+    assert.deepEqual(yield* dispatched("thread.settle", "again"), []);
+    assert.deepEqual(yield* dispatched("thread.unsettle", "reopen"), [
+      { threadId, request: register },
+    ]);
+    yield* dispatched("thread.settle", "before-message");
+    const message = CommandId.make("message:reopen");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "user" as const },
+      commandId: message,
+      threadId,
+      messageId: MessageId.make("message:reopen"),
+      text: "More work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.deepEqual(yield* holdRequests(message), [{ threadId, request: register }]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("deleting a bound top-level thread releases its hold", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* boundThread("delete");
+    const commandId = CommandId.make("delete:bound");
+    yield* orchestrator.dispatch({ type: "thread.delete", commandId, threadId });
+    assert.deepEqual(yield* holdRequests(commandId), [
+      {
+        threadId,
+        request: { type: "development-environment.release-holds", xwingEnvironmentId },
+      },
+    ]);
+  }).pipe(Effect.provide(layer)),
+);

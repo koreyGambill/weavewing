@@ -148,6 +148,11 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("development-environment.release-holds"),
     xwingEnvironmentId: XwingEnvironmentId,
   }),
+  // Registers the effect's thread's hold on the environment if the thread should hold it now.
+  Schema.Struct({
+    type: Schema.Literal("development-environment.register-hold"),
+    xwingEnvironmentId: XwingEnvironmentId,
+  }),
   /** Sends the done prompt whose claim committed with this effect; the message id makes it once. */
   Schema.Struct({
     type: Schema.Literal("evidence-prompt.deliver"),
@@ -172,6 +177,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "delegated-tasks.stop",
   "message-summary.generate",
   "development-environment.release-holds",
+  "development-environment.register-hold",
   "evidence-prompt.deliver",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 

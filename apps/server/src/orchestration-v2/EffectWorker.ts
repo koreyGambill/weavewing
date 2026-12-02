@@ -778,6 +778,11 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "development-environment.register-hold":
+            return holds.registerThread({
+              xwingEnvironmentId: effect.request.xwingEnvironmentId,
+              threadId: effect.threadId,
+            });
         }
       }),
     });

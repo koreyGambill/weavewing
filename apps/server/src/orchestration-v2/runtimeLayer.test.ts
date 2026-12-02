@@ -4860,52 +4860,54 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       [active]: "active",
       deadbeef: "archived",
     };
-    const reconcile = Effect.flatMap(
-      DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds,
-      (held) => {
+    const withHolds = <A>(
+      use: (
+        held: DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds["Service"],
+      ) => Effect.Effect<A>,
+    ) =>
+      Effect.flatMap(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds, (held) => {
         service = held;
-        return held.reconcile;
-      },
-    ).pipe(
-      Effect.provide(
-        DevelopmentEnvironmentHolds.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(ServerEnvironmentIdentity)({
-                getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
-              }),
-              Layer.mock(XwingEnvironments.XwingEnvironments)({
-                list: () =>
-                  Effect.succeed(
-                    Object.entries(statuses).map(([id, status]) => ({ id, status })) as never,
-                  ),
-              }),
-              Layer.mock(XwingOperations.XwingOperations)({
-                listHolds: ({ id, owner }) =>
-                  (id === undefined ? beforeListingAll : Effect.void).pipe(
-                    Effect.andThen(
-                      Effect.sync(
-                        () =>
-                          holds
-                            .filter((hold) => hold.owner === owner && (id ?? hold.id) === hold.id)
-                            .map((hold) => ({ ...hold, environmentId: hold.id })) as never,
+        return use(held);
+      }).pipe(
+        Effect.provide(
+          DevelopmentEnvironmentHolds.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(ServerEnvironmentIdentity)({
+                  getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
+                }),
+                Layer.mock(XwingEnvironments.XwingEnvironments)({
+                  list: () =>
+                    Effect.succeed(
+                      Object.entries(statuses).map(([id, status]) => ({ id, status })) as never,
+                    ),
+                }),
+                Layer.mock(XwingOperations.XwingOperations)({
+                  listHolds: ({ id, owner }) =>
+                    (id === undefined ? beforeListingAll : Effect.void).pipe(
+                      Effect.andThen(
+                        Effect.sync(
+                          () =>
+                            holds
+                              .filter((hold) => hold.owner === owner && (id ?? hold.id) === hold.id)
+                              .map((hold) => ({ ...hold, environmentId: hold.id })) as never,
+                        ),
                       ),
                     ),
-                  ),
-                registerHold: (hold) =>
-                  Effect.sync(() => {
-                    holds.push(hold);
-                    return {
-                      hold: { environmentStatus: statuses[hold.id] },
-                      result: "created",
-                    } as never;
-                  }),
-              }),
+                  registerHold: (hold) =>
+                    Effect.sync(() => {
+                      holds.push(hold);
+                      return {
+                        hold: { environmentStatus: statuses[hold.id] },
+                        result: "created",
+                      } as never;
+                    }),
+                }),
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
     return {
       bound,
       delegate,
@@ -4913,13 +4915,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       rebind,
       parent,
       holds,
-      reconcile,
+      reconcile: withHolds((held) => held.reconcile),
       releaseThread: (input: {
         readonly xwingEnvironmentId: string;
         readonly threadId: ThreadId;
       }) =>
         Effect.suspend(() =>
           service!.releaseThread({
+            ...input,
+            xwingEnvironmentId: XwingEnvironmentId.make(input.xwingEnvironmentId),
+          }),
+        ),
+      registerThread: (input: {
+        readonly xwingEnvironmentId: string;
+        readonly threadId: ThreadId;
+      }) =>
+        withHolds((held) =>
+          held.registerThread({
             ...input,
             xwingEnvironmentId: XwingEnvironmentId.make(input.xwingEnvironmentId),
           }),
@@ -4952,17 +4964,45 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId: deleted,
       });
       const archived = yield* fixture.bound("archived-environment", "deadbeef");
-      const threadIds = [parent, running, completed, followUp, rebound, deleted, archived];
+      const settled = yield* fixture.bound("settled");
+      const reopened = yield* fixture.bound("reopened");
+      for (const [type, threadId] of [
+        ["thread.settle", settled],
+        ["thread.settle", reopened],
+        ["thread.unsettle", reopened],
+      ] as const) {
+        const commandId = CommandId.make(`hold-reconcile-${type}-${threadId}`);
+        yield* orchestrator.dispatch(
+          type === "thread.settle"
+            ? { type, commandId, threadId }
+            : { type, commandId, threadId, reason: "user" },
+        );
+      }
+      const threadIds = [
+        parent,
+        running,
+        completed,
+        followUp,
+        rebound,
+        deleted,
+        archived,
+        settled,
+        reopened,
+      ];
       const expected = [
+        ["f00dcafe", reopened],
         ["f00dcafe", followUp],
         ["f00dcafe", parent],
         ["f00dcafe", rebound],
         ["f00dcafe", running],
       ];
 
+      yield* fixture.registerThread({ xwingEnvironmentId: "f00dcafe", threadId: reopened });
+      assert.deepEqual(fixture.heldThreads(threadIds), [["f00dcafe", reopened]]);
       yield* fixture.reconcile;
       assert.deepEqual(fixture.heldThreads(threadIds), expected);
       yield* fixture.reconcile;
+      yield* fixture.registerThread({ xwingEnvironmentId: "f00dcafe", threadId: settled });
       assert.deepEqual(fixture.heldThreads(threadIds), expected);
     }),
   );
