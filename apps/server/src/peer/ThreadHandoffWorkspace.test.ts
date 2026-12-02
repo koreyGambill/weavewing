@@ -59,6 +59,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import {
@@ -1046,6 +1047,33 @@ const laptopHandoff = (
         Layer.fresh,
       ),
     );
+    releaseEvents.write = (threadId, providerSessionId) =>
+      Context.get(context, EventSink.EventSinkV2)
+        .write({
+          events: [
+            {
+              id: EventId.make(`laptop:released:${providerSessionId}`),
+              type: "provider-session.updated",
+              threadId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: claudeInstance,
+              occurredAt: DateTime.makeUnsafe(now),
+              payload: {
+                id: providerSessionId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: claudeInstance,
+                status: "stopped",
+                cwd: machines.laptopRepo,
+                model: "claude-opus-5-5",
+                capabilities: ClaudeProviderCapabilitiesV2,
+                createdAt: DateTime.makeUnsafe(now),
+                updatedAt: DateTime.makeUnsafe(now),
+                lastError: null,
+              },
+            },
+          ],
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
     yield* Context.get(context, EventSink.EventSinkV2)
       .write({
         events: [

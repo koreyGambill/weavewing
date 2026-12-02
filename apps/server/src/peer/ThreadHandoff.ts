@@ -1081,17 +1081,18 @@ const make = Effect.gen(function* () {
   /**
    * Closes the thread's provider process when it is idle, as its idle timeout would, since
    * Claude Code keeps one open after each turn, so the session's files settle and can travel.
-   * Whether it is closed now.
+   * Returns the snapshot taken after the close, which the release's own events move past, or
+   * null when the process stays.
    */
   const closeIdleSession = Effect.fn("ThreadHandoff.closeIdleSession")(function* (
     threadId: ThreadId,
     providerSessionId: ProviderSessionId,
   ) {
-    // Under the thread's lock, so no turn starts between the check and the close.
+    // Under the thread's lock, so no turn starts between the check and the snapshot.
     return yield* threadCommands.withLock(
       threadId,
       Effect.gen(function* () {
-        if (threadWorkInFlight((yield* snapshotOf(threadId)).projection)) return false;
+        if (threadWorkInFlight((yield* snapshotOf(threadId)).projection)) return null;
         const released = yield* sessions
           .releaseIfIdle({
             providerSessionId,
@@ -1099,7 +1100,8 @@ const make = Effect.gen(function* () {
             detail: "Closed to continue the thread on another machine.",
           })
           .pipe(Effect.orElseSucceed(() => false));
-        return released && !(yield* sessions.isRunning(providerSessionId));
+        if (!released || (yield* sessions.isRunning(providerSessionId))) return null;
+        return yield* snapshotOf(threadId);
       }),
     );
   });
@@ -1652,11 +1654,15 @@ const make = Effect.gen(function* () {
           } else if (
             candidate !== null &&
             candidate.providerSessionId !== null &&
-            (yield* sessions.isRunning(candidate.providerSessionId)) &&
-            !(yield* closeIdleSession(input.threadId, candidate.providerSessionId))
+            (yield* sessions.isRunning(candidate.providerSessionId))
           ) {
-            nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
-            candidate = null;
+            const closed = yield* closeIdleSession(input.threadId, candidate.providerSessionId);
+            if (closed === null) {
+              nativeSkipped = { driver: candidate.driver, problem: SESSION_STILL_OPEN };
+              candidate = null;
+            } else {
+              ({ snapshotSequence, projection } = closed);
+            }
           }
           const chosenFrom = projection;
           const { thread } = projection;
