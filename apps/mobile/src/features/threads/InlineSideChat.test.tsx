@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { act, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -27,6 +27,9 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 type Children = { children?: ReactNode; className?: string };
 
 const harness = vi.hoisted(() => ({
+  atomRegistry: null as AtomRegistry.AtomRegistry | null,
+  atomListeners: new Set<() => void>(),
+  atomVersion: 0,
   canOperate: true,
   sideChatsByParent: new Map<string, ReadonlyArray<EnvironmentThreadShell>>(),
   threadStateById: new Map<
@@ -187,10 +190,32 @@ vi.mock("../../state/thread-outbox", () => ({
 vi.mock("../../state/composer-attachment-uploads", () => ({
   composerAttachmentUploadsAtom: { kind: "uploads" },
   composerAttachmentUploadBlockReason: () => null,
+  composerAttachmentsStillUploading: () => false,
+}));
+vi.mock("../../state/use-thread-selection", () => ({
+  useThreadSelection: () => ({ selectedThread: null, selectedThreadDetailRef: null }),
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: () => ({}),
+    get: (atom: { kind?: string; threadId?: string }) => {
+      if (atom && typeof atom === "object" && "kind" in atom && typeof atom.kind === "string") {
+        if (atom.kind === "pendingRequests") {
+          return (
+            harness.pendingRequestsById.get(atom.threadId ?? "") ?? {
+              approvals: [],
+              userInputs: [],
+            }
+          );
+        }
+        return {};
+      }
+      return harness.atomRegistry?.get(atom as never);
+    },
+    set: (atom: unknown, value: unknown) => {
+      harness.atomRegistry?.set(atom as never, value as never);
+      harness.atomVersion += 1;
+      for (const listener of harness.atomListeners) listener();
+    },
   },
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
@@ -213,35 +238,50 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/entities", () => ({
   useSideChats: (ref: { threadId: ThreadId }) => harness.sideChatsByParent.get(ref.threadId) ?? [],
   useEnvironmentServerConfig: () => harness.serverConfig,
+  useServerConfigs: () =>
+    harness.serverConfig ? new Map([[ENV_ID, harness.serverConfig]]) : new Map(),
 }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: { kind: "preferences" },
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: { kind: string; threadId?: string }) => {
-    if (atom.kind === "pendingRequests") {
-      return (
-        harness.pendingRequestsById.get(atom.threadId ?? "") ?? { approvals: [], userInputs: [] }
-      );
+  useAtomValue: (atom: { kind?: string; threadId?: string }) => {
+    useSyncExternalStore(
+      (listener) => {
+        harness.atomListeners.add(listener);
+        return () => harness.atomListeners.delete(listener);
+      },
+      () => harness.atomVersion,
+    );
+    if (atom && typeof atom === "object" && "kind" in atom && typeof atom.kind === "string") {
+      if (atom.kind === "pendingRequests") {
+        return (
+          harness.pendingRequestsById.get(atom.threadId ?? "") ?? { approvals: [], userInputs: [] }
+        );
+      }
+      if (atom.kind === "approvalCards") {
+        return (
+          harness.approvalCardsById.get(atom.threadId ?? "") ?? {
+            statuses: new Map(),
+            discussing: null,
+          }
+        );
+      }
+      if (atom.kind === "queueWorkflow") {
+        return harness.queueWorkflowById.get(atom.threadId ?? "") ?? null;
+      }
+      if (atom.kind === "outbox") {
+        return harness.outboxByThreadKey;
+      }
+      if (atom.kind === "preferences") {
+        return AsyncResult.success({ followUpBehavior: harness.followUpBehavior });
+      }
+      if (atom.kind === "uploads" || atom.kind === "questionAttachments") {
+        return {};
+      }
+      return null;
     }
-    if (atom.kind === "approvalCards") {
-      return (
-        harness.approvalCardsById.get(atom.threadId ?? "") ?? {
-          statuses: new Map(),
-          discussing: null,
-        }
-      );
-    }
-    if (atom.kind === "queueWorkflow") {
-      return harness.queueWorkflowById.get(atom.threadId ?? "") ?? null;
-    }
-    if (atom.kind === "outbox") {
-      return harness.outboxByThreadKey;
-    }
-    if (atom.kind === "preferences") {
-      return AsyncResult.success({ followUpBehavior: harness.followUpBehavior });
-    }
-    return null;
+    return harness.atomRegistry?.get(atom as never);
   },
 }));
 vi.mock("../../state/threads", () => ({
@@ -315,6 +355,9 @@ vi.mock("../../state/use-composer-drafts", () => {
   });
   return {
     composerContextImportsAtom: { kind: "contextImports" },
+    composerDraftsAtom: { kind: "composerDrafts" },
+    questionAttachmentDraftsAtom: () => ({ kind: "questionAttachments" }),
+    clearComposerDraft: vi.fn(),
     getComposerDraftSnapshot: (key: string) => readDraft(key),
     useComposerDraft: (key: string) => {
       useSyncExternalStore(subscribe, () => version);
@@ -567,6 +610,9 @@ function renderHarness(sideChats: ReadonlyArray<EnvironmentThreadShell>) {
 }
 
 beforeEach(() => {
+  harness.atomRegistry?.dispose();
+  harness.atomRegistry = AtomRegistry.make();
+  harness.atomVersion = 0;
   harness.canOperate = true;
   harness.sideChatsByParent.clear();
   harness.threadStateById.clear();
@@ -1053,5 +1099,62 @@ describe("InlineSideChat", () => {
     expect(view.text()).toContain("Queued");
     expect(view.text()).toContain("Server queued refresh reply");
     expect(view.text()).toContain("Outbox pending reply");
+  });
+
+  it("preserves unfinished inline question option selections and custom answers across collapse and reopen", async () => {
+    const child = makeShell("side-1", { title: "Question branch", userInput: true });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    harness.pendingRequestsById.set("side-1", {
+      approvals: [],
+      userInputs: [
+        {
+          requestId: RuntimeRequestId.make("req-persist"),
+          createdAt: "2026-01-01T00:00:02.000Z",
+          responseCapability: "live",
+          dismissible: true,
+          questions: [
+            {
+              id: "q-1",
+              header: "Scope",
+              question: "Which target?",
+              multiSelect: false,
+              options: [
+                { label: "Mobile", description: "Only apps/mobile" },
+                { label: "Web", description: "Only apps/web" },
+              ],
+            },
+            {
+              id: "q-2",
+              header: "Notes",
+              question: "Any extra constraints?",
+              multiSelect: false,
+              options: [],
+            },
+          ],
+        },
+      ],
+    });
+
+    using view = renderHarness([child]);
+    const toggle = view.byAriaLabelIncludes("Toggle side chat Question branch");
+    await view.click(toggle);
+
+    await view.click(view.byAriaLabel("Mobile"));
+    view.type("Custom answer for Notes", "Keep left rail");
+
+    // Collapse and reopen the inline side chat.
+    await view.click(toggle);
+    await view.click(toggle);
+
+    expect(view.byAriaLabel("Mobile")?.getAttribute("aria-checked")).toBe("true");
+    const customField = view.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Custom answer for Notes"]',
+    );
+    expect(customField?.value).toBe("Keep left rail");
   });
 });

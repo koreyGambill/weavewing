@@ -2,25 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
-  buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
-  setPendingUserInputCustomAnswer,
-  togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  seedUserInputDraftAnswers,
-  type ApprovalResponder,
-  type ThreadUserInputQuestion,
-} from "@t3tools/client-runtime/state/thread-requests";
+import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
@@ -74,6 +63,7 @@ import {
   useEnvironmentThread,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import {
   appendComposerDraftAttachments,
   clearComposerDraftContent,
@@ -289,7 +279,7 @@ function InlineSideChatConversation(props: {
 
   const threadState = useEnvironmentThread(environmentId, child.id);
   const detail = Option.getOrNull(threadState.data);
-  const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(childRef));
+  const requests = useThreadRequests(childRef);
   const approvalCards = useAtomValue(environmentThreadDetails.approvalCardsAtom(childRef));
   const queueWorkflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(childRef));
   const outboxByThreadKey = useAtomValue(threadOutboxManager.queuedMessagesByThreadKeyAtom);
@@ -301,15 +291,6 @@ function InlineSideChatConversation(props: {
   const serverConfig = useEnvironmentServerConfig(environmentId);
 
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
-  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
-    reportFailure: false,
-  });
-  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
-    reportFailure: false,
-  });
-  const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
-    reportFailure: false,
-  });
   const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     reportFailure: false,
   });
@@ -327,10 +308,6 @@ function InlineSideChatConversation(props: {
 
   const [sending, setSending] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
-  const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
-  const [approvalError, setApprovalError] = useState<string | null>(null);
-  const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
-  const [userInputError, setUserInputError] = useState<string | null>(null);
 
   const localItems =
     detail === null ? [] : detail.visibleTurnItems.filter((row) => row.visibility !== "inherited");
@@ -388,13 +365,13 @@ function InlineSideChatConversation(props: {
       ? activeRun.id
       : null;
 
-  const waitingApprovals = pendingRequests?.approvals ?? [];
+  const waitingApprovals = requests.activePendingApprovals;
   const displayedApprovals: ReadonlyArray<PendingApproval> =
     approvalCards.discussing !== null &&
     !waitingApprovals.some((entry) => entry.requestId === approvalCards.discussing?.requestId)
       ? [...waitingApprovals, approvalCards.discussing]
       : waitingApprovals;
-  const pendingUserInputs = pendingRequests?.userInputs ?? [];
+  const activePendingUserInput = requests.activePendingUserInput;
 
   const handleOpenFullScreen = () => {
     openLinkedThread({ environmentId, threadId: child.id });
@@ -425,79 +402,6 @@ function InlineSideChatConversation(props: {
       environmentId,
       input: { threadId: child.id, runId: interruptibleRunId },
     });
-  };
-
-  const handleRespondToApproval: ApprovalResponder = async (requestId, decision, feedback) => {
-    if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      respondingApprovalId !== null
-    ) {
-      return;
-    }
-    setRespondingApprovalId(requestId);
-    setApprovalError(null);
-    const result = await respondToApproval({
-      environmentId,
-      input: {
-        threadId: child.id,
-        requestId,
-        decision,
-        ...(feedback === undefined ? {} : { feedback }),
-      },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setApprovalError(
-        failure instanceof Error ? failure.message : "Failed to submit approval decision.",
-      );
-    }
-    setRespondingApprovalId((current) => (current === requestId ? null : current));
-    return result;
-  };
-
-  const handleSubmitUserInput = async (
-    requestId: RuntimeRequestId,
-    answers: Record<string, string | ReadonlyArray<string>>,
-  ) => {
-    if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      respondingUserInputId !== null
-    ) {
-      return;
-    }
-    setRespondingUserInputId(requestId);
-    setUserInputError(null);
-    const result = await respondToUserInput({
-      environmentId,
-      input: { threadId: child.id, requestId, answers },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setUserInputError(failure instanceof Error ? failure.message : "Failed to submit answers.");
-    }
-    setRespondingUserInputId((current) => (current === requestId ? null : current));
-    return result;
-  };
-
-  const handleDismissUserInput = async (requestId: RuntimeRequestId) => {
-    if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      respondingUserInputId !== null
-    ) {
-      return;
-    }
-    setRespondingUserInputId(requestId);
-    setUserInputError(null);
-    const result = await dismissUserInput({
-      environmentId,
-      input: { threadId: child.id, requestId },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setUserInputError(failure instanceof Error ? failure.message : "Failed to dismiss request.");
-    }
-    setRespondingUserInputId((current) => (current === requestId ? null : current));
-    return result;
   };
 
   const handleSendReply = () => {
@@ -705,7 +609,7 @@ function InlineSideChatConversation(props: {
           queuedItems.length === 0 &&
           !working &&
           displayedApprovals.length === 0 &&
-          pendingUserInputs.length === 0 ? (
+          activePendingUserInput === null ? (
             <Text className="font-sans text-xs text-foreground-muted">No messages yet.</Text>
           ) : null}
 
@@ -837,30 +741,24 @@ function InlineSideChatConversation(props: {
           canOperateThread={canOperate}
           approval={approval}
           status={approvalCards.statuses.get(approval.requestId) ?? "waiting"}
-          respondingApprovalId={respondingApprovalId}
-          onRespond={handleRespondToApproval}
+          respondingApprovalId={requests.respondingApprovalId}
+          onRespond={requests.onRespondToApproval}
         />
       ))}
-      {approvalError !== null ? (
-        <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
-          {approvalError}
-        </Text>
-      ) : null}
 
-      {pendingUserInputs.map((pendingUserInput) => (
+      {activePendingUserInput !== null ? (
         <InlinePendingUserInputCard
-          key={pendingUserInput.requestId}
+          key={activePendingUserInput.requestId}
           canOperateThread={canOperate}
-          pendingUserInput={pendingUserInput}
-          respondingUserInputId={respondingUserInputId}
-          onSubmit={handleSubmitUserInput}
-          onDismiss={handleDismissUserInput}
+          pendingUserInput={activePendingUserInput}
+          drafts={requests.activePendingUserInputDrafts}
+          answers={requests.activePendingUserInputAnswers}
+          respondingUserInputId={requests.respondingUserInputId}
+          onSelectOption={requests.onSelectUserInputOption}
+          onChangeCustomAnswer={requests.onChangeUserInputCustomAnswer}
+          onSubmit={requests.onSubmitUserInput}
+          onDismiss={requests.onDismissUserInput}
         />
-      ))}
-      {userInputError !== null ? (
-        <Text accessibilityRole="alert" className="font-sans text-xs text-danger-foreground">
-          {userInputError}
-        </Text>
       ) : null}
 
       {nestedPlacement.unplaced.length > 0 ? (
@@ -969,45 +867,27 @@ function InlineSideChatConversation(props: {
 function InlinePendingUserInputCard(props: {
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
+  readonly drafts: Record<string, PendingUserInputDraftAnswer>;
+  readonly answers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
-  readonly onSubmit: (
+  readonly onSelectOption: (
     requestId: RuntimeRequestId,
-    answers: Record<string, string | ReadonlyArray<string>>,
-  ) => Promise<unknown>;
-  readonly onDismiss: (requestId: RuntimeRequestId) => Promise<unknown>;
+    question: ThreadUserInputQuestion,
+    value: string,
+  ) => void;
+  readonly onChangeCustomAnswer: (
+    requestId: RuntimeRequestId,
+    questionId: string,
+    customAnswer: string,
+  ) => void;
+  readonly onSubmit: () => Promise<unknown>;
+  readonly onDismiss: () => Promise<unknown>;
 }) {
   const { pendingUserInput, canOperateThread } = props;
-  const [draftsByQuestionId, setDraftsByQuestionId] = useState<
-    Record<string, PendingUserInputDraftAnswer>
-  >({});
-  const seededDrafts = seedUserInputDraftAnswers(pendingUserInput.questions, draftsByQuestionId);
-  const answers = buildPendingUserInputAnswers(pendingUserInput.questions, seededDrafts);
   const canRespond = pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === pendingUserInput.requestId;
   const interactionDisabled = !canOperateThread || !canRespond || isResponding;
   const questionCount = pendingUserInput.questions.length;
-
-  const selectOption = (question: ThreadUserInputQuestion, optionValue: string) => {
-    if (interactionDisabled) return;
-    setDraftsByQuestionId((current) => {
-      const seeded = seedUserInputDraftAnswers([question], current)[question.id];
-      return {
-        ...current,
-        [question.id]: togglePendingUserInputOptionSelection(question, seeded, optionValue),
-      };
-    });
-  };
-
-  const changeCustomAnswer = (question: ThreadUserInputQuestion, customAnswer: string) => {
-    if (interactionDisabled) return;
-    setDraftsByQuestionId((current) => {
-      const seeded = seedUserInputDraftAnswers([question], current)[question.id];
-      return {
-        ...current,
-        [question.id]: setPendingUserInputCustomAnswer(question, seeded, customAnswer),
-      };
-    });
-  };
 
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-3.5">
@@ -1028,7 +908,7 @@ function InlinePendingUserInputCard(props: {
       ) : null}
 
       {pendingUserInput.questions.map((question) => {
-        const draft = seededDrafts[question.id];
+        const draft = props.drafts[question.id];
         return (
           <View key={question.id} className="gap-2">
             <Text className="font-t3-bold text-xs uppercase tracking-[0.8px] text-foreground-muted">
@@ -1050,7 +930,9 @@ function InlinePendingUserInputCard(props: {
                     accessibilityLabel={option.label}
                     accessibilityState={{ checked: selected, disabled: interactionDisabled }}
                     disabled={interactionDisabled}
-                    onPress={() => selectOption(question, optionValue)}
+                    onPress={() =>
+                      props.onSelectOption(pendingUserInput.requestId, question, optionValue)
+                    }
                     className={cn(
                       "min-h-11 rounded-2xl border px-3 py-2.5",
                       selected ? "border-primary bg-primary/10" : "border-border bg-input",
@@ -1081,7 +963,9 @@ function InlinePendingUserInputCard(props: {
                 editable={!interactionDisabled}
                 multiline
                 className="min-h-11 rounded-2xl border border-input-border bg-input px-3 py-2 font-sans text-sm text-foreground"
-                onChangeText={(value) => changeCustomAnswer(question, value)}
+                onChangeText={(value) =>
+                  props.onChangeCustomAnswer(pendingUserInput.requestId, question.id, value)
+                }
               />
             ) : null}
           </View>
@@ -1091,12 +975,10 @@ function InlinePendingUserInputCard(props: {
       <View className="flex-row flex-wrap items-center gap-2">
         <Button
           label="Submit answers"
-          tone={answers ? "primary" : "secondary"}
+          tone={props.answers ? "primary" : "secondary"}
           size="compact"
-          disabled={interactionDisabled || answers === null}
-          onPress={() => {
-            if (answers !== null) void props.onSubmit(pendingUserInput.requestId, answers);
-          }}
+          disabled={interactionDisabled || props.answers === null}
+          onPress={() => void props.onSubmit()}
         />
         {pendingUserInput.dismissible ? (
           <Button
@@ -1104,7 +986,7 @@ function InlinePendingUserInputCard(props: {
             tone="text"
             size="compact"
             disabled={!canOperateThread || isResponding}
-            onPress={() => void props.onDismiss(pendingUserInput.requestId)}
+            onPress={() => void props.onDismiss()}
           />
         ) : null}
       </View>
