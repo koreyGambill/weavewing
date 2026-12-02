@@ -11,6 +11,7 @@ import {
   updateComposerDraftSettings,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
+import { useQueuedRunEdit } from "../../state/queued-run-edit";
 import { contextCarryFromMenuAction, contextCarryMenuActions } from "./context-carry";
 
 /** The pending handoff's carry choice, kept in the thread's composer draft beside its model pick. */
@@ -21,7 +22,9 @@ export function ContextCarryControl(props: {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const draftKey = scopedThreadKey(props.environmentId, props.threadId);
   const { contextCarry } = useComposerDraftSettings(draftKey);
-  if (config?.environment.capabilities.contextCarry !== true) return null;
+  // A queued message's edit keeps the carry it was queued with.
+  const editingQueued = useQueuedRunEdit(draftKey) !== null;
+  if (config?.environment.capabilities.contextCarry !== true || editingQueued) return null;
   const label = contextCarryLabel(contextCarry);
   return (
     <View className="items-center pt-1.5">

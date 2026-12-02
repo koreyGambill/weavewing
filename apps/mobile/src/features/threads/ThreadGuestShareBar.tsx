@@ -22,6 +22,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { GUEST_PENDING_BUBBLE_CLASS_NAME, GuestMessageName } from "./guestMessageStyle";
 
 const NO_GUEST_SHARE_ATOM = Atom.make<ThreadGuestShare | null>(null);
@@ -140,6 +142,9 @@ export function ThreadGuestPendingMessage(props: {
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
+    const { contextCarry } = getComposerDraftSnapshot(
+      scopedThreadKey(threadRef.environmentId, threadRef.threadId),
+    );
     const result = await resolveGuestMessage({
       environmentId: threadRef.environmentId,
       input: {
@@ -147,6 +152,8 @@ export function ThreadGuestPendingMessage(props: {
         guestMessageId: message.id,
         decision,
         creationSource: "mobile",
+        // Approving can switch providers, so it carries what the pending handoff row shows.
+        ...(contextCarry === undefined ? {} : { contextCarry }),
       },
     });
     setBusy(false);

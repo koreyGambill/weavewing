@@ -6,7 +6,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { threadSteersDuringCompaction } from "@t3tools/client-runtime/state/thread-workflows";
-import { contextCarryForSend, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -366,11 +366,8 @@ export function useThreadComposerState(input: {
       : modelSelection,
     serverConfig?.providers ?? [],
   );
-  const pendingContextCarry = contextCarryForSend({
-    pending: pendingHandoff !== null,
-    chosen: selectedDraft.contextCarry,
-    capabilities: serverConfig?.environment.capabilities,
-  });
+  // A send with no choice carries the whole conversation; startThreadTurn names it.
+  const pendingContextCarry = pendingHandoff === null ? undefined : selectedDraft.contextCarry;
   const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -807,11 +804,10 @@ export function useThreadComposerState(input: {
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
     // A fresh session carries nothing, and a redirect never switches providers.
-    const contextCarry = contextCarryForSend({
-      pending: beforeDispatch === undefined && !freshContext && pendingHandoff !== null,
-      chosen: draft.contextCarry,
-      capabilities: serverConfig?.environment.capabilities,
-    });
+    const contextCarry =
+      beforeDispatch === undefined && !freshContext && pendingHandoff !== null
+        ? draft.contextCarry
+        : undefined;
     // Like a fresh session, the refresh waits for the next regular prompt in this side chat.
     const refreshSideChatContext =
       beforeDispatch === undefined &&
@@ -862,7 +858,7 @@ export function useThreadComposerState(input: {
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
-    if (draft.contextCarry) updateComposerDraftSettings(threadKey, { contextCarry: undefined });
+    if (contextCarry) updateComposerDraftSettings(threadKey, { contextCarry: undefined });
     if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, false);
     enqueuePromise.then(
       () => {
@@ -877,8 +873,8 @@ export function useThreadComposerState(input: {
         });
         appendComposerDraftAttachments(threadKey, attachments, { restore: true });
         if (freshContext) setFreshSessionPending(threadKey, true);
-        if (draft.contextCarry) {
-          updateComposerDraftSettings(threadKey, { contextCarry: draft.contextCarry });
+        if (contextCarry) {
+          updateComposerDraftSettings(threadKey, { contextCarry });
         }
         if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, true);
         setThreadComposerError(

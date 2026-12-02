@@ -1479,11 +1479,7 @@ export function ExistingThreadSettingsRouteScreen({
         option.selection.model === modelSelection.model,
     ) ?? null;
   const updateModelSelection = (selection: ModelSelection) =>
-    selectThreadModel(
-      route.params,
-      selection,
-      contextCarryResetForPick(structure?.projection, selection, serverConfig?.providers ?? []),
-    );
+    selectThreadModel(route.params, selection, contextCarryResetForPick(modelSelection, selection));
 
   return (
     <ThreadSettingsPickerScreen
