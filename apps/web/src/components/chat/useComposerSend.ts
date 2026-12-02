@@ -113,7 +113,10 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  type ComposerDispatchMode,
+  sendWaitsForProviderSwitch,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -1201,9 +1204,15 @@ export function useComposerSend(input: ComposerSendInput) {
     // A message sent while approvals are pending redirects the agent. They are declined only
     // here, after everything above has accepted the send, so local commands and rejected
     // drafts leave them alone. After navigating away during an upload, the shown approvals
-    // are another thread's, so this send leaves them alone too.
+    // are another thread's, so this send leaves them alone too. A send for another provider
+    // waits for the run, so the run keeps its approvals.
     const approvalsToDecline =
-      currentRouteThreadKeyRef.current === routeThreadKey
+      currentRouteThreadKeyRef.current === routeThreadKey &&
+      !sendWaitsForProviderSwitch({
+        activeProviderInstanceId: activeThread.providerInstanceId,
+        selection: ctxSelectedModelSelection,
+        dispatchMode: turnDispatchMode,
+      })
         ? pendingApprovalsRef.current.filter((approval) =>
             sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
           )

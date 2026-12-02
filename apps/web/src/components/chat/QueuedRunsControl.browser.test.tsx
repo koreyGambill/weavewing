@@ -9,7 +9,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
-import { Profiler, useState, type ComponentProps } from "react";
+import { createRef, Profiler, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -88,7 +88,7 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
-import { QueuedRunsControl } from "./QueuedRunsControl";
+import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
@@ -177,6 +177,27 @@ it.each([false, true])(
     await expect.element(page.getByText("Later", { exact: true })).toBeVisible();
   },
 );
+
+it("keeps a queued message for another provider out of the running turn", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:switch", userMessageId: "message:switch" },
+        text: "Continue on Claude",
+        attachments: [],
+        switchesProvider: true,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({ ref, steerShortcutLabel: "Mod+Enter" });
+
+  await expect.element(page.getByRole("button", { name: "Send now", exact: true })).toBeDisabled();
+  expect(ref.current?.steerNext(false)).toBe(false);
+});
 
 it("previews assistant quotes as readable text and preserves the citation when editing", async () => {
   setup();

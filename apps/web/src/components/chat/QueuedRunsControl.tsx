@@ -118,10 +118,11 @@ export function QueuedRunsControl({
   const activeRun = workflow?.activeRun ?? null;
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
   // A Bring back delivers its context only when its own turn starts.
-  const canSendRun = (freshContext: boolean, bringsBack: boolean) =>
+  const canSendRun = (freshContext: boolean, bringsBack: boolean, switchesProvider = false) =>
     workflow?.canSendNow === true ||
     (workflow?.canPromoteToSteer === true &&
       !bringsBack &&
+      !switchesProvider &&
       (!freshContext || workflow.promoteSkipsCompaction === true));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
@@ -133,13 +134,14 @@ export function QueuedRunsControl({
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
   const items = [
-    ...queued.map(({ run, text, attachments, context, message, bringsBack }, serverIndex) => ({
+    ...queued.map(({ run, text, attachments, context, ...entry }, serverIndex) => ({
       key: run.id,
-      message,
+      message: entry.message,
       runId: run.id,
       messageId: run.userMessageId,
       freshContext: run.freshContext === true,
-      bringsBack,
+      bringsBack: entry.bringsBack,
+      switchesProvider: entry.switchesProvider,
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -162,6 +164,7 @@ export function QueuedRunsControl({
       messageId: null,
       freshContext: false,
       bringsBack: false,
+      switchesProvider: false,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -174,7 +177,11 @@ export function QueuedRunsControl({
   const sendQueuedMessage = async (queuedRunId: RunId) => {
     const entry = queued.find(({ run }) => run.id === queuedRunId);
     if (
-      !canSendRun(entry?.run.freshContext === true, entry?.bringsBack === true) ||
+      !canSendRun(
+        entry?.run.freshContext === true,
+        entry?.bringsBack === true,
+        entry?.switchesProvider === true,
+      ) ||
       steerInFlightRef.current
     )
       return;
@@ -198,7 +205,11 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !canSendRun(next.run.freshContext === true, next.bringsBack)) return false;
+      if (
+        !next ||
+        !canSendRun(next.run.freshContext === true, next.bringsBack, next.switchesProvider)
+      )
+        return false;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -286,7 +297,9 @@ export function QueuedRunsControl({
                         <Button
                           size="xs"
                           variant="ghost-muted"
-                          disabled={item.runId === null || busyRunId !== null}
+                          disabled={
+                            item.runId === null || busyRunId !== null || item.switchesProvider
+                          }
                           onClick={() => {
                             if (item.runId !== null) {
                               void sendQueuedMessage(item.runId);
@@ -298,7 +311,9 @@ export function QueuedRunsControl({
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>
-                        {`${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                        {item.switchesProvider
+                          ? "Starts on its new provider when the current run ends"
+                          : `${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>
                   </>
