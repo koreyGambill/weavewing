@@ -145,12 +145,12 @@ function EnvironmentAccess(props: {
   );
 }
 
-interface RevokeRequest<A> {
+interface RevokeRequest<Target extends string, A> {
   readonly title: string;
   readonly message: string;
   /** The exact live target, or undefined when it may no longer be revoked from here. */
-  readonly target: () => string | undefined;
-  readonly send: (target: string) => Promise<A>;
+  readonly target: () => Target | undefined;
+  readonly send: (target: Target) => Promise<A>;
   /** Runs only while this confirmation's list is still on the route that sent it. */
   readonly settled: (outcome: A) => void;
 }
@@ -181,7 +181,7 @@ function useRevokeConfirmation(
     transport !== null &&
     connectedTransport(registry.get(environmentClientsConnectionAtom(environmentId))) === transport;
 
-  return <A,>(request: RevokeRequest<A>) => {
+  return <Target extends string, A>(request: RevokeRequest<Target, A>) => {
     if (registry.get(pending) !== null) return;
     const presented = ++confirmation.current;
     Dialog.confirm({
@@ -328,6 +328,7 @@ function EnvironmentPairingLinks(props: AccessListProps) {
   const getExpiredThrough = () => pairingLinksExpiredThrough(links, hostNow());
   const expiredThrough = useSyncExternalStore(subscribe, getExpiredThrough, getExpiredThrough);
   const rows = environmentPairingLinkRows(links, expiredThrough);
+  const clockOffsetMs = toServerClock(environmentId, 0);
 
   const requestRevoke = (row: EnvironmentPairingLinkRow) =>
     confirmRevoke({
@@ -359,6 +360,7 @@ function EnvironmentPairingLinks(props: AccessListProps) {
         <PairingLinkRow
           key={row.key}
           row={row}
+          clockOffsetMs={clockOffsetMs}
           revoking={revoking === row.key}
           busy={revoking !== null}
           onRevoke={props.canRevoke ? () => requestRevoke(row) : undefined}
@@ -435,18 +437,25 @@ function ClientRow(props: {
 
 function PairingLinkRow(props: {
   readonly row: EnvironmentPairingLinkRow;
+  readonly clockOffsetMs: number;
   readonly revoking: boolean;
   readonly busy: boolean;
   readonly onRevoke: (() => void) | undefined;
 }) {
   const { row } = props;
+  const createdAt = new Date(Date.parse(row.createdAt) - props.clockOffsetMs).toISOString();
+  const expiresAt = new Date(row.expiresAtMs - props.clockOffsetMs).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
   return (
     <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
       <View accessible className="min-w-0 flex-1 gap-1">
         <Text className="text-base text-foreground">{row.access}</Text>
         <Text className="text-sm text-foreground-muted">
-          Created <RelativeTime timestamp={row.createdAt} /> ago
-          <ExpiryLabel expiresAtMs={row.expiresAtMs} />
+          Created <RelativeTime timestamp={createdAt} /> ago · Expires {expiresAt}
         </Text>
       </View>
       <RevokeButton
