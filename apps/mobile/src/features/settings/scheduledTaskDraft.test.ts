@@ -16,8 +16,10 @@ import {
   type ScheduledTaskReviewAgent,
 } from "@t3tools/contracts";
 import {
+  changeDraftAgent,
   changeDraftEventKind,
   changeDraftProject,
+  changeNewReviewKind,
   createDraft,
   draftWithResolvedEventTrigger,
   draftWorkspace,
@@ -28,7 +30,9 @@ import {
   eventTriggerForRunProject,
   eventTriggerNeedsMultipleProjects,
   newEventTriggerDraft,
+  newReviewAgentFromDraft,
   reviewAgentUpdateFromDraft,
+  reviewForNewEnvironment,
   reviewSettingsEdited,
   reviewSettingsErrors,
   toggleReviewThread,
@@ -810,5 +814,100 @@ describe("review settings", () => {
         updateReviewSettings(initial, (review) => ({ ...review, targetState: "closed" })),
       ),
     ).toBe(true);
+  });
+});
+
+describe("new review automations", () => {
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "model" };
+  const bound = {
+    ...createDraft(ProjectId.make("project"), model),
+    threadId: ThreadId.make("bound"),
+    threadMode: "continue" as const,
+    workspace: "worktree" as const,
+  };
+  const review = changeDraftAgent(bound, "review", "rule-new");
+  const filled = updateReviewSettings(review, (settings) => ({
+    ...settings,
+    rules: [{ id: "rule-new", title: " Sample rule ", instructions: " Check the sample " }],
+  }));
+
+  it("starts paused in the project checkout with no thread and the chosen model", () => {
+    expect(review).toMatchObject({
+      threadId: null,
+      threadMode: "new_thread",
+      workspace: "root",
+      enabled: false,
+      modelSelection: model,
+      review: {
+        saved: { kind: "standards" },
+        rules: [{ id: "rule-new", title: "", instructions: "" }],
+        targetState: "active",
+        threadIds: [],
+        includeChildren: true,
+        delivery: "thread-or-alert",
+      },
+    });
+    expect(hasScheduledTaskDraftChanges(bound, review)).toBe(true);
+  });
+
+  it("builds every review field and refuses the blank first rule", () => {
+    expect(newReviewAgentFromDraft(review.review!)).toBeNull();
+    expect(
+      newReviewAgentFromDraft(
+        updateReviewSettings(changeNewReviewKind(filled, "context-review"), (settings) => ({
+          ...settings,
+          instructionFiles: "~/sample-standards.md",
+          includeProjectAgents: true,
+          delivery: "alerts",
+        })).review!,
+      ),
+    ).toEqual({
+      type: "review",
+      kind: "context-review",
+      rules: [{ id: "rule-new", title: "Sample rule", instructions: "Check the sample" }],
+      instructionFiles: ["~/sample-standards.md"],
+      includeProjectAgents: true,
+      targets: DEFAULT_REVIEW_TARGETS,
+      delivery: "alerts",
+    });
+  });
+
+  it("counts a kind change as an unsaved change and keeps a saved review's kind", () => {
+    expect(
+      hasScheduledTaskDraftChanges(filled, changeNewReviewKind(filled, "context-review")),
+    ).toBe(true);
+    const saved = editDraft({
+      id: ScheduledTaskId.make("task"),
+      title: "Review",
+      prompt: "Read-only review",
+      enabled: false,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+      projectId: ProjectId.make("project"),
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: model,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      agent: newReviewAgentFromDraft(filled.review!)!,
+    } as unknown as ScheduledTask);
+    expect(changeNewReviewKind(saved, "context-review")).toBe(saved);
+    expect(changeDraftAgent(saved, "turn", "rule-other")).toBe(saved);
+  });
+
+  it("returns to an ordinary draft without the review and keeps the rest", () => {
+    const turn = changeDraftAgent(filled, "turn", "rule-other");
+    expect(turn).not.toHaveProperty("review");
+    expect(turn).toMatchObject({ enabled: false, workspace: "root", threadId: null });
+    expect(changeDraftAgent(turn, "turn", "rule-other")).toBe(turn);
+    expect(changeDraftAgent(filled, "review", "rule-other")).toBe(filled);
+  });
+
+  it("clears target threads for another environment and keeps the other settings", () => {
+    const settings = {
+      ...filled.review!,
+      threadIds: [ThreadId.make("thread-a")],
+      targetState: "closed" as const,
+    };
+    expect(reviewForNewEnvironment(settings)).toEqual({ ...settings, threadIds: [] });
   });
 });

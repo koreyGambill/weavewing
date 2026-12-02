@@ -186,11 +186,14 @@ snapshot, so missing context can limit its conclusions. Review findings stay out
 of the inbox. **Store findings only** keeps findings in the
 automation's stored history without sending an advisory to the reviewed thread.
 
-On mobile, open an existing review automation in **Settings → Scheduled tasks** to
-edit its rules, instruction files, the project's `AGENTS.md` option, targets and
-where findings go. Its review kind and limits stay as saved; create a review or
-change those on web or desktop. A save that leaves the review settings untouched
-keeps review changes made elsewhere since the form opened.
+On mobile, create a review in **Settings → Scheduled tasks** by choosing
+**Reviews threads** under **Each run**, then pick **Standards** or **Context use**
+and write its first rule. A new review starts paused, keeps the model you chose
+and runs in the project checkout. Open an existing review automation to edit its
+rules, instruction files, the project's `AGENTS.md` option, targets and where
+findings go. A saved review's kind and any review's limits stay as saved; change
+those on web or desktop. A save that leaves the review settings untouched keeps
+review changes made elsewhere since the form opened.
 
 With thread delivery, a review can offer advice to an active agent when its provider supports steering
 without interrupting tools. The agent can agree or explain a disagreement. The

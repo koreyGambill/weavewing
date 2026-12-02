@@ -1,4 +1,5 @@
 import {
+  DEFAULT_REVIEW_TARGETS,
   isWebhookDedupeTemplate,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
@@ -508,8 +509,10 @@ export function limitsDraftErrors(
 }
 
 /** Review automations keep their grant; their limits are edited on web or desktop. */
-export function draftOffersLimits(draft: Pick<ScheduledTaskDraft, "task">): boolean {
-  return draft.task?.agent?.type !== "review";
+export function draftOffersLimits(
+  draft: Pick<ScheduledTaskDraft, "task"> & Partial<Pick<ScheduledTaskDraft, "review">>,
+): boolean {
+  return draft.review === undefined && draft.task?.agent?.type !== "review";
 }
 
 /** Limits that differ from the ones the form opened with; a new task opens with none. */
@@ -557,7 +560,7 @@ export function grantUpdateFromDraft(
   return Object.keys(grant).length === 0 ? null : grant;
 }
 
-/** A saved review agent's editable settings. The kind stays as saved. */
+/** A review agent's editable settings. A saved review keeps its kind. */
 export type ReviewSettingsDraft = {
   /** The review the form opened with; fields left as opened keep the live task's value. */
   readonly saved: ScheduledTaskReviewAgent;
@@ -570,6 +573,17 @@ export type ReviewSettingsDraft = {
   readonly includeChildren: boolean;
   readonly delivery: ScheduledTaskReviewAgent["delivery"];
 };
+
+/** A new standards review with one blank rule, as yet unsaved. */
+export function newReviewSettingsDraft(ruleId: string): ReviewSettingsDraft {
+  return reviewSettingsDraft({
+    type: "review",
+    kind: "standards",
+    rules: [{ id: ruleId, title: "", instructions: "" }],
+    targets: DEFAULT_REVIEW_TARGETS,
+    delivery: "thread-or-alert",
+  });
+}
 
 export function reviewSettingsDraft(agent: ScheduledTaskReviewAgent): ReviewSettingsDraft {
   return {
@@ -584,14 +598,16 @@ export function reviewSettingsDraft(agent: ScheduledTaskReviewAgent): ReviewSett
   };
 }
 
-type ReviewField =
-  | "rules"
-  | "instructionFiles"
-  | "includeProjectAgents"
-  | "targetState"
-  | "threadIds"
-  | "includeChildren"
-  | "delivery";
+const REVIEW_FIELDS = [
+  "rules",
+  "instructionFiles",
+  "includeProjectAgents",
+  "targetState",
+  "threadIds",
+  "includeChildren",
+  "delivery",
+] as const;
+type ReviewField = (typeof REVIEW_FIELDS)[number];
 
 const sameRules = (left: ReadonlyArray<MonitoringRule>, right: ReadonlyArray<MonitoringRule>) =>
   left.length === right.length &&
@@ -675,6 +691,21 @@ export function reviewAgentUpdateFromDraft(
   if (review === undefined) return undefined;
   const edited = editedReviewFields(review);
   if (edited.size === 0) return undefined;
+  return reviewAgentFromFields(review, current, edited);
+}
+
+/** Every field of a review that is not saved yet; `null` means the draft is invalid. */
+export function newReviewAgentFromDraft(
+  review: ReviewSettingsDraft,
+): ScheduledTaskReviewAgent | null {
+  return reviewAgentFromFields(review, review.saved, new Set(REVIEW_FIELDS));
+}
+
+function reviewAgentFromFields(
+  review: ReviewSettingsDraft,
+  current: ScheduledTaskReviewAgent,
+  edited: ReadonlySet<ReviewField>,
+): ScheduledTaskReviewAgent | null {
   if (reviewSettingsErrors(review).length > 0) return null;
   const filesEdited = edited.has("instructionFiles");
   const files = filesEdited
@@ -714,6 +745,47 @@ export function updateReviewSettings(
   update: (review: ReviewSettingsDraft) => ReviewSettingsDraft,
 ): ScheduledTaskDraft {
   return draft.review ? { ...draft, review: update(draft.review) } : draft;
+}
+
+/**
+ * Makes a new task an ordinary agent or a review; a saved task keeps its kind. A review reads
+ * threads and starts none, so it drops its thread, runs in the project checkout and starts paused.
+ */
+export function changeDraftAgent(
+  draft: ScheduledTaskDraft,
+  agent: "turn" | "review",
+  ruleId: string,
+): ScheduledTaskDraft {
+  if (draft.task !== null || (agent === "review") === (draft.review !== undefined)) return draft;
+  if (agent === "turn") {
+    const { review: _review, ...turn } = draft;
+    return turn;
+  }
+  return {
+    ...draft,
+    threadId: null,
+    threadMode: "new_thread",
+    workspace: "root",
+    enabled: false,
+    review: newReviewSettingsDraft(ruleId),
+  };
+}
+
+/** Picks the kind of a review that is not saved yet. */
+export function changeNewReviewKind(
+  draft: ScheduledTaskDraft,
+  kind: ScheduledTaskReviewAgent["kind"],
+): ScheduledTaskDraft {
+  if (draft.task !== null) return draft;
+  return updateReviewSettings(draft, (review) => ({
+    ...review,
+    saved: { ...review.saved, kind },
+  }));
+}
+
+/** Target threads belong to one environment, so another one starts with none. */
+export function reviewForNewEnvironment(review: ReviewSettingsDraft): ReviewSettingsDraft {
+  return { ...review, threadIds: [] };
 }
 
 export function toggleReviewThread(
@@ -812,6 +884,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     LIMIT_FIELDS.map((field) => draft.limits[field]),
     draft.review
       ? [
+          draft.review.saved.kind,
           draft.review.rules.map((rule) => [rule.id, rule.title, rule.instructions]),
           draft.review.instructionFiles,
           draft.review.includeProjectAgents,

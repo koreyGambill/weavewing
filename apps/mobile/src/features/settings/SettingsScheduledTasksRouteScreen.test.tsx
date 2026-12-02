@@ -1210,4 +1210,130 @@ describe("review settings", () => {
     expect(container.textContent).toContain("Update it to edit review settings here.");
     expect(container.textContent).not.toContain("Select Store findings only");
   });
+
+  describe("creating a review", () => {
+    function startNewTask(capabilities: typeof mocks.capabilities = { automations: true }) {
+      const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+      if (!editor) throw new Error("Missing editor");
+      mocks.capabilities = capabilities;
+      mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
+      act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+    }
+    const fillRule = (review: ReviewSettingsDraft) => ({
+      ...review,
+      rules: [{ id: "new-rule", title: "Sample rule", instructions: "Check the sample" }],
+    });
+    const offersAgentChoice = () =>
+      Array.from(container.querySelectorAll("button")).some(
+        (element) => element.textContent === "Select Reviews threads",
+      );
+
+    it("creates a paused context review in the project checkout with no thread", async () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => button("Select Context use").click());
+      act(() => {
+        setReview(fillRule);
+        updateScheduledTaskEditor(
+          (current) => current && { ...current, draft: { ...current.draft, prompt: "" } },
+          null,
+        );
+      });
+      expect(container.textContent).not.toContain("Select Project checkout");
+      expect(container.textContent).not.toContain("Runs per hour");
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      const input = mocks.upsert.mock.lastCall?.[0].input;
+      expect(input).toMatchObject({
+        prompt: "Read-only review",
+        enabled: false,
+        threadId: null,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: "codex", model: "model" },
+        agent: {
+          type: "review",
+          kind: "context-review",
+          rules: [{ id: "new-rule", title: "Sample rule", instructions: "Check the sample" }],
+          targets: DEFAULT_REVIEW_TARGETS,
+          delivery: "thread-or-alert",
+        },
+      });
+      expect(input).not.toHaveProperty("id");
+      expect(input).not.toHaveProperty("grant");
+    });
+
+    it("offers no agent choice where the environment lacks automations", () => {
+      startNewTask({});
+      expect(offersAgentChoice()).toBe(false);
+    });
+
+    it("keeps a saved review's kind with no agent choice", () => {
+      act(() => editReview(agent));
+      expect(container.textContent).toContain("Standards");
+      expect(offersAgentChoice()).toBe(false);
+      expect(container.textContent).not.toContain("Select Context use");
+    });
+
+    it("refuses a review whose first rule is still blank", async () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      await act(async () => button("Create task").click());
+      expect(mocks.upsert).not.toHaveBeenCalled();
+      expect(mocks.alert).toHaveBeenCalledWith(
+        "Invalid review settings",
+        "Rule 1 needs a title.\nRule 1 needs instructions.",
+      );
+    });
+
+    it.each(["capabilities", "connected", "operate access"] as const)(
+      "refuses a new review when the environment loses %s before save",
+      async (loss) => {
+        startNewTask();
+        act(() => button("Select Reviews threads").click());
+        act(() => setReview(fillRule));
+        if (loss === "capabilities") mocks.capabilities = {};
+        else if (loss === "connected") mocks.connected = false;
+        else mocks.canOperate = false;
+        await act(async () => button("Create task").click());
+        expect(mocks.upsert).not.toHaveBeenCalled();
+        if (loss !== "operate access")
+          expect(mocks.alert).toHaveBeenCalledWith(
+            "Review automations are not available here",
+            expect.any(String),
+          );
+      },
+    );
+
+    it("saves an ordinary task again after switching back to an agent", async () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview(fillRule));
+      act(() => button("Select Runs an agent").click());
+      expect(container.textContent).toContain("Select Project checkout");
+      await act(async () => button("Create task").click());
+      expect(mocks.alert).not.toHaveBeenCalled();
+      const input = mocks.upsert.mock.lastCall?.[0].input;
+      expect(input).toMatchObject({ prompt: "Prompt", enabled: false });
+      expect(input).not.toHaveProperty("agent");
+    });
+
+    it("clears review threads and drops an old kind menu when changing environments", () => {
+      startNewTask();
+      act(() => button("Select Reviews threads").click());
+      act(() => setReview((review) => ({ ...review, threadIds: [ThreadId.make("thread-a")] })));
+      act(() => {
+        button("Select Target").click();
+        lastButton("Select Context use").click();
+      });
+      expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
+        environmentId: "target",
+        draft: {
+          projectId: "target-project",
+          workspace: "root",
+          enabled: false,
+          review: { saved: { kind: "standards" }, threadIds: [] },
+        },
+      });
+    });
+  });
 });
