@@ -5,6 +5,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 
 const MAX_CONNECTIONS = 16;
@@ -13,6 +14,7 @@ const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
 interface JsonRpcEnvelope {
   readonly id?: unknown;
   readonly method?: unknown;
+  readonly params?: unknown;
   readonly error?: unknown;
   readonly result?: unknown;
 }
@@ -64,6 +66,7 @@ function errorMessage(error: unknown): string {
 export interface AcpMcpOverAcpBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
+  readonly deferMcpTools?: boolean;
   readonly allocateConnectionId: Effect.Effect<string>;
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
 }
@@ -74,6 +77,7 @@ export interface AcpMcpOverAcpBridge {
   ) => Effect.Effect<AcpSchema.ConnectMcpResponse, AcpMcpOverAcpError>;
   readonly message: (
     request: AcpSchema.MessageMcpRequest,
+    onNotification?: (notification: AcpSchema.MessageMcpNotification) => Effect.Effect<void>,
   ) => Effect.Effect<AcpSchema.MessageMcpResponse, AcpMcpOverAcpError>;
   readonly notification: (
     request: AcpSchema.MessageMcpNotification,
@@ -128,6 +132,9 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
                 "content-type": "application/json",
                 accept: "application/json, text/event-stream",
                 authorization: options.authorization,
+                ...(options.deferMcpTools === true
+                  ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" }
+                  : {}),
                 ...(connection.sessionId === null
                   ? {}
                   : { "mcp-session-id": connection.sessionId }),
@@ -214,7 +221,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
       });
       return { connectionId };
     }),
-    message: Effect.fn("mcpOverAcpBridge.message")(function* (request) {
+    message: Effect.fn("mcpOverAcpBridge.message")(function* (request, onNotification) {
       const connection = yield* connectionFor(request.connectionId);
       const id = ++connection.nextRequestId;
       const payloads = yield* send(connection, {
@@ -223,6 +230,24 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
         method: request.method,
         ...(request.params == null ? {} : { params: request.params }),
       });
+      if (onNotification !== undefined) {
+        for (const payload of payloads) {
+          const notice = asEnvelope(payload);
+          if (notice !== null && notice.id === undefined && typeof notice.method === "string") {
+            const params =
+              typeof notice.params === "object" &&
+              notice.params !== null &&
+              !Array.isArray(notice.params)
+                ? (notice.params as NonNullable<AcpSchema.MessageMcpNotification["params"]>)
+                : undefined;
+            yield* onNotification({
+              connectionId: request.connectionId,
+              method: notice.method,
+              ...(params === undefined ? {} : { params }),
+            });
+          }
+        }
+      }
       const response = payloads.find((payload) => asEnvelope(payload)?.id === id);
       const envelope = asEnvelope(response);
       if (envelope === null) {

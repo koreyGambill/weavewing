@@ -192,4 +192,65 @@ describe("AcpMcpOverAcpBridge", () => {
       expect(failure.message).toContain("exceeds 8 MiB");
     }),
   );
+
+  it.effect("sends the deferred exposure header and forwards server notifications from SSE", () =>
+    Effect.gen(function* () {
+      const headersSeen: Array<string | null> = [];
+      const notifications: Array<unknown> = [];
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        deferMcpTools: true,
+        allocateConnectionId: Effect.succeed("connection-deferred"),
+        fetchImplementation: async (_url, init) => {
+          headersSeen.push(new Headers(init?.headers).get("t3-tool-exposure"));
+          const request = JSON.parse(String(init?.body)) as { id?: unknown; method?: unknown };
+          if (request.method === "initialize") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: request.id,
+                result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: {} },
+              }),
+              { headers: { "content-type": "application/json", "mcp-session-id": "session-1" } },
+            );
+          }
+          const sse = [
+            `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} })}`,
+            "",
+            `data: ${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { content: [] } })}`,
+            "",
+            "",
+          ].join("\n");
+          return new Response(sse, {
+            headers: { "content-type": "text/event-stream", "mcp-session-id": "session-1" },
+          });
+        },
+      });
+
+      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+      yield* bridge.message({ connectionId, method: "initialize" });
+      const result = yield* bridge.message(
+        {
+          connectionId,
+          method: "tools/call",
+          params: { name: "tool_search", arguments: { query: "schedule" } },
+        },
+        (notification) =>
+          Effect.sync(() => {
+            notifications.push(notification);
+          }),
+      );
+
+      expect(result).toEqual({ content: [] });
+      expect(headersSeen).toEqual(["deferred", "deferred"]);
+      expect(notifications).toEqual([
+        {
+          connectionId,
+          method: "notifications/tools/list_changed",
+          params: {},
+        },
+      ]);
+    }),
+  );
 });

@@ -1107,6 +1107,9 @@ export class AcpSessionRuntime extends Context.Service<
     readonly handleMcpMessage: EffectAcpClient.AcpClient["Service"]["handleMcpMessage"];
     readonly handleMcpDisconnect: EffectAcpClient.AcpClient["Service"]["handleMcpDisconnect"];
     readonly handleMcpNotification: EffectAcpClient.AcpClient["Service"]["handleMcpNotification"];
+    readonly notifyMcp?: (
+      notification: EffectAcpSchema.MessageMcpNotification,
+    ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly handleReadTextFile: EffectAcpClient.AcpClient["Service"]["handleReadTextFile"];
     readonly handleWriteTextFile: EffectAcpClient.AcpClient["Service"]["handleWriteTextFile"];
     readonly handleCreateTerminal: EffectAcpClient.AcpClient["Service"]["handleCreateTerminal"];
@@ -2476,6 +2479,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     handleMcpMessage: acp.handleMcpMessage,
     handleMcpDisconnect: acp.handleMcpDisconnect,
     handleMcpNotification: acp.handleMcpNotification,
+    notifyMcp: (notification) => acp.raw.notify("mcp/message", notification),
     handleReadTextFile: acp.handleReadTextFile,
     handleWriteTextFile: acp.handleWriteTextFile,
     handleCreateTerminal: acp.handleCreateTerminal,

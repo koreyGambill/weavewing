@@ -12,12 +12,14 @@ import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./Ac
 function makeHarness(
   responder: (request: Request) => Promise<Response> | Response,
   input = new NodeStream.PassThrough(),
+  deferMcpTools?: boolean,
 ) {
   const written: Array<string> = [];
   const requests: Array<{ readonly headers: Headers; readonly body: string }> = [];
   const bridge = runAcpMcpStdioBridge({
     endpoint: "http://127.0.0.1:1/mcp",
     authorization: "Bearer bridge-test",
+    ...(deferMcpTools === undefined ? {} : { deferMcpTools }),
     input,
     output: {
       write: (chunk: string) => {
@@ -444,5 +446,54 @@ describe("AcpMcpStdioBridge", () => {
       yield* Fiber.interrupt(fiber);
       expect(signal?.aborted).toBe(true);
     }),
+  );
+
+  it.effect(
+    "sends the deferred exposure header and relays list_changed SSE notices when enabled",
+    () =>
+      Effect.gen(function* () {
+        const { input, written, requests, bridge } = makeHarness(
+          () => {
+            const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as {
+              id?: number;
+              method?: string;
+            };
+            if (body.method === "initialize") {
+              return Response.json(
+                { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } },
+                { headers: { "mcp-session-id": "session-deferred" } },
+              );
+            }
+            const sse = [
+              `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} })}`,
+              "",
+              `data: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [] } })}`,
+              "",
+              "",
+            ].join("\n");
+            return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+          },
+          new NodeStream.PassThrough(),
+          true,
+        );
+        const fiber = yield* Effect.forkChild(bridge);
+
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "tool_search", arguments: { query: "schedule" } } })}\n`,
+        );
+        input.end();
+        yield* Fiber.join(fiber);
+
+        expect(requests.map((request) => request.headers.get("t3-tool-exposure"))).toEqual([
+          "deferred",
+          "deferred",
+        ]);
+        expect(written.map((line) => JSON.parse(line))).toEqual([
+          { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } },
+          { jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} },
+          { jsonrpc: "2.0", id: 2, result: { content: [] } },
+        ]);
+      }),
   );
 });

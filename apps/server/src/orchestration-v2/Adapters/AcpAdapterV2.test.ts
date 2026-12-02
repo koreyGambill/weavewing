@@ -5506,6 +5506,7 @@ describe("AcpAdapterV2", () => {
             args: [
               process.argv[1] === undefined ? "t3" : NodePath.resolve(process.argv[1]),
               "acp-mcp-bridge",
+              "--defer-tools",
             ],
             env: [
               { name: "ELECTRON_RUN_AS_NODE", value: "1" },

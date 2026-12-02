@@ -382,7 +382,11 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
-  /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
+  /**
+   * ACP agents defer optional T3 tools behind `tool_search` by default so large
+   * tool lists stay within client budgets. Set `false` only when a provider is
+   * proven to require eager tool declarations.
+   */
   readonly deferMcpTools?: boolean;
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -914,6 +918,7 @@ interface AcpMcpContext {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly endpoint?: string;
   readonly authorization?: string;
+  readonly deferMcpTools?: boolean;
 }
 
 // ACP expects an absolute command, resolved against the PATH the agent inherits.
@@ -947,12 +952,13 @@ function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp: boolean | undefined,
-  deferMcpTools: boolean | undefined,
+  deferMcpToolsSetting: boolean | undefined,
   resolveCommand: (command: string) => string = (command) => command,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
+  const deferMcpTools = deferMcpToolsSetting !== false;
   // Both lists carry them: an agent that takes T3's server over ACP gets
   // only `acpServers`, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
@@ -962,7 +968,12 @@ function acpMcpContext(
       {
         name: "t3-code",
         command: self.command,
-        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+        args: [
+          ...selfInvocationArgs(
+            self,
+            deferMcpTools ? ["acp-mcp-bridge", "--defer-tools"] : ["acp-mcp-bridge"],
+          ),
+        ],
         env: [
           { name: "ELECTRON_RUN_AS_NODE", value: "1" },
           { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
@@ -981,10 +992,9 @@ function acpMcpContext(
               url: session.endpoint,
               headers: [
                 { name: "Authorization", value: session.authorizationHeader },
-                ...(deferMcpTools === true
+                ...(deferMcpTools
                   ? [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: "deferred" }]
                   : []),
-                ...userServers,
               ],
             },
             ...userServers,
@@ -992,6 +1002,7 @@ function acpMcpContext(
         : [],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
+    deferMcpTools,
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
       // from its shell can find its T3 thread. Claude and Codex sessions set
@@ -6847,7 +6858,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             mcpBridge.connect(request).pipe(mapMcpBridgeError),
           );
           yield* targetRuntime.handleMcpMessage((request) =>
-            mcpBridge.message(request).pipe(mapMcpBridgeError),
+            mcpBridge
+              .message(
+                request,
+                targetRuntime.notifyMcp === undefined
+                  ? undefined
+                  : (notification) => targetRuntime.notifyMcp!(notification).pipe(Effect.ignore),
+              )
+              .pipe(mapMcpBridgeError),
           );
           yield* targetRuntime.handleMcpNotification((request) =>
             mcpBridge.notification(request).pipe(mapMcpBridgeError),
@@ -7326,6 +7344,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const mcpBridge = yield* makeAcpMcpOverAcpBridge({
             endpoint: mcpContext.endpoint,
             authorization: mcpContext.authorization,
+            ...(mcpContext.deferMcpTools === undefined
+              ? {}
+              : { deferMcpTools: mcpContext.deferMcpTools }),
             allocateConnectionId: random.uuidV4(),
           });
           yield* Scope.addFinalizer(scope, mcpBridge.dispose);
