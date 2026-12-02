@@ -1,0 +1,75 @@
+import {
+  AVAILABLE_CONNECTION_STATE,
+  EnvironmentSupervisor,
+  type PreparedConnection,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { expect, it } from "vite-plus/test";
+
+import { issuePairingCode } from "./pairing-code-request";
+
+it.each([false, true])("sends only on the confirmed transport (replaced: %s)", async (replaced) => {
+  const target = new RelayConnectionTarget({
+    environmentId: EnvironmentId.make("fixture-environment"),
+    label: "Fixture",
+  });
+  const connection: PreparedConnection = {
+    environmentId: target.environmentId,
+    label: target.label,
+    httpBaseUrl: "https://confirmed.example.test",
+    socketUrl: "wss://confirmed.example.test/ws",
+    httpAuthorization: { _tag: "Bearer", token: "fixture-token" },
+    target,
+  };
+  const confirmed = {} as RpcSession;
+  const posts: string[] = [];
+  const client = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      posts.push(`${request.method} ${url.origin}`);
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({
+          id: "fixture-link",
+          credential: "fixture-code",
+          expiresAt: "2100-01-01T00:00:00.000Z",
+        }),
+      );
+    }),
+  );
+
+  const result = await Effect.runPromiseExit(
+    Effect.gen(function* () {
+      const supervisor = {
+        target,
+        state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+        session: yield* SubscriptionRef.make(
+          Option.some(replaced ? ({} as RpcSession) : confirmed),
+        ),
+        prepared: yield* SubscriptionRef.make(
+          Option.some(
+            replaced
+              ? { ...connection, httpBaseUrl: "https://replacement.example.test" }
+              : connection,
+          ),
+        ),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+      return yield* issuePairingCode({
+        transport: confirmed,
+        scopes: [AuthOrchestrationReadScope],
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+    }).pipe(Effect.provideService(HttpClient.HttpClient, client)),
+  );
+
+  expect(Exit.isSuccess(result)).toBe(!replaced);
+  expect(posts).toEqual(replaced ? [] : ["POST https://confirmed.example.test"]);
+});

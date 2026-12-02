@@ -343,7 +343,7 @@ async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) 
     registry.set(connection, AsyncResult.success([{ phase: "connected" }, Option.some(transport)]));
   };
   connect(current);
-  registry.set(serverConfig, null);
+  registry.set(serverConfig, {});
   registry.set(sessionState, grant(AuthAccessReadScope, AuthAccessWriteScope));
   await act(() =>
     root.render(
@@ -388,6 +388,7 @@ async function renderClients(pairingLinks: ReadonlyArray<AuthPairingLink> = []) 
     container,
     connect,
     transport: () => current,
+    currentTransport: () => current,
     signOutButton,
     requestSignOut,
     revokeButton,
@@ -769,6 +770,9 @@ it("offers no pairing code without a settled manage grant, view access or remote
   );
   expect(view.button("Create pairing code")).not.toBeNull();
 
+  await act(() => view.registry.set(serverConfig, null));
+  expect(view.button("Create pairing code")).toBeNull();
+
   await act(() =>
     view.registry.set(serverConfig, {
       managedPolicy: {
@@ -798,7 +802,10 @@ it("defaults to View only and sends exactly the view scopes this grant can deleg
   await view.press("Create code");
   expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
     environmentId: EnvironmentId.make("fixture"),
-    input: { scopes: [AuthOrchestrationReadScope, AuthTerminalReadScope] },
+    input: {
+      transport: view.currentTransport(),
+      scopes: [AuthOrchestrationReadScope, AuthTerminalReadScope],
+    },
   });
 });
 
@@ -819,7 +826,7 @@ it("offers Full access only when every standard scope can be delegated, and send
   await view.press("Create code");
   expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
     environmentId: EnvironmentId.make("fixture"),
-    input: { scopes: [...AuthStandardClientScopes] },
+    input: { transport: view.currentTransport(), scopes: [...AuthStandardClientScopes] },
   });
 });
 
@@ -831,6 +838,7 @@ it("sends View only as the full view set when the grant holds it", async () => {
   expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
     environmentId: EnvironmentId.make("fixture"),
     input: {
+      transport: view.currentTransport(),
       scopes: [
         AuthOrchestrationReadScope,
         AuthFilesystemReadScope,
@@ -924,7 +932,9 @@ it("never shows the code, copies it on request and drops it on Done", async () =
 
   mocks.copy.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error(CODE));
   await view.press("Copy pairing code");
-  expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(CODE);
+  expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(CODE, {
+    android: { isSensitive: true },
+  });
   await vi.waitFor(() => expect(view.container.textContent).toContain("Copied"));
   await view.press("Copy pairing code");
   await vi.waitFor(() => expect(view.container.textContent).toContain("Could not copy the code"));

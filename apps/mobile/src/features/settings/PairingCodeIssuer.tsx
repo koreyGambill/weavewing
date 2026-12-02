@@ -5,6 +5,7 @@ import {
   type AuthSessionState,
   type EnvironmentId,
   managedCapabilityDenial,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
@@ -33,6 +34,12 @@ import {
 type EnvironmentAccessRead = ReturnType<typeof useEnvironmentAccess>;
 
 const pendingPairingCodeIssue = Atom.family((_environmentId: EnvironmentId) => Atom.make(false));
+
+function allowsPairingCodes(config: Pick<ServerConfig, "managedPolicy"> | null): boolean {
+  return (
+    config !== null && managedCapabilityDenial(config.managedPolicy, "remoteClients") === undefined
+  );
+}
 
 /** A code issued from this view; the credential lives only in this state. */
 interface IssuedPairingCode {
@@ -77,8 +84,7 @@ export function PairingCodeIssuer(props: {
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const session = useAtomValue(sessionStateAtom);
-  const policyAllows =
-    managedCapabilityDenial(useAtomValue(configAtom)?.managedPolicy, "remoteClients") === undefined;
+  const policyAllows = allowsPairingCodes(useAtomValue(configAtom));
   // Failures stay off the console because the cause can carry request details.
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
@@ -97,8 +103,7 @@ export function PairingCodeIssuer(props: {
   );
   const [state, setState] = useState<IssuerState>(CLOSED);
   const choices = policyAllows ? pairingCodeChoices(session) : [];
-  const readPolicyAllows = () =>
-    managedCapabilityDenial(registry.get(configAtom)?.managedPolicy, "remoteClients") === undefined;
+  const readPolicyAllows = () => allowsPairingCodes(registry.get(configAtom));
 
   const issued = state.kind === "issued" ? state.code : null;
   const subscribeExpiry = (onChange: () => void) => {
@@ -147,49 +152,51 @@ export function PairingCodeIssuer(props: {
 
   const create = (choice: PairingCodeChoice, started: number) => {
     if (started !== attempt.current || registry.get(pending) || !isOnListRoute()) return;
+    const transport = access.transport;
+    if (transport === null) return;
     const latest = registry.get(sessionStateAtom);
     if (latest._tag !== "Success" || !readPolicyAllows()) return;
     const offered = pairingCodeChoices(latest).find((option) => option.access === choice.access);
     if (!samePairingCodeChoice(offered, choice)) return;
-    const transport = access.transport;
     // Keep the claim while the request runs, even if this view closes.
     const release = registry.mount(pending);
     registry.set(pending, true);
-    void createPairingCredential({ environmentId, input: { scopes: choice.scopes } }).then(
-      (outcome) => {
-        registry.set(pending, false);
-        release();
-        const current = registry.get(sessionStateAtom);
-        if (
-          started !== attempt.current ||
-          !isOnListRoute() ||
-          !readPolicyAllows() ||
-          current._tag !== "Success" ||
-          current.waiting ||
-          current.value !== latest.value
-        ) {
-          return;
-        }
-        if (outcome._tag === "Success") {
-          setState({
-            kind: "issued",
-            code: {
-              attempt: ++attempt.current,
-              id: outcome.value.id,
-              credential: outcome.value.credential,
-              access: choice.access,
-              expiresAtMs: DateTime.toEpochMillis(outcome.value.expiresAt),
-              transport,
-              grant: latest.value,
-              listed: false,
-              copied: null,
-            },
-          });
-        } else if (!isAtomCommandInterrupted(outcome)) {
-          Dialog.alert("Could not create a pairing code", "Check the list and try again.");
-        }
-      },
-    );
+    void createPairingCredential({
+      environmentId,
+      input: { transport, scopes: choice.scopes },
+    }).then((outcome) => {
+      registry.set(pending, false);
+      release();
+      const current = registry.get(sessionStateAtom);
+      if (
+        started !== attempt.current ||
+        !isOnListRoute() ||
+        !readPolicyAllows() ||
+        current._tag !== "Success" ||
+        current.waiting ||
+        current.value !== latest.value
+      ) {
+        return;
+      }
+      if (outcome._tag === "Success") {
+        setState({
+          kind: "issued",
+          code: {
+            attempt: ++attempt.current,
+            id: outcome.value.id,
+            credential: outcome.value.credential,
+            access: choice.access,
+            expiresAtMs: DateTime.toEpochMillis(outcome.value.expiresAt),
+            transport,
+            grant: latest.value,
+            listed: false,
+            copied: null,
+          },
+        });
+      } else if (!isAtomCommandInterrupted(outcome)) {
+        Dialog.alert("Could not create a pairing code", "Check the list and try again.");
+      }
+    });
   };
 
   const copy = async (code: IssuedPairingCode) => {
@@ -212,7 +219,9 @@ export function PairingCodeIssuer(props: {
       close();
       return;
     }
-    const copied = await Clipboard.setStringAsync(code.credential).catch(() => false);
+    const copied = await Clipboard.setStringAsync(code.credential, {
+      android: { isSensitive: true },
+    }).catch(() => false);
     setState((current) =>
       current.kind === "issued" && current.code.id === code.id
         ? { kind: "issued", code: { ...current.code, copied: copied ? "copied" : "failed" } }
