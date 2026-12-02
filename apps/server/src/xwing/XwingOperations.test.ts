@@ -361,6 +361,40 @@ fi
   );
 
   it.effect.skipIf(windowsHost)(
+    "restores with dependencies and reports a failed install while the environment is active",
+    () =>
+      Effect.gen(function* () {
+        const entry = (status: string) =>
+          `{"kind":"environment","id":"${ID}","status":"${status}","path":"${ROOT}"}\n`;
+        const installFailure = { out: `${ROOT}\n`, err: "pnpm install: token=hunter2\n", code: 1 };
+        const partial = yield* withFakeXwing([
+          { out: entry("archived") },
+          installFailure,
+          { out: entry("active") },
+        ]);
+        const failed = yield* withFakeXwing([
+          { out: entry("archived") },
+          { err: "error: restore: disk full\n", code: 1 },
+          { out: entry("archived") },
+        ]);
+
+        const restored = yield* partial.service.restore({ id: ID });
+        expect(yield* partial.argv(2)).toEqual(["env", "restore", "--session", ID, "--install"]);
+        expect(restored).toEqual({
+          environmentId: ID,
+          outcome: "restored",
+          rootPath: ROOT,
+          installFailed: true,
+        });
+        expect(JSON.stringify(restored)).not.toContain("hunter2");
+        expect(yield* Effect.flip(failed.service.restore({ id: ID }))).toMatchObject({
+          operation: "restore",
+          category: "failed",
+        });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "treats an unreadable hold list as a failure, not as no holds",
     () =>
       Effect.gen(function* () {
@@ -449,9 +483,10 @@ const withRealXwing = Effect.fn("test.withRealXwing")(function* (binary: string)
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
-  const root = yield* fileSystem.makeTempDirectoryScoped({
-    prefix: "t3-xwing-real-",
-  });
+  // Xwing refuses paths through a symlink, and macOS's temp directory sits under /var.
+  const root = yield* fileSystem.realPath(
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-real-" }),
+  );
   const home = path.join(root, "home");
   yield* fileSystem.makeDirectory(home);
   yield* fileSystem.writeFileString(path.join(root, "config.yaml"), "repositories: {}\n");
