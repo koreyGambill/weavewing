@@ -3309,8 +3309,13 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
+  // The pending handoff's choice sits at the end; a reader scrolled away learns of it here.
   const scrollToEndSummary =
-    [childInputNow?.waitingLabel ?? null, queuedRunCount === 0 ? null : `${queuedRunCount} queued`]
+    [
+      pendingHandoff === null ? null : "Context handoff pending",
+      childInputNow?.waitingLabel ?? null,
+      queuedRunCount === 0 ? null : `${queuedRunCount} queued`,
+    ]
       .filter((part) => part !== null)
       .join(" · ") || null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
