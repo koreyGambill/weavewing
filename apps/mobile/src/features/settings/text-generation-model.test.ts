@@ -157,11 +157,38 @@ describe("text generation model choices", () => {
     expect(choices(targetFor({}))).toEqual([]);
     expect(choices(targetFor({ workspaceSnapshots: [pending] }))).toEqual([]);
     expect(
-      choices(targetFor({ workspaceSnapshots: [{ ...pending, modelsPending: false }] })),
+      choices(
+        targetFor({
+          workspaceSnapshots: [{ ...pending, modelsPending: false, slashCommandsPending: true }],
+        }),
+      ),
     ).toEqual(["opencode:checkout-model"]);
-    expect(choices(targetFor({ workspaceSnapshots: [{ cwd: workspaceRoot }] }))).toEqual([
-      "opencode:machine-model",
-    ]);
+    const scan = {
+      cwd: workspaceRoot,
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      slashCommands: [],
+      skills: [],
+    };
+    const settled = scoped(targetFor({ workspaceSnapshots: [scan] }));
+    const [option] = textGenerationModelChoices(settled, catalog(settled));
+    expect(option?.key).toBe("opencode:machine-model");
+    if (option === undefined) throw new Error("Machine model missing after checkout discovery");
+
+    const failed = targetFor({ workspaceSnapshots: [{ ...scan, slashCommandsPending: true }] });
+    const targets = scoped(failed);
+    const targetsKey = `${firstId}:${project}`;
+    expect.soft(choices(failed)).toEqual([]);
+    expect(
+      planTextGenerationModelSave({
+        targets,
+        catalog: catalog(targets),
+        targetsKey,
+        openedTargetsKey: targetsKey,
+        projectSelected: true,
+        pick: { kind: "model", option },
+        canWrite: () => true,
+      }),
+    ).toHaveProperty("error");
   });
 
   it("offers only models every selected environment lists on the same instance and driver", () => {

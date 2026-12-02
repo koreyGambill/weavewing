@@ -53,7 +53,12 @@ export type TextGenerationModelState =
 
 function hasCheckoutModelCatalog(provider: ServerProvider, cwd: string): boolean {
   const snapshot = provider.workspaceSnapshots?.find((entry) => entry.cwd === cwd);
-  return snapshot !== undefined && snapshot.modelsPending !== true;
+  // Failed scans return a commands-pending placeholder with no checkout models.
+  return (
+    snapshot !== undefined &&
+    snapshot.modelsPending !== true &&
+    (snapshot.models !== undefined || snapshot.slashCommandsPending !== true)
+  );
 }
 
 /** OpenCode can discover models per checkout. Scan only eligible instances on on-demand hosts. */
