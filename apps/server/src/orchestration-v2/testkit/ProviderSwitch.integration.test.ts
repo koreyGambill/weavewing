@@ -1241,6 +1241,34 @@ describe("context carry on a provider switch", () => {
       }),
   );
 
+  it.live.each([
+    { mode: "whole" },
+    { mode: "messages" },
+    { mode: "recent", tokens: 8_000 },
+  ] as const)(
+    "fails the turn with a visible error when not even the handoff's description fits: $mode",
+    (carry) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `envelope-only-${carry.mode}`,
+          // Leaves about 100 tokens, less than the handoff's own description.
+          codexWindow: 300,
+          sends: [carry],
+        });
+        const switched = latestRunOf(result.projection);
+        assert.equal(switched.status, "failed");
+        assert.lengthOf(result.codexTurns, 0);
+        const error = result.projection.turnItems.find(
+          (item) => item.runId === switched.id && item.type === "error",
+        );
+        assert.equal(error?.type, "error");
+        assert.include(
+          error?.type === "error" ? error.failure.message : "",
+          "too little context for a provider handoff",
+        );
+      }),
+  );
+
   it.live("hands a fell-back switch's turn to the provider after it", () =>
     Effect.gen(function* () {
       const result = yield* runCarry({
