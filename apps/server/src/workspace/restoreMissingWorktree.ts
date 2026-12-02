@@ -73,7 +73,9 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   const checkouts = yield* Effect.serviceOption(
     DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
   );
-  const holds = yield* Effect.serviceOption(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds);
+  const holds = yield* Effect.serviceOption(
+    DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds,
+  );
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
   // An empty folder, only directly inside the No project's own root, lets the thread run again.

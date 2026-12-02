@@ -197,15 +197,15 @@ const makeXwing = Effect.gen(function* () {
         }),
         Layer.mock(XwingEnvironments.XwingEnvironments)({
           list: () =>
-            Effect.sync(
-              () => [...state.statuses].map(([id, status]) => ({ id, status })) as never,
-            ),
+            Effect.sync(() => [...state.statuses].map(([id, status]) => ({ id, status })) as never),
         }),
         Layer.mock(XwingOperations.XwingOperations)({
           listHolds: ({ id, owner }) =>
             Effect.sync(() =>
               state.holds
-                .filter((hold) => (id ?? hold.id) === hold.id && (owner ?? hold.owner) === hold.owner)
+                .filter(
+                  (hold) => (id ?? hold.id) === hold.id && (owner ?? hold.owner) === hold.owner,
+                )
                 .map(listed),
             ),
           registerHold: (input) =>
@@ -445,9 +445,7 @@ it.effect(
         const settled = yield* boundThread("follow-settled", A);
         yield* settle(settled, "follow-settled");
         xwing.state.holds.push({ id: A, owner, key: DevelopmentEnvironmentHolds.holdKey(settled) });
-        const follow = yield* holds
-          .follow(orchestrator.streamDomainEvents)
-          .pipe(Effect.forkChild);
+        const follow = yield* holds.follow(orchestrator.streamDomainEvents).pipe(Effect.forkChild);
         const next = Queue.take(xwing.calls);
 
         // Upgrade: the first pass releases a settled thread's hold.

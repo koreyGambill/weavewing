@@ -648,7 +648,11 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         const first = yield* service.prepareLaunch(launchOn("retry-1", "feature/retry"));
         assert.equal(first.newBranch?.name, "feature/retry");
         assert.equal(first.newBranch?.tip, repository.localHead);
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId, newBranch: first.newBranch });
+        yield* service.discardLaunch({
+          xwingEnvironmentId: ID,
+          holdThreadId,
+          newBranch: first.newBranch,
+        });
         assert.isNull(branchTip("feature/retry"));
 
         // The same name works again, and a branch that gained commits is kept.
@@ -674,7 +678,11 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         // A branch still checked out somewhere is kept.
         const inUse = yield* service.prepareLaunch(launchOn("retry-3", "feature/in-use"));
         removeOnDelete = [];
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId, newBranch: inUse.newBranch });
+        yield* service.discardLaunch({
+          xwingEnvironmentId: ID,
+          holdThreadId,
+          newBranch: inUse.newBranch,
+        });
         assert.equal(branchTip("feature/in-use"), repository.localHead);
 
         // A commit made while Xwing attached the branch keeps it.
@@ -684,7 +692,11 @@ describe("DevelopmentEnvironmentLifecycle", () => {
         assert.equal(hooked.newBranch?.tip, repository.localHead);
         const committed = branchTip("feature/hooked");
         assert.notEqual(committed, repository.localHead);
-        yield* service.discardLaunch({ xwingEnvironmentId: ID, holdThreadId, newBranch: hooked.newBranch });
+        yield* service.discardLaunch({
+          xwingEnvironmentId: ID,
+          holdThreadId,
+          newBranch: hooked.newBranch,
+        });
         assert.equal(branchTip("feature/hooked"), committed);
 
         // A ref base can resolve differently inside Xwing, so its new branch is never reported,
@@ -898,10 +910,7 @@ describe("DevelopmentEnvironmentLifecycle", () => {
       assert.isFalse(xwing.state.deleted);
       assert.deepEqual(
         xwing.state.holds.map((held) => held.key),
-        [
-          DevelopmentEnvironmentHolds.holdKey("idle"),
-          DevelopmentEnvironmentHolds.holdKey("newer"),
-        ],
+        [DevelopmentEnvironmentHolds.holdKey("idle"), DevelopmentEnvironmentHolds.holdKey("newer")],
       );
       assert.notInclude(xwing.state.calls.join("\n"), "release");
     }).pipe(

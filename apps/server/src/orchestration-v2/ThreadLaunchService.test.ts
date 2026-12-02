@@ -1532,12 +1532,7 @@ it.effect.each(["named", "worktreeProvider"] as const)(
         [...new Set(intake.holds.map((hold) => `${hold.id} ${hold.key}`))].map((hold) =>
           hold.split(" "),
         ),
-        [
-          [
-            "0123abcd",
-            DevelopmentEnvironmentHolds.holdKey("thread:launch:xwing-request"),
-          ],
-        ],
+        [["0123abcd", DevelopmentEnvironmentHolds.holdKey("thread:launch:xwing-request")]],
       );
       const projection = yield* preparationSettled(launched.threadId);
       assert.equal(projection.runs[0]?.status, "starting");
