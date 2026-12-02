@@ -8422,7 +8422,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             runtimeMode,
           });
         }
-        assert.deepEqual(harness.permissionModeChanges, expected);
+        assert.deepEqual(harness.permissionModeChanges, [...expected]);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
