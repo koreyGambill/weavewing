@@ -3459,11 +3459,20 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.live.each(["steer", "auto"] as const)(
-    "queues a %s send that picks another provider and keeps it off the running command's turn",
-    (deliveryIntent) =>
+  it.live.each([
+    { label: "steered send", deliveryIntent: "steer", restartOnly: false },
+    { label: "automatic send", deliveryIntent: "auto", restartOnly: false },
+    // A provider that can only restart its turn turns an automatic send into a restart.
+    {
+      label: "automatic send to a restart-only provider",
+      deliveryIntent: "auto",
+      restartOnly: true,
+    },
+  ] as const)(
+    "queues every $label that picks another provider and keeps it off the running command's turn",
+    ({ deliveryIntent, restartOnly }) =>
       Effect.gen(function* () {
-        const key = `switch-during-run-${deliveryIntent}`;
+        const key = `switch-during-run-${deliveryIntent}${restartOnly ? "-restart-only" : ""}`;
         const cwd = yield* checkpointWorkspace(key);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const started = yield* Deferred.make<void>();
@@ -3474,7 +3483,16 @@ describe("orchestration v2 provider switching", () => {
           makeTestAdapter({
             instanceId: CODEX_MODEL_SELECTION.instanceId,
             driver: CODEX_DRIVER,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: restartOnly
+              ? {
+                  ...CodexProviderCapabilitiesV2,
+                  turns: {
+                    ...CodexProviderCapabilitiesV2.turns,
+                    supportsActiveSteering: false,
+                    supportsQueuedMessages: false,
+                  },
+                }
+              : CodexProviderCapabilitiesV2,
             modelSelection: CODEX_MODEL_SELECTION,
             responseByRunOrdinal: { 1: "Benchmark finished on Codex" },
             capturedTurns,
