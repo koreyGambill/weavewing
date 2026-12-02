@@ -260,6 +260,10 @@ export const XwingEnvironmentPullRepository = Schema.Union([
     renamedFrom: Schema.optionalKey(Schema.String),
     /** Whether uncommitted edits came along and are uncommitted here too. */
     uncommittedEdits: Schema.Boolean,
+    /** The repository, its branch on the linked machine and the commit that landed. */
+    repositoryKey: Schema.optionalKey(Schema.String),
+    sourceBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    tip: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     name: Schema.String,

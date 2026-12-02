@@ -1798,6 +1798,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
                 branch: "fold-interim-text",
                 worktreePath: landedAt,
                 uncommittedEdits: true,
+                repositoryKey: "example.com/acme/app",
+                sourceBranch: "fold-interim-text",
+                // The snapshot of the uncommitted edit, made on top of the unpushed commit.
+                tip: yield* git(
+                  siblings.busy,
+                  "rev-parse",
+                  "refs/t3/handoff/xwing-pull%3A0970abcd%3Aweavewing",
+                ),
               },
             ],
           },

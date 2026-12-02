@@ -60,6 +60,9 @@ const SHA256 = /^[0-9a-f]{64}$/;
 /** Where one repository of a pull lands, decided once so every retry rebuilds the same thing. */
 const PlannedRepository = Schema.Struct({
   tip: Schema.String,
+  /** The linked machine's branch and whether edits came; absent in plans saved before them. */
+  sourceBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  snapshot: Schema.optionalKey(Schema.Boolean),
   projectId: ProjectId,
   branch: Schema.String,
   commit: Schema.String,
@@ -653,6 +656,20 @@ const make = Effect.gen(function* () {
       local: LocalRepository,
     ) {
       let plan = planned.get(identity);
+      // A plan answers only for the work it was made from.
+      const samePlan =
+        plan !== undefined &&
+        plan.tip === workspace.tip &&
+        plan.projectId === local.projectId &&
+        (plan.sourceBranch === undefined || plan.sourceBranch === workspace.branch) &&
+        (plan.snapshot === undefined || plan.snapshot === workspace.snapshot);
+      if (plan?.landed === true && !samePlan) {
+        return {
+          name,
+          status: "failed",
+          reason: `Its work changed on ${label} after an earlier attempt checked it out here, so that checkout was left as it is. Pull again to copy the newer work.`,
+        } satisfies XwingEnvironmentPullRepository;
+      }
       if (plan?.landed === true) {
         const earlierCheckout =
           environmentId === null ? undefined : yield* checkoutIn(environmentId, local);
@@ -666,7 +683,7 @@ const make = Effect.gen(function* () {
         }
         noteEnvironment(earlierCheckout.environment);
         if (yield* holdsPlan(earlierCheckout.root, plan)) {
-          return pulledFrom(name, plan, earlierCheckout.root);
+          return pulledFrom(name, identity, plan, earlierCheckout.root);
         }
         return {
           name,
@@ -674,7 +691,7 @@ const make = Effect.gen(function* () {
           reason: `It landed at ${earlierCheckout.root} earlier but has changed since, so this pull left it as it is.`,
         } satisfies XwingEnvironmentPullRepository;
       }
-      if (plan === undefined || plan.tip !== workspace.tip || plan.projectId !== local.projectId) {
+      if (plan === undefined || !samePlan) {
         const bundle = yield* workspace.bundle;
         const imported = yield* transfer.import({
           repositoryPath: local.topLevel,
@@ -687,6 +704,8 @@ const make = Effect.gen(function* () {
         });
         plan = {
           tip: workspace.tip,
+          sourceBranch: workspace.branch,
+          snapshot: workspace.snapshot,
           projectId: local.projectId,
           branch: imported.checkout.branch,
           commit: imported.commit,
@@ -752,7 +771,7 @@ const make = Effect.gen(function* () {
       }
       planned.set(identity, { ...plan, landed: true });
       yield* save(false);
-      return pulledFrom(name, plan, root);
+      return pulledFrom(name, identity, plan, root);
     });
 
     const identities = new Map<string, Array<string>>();
@@ -965,7 +984,12 @@ const make = Effect.gen(function* () {
   return XwingEnvironmentPull.of({ pull, capture, collect, land });
 });
 
-const pulledFrom = (name: string, plan: PlannedRepository, worktreePath: string) =>
+const pulledFrom = (
+  name: string,
+  repositoryKey: string,
+  plan: PlannedRepository,
+  worktreePath: string,
+) =>
   ({
     name,
     status: "pulled",
@@ -974,6 +998,9 @@ const pulledFrom = (name: string, plan: PlannedRepository, worktreePath: string)
     worktreePath,
     ...(plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom }),
     uncommittedEdits: plan.restoreSnapshot !== null,
+    repositoryKey,
+    ...(plan.sourceBranch !== undefined && { sourceBranch: plan.sourceBranch }),
+    tip: plan.tip,
   }) satisfies XwingEnvironmentPullRepository;
 
 export const layer = Layer.effect(XwingEnvironmentPull, make);

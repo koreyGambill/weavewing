@@ -550,8 +550,11 @@ const siblingKey = (sibling: ThreadHandoffSibling) =>
 const landedWhole = (result: XwingEnvironmentPullResult) =>
   result.repositories.every((repository) => repository.status === "pulled");
 
-/** The sent sibling repositories a destination's receipt does not report as landed. */
-function siblingsNotLanded(
+/**
+ * The sent sibling repositories a destination's receipt does not report as landed, each matched
+ * by its repository, branch and commits, never by its display name.
+ */
+export function siblingsNotLanded(
   sent: ReadonlyArray<ThreadHandoffSibling>,
   landed: ReadonlyArray<XwingEnvironmentPullResult>,
 ) {
@@ -561,7 +564,12 @@ function siblingsNotLanded(
     );
     return sibling.repositories.flatMap((repository) =>
       result?.repositories.some(
-        (entry) => entry.status === "pulled" && entry.name === peerText(repository.name),
+        (entry) =>
+          entry.status === "pulled" &&
+          entry.repositoryKey === repository.repositoryKey &&
+          entry.sourceBranch === repository.branch &&
+          entry.tip === repository.tip &&
+          entry.uncommittedEdits === repository.snapshot,
       ) === true
         ? []
         : [`${sibling.number ?? sibling.xwingEnvironmentId}/${peerText(repository.name)}`],

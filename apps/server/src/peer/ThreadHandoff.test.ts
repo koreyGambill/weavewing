@@ -31,6 +31,7 @@ import {
   SourceControlRepositoryError,
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
+  XwingEnvironmentId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
@@ -317,6 +318,61 @@ const layerFor = (options?: {
       ),
     ),
   );
+
+it("counts a sibling repository landed only for its own repository and commits", () => {
+  const blob = { blobId: "b", sizeBytes: 1, sha256: "s" };
+  const repository = (repositoryKey: string, tip: string) => ({
+    name: "app",
+    repositoryKey,
+    tip,
+    branch: "feature",
+    snapshot: false,
+    bundle: blob,
+  });
+  const environmentId = XwingEnvironmentId.make("0970abcd");
+  const sent = [
+    {
+      xwingEnvironmentId: environmentId,
+      number: 970,
+      name: "fold",
+      // Two repositories that share a display name, one sent with newer work.
+      repositories: [
+        repository("example.com/acme/app", "2".repeat(40)),
+        repository("example.com/acme/fork", "3".repeat(40)),
+      ],
+    },
+  ];
+  const pulled = (repositoryKey: string, tip: string) => ({
+    name: "app",
+    status: "pulled" as const,
+    projectId: project.id,
+    branch: "feature",
+    worktreePath: "/home/user/.xwing/envs/40/app",
+    uncommittedEdits: false,
+    repositoryKey,
+    sourceBranch: "feature",
+    tip,
+  });
+  const landed = [
+    {
+      source: { xwingEnvironmentId: environmentId, number: 970, name: "fold" },
+      // An earlier copy of the first repository, and nothing of the second.
+      repositories: [pulled("example.com/acme/app", "1".repeat(40))],
+    },
+  ];
+  expect(ThreadHandoff.siblingsNotLanded(sent, landed)).toEqual(["970/app", "970/app"]);
+  expect(
+    ThreadHandoff.siblingsNotLanded(sent, [
+      {
+        ...landed[0]!,
+        repositories: [
+          pulled("example.com/acme/app", "2".repeat(40)),
+          pulled("example.com/acme/fork", "3".repeat(40)),
+        ],
+      },
+    ]),
+  ).toEqual([]);
+});
 
 it.effect("imports portable dialogue once and fences retries to the sending link", () =>
   Effect.gen(function* () {
