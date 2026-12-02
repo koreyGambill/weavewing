@@ -1,3 +1,4 @@
+import { isAbsoluteProjectPath } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope, type ProjectIconOverride } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -60,12 +61,23 @@ export function useProjectGroupUpdate() {
       // Access can be revoked between writes.
       const revoked = checkProjectAccess([member], failureTitle);
       if (revoked) return revoked;
+      const patch = typeof input === "function" ? input(member) : input;
+      // Never fan out an absolute favicon path to another machine's project record.
+      const safePatch =
+        typeof input !== "function" &&
+        members.length > 1 &&
+        typeof patch.faviconPath === "string" &&
+        isAbsoluteProjectPath(patch.faviconPath) &&
+        member.environmentId !== members[0]?.environmentId
+          ? (({ faviconPath: _drop, ...rest }) => rest)(patch)
+          : patch;
+      if (Object.keys(safePatch).length === 0) continue;
       const result = mapAtomCommandResult(
         await updateProject({
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
-            ...(typeof input === "function" ? input(member) : input),
+            ...safePatch,
           },
         }),
         () => undefined,

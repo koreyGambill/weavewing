@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/project-picker";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import {
+  deriveEnvironmentHomeDirectory,
   findProjectByPath,
   getBrowseDirectoryPath,
   getBrowseLeafPathSegment,
@@ -19,6 +20,10 @@ import {
   inferProjectTitleFromPath,
   isScratchProject,
 } from "@t3tools/client-runtime/state/projects";
+import {
+  selectProjectGroupingSettings,
+  type ProjectGroupIcon,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
@@ -42,8 +47,14 @@ import {
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  buildSidebarProjectPickerEntries,
+  buildSidebarProjectSnapshots,
+  type SidebarProjectSnapshot,
+} from "~/sidebarProjectGrouping";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { cn, newProjectId } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -93,6 +104,8 @@ interface PickerItem {
   readonly label: string;
   readonly section?: string | undefined;
   readonly project?: EnvironmentProject | undefined;
+  readonly group?: SidebarProjectSnapshot | undefined;
+  readonly icon?: ProjectGroupIcon | undefined;
   readonly environmentId?: EnvironmentId;
   readonly path?: string;
   readonly activity?: number;
@@ -201,28 +214,47 @@ export function DraftProjectPicker({
     activity.set(key, Math.max(activity.get(key) ?? 0, Date.parse(thread.updatedAt) || 0));
   }
   const configs = new Map(environments.map((env) => [env.environmentId, env.serverConfig]));
+  const envLabels = new Map(environments.map((env) => [env.environmentId, env.label]));
   const connectedIds = new Set(connected.map((env) => env.environmentId));
-  const metadata = (open ? projects : [])
-    .filter(
-      (project) =>
-        !project.archivedAt &&
-        !isScratchProject(project, configs.get(project.environmentId)?.scratchWorkspaceRoot),
-    )
-    .map((project) => ({
-      key: scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
-      environmentId: project.environmentId,
-      title: project.title,
-      workspaceRoot: project.workspaceRoot,
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const projectGroups = open
+    ? buildSidebarProjectSnapshots({
+        projects: projects.filter(
+          (project) => !isScratchProject(project, configs.get(project.environmentId)),
+        ),
+        settings: groupingSettings,
+        resolveHomeDirectory: (envId) => deriveEnvironmentHomeDirectory(configs.get(envId)),
+        primaryEnvironmentId: environmentId ?? null,
+        resolveEnvironmentLabel: (envId) => envLabels.get(envId) ?? null,
+      })
+    : [];
+  const metadata = buildSidebarProjectPickerEntries({
+    groups: projectGroups,
+    preferredProjectRef: activeProjectRef,
+    preferredEnvironmentId: environmentId ?? null,
+    allowedEnvironmentIds: connectedIds,
+    requirePreferredEnvironment: !allMachines && Boolean(environmentId),
+  }).map(({ group, targetProject: scopedMember }) => {
+    const groupActivity = group.memberProjectRefs.reduce(
+      (latest, ref) => Math.max(latest, activity.get(scopedProjectKey(ref)) ?? 0),
+      0,
+    );
+    return {
+      key: group.projectKey,
+      environmentId: scopedMember.environmentId,
+      title: group.displayName,
+      workspaceRoot: scopedMember.workspaceRoot,
       pathLabel: projectPickerPathLabel(
-        project.workspaceRoot,
-        homeByEnvironment.get(project.environmentId),
+        scopedMember.workspaceRoot,
+        homeByEnvironment.get(scopedMember.environmentId),
       ),
-      pinned: Boolean(project.pinnedAt),
-      activity:
-        activity.get(scopedProjectKey(scopeProjectRef(project.environmentId, project.id))) ?? 0,
-      project,
-    }));
-  const available = metadata.filter((project) => connectedIds.has(project.environmentId));
+      pinned: group.pinned,
+      activity: groupActivity,
+      project: scopedMember,
+      group,
+    };
+  });
+  const available = metadata;
   const scope = allMachines ? null : (environmentId ?? "");
   const ranked = rankPickerProjects(available, scope, query);
   const currentKey = activeProjectRef ? scopedProjectKey(activeProjectRef) : null;
@@ -236,11 +268,15 @@ export function DraftProjectPicker({
     value: entry.key,
     label: entry.title,
     project: entry.project,
+    group: entry.group,
+    icon: entry.group.icon,
     path: entry.workspaceRoot,
     environmentId: entry.environmentId,
     section,
     activity: entry.activity,
-    current: entry.key === currentKey,
+    current:
+      currentKey !== null &&
+      entry.group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === currentKey),
   });
   const items: PickerItem[] = pathMode
     ? folders.listings.flatMap((listing) => {
@@ -453,7 +489,9 @@ export function DraftProjectPicker({
     }
   };
   const selected = activeProjectRef
-    ? (items.find((item) => item.value === scopedProjectKey(activeProjectRef)) ?? null)
+    ? (items.find((item) => item.current) ??
+      items.find((item) => item.value === scopedProjectKey(activeProjectRef)) ??
+      null)
     : null;
   const content = (
     <>
@@ -520,7 +558,7 @@ export function DraftProjectPicker({
                   setQuery(parent);
                 }
               } else if (item?.project && isProjectPinShortcut(event, keybindings)) {
-                const group = {
+                const group = item.group ?? {
                   memberProjects: [
                     {
                       ...item.project,
@@ -579,12 +617,14 @@ export function DraftProjectPicker({
           const machineLabel = item.environmentId
             ? environments.find((env) => env.environmentId === item.environmentId)?.label
             : undefined;
-          const group = item.project
-            ? {
-                memberProjects: [{ ...item.project, environmentLabel: machineLabel ?? null }],
-                pinned: Boolean(item.project.pinnedAt),
-              }
-            : null;
+          const group =
+            item.group ??
+            (item.project
+              ? {
+                  memberProjects: [{ ...item.project, environmentLabel: machineLabel ?? null }],
+                  pinned: Boolean(item.project.pinnedAt),
+                }
+              : null);
           const projectRow = !pathMode && item.project !== undefined;
           return (
             <div key={item.value}>
@@ -605,6 +645,8 @@ export function DraftProjectPicker({
               >
                 {pathMode ? (
                   <FolderOpenIcon className="size-4 shrink-0" />
+                ) : item.icon ? (
+                  <ProjectFavicon project={item.icon} className="size-4 shrink-0" />
                 ) : item.project ? (
                   <ProjectFavicon project={item.project} className="size-4 shrink-0" />
                 ) : null}

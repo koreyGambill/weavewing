@@ -11,7 +11,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -32,6 +32,7 @@ import { DelegateRoleChip } from "./DelegateRoleChip";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
+import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
@@ -106,9 +107,14 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenSideChat,
 }: ChatHeaderProps) {
   const activeProjectServerConfig = useServerConfigs().get(activeThreadEnvironmentId);
-  const activeProjectName = activeProject?.isScratch
-    ? scratchProjectLabel(activeProject, activeProjectServerConfig)
-    : activeProject?.title;
+  const activeProjectPresentation = useProjectPresentation(
+    activeProject ? scopeProjectRef(activeProject.environmentId, activeProject.id) : null,
+  );
+  const activeProjectName =
+    activeProjectPresentation?.label ??
+    (activeProject?.isScratch
+      ? scratchProjectLabel(activeProject, activeProjectServerConfig)
+      : activeProject?.title);
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -340,7 +346,10 @@ export const ChatHeader = memo(function ChatHeader({
                     />
                   }
                 >
-                  <ProjectFavicon project={activeProject} className="size-3.5" />
+                  <ProjectFavicon
+                    project={activeProjectPresentation?.icon ?? activeProject}
+                    className="size-3.5"
+                  />
                   <MiddleTruncate
                     data-slot="workspace-breadcrumb-text"
                     value={activeProjectName ?? ""}

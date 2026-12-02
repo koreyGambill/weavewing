@@ -41,6 +41,8 @@ import {
   type PullRequestHostAvailability,
 } from "./pullRequestProjectAssignment.logic";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
+import { useProjectPresentationByRef } from "~/hooks/useSidebarProjectGroups";
+import { applyProjectGroupPresentation } from "~/sidebarProjectGrouping";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
@@ -70,6 +72,7 @@ export function usePullRequestScope(
 ) {
   const { environments } = useEnvironments();
   const allProjects = useProjects();
+  const presentedProjectByKey = useProjectPresentationByRef();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
   const capableEnvironments = environments
     .filter((environment) => environment.serverConfig !== null)
@@ -95,7 +98,17 @@ export function usePullRequestScope(
   );
   const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
-  const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
+  const presentedFilterProjects = projects.map((project) =>
+    applyProjectGroupPresentation(
+      project,
+      presentedProjectByKey.get(`${project.environmentId}:${project.id}`),
+    ),
+  );
+  const scopedProjects = pullRequestFilterProjects(
+    presentedFilterProjects,
+    environmentLabels,
+    scopedProject,
+  );
 
   const selectedHost = search.selectedHost ?? search.host;
   // A named server still connecting is kept named rather than falling back: falling back while it

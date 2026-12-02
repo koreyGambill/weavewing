@@ -20,6 +20,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
+import { resolveFaviconPathForMember } from "@t3tools/client-runtime/state/projects";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
@@ -710,7 +711,19 @@ function ProjectDetail({
         {...(pickProjectFavicon
           ? { onPickExternal: () => pickProjectFavicon(filePickerProject.workspaceRoot) }
           : {})}
-        onSelect={(path) => void setProjectIcon({ faviconPath: path, projectIcon: null })}
+        onSelect={(path) =>
+          void setProjectIcon((member) => {
+            const resolved = resolveFaviconPathForMember({
+              faviconPath: path,
+              sourceEnvironmentId: filePickerProject.environmentId,
+              sourceWorkspaceRoot: filePickerProject.workspaceRoot,
+              targetEnvironmentId: member.environmentId,
+            });
+            return resolved.include
+              ? { faviconPath: resolved.faviconPath, projectIcon: null }
+              : { projectIcon: null };
+          })
+        }
         open={faviconPickerOpen && canEditGroup}
         projectName={group.displayName}
       />

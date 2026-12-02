@@ -1309,7 +1309,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject !== null &&
     isScratchProject(
       activeProject,
-      environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
+      environmentById.get(activeProject.environmentId)?.serverConfig ?? null,
     );
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,

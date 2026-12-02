@@ -3,6 +3,7 @@ import type { ThreadContextRecord, ProjectId, EnvironmentId, ThreadId } from "@t
 import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 
+import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
@@ -44,7 +45,9 @@ export function ThreadContextChip(props: {
 }) {
   const { environmentId, threadId } = props.record;
   const { shell, projectId, title } = useThreadContextMetadata(props.record, props.projectId);
-  const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
+  const projectRef = projectId ? scopeProjectRef(environmentId, projectId) : null;
+  const project = useProject(projectRef);
+  const projectPresentation = useProjectPresentation(projectRef);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -84,7 +87,10 @@ export function ThreadContextChip(props: {
                 className="size-[1em] self-center"
               />
             ) : project ? (
-              <ProjectFavicon project={project} className="size-[1em] self-center" />
+              <ProjectFavicon
+                project={projectPresentation?.icon ?? project}
+                className="size-[1em] self-center"
+              />
             ) : (
               <MessagesSquareIcon />
             )}

@@ -1,5 +1,8 @@
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  deriveEnvironmentHomeDirectory,
+  isScratchProject,
+} from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
@@ -57,16 +60,26 @@ export function useLogicalProjectEnvironments(
           ? activeProject
           : allProjects.find(
               (p) =>
-                p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
+                p.environmentId === environment.environmentId &&
+                isScratchProject(p, environment.serverConfig),
             );
       pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
     }
   } else {
-    const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
+    const resolveHomeDirectory = (environmentId: EnvironmentId) =>
+      deriveEnvironmentHomeDirectory(environmentById.get(environmentId)?.serverConfig);
+    const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings, {
+      resolveHomeDirectory,
+    });
     const seen = new Set<string>();
     for (const p of allProjects) {
       if (seen.has(p.environmentId)) continue;
-      if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
+      if (
+        deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings, {
+          resolveHomeDirectory,
+        }) !== logicalKey
+      )
+        continue;
       seen.add(p.environmentId);
       pushEnvironment(p.environmentId, p.id);
     }

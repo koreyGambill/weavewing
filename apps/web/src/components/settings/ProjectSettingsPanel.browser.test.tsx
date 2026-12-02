@@ -674,12 +674,12 @@ describe("project settings scope", () => {
     ];
     await using screen = await mountSettings({ machine: primaryId });
 
-    await expect.element(page.getByRole("button", { name: /^Shared repo/ })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^shared-repo/ })).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: /^Remote only/ }))
       .not.toBeInTheDocument();
 
-    await userEvent.click(page.getByRole("button", { name: /^Shared repo/ }));
+    await userEvent.click(page.getByRole("button", { name: /^shared-repo/ }));
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({
         project: projectKey(),
@@ -771,7 +771,7 @@ describe("project settings scope", () => {
 
     await expect
       .element(page.getByRole("textbox", { name: "Project name" }))
-      .toHaveValue("Shared repo");
+      .toHaveValue("shared-repo");
     expect(screen.router.state.location.search).toEqual({ project: key });
     await expect
       .element(page.getByRole("button", { name: "Environment scope: All environments" }))

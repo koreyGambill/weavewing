@@ -1,3 +1,4 @@
+import { selectProjectGroupIcon } from "@t3tools/client-runtime/state/project-grouping";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 
 import type {
@@ -21,7 +22,16 @@ export function scopeProjectSettingsGroup(
     members.find(
       (member) => member.environmentId === group.environmentId && member.id === group.id,
     ) ?? members[0]!;
-  return { ...group, ...representative, memberProjects: members };
+  const icon = selectProjectGroupIcon(members, group.displayName);
+  return {
+    ...group,
+    ...representative,
+    pinnedAt: representative.pinnedAt ?? null,
+    faviconPath: icon.faviconPath,
+    projectIcon: icon.projectIcon,
+    icon,
+    memberProjects: members,
+  };
 }
 
 export function projectGroupTitleNeedsUpdate(

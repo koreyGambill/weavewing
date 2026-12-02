@@ -5,8 +5,13 @@ import type {
 } from "@t3tools/contracts";
 import {
   buildProjectGroups,
+  buildProjectPresentationByRef,
   derivePhysicalProjectKey,
   resolveScratchProjectScopeKey,
+  resolveVisibleProjectGroupLabels,
+  type HomeDirectoryResolver,
+  type ProjectGroupIcon,
+  type ProjectGroupPresentation,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { Project } from "./types";
@@ -38,6 +43,7 @@ export interface SidebarProjectGroupMember extends Project {
 export interface SidebarProjectSnapshot extends Project {
   projectKey: string;
   displayName: string;
+  icon: ProjectGroupIcon;
   groupedProjectCount: number;
   environmentPresence: EnvironmentPresence;
   allRemoteMembersAreDesktopLocal: boolean;
@@ -46,7 +52,42 @@ export interface SidebarProjectSnapshot extends Project {
   memberProjectRefs: readonly ScopedProjectRef[];
   remoteEnvironmentLabels: readonly string[];
   pinned: boolean;
+  pinnedAt: string | null;
   archived: boolean;
+}
+
+export type PresentedProject = Project & { readonly icon?: ProjectGroupIcon | undefined };
+
+export function buildSidebarProjectPresentationByRef(
+  groups: ReadonlyArray<SidebarProjectSnapshot>,
+): Map<string, ProjectGroupPresentation> {
+  return buildProjectPresentationByRef(
+    groups.map((group) => ({
+      key: group.projectKey,
+      label: group.displayName,
+      icon: group.icon,
+      pinned: group.pinned,
+      pinnedAt: group.pinnedAt,
+      archived: group.archived,
+      memberProjectRefs: group.memberProjectRefs,
+    })),
+  );
+}
+
+/** Projects a raw per-machine project through its logical group's unified presentation. */
+export function applyProjectGroupPresentation(
+  project: Project,
+  presentation: ProjectGroupPresentation | undefined,
+): PresentedProject {
+  if (!presentation) return project;
+  return {
+    ...project,
+    title: presentation.label,
+    faviconPath: presentation.icon.faviconPath,
+    projectIcon: presentation.icon.projectIcon,
+    pinnedAt: presentation.pinnedAt,
+    icon: presentation.icon,
+  };
 }
 
 export function projectGroupsSpanEnvironments(
@@ -65,6 +106,7 @@ export function projectGroupsSpanEnvironments(
 export interface SidebarProjectPickerEntry {
   group: SidebarProjectSnapshot;
   targetProject: SidebarProjectGroupMember;
+  activeMembers: ReadonlyArray<SidebarProjectGroupMember>;
   isPreferred: boolean;
 }
 
@@ -73,6 +115,7 @@ export function getSidebarProjectSettingsKey(
   settings: ProjectGroupingSettings,
   projects: ReadonlyArray<Project>,
   projectRef?: ScopedProjectRef,
+  resolveHomeDirectory?: HomeDirectoryResolver,
 ): string {
   if (!group.isScratch) return group.projectKey;
   const project =
@@ -83,9 +126,12 @@ export function getSidebarProjectSettingsKey(
     group.memberProjects.find((member) => member.environmentId === projectRef?.environmentId) ??
     group;
   return (
-    buildPhysicalToLogicalProjectKeyMap({ projects, settings, primaryEnvironmentId: null }).get(
-      derivePhysicalProjectKey(project),
-    ) ?? group.projectKey
+    buildPhysicalToLogicalProjectKeyMap({
+      projects,
+      settings,
+      primaryEnvironmentId: null,
+      ...(resolveHomeDirectory ? { resolveHomeDirectory } : {}),
+    }).get(derivePhysicalProjectKey(project)) ?? group.projectKey
   );
 }
 
@@ -122,12 +168,14 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
   primaryEnvironmentId: EnvironmentId | null;
+  resolveHomeDirectory?: HomeDirectoryResolver;
 }): Map<string, string> {
   const mapping = new Map<string, string>();
   const groups = buildProjectGroups({
     projects: input.projects,
     settings: input.settings,
     preferredEnvironmentId: input.primaryEnvironmentId,
+    ...(input.resolveHomeDirectory ? { resolveHomeDirectory: input.resolveHomeDirectory } : {}),
   });
   for (const group of groups) {
     for (const member of group.members) {
@@ -142,6 +190,7 @@ export function buildSidebarProjectSnapshots(input: {
   settings: ProjectGroupingSettings;
   groupScratchProjects?: boolean;
   scratchLabel?: (project: Project) => string | null;
+  resolveHomeDirectory?: HomeDirectoryResolver;
   primaryEnvironmentId: EnvironmentId | null;
   resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
   isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
@@ -151,6 +200,7 @@ export function buildSidebarProjectSnapshots(input: {
     projects: input.projects,
     groupScratchProjects: input.groupScratchProjects ?? false,
     ...(input.scratchLabel ? { scratchLabel: input.scratchLabel } : {}),
+    ...(input.resolveHomeDirectory ? { resolveHomeDirectory: input.resolveHomeDirectory } : {}),
     settings: input.settings,
     preferredEnvironmentId: input.primaryEnvironmentId,
   }).map((group): SidebarProjectSnapshot => {
@@ -192,8 +242,12 @@ export function buildSidebarProjectSnapshots(input: {
 
     return {
       ...representative,
+      faviconPath: group.icon.faviconPath,
+      projectIcon: group.icon.projectIcon,
+      pinnedAt: group.pinnedAt,
       projectKey: group.key,
       displayName: group.label,
+      icon: group.icon,
       groupedProjectCount: members.length,
       environmentPresence:
         hasLocal && hasRemote ? "mixed" : hasRemote ? "remote-only" : "local-only",
@@ -213,9 +267,32 @@ export function buildSidebarProjectPickerEntries(input: {
   preferredProjectRef: ScopedProjectRef | null;
   /** The copy a group targets when the project on screen is not in it. */
   preferredEnvironmentId?: EnvironmentId | null;
+  /** Limits target selection to checkouts on these environments (e.g. connected or in-scope). */
+  allowedEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  /** When true, only select an active checkout on `preferredEnvironmentId`. */
+  requirePreferredEnvironment?: boolean;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
+    if (group.archived) return [];
+    const activeMembers = group.memberProjects.filter(
+      (project) =>
+        project.archivedAt == null &&
+        (input.allowedEnvironmentIds === undefined ||
+          input.allowedEnvironmentIds.has(project.environmentId)),
+    );
+    if (activeMembers.length === 0) return [];
+    if (input.requirePreferredEnvironment) {
+      const scopedTarget = input.preferredEnvironmentId
+        ? activeMembers.find((project) => project.environmentId === input.preferredEnvironmentId)
+        : undefined;
+      if (!scopedTarget) return [];
+      const isPreferred = preferredProjectRef
+        ? scopedTarget.environmentId === preferredProjectRef.environmentId &&
+          scopedTarget.id === preferredProjectRef.projectId
+        : false;
+      return [{ group, targetProject: scopedTarget, activeMembers, isPreferred }];
+    }
     const isPreferred = preferredProjectRef
       ? group.memberProjectRefs.some(
           (projectRef) =>
@@ -224,30 +301,51 @@ export function buildSidebarProjectPickerEntries(input: {
         )
       : false;
     const preferredProject = preferredProjectRef
-      ? (group.memberProjects.find(
+      ? (activeMembers.find(
           (project) =>
             project.environmentId === preferredProjectRef.environmentId &&
             project.id === preferredProjectRef.projectId,
         ) ??
-        group.memberProjects.find(
+        activeMembers.find(
           (project) => project.environmentId === preferredProjectRef.environmentId,
         ))
       : null;
     const targetProject =
       preferredProject ??
-      group.memberProjects.find(
+      activeMembers.find(
         (project) => project.environmentId === (input.preferredEnvironmentId ?? null),
       ) ??
-      group.memberProjects.find(
+      activeMembers.find(
         (project) => project.environmentId === group.environmentId && project.id === group.id,
       ) ??
-      group.memberProjects[0];
+      activeMembers[0];
     if (!targetProject) return [];
 
-    return [{ group, targetProject, isPreferred }];
+    return [{ group, targetProject, activeMembers, isPreferred }];
+  });
+  const visibleLabels = resolveVisibleProjectGroupLabels(
+    entries.map((entry) => ({
+      key: entry.group.projectKey,
+      label: entry.group.displayName,
+      representative: entry.targetProject,
+      members: entry.group.memberProjects,
+      archived: entry.group.archived,
+    })),
+  );
+  const labeledEntries = entries.map((entry, index) => {
+    const displayName = visibleLabels[index] ?? entry.group.displayName;
+    if (displayName === entry.group.displayName) return entry;
+    return {
+      ...entry,
+      group: {
+        ...entry.group,
+        displayName,
+        icon: { ...entry.group.icon, title: displayName },
+      },
+    };
   });
   // The current project leads, even ahead of pinned projects.
-  const preferred = entries.find((entry) => entry.isPreferred);
-  if (!preferred) return entries;
-  return [preferred, ...entries.filter((entry) => entry !== preferred)];
+  const preferred = labeledEntries.find((entry) => entry.isPreferred);
+  if (!preferred) return labeledEntries;
+  return [preferred, ...labeledEntries.filter((entry) => entry !== preferred)];
 }

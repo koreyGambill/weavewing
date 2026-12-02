@@ -40,10 +40,19 @@ function group(
   projectKey: string,
   members: readonly SidebarProjectGroupMember[],
 ): SidebarProjectSnapshot {
+  const firstMember = members[0]!;
   return {
-    ...members[0]!,
+    ...firstMember,
     projectKey,
     displayName: projectKey,
+    icon: {
+      environmentId: firstMember.environmentId,
+      workspaceRoot: firstMember.workspaceRoot,
+      title: projectKey,
+      faviconPath: firstMember.faviconPath ?? null,
+      projectIcon: firstMember.projectIcon ?? null,
+    },
+    pinnedAt: firstMember.pinnedAt ?? null,
     memberProjects: members,
     memberProjectRefs: members.map((project) => ({
       environmentId: project.environmentId,

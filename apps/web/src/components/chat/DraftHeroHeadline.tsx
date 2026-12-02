@@ -3,9 +3,8 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
-import { useScratchProject } from "~/hooks/useScratchProject";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
-import { useProjects } from "~/state/entities";
+import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { TriageDraftHero } from "./TriageDraftHero";
 
@@ -22,12 +21,12 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const projects = useProjects();
+  const serverConfigs = useServerConfigs();
   const { environments } = useEnvironments();
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
-  const { scratchWorkspaceRootFor } = useScratchProject();
   const activeProject =
     activeProjectRef === null
       ? null
@@ -38,7 +37,7 @@ export function DraftHeroHeadline({
         ) ?? null);
   const isScratchDraft =
     activeProject !== null &&
-    isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
+    isScratchProject(activeProject, serverConfigs.get(activeProject.environmentId) ?? null);
 
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(

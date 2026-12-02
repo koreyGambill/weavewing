@@ -1,3 +1,4 @@
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
 import { useClientSettings } from "../../hooks/useSettings";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
@@ -22,6 +23,8 @@ export function useSettingsProjectGroups() {
     settings: { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides },
     scratchLabel: (project) =>
       scratchProjectFolderLabel(project, serverConfigs.get(project.environmentId)),
+    resolveHomeDirectory: (environmentId) =>
+      deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
     primaryEnvironmentId,
     resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
   }).sort((a, b) => a.displayName.localeCompare(b.displayName));

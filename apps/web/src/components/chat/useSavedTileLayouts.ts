@@ -4,6 +4,7 @@ import type {
   SavedTileLayout,
   SavedTileViewNode,
 } from "@t3tools/contracts";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 
 import {
@@ -26,9 +27,11 @@ function readProjectGroupScope(environmentId: EnvironmentId, projectId: ProjectI
   const environments = readEnvironments();
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
   const { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides } = getClientSettings();
+  const configs = new Map(environments.map((entry) => [entry.environmentId, entry.serverConfig]));
   const groups = buildSidebarProjectSnapshots({
     projects: readProjects(),
     settings: { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides },
+    resolveHomeDirectory: (envId) => deriveEnvironmentHomeDirectory(configs.get(envId)),
     primaryEnvironmentId: readPrimaryEnvironmentId(),
     resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
   });

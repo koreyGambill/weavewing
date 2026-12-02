@@ -112,6 +112,8 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  applyProjectGroupPresentation,
+  buildSidebarProjectPresentationByRef,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScopeKeys,
   getSidebarProjectSettingsKey,
@@ -168,7 +170,10 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  deriveEnvironmentHomeDirectory,
+  isScratchProject,
+} from "@t3tools/client-runtime/state/projects";
 import { cn, randomUUID } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -1092,6 +1097,16 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
+  const projectPresentationByKey = buildSidebarProjectPresentationByRef(projectGroups);
+  const presentedProjectByKey = new Map(
+    projects.map((project) => {
+      const key = `${project.environmentId}:${project.id}` as const;
+      return [
+        key,
+        applyProjectGroupPresentation(project, projectPresentationByKey.get(key)),
+      ] as const;
+    }),
+  );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
       group.memberProjects.map(
@@ -1116,6 +1131,7 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    presentedProjectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems,
@@ -1198,6 +1214,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    presentedProjectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems: lookupProjectScopeItems,
@@ -1509,10 +1526,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ) => {
     if (!showProjectEnvironments) return null;
     const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    if (
-      !project ||
-      !isScratchProject(project, serverConfigs.get(thread.environmentId)?.scratchWorkspaceRoot)
-    ) {
+    if (!project || !isScratchProject(project, serverConfigs.get(thread.environmentId))) {
       return null;
     }
     return environmentLabelById.get(thread.environmentId) ?? null;
@@ -1588,6 +1602,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             projectGroupingSettings,
             projects,
             projectRef,
+            (environmentId) => deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
           ),
         },
       });
@@ -4389,7 +4404,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key={threadKey}
                           thread={thread}
                           project={
-                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+                            presentedProjectByKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? null
                           }
                           projectDisplayName={
                             projectDisplayNameByKey.get(
@@ -4629,8 +4646,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               thread.environmentId,
                             )}
                             project={
-                              projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
-                              null
+                              presentedProjectByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              ) ?? null
                             }
                             projectDisplayName={
                               projectDisplayNameByKey.get(
@@ -4666,7 +4684,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const items: ReactNode[] = [
                         <SidebarDraftBlock
                           key="draft-sessions"
-                          projectByKey={projectByKey}
+                          projectByKey={presentedProjectByKey}
                           projectDisplayNameByKey={projectDisplayNameByKey}
                           scopedProjectKeys={scopedProjectKeys}
                           environmentScope={environmentScope}

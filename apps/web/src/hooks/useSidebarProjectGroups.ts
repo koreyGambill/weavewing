@@ -1,9 +1,14 @@
 import { orderItemsByPreferredIds, sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
 import {
+  buildProjectGroups,
+  buildProjectPresentationByRef,
   getProjectOrderKey,
   selectProjectGroupingSettings,
+  type ProjectGroupPresentation,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
 import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import {
@@ -46,9 +51,36 @@ export function useSidebarProjectGroups(options?: { readonly fixedOrder?: boolea
     groupScratchProjects: true,
     scratchLabel: (project) =>
       scratchProjectFolderLabel(project, serverConfigs.get(project.environmentId)),
+    resolveHomeDirectory: (environmentId) =>
+      deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
     settings: groupingSettings,
     primaryEnvironmentId,
     resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
   });
   return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
+}
+
+/** Unified label, icon, and pin presentation per `${environmentId}:${projectId}` across all surfaces. */
+export function useProjectPresentationByRef(): ReadonlyMap<string, ProjectGroupPresentation> {
+  const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const serverConfigs = useServerConfigs();
+  const groups = buildProjectGroups({
+    projects,
+    groupScratchProjects: true,
+    scratchLabel: (project) =>
+      scratchProjectFolderLabel(project, serverConfigs.get(project.environmentId)),
+    resolveHomeDirectory: (environmentId) =>
+      deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
+    settings: groupingSettings,
+  });
+  return buildProjectPresentationByRef(groups);
+}
+
+export function useProjectPresentation(
+  projectRef: ScopedProjectRef | null,
+): ProjectGroupPresentation | null {
+  const byRef = useProjectPresentationByRef();
+  if (projectRef === null) return null;
+  return byRef.get(`${projectRef.environmentId}:${projectRef.projectId}`) ?? null;
 }

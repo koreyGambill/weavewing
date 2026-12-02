@@ -19,7 +19,7 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
-import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
 import { useRef, useState } from "react";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
@@ -92,7 +92,7 @@ export function ArchivedThreadsPanel() {
     const groups = new Map<
       string,
       {
-        readonly project: (typeof archivedProjects)[number];
+        readonly project: ProjectFaviconProject;
         readonly title: string;
         readonly threads: Array<(typeof threads)[number]>;
       }
@@ -106,16 +106,14 @@ export function ArchivedThreadsPanel() {
       }
       if (projectThreads.length > 0) {
         const physicalProjectKey = `${project.environmentId}:${project.id}` as const;
-        const logicalGroup = hasMultipleEnvironments
-          ? logicalGroupsByProjectKey.get(physicalProjectKey)
-          : undefined;
+        const logicalGroup = logicalGroupsByProjectKey.get(physicalProjectKey);
         const groupKey = logicalGroup?.projectKey ?? physicalProjectKey;
         const group = groups.get(groupKey);
         if (group) {
           group.threads.push(...projectThreads);
         } else {
           groups.set(groupKey, {
-            project,
+            project: logicalGroup ?? project,
             title: logicalGroup?.displayName ?? project.title,
             threads: projectThreads,
           });

@@ -1,16 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
 import { rankPickerProjects } from "@t3tools/client-runtime/project-picker";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
 import { rankSearchItems, foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
-import { FolderGit2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useClientSettings } from "../hooks/useSettings";
+import {
+  buildSidebarProjectPickerEntries,
+  buildSidebarProjectSnapshots,
+} from "../sidebarProjectGrouping";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { useProjects } from "../state/entities";
+import { useProjects, useServerConfigs } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { ProjectFavicon } from "./ProjectFavicon";
 import { CommandPaletteContent } from "./CommandPaletteContent";
 import {
   searchTabForKey,
@@ -57,6 +65,22 @@ export function SearchDialog(props: {
     .map((environment) => environment.environmentId);
   const environmentSet = new Set(environmentIds);
   const projects = useProjects();
+  const serverConfigs = useServerConfigs();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const envLabels = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label] as const),
+  );
+  const projectGroups = buildSidebarProjectSnapshots({
+    projects,
+    groupScratchProjects: true,
+    scratchLabel: (project) =>
+      scratchProjectFolderLabel(project, serverConfigs.get(project.environmentId)),
+    resolveHomeDirectory: (environmentId) =>
+      deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
+    settings: groupingSettings,
+    primaryEnvironmentId: preferredEnvironmentId,
+    resolveEnvironmentLabel: (environmentId) => envLabels.get(environmentId) ?? null,
+  });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const threadSearchQuery = tab === "threads" ? query : "";
   const threadSearch = useCommandPaletteThreadItems({
@@ -89,31 +113,38 @@ export function SearchDialog(props: {
       ]
     : titleMatches;
   const rankedProjects = rankPickerProjects(
-    projects
-      .filter((project) => !project.archivedAt && environmentSet.has(project.environmentId))
-      .map((project) => ({
-        key: `${project.environmentId}:${project.id}`,
-        environmentId: project.environmentId,
-        title: project.title,
-        workspaceRoot: project.workspaceRoot,
-        pinned: Boolean(project.pinnedAt),
-        activity: Date.parse(project.updatedAt),
-        project,
-      })),
+    buildSidebarProjectPickerEntries({
+      groups: projectGroups,
+      preferredProjectRef: null,
+      preferredEnvironmentId,
+      allowedEnvironmentIds: environmentSet,
+    }).map(({ group, targetProject, activeMembers }) => ({
+      key: group.projectKey,
+      environmentId: targetProject.environmentId,
+      title: group.displayName,
+      workspaceRoot: targetProject.workspaceRoot,
+      pinned: group.pinned,
+      activity: Math.max(...activeMembers.map((member) => Date.parse(member.updatedAt) || 0)),
+      target: targetProject,
+      activeMembers,
+      group,
+    })),
     allMachines ? null : preferredEnvironmentId,
     query,
   );
-  const projectItems: CommandPaletteActionItem[] = rankedProjects.map(({ project, key }) => ({
-    kind: "action",
-    value: `project:${key}`,
-    title: project.title,
-    description: project.workspaceRoot,
-    searchTerms: [project.title, project.workspaceRoot],
-    icon: <FolderGit2Icon className="size-4" />,
-    run: async () => {
-      await handleNewThread(scopeProjectRef(project.environmentId, project.id));
-    },
-  }));
+  const projectItems: CommandPaletteActionItem[] = rankedProjects.map(
+    ({ group, target, activeMembers, key }) => ({
+      kind: "action",
+      value: `project:${key}`,
+      title: group.displayName,
+      description: target.workspaceRoot,
+      searchTerms: [group.displayName, ...activeMembers.map((member) => member.workspaceRoot)],
+      icon: <ProjectFavicon project={group.icon} className="size-4 shrink-0" />,
+      run: async () => {
+        await handleNewThread(scopeProjectRef(target.environmentId, target.id));
+      },
+    }),
+  );
   const items = tab === "threads" ? threadItems : projectItems;
   const changeQuery = (value: string) => {
     setQuery(value);

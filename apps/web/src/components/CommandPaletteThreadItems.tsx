@@ -117,7 +117,7 @@ function useThreadItems(
   const delegatedUnderParent = useDelegatedUnderParent();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
-  const { projectByKey } = useProjectLookups();
+  const { presentedProjectByKey } = useProjectLookups();
   const { environments } = useEnvironments();
   const activeThread =
     activeEnvironmentId && activeThreadId
@@ -133,7 +133,7 @@ function useThreadItems(
         }
       : {}),
     ...(activeThread ? { activeThread } : {}),
-    projectByKey,
+    projectByKey: presentedProjectByKey,
     icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
     renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
     renderTrailingContent: (thread) => (
@@ -150,7 +150,7 @@ function useThreadItems(
         null;
       return (
         <ThreadCommandSubtitle
-          project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+          project={presentedProjectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
           projectTitle={projectTitle ?? null}
           environmentLabel={
             projectEnvironmentLocationById.get(thread.environmentId)?.label ?? "Remote"

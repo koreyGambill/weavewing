@@ -1,3 +1,4 @@
+import type { ProjectGroupIcon } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   getProjectFaviconResourceKey,
@@ -31,13 +32,15 @@ function DynamicProjectIconFallback() {
 export type ProjectFaviconProject = Pick<
   EnvironmentProject,
   "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon"
->;
+> & {
+  readonly icon?: ProjectGroupIcon | undefined;
+};
 export function ProjectFavicon(input: {
   project: ProjectFaviconProject;
   className?: string | undefined;
   fallbackIcon?: ComponentType<{ className?: string }>;
 }) {
-  const { project } = input;
+  const project = input.project.icon ?? input.project;
   if (project.projectIcon?.kind === "monogram") {
     return (
       <ProjectMonogram
@@ -74,7 +77,7 @@ export function ProjectFavicon(input: {
       </span>
     );
   }
-  return <AutomaticProjectFavicon {...input} />;
+  return <AutomaticProjectFavicon {...input} project={project} />;
 }
 
 function AutomaticProjectFavicon(input: Parameters<typeof ProjectFavicon>[0]) {

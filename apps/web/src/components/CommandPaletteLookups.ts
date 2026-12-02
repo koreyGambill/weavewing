@@ -6,11 +6,16 @@ import {
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
+import { deriveEnvironmentHomeDirectory } from "@t3tools/client-runtime/state/projects";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects, useServerConfigs, useVisibleThreadShells } from "../state/entities";
 import { scratchProjectFolderLabel } from "@t3tools/client-runtime/operations/projects";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { useProjectPresentationByRef } from "../hooks/useSidebarProjectGroups";
+import {
+  applyProjectGroupPresentation,
+  buildSidebarProjectSnapshots,
+} from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { orderItemsByPreferredIds, sortLogicalProjectsForSidebar } from "./Sidebar.logic";
 
@@ -41,10 +46,17 @@ export function useEnvironmentLookups() {
 
 export function useProjectLookups() {
   const projects = useProjects();
+  const presentationByRef = useProjectPresentationByRef();
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
-  return { projectByKey };
+  const presentedProjectByKey = new Map(
+    projects.map((project) => {
+      const key = `${project.environmentId}:${project.id}`;
+      return [key, applyProjectGroupPresentation(project, presentationByRef.get(key))] as const;
+    }),
+  );
+  return { projectByKey, presentedProjectByKey };
 }
 
 export const selectCommandPaletteClientSettings = (settings: ClientSettings) => ({
@@ -76,9 +88,12 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
   });
   const unsortedProjectGroups = buildSidebarProjectSnapshots({
     projects: clientSettings.sidebarProjectSortOrder === "manual" ? orderedProjects : projects,
+    groupScratchProjects: true,
     settings: projectGroupingSettings,
     scratchLabel: (project) =>
       scratchProjectFolderLabel(project, serverConfigs.get(project.environmentId)),
+    resolveHomeDirectory: (environmentId) =>
+      deriveEnvironmentHomeDirectory(serverConfigs.get(environmentId)),
     primaryEnvironmentId,
     resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
   });

@@ -85,6 +85,14 @@ const group: SidebarProjectSnapshot = {
   ...member,
   projectKey: "project-group",
   displayName: "Project",
+  icon: {
+    environmentId: member.environmentId,
+    workspaceRoot: member.workspaceRoot,
+    title: "Project",
+    faviconPath: null,
+    projectIcon: null,
+  },
+  pinnedAt: null,
   memberProjects: [member, laptopMember],
   memberProjectRefs: [
     { environmentId: server.environmentId, projectId },
