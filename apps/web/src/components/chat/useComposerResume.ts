@@ -39,7 +39,7 @@ interface ComposerResumeInput {
   readonly localCheckoutBranchMismatch: { readonly currentBranch: string } | null;
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
-  /** What the pending provider switch carries; undefined when none is pending or it is whole. */
+  /** The pending switch's carry; undefined without a switch or a server that honors one. */
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: EnvironmentThreadShell["id"];

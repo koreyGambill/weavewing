@@ -122,9 +122,9 @@ import {
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { contextCarryForSend, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
-import { ContextCarryMenu, contextCarrySummaryAvailable } from "./chat/ContextCarryMenu";
+import { ContextCarryMenu } from "./chat/ContextCarryMenu";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -2644,9 +2644,11 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
   );
   const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
-  // A carry answers the pending switch only; a send without one hands nothing off.
-  const pendingContextCarry =
-    pendingHandoff !== null && contextCarryAvailable ? composerContextCarry : undefined;
+  const pendingContextCarry = contextCarryForSend({
+    pending: pendingHandoff !== null,
+    chosen: composerContextCarry,
+    capabilities: serverConfig?.environment.capabilities,
+  });
   const onContextCarryChange = (carry: OrchestrationV2ContextCarry) =>
     setComposerContextCarry(composerDraftTarget, carry);
   const onContextCarryChangeStable = useStableCallback(onContextCarryChange);
@@ -3327,9 +3329,6 @@ export default function ChatView(props: ChatViewProps) {
                 contextCarryAvailable && !queuedRunEdit.isEditing ? (
                   <ContextCarryMenu
                     carry={composerContextCarry}
-                    summaryAvailable={contextCarrySummaryAvailable(
-                      serverConfig?.environment.capabilities,
-                    )}
                     onCarryChange={onContextCarryChangeStable}
                   />
                 ) : null

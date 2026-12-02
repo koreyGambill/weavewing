@@ -228,7 +228,7 @@ interface ComposerSendInput {
   readonly panelAnimationDurationMs: number;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
-  /** What the pending provider switch carries; undefined when none is pending or it is whole. */
+  /** The pending switch's carry; undefined without a switch or a server that honors one. */
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
   readonly waitingCardsEnabled?: boolean;
   readonly sideChatRefreshAvailable: boolean;

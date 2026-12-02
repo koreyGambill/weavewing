@@ -1,8 +1,9 @@
-import { RECENT_CARRY_TOKEN_PRESETS } from "@t3tools/client-runtime/handoff";
-import type {
-  ExecutionEnvironmentCapabilities,
-  OrchestrationV2ContextCarry,
-} from "@t3tools/contracts";
+import {
+  CONTEXT_CARRY_CHOICES,
+  contextCarryLabel,
+  RECENT_CARRY_TOKEN_PRESETS,
+} from "@t3tools/client-runtime/handoff";
+import type { OrchestrationV2ContextCarry } from "@t3tools/contracts";
 import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import { ChevronDownIcon } from "lucide-react";
 
@@ -20,35 +21,8 @@ import {
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-/**
- * Whether the server can hand off an agent-written summary. The server has not announced how it
- * reports this yet, so Summary stays hidden until it does.
- */
-export function contextCarrySummaryAvailable(
-  _capabilities: ExecutionEnvironmentCapabilities | undefined,
-): boolean {
-  return false;
-}
-
-const WHOLE: OrchestrationV2ContextCarry = { mode: "whole" };
-
-const FIXED_MODES = [
-  {
-    carry: WHOLE,
-    label: "Whole conversation",
-    detail: "Everything, including tool output. Stops if it does not fit.",
-  },
-  {
-    carry: { mode: "messages" },
-    label: "Messages first",
-    detail: "Every message, then tool output while it fits.",
-  },
-  { carry: { mode: "summary" }, label: "Summary", detail: "An agent-written summary." },
-] as const satisfies ReadonlyArray<{
-  carry: OrchestrationV2ContextCarry;
-  label: string;
-  detail: string;
-}>;
+const [WHOLE_CHOICE, MESSAGES_CHOICE, RECENT_CHOICE] = CONTEXT_CARRY_CHOICES;
+const FIXED_CHOICES = [WHOLE_CHOICE, MESSAGES_CHOICE];
 
 function carryValue(carry: OrchestrationV2ContextCarry): string {
   return carry.mode === "recent" ? `recent:${carry.tokens}` : carry.mode;
@@ -57,16 +31,7 @@ function carryValue(carry: OrchestrationV2ContextCarry): string {
 function carryFromValue(value: unknown): OrchestrationV2ContextCarry {
   const recent = typeof value === "string" ? /^recent:(\d+)$/.exec(value) : null;
   if (recent) return { mode: "recent", tokens: Number(recent[1]) };
-  return FIXED_MODES.find((mode) => mode.carry.mode === value)?.carry ?? WHOLE;
-}
-
-function recentLabel(tokens: number): string {
-  return `Last ${formatContextWindowTokens(tokens)} tokens`;
-}
-
-function carryLabel(carry: OrchestrationV2ContextCarry): string {
-  if (carry.mode === "recent") return recentLabel(carry.tokens);
-  return FIXED_MODES.find((mode) => mode.carry.mode === carry.mode)?.label ?? "Whole conversation";
+  return value === "messages" ? { mode: "messages" } : { mode: "whole" };
 }
 
 function CarryOption(props: { readonly label: string; readonly detail: string }) {
@@ -84,11 +49,10 @@ function CarryOption(props: { readonly label: string; readonly detail: string })
 /** Chooses what a pending provider switch hands the new provider on the next send. */
 export function ContextCarryMenu(props: {
   readonly carry: OrchestrationV2ContextCarry | undefined;
-  readonly summaryAvailable: boolean;
   readonly onCarryChange: (carry: OrchestrationV2ContextCarry) => void;
 }) {
-  const carry = props.carry ?? WHOLE;
-  const label = carryLabel(carry);
+  const carry = props.carry ?? { mode: "whole" };
+  const label = contextCarryLabel(carry);
   const value = carryValue(carry);
   const onValueChange = (next: unknown) => props.onCarryChange(carryFromValue(next));
   return (
@@ -115,11 +79,9 @@ export function ContextCarryMenu(props: {
       </Tooltip>
       <MenuPopup side="top" align="end" className="w-80">
         <MenuRadioGroup value={value} onValueChange={onValueChange}>
-          {FIXED_MODES.filter(
-            (mode) => mode.carry.mode !== "summary" || props.summaryAvailable,
-          ).map((mode) => (
-            <MenuRadioItem key={mode.carry.mode} value={mode.carry.mode} closeOnClick>
-              <CarryOption label={mode.label} detail={mode.detail} />
+          {FIXED_CHOICES.map((choice) => (
+            <MenuRadioItem key={choice.mode} value={choice.mode} closeOnClick>
+              <CarryOption label={choice.label} detail={choice.detail} />
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
@@ -128,12 +90,10 @@ export function ContextCarryMenu(props: {
             <span className="flex min-w-0 flex-1 flex-col">
               <span>
                 {carry.mode === "recent"
-                  ? `Recent · ${formatContextWindowTokens(carry.tokens)}`
-                  : "Recent"}
+                  ? `${RECENT_CHOICE.label} · ${formatContextWindowTokens(carry.tokens)}`
+                  : RECENT_CHOICE.label}
               </span>
-              <span className="text-muted-foreground text-xs">
-                {RECENT_CARRY_TOKEN_PRESETS.map(formatContextWindowTokens).join(" · ")} tokens
-              </span>
+              <span className="text-muted-foreground text-xs">{RECENT_CHOICE.detail}</span>
             </span>
           </MenuSubTrigger>
           <MenuSubPopup>
@@ -141,7 +101,7 @@ export function ContextCarryMenu(props: {
               {RECENT_CARRY_TOKEN_PRESETS.map((tokens) => (
                 <MenuRadioItem key={tokens} value={`recent:${tokens}`} closeOnClick>
                   <span className="flex items-center justify-between gap-4">
-                    {recentLabel(tokens)}
+                    {contextCarryLabel({ mode: "recent", tokens })}
                     <MenuRadioItemIndicator />
                   </span>
                 </MenuRadioItem>
