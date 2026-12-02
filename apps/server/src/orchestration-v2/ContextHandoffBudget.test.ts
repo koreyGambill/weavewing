@@ -273,6 +273,22 @@ describe("handoff budget", () => {
     }
   });
 
+  it("keeps a whole history whose complete envelope exactly fills the budget", () => {
+    const candidates = Array.from({ length: 30 }, (_, index) =>
+      message(
+        `whole:${index}`,
+        index % 2 ? "assistant" : "user",
+        `Turn ${index} ${"w".repeat(200)}`,
+      ),
+    );
+    const whole = selectHistory({ messages: candidates, coverage: "Recover history", budget: 1e9 });
+    const budget = historyCost(whole.messages, whole.context);
+    const selected = selectHistory({ messages: candidates, coverage: "Recover history", budget });
+    assert.lengthOf(selected.messages, candidates.length);
+    assert.equal(selected.omittedItems, 0);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+  });
+
   it("subtracts native usage, input, attachments, instructions and space for work", () => {
     const base = {
       userText: "Continue",
