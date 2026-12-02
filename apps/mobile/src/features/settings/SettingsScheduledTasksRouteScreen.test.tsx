@@ -44,6 +44,7 @@ const { Children, mocks } = vi.hoisted(() => ({
       automations?: boolean;
       automationRunHistory?: boolean;
       eventTriggers?: boolean;
+      automationTriggerProjects?: boolean;
     },
     config: null as { environment: { capabilities: object; platform: object } } | null,
     thread: null as {
@@ -632,10 +633,10 @@ describe("scheduled task batched edits", () => {
 });
 
 describe("event trigger creation", () => {
-  function startNewTask() {
+  function startNewTask(capabilities: typeof mocks.capabilities = { eventTriggers: true }) {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
     if (!editor) throw new Error("Missing editor");
-    mocks.capabilities = { eventTriggers: true };
+    mocks.capabilities = capabilities;
     mocks.config = { environment: { capabilities: mocks.capabilities, platform: {} } };
     act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
   }
@@ -678,15 +679,52 @@ describe("event trigger creation", () => {
     );
   });
 
-  it("clears trigger references when the new task moves to another environment", () => {
+  it("keeps trigger references cleared when an old menu fires after changing environments", () => {
     startNewTask();
     act(() => button("Event").click());
     act(() => lastButton("Select All projects").click());
-    act(() => button("Select Target").click());
+    act(() => {
+      button("Select Target").click();
+      lastButton("Select Moved project").click();
+    });
     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
       environmentId: "target",
-      draft: { schedule: { mode: "event", event: { followsRunProject: true, threadIds: [] } } },
+      draft: {
+        schedule: {
+          mode: "event",
+          event: { followsRunProject: true, projectIds: [], threadIds: [] },
+        },
+      },
     });
+  });
+
+  it("lists trigger threads in the bound thread's current project", () => {
+    act(bindMovedThread);
+    startNewTask();
+    act(() => button("Event").click());
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ScheduledTaskEventThreadPickerRouteScreen />
+        </RegistryContext.Provider>,
+      ),
+    );
+    expect(mocks.search).toHaveBeenLastCalledWith(["environment"], "", {
+      titlesOnly: true,
+      projectIds: ["moved"],
+    });
+    expect(container.textContent).toContain("Bound thread");
+  });
+
+  it("refuses multiple trigger projects when the environment loses support before save", async () => {
+    startNewTask({ eventTriggers: true, automationTriggerProjects: true });
+    act(() => button("Event").click());
+    act(() => lastButton("Select Moved project").click());
+    expect(container.textContent).toContain("2 projects");
+    mocks.capabilities = { eventTriggers: true };
+    await act(async () => button("Create task").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith("One trigger project only", expect.any(String));
   });
 });
 
