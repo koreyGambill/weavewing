@@ -6,6 +6,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
 import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
@@ -2846,6 +2847,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.provide(DevelopmentEnvironmentHolds.layer),
           Layer.provide(
             Layer.mergeAll(
+              Layer.mock(XwingEnvironments.XwingEnvironments)({}),
               Layer.mock(XwingOperations.XwingOperations)({
                 registerHold: (hold) =>
                   Effect.sync(() => {

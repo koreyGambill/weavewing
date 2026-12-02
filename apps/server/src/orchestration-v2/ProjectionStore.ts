@@ -848,6 +848,19 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<OrchestrationV2DevelopmentEnvironmentUsage>,
     ProjectionStoreV2Error
   >;
+  /**
+   * Threads whose Xwing binding holds its environment: every bound thread that is not deleted,
+   * except a provider's own subagents, which never hold, and a delegated child whose task already
+   * finished and released its hold. An environment the thread unlinked does not count.
+   */
+  readonly listDevelopmentEnvironmentHoldBindings: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly xwingEnvironmentId: string;
+      readonly title: string;
+    }>,
+    ProjectionStoreV2Error
+  >;
   readonly getCheckpointRollbackContext: (
     threadId: ThreadId,
     target: {
@@ -6481,6 +6494,50 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
         );
 
+    const listDevelopmentEnvironmentHoldBindings: ProjectionStoreV2Shape["listDevelopmentEnvironmentHoldBindings"] =
+      () =>
+        sql<{
+          readonly thread_id: string;
+          readonly xwing_environment_id: string;
+          readonly title: string;
+        }>`
+        SELECT thread_id, title, environment_id AS xwing_environment_id
+        FROM (
+          SELECT thread.thread_id, thread.title, thread.payload_json,
+            json_extract(thread.payload_json, '$.developmentEnvironment.xwingEnvironmentId')
+              AS environment_id
+          FROM orchestration_v2_projection_threads AS thread
+          WHERE thread.deleted_at IS NULL
+        ) AS bound
+        WHERE environment_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM json_each(bound.payload_json, '$.unlinkedDevelopmentEnvironmentIds')
+            WHERE value = environment_id
+          )
+          AND (
+            json_extract(bound.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+            OR (
+              json_extract(bound.payload_json, '$.creationSource') IS NOT 'provider'
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents AS task
+                WHERE task.child_thread_id = bound.thread_id
+                  AND task.origin = 'app_owned'
+                  AND task.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+              )
+            )
+          )
+        ORDER BY thread_id
+      `.pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              threadId: ThreadId.make(row.thread_id),
+              xwingEnvironmentId: row.xwing_environment_id,
+              title: row.title,
+            })),
+          ),
+          Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+        );
+
     const getCheckpointCaptureContext: ProjectionStoreV2Shape["getCheckpointCaptureContext"] = (
       threadId,
       target,
@@ -10140,6 +10197,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getCheckpointCaptureContext: readOnReader(getCheckpointCaptureContext),
       getRootCheckpointScopeContext: readOnReader(getRootCheckpointScopeContext),
       listDevelopmentEnvironmentUsage: readOnReader(listDevelopmentEnvironmentUsage),
+      listDevelopmentEnvironmentHoldBindings: readOnReader(listDevelopmentEnvironmentHoldBindings),
       getCheckpointRollbackContext: readOnReader(getCheckpointRollbackContext),
       getRunInputMessages: readOnReader(getRunInputMessages),
       getRun: readOnReader(getRun),

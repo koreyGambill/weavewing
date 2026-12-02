@@ -82,6 +82,7 @@ import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
@@ -4320,6 +4321,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     return {} as never;
                   }),
               }),
+              Layer.mock(XwingEnvironments.XwingEnvironments)({}),
               Layer.mock(ProjectService.ProjectService)({
                 getById: () => Effect.succeedSome({ workspaceRoot: "/workspace/xwing" } as never),
                 listShells: () => projectStore.listShells().pipe(Effect.orDie),
@@ -4724,6 +4726,169 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         );
         assert.equal(nativeMove.reason, "provider-native-subagent");
       }),
+  );
+
+  it.effect("reconciles one hold for each bound thread that holds an active environment", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("hold-reconcile-project");
+      yield* seedProject({
+        projectId,
+        title: "Holds",
+        workspaceRoot: "/workspace/holds",
+        defaultModelSelection: null,
+        createdAt: "2026-11-07T00:00:00.000Z",
+      });
+      const bound = (name: string, xwingEnvironmentId = "f00dcafe") => {
+        const threadId = ThreadId.make(`hold-reconcile-${name}`);
+        const checkoutPath = `/xwing/${xwingEnvironmentId}/repo`;
+        return orchestrator
+          .dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`hold-reconcile-${name}-create`),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: name,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: checkoutPath,
+            developmentEnvironment: {
+              xwingEnvironmentId,
+              repositorySource: "/workspace/holds",
+              checkoutPath,
+              number: 1,
+              name: "env",
+            },
+          })
+          .pipe(Effect.as(threadId));
+      };
+      const parent = yield* bound("parent");
+      const delegate = Effect.fnUntraced(function* (name: string, status: "running" | "completed") {
+        const childId = yield* bound(name);
+        const child = (yield* orchestrator.getThreadProjection(childId)).thread;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`hold-reconcile-${name}-lineage`),
+              type: "thread.metadata-updated",
+              threadId: childId,
+              occurredAt: now,
+              payload: {
+                ...child,
+                lineage: {
+                  ...child.lineage,
+                  parentThreadId: parent,
+                  relationshipToParent: "subagent",
+                },
+              },
+            },
+            {
+              id: EventId.make(`hold-reconcile-${name}-task`),
+              type: "subagent.updated",
+              threadId: parent,
+              occurredAt: now,
+              payload: {
+                id: NodeId.make(`hold-reconcile-${name}-task`),
+                threadId: parent,
+                runId: null,
+                parentNodeId: NodeId.make("hold-reconcile-parent-node"),
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId: childId,
+                nativeTaskRef: null,
+                prompt: "Work",
+                title: name,
+                model: null,
+                status,
+                result: null,
+                startedAt: null,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        return childId;
+      });
+      const running = yield* delegate("running-child", "running");
+      const completed = yield* delegate("completed-child", "completed");
+      const deleted = yield* bound("deleted");
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("hold-reconcile-delete"),
+        threadId: deleted,
+      });
+      const archived = yield* bound("archived-environment", "deadbeef");
+
+      const holds: Array<{ readonly id: string; readonly owner: string; readonly key: string }> =
+        [];
+      const reconcile = Effect.flatMap(
+        DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds,
+        (service) => service.reconcile,
+      ).pipe(
+        Effect.provide(
+          DevelopmentEnvironmentHolds.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(ServerEnvironmentIdentity)({
+                  getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
+                }),
+                Layer.mock(XwingEnvironments.XwingEnvironments)({
+                  list: () =>
+                    Effect.succeed([
+                      { id: "f00dcafe", status: "active" },
+                      { id: "deadbeef", status: "archived" },
+                    ] as never),
+                }),
+                Layer.mock(XwingOperations.XwingOperations)({
+                  listHolds: ({ owner }) =>
+                    Effect.succeed(
+                      holds
+                        .filter((hold) => hold.owner === owner)
+                        .map((hold) => ({ ...hold, environmentId: hold.id })) as never,
+                    ),
+                  registerHold: (hold) =>
+                    Effect.sync(() => {
+                      holds.push(hold);
+                      return { result: "created" } as never;
+                    }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const heldThreads = () =>
+        holds.map((hold) => [
+          hold.id,
+          DevelopmentEnvironmentHolds.holdThread(hold.key, [
+            parent,
+            running,
+            completed,
+            deleted,
+            archived,
+          ]),
+        ]);
+      yield* reconcile;
+      assert.deepEqual(heldThreads(), [
+        ["f00dcafe", parent],
+        ["f00dcafe", running],
+      ]);
+      yield* reconcile;
+      assert.deepEqual(heldThreads(), [
+        ["f00dcafe", parent],
+        ["f00dcafe", running],
+      ]);
+    }),
   );
 
   it.effect("keeps the branch pull request when linking another pull request", () =>

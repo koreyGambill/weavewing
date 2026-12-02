@@ -15,6 +15,7 @@ import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
 import { assert, it, vi } from "@effect/vitest";
@@ -1421,6 +1422,7 @@ function xwingIntake(options: { readonly checkoutUnavailable?: boolean } = {}) {
       Layer.mergeAll(
         harness.layer,
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(XwingEnvironments.XwingEnvironments)({}),
         Layer.mock(ServerEnvironmentIdentity)({
           getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
         }),

@@ -32,6 +32,7 @@ import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
+import * as DevelopmentEnvironmentHolds from "./developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -466,6 +467,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
   const threadWorkspace = yield* ThreadWorkspace.ThreadWorkspace;
   const waitingItems = yield* WaitingItems.WaitingItems;
+  const developmentEnvironmentHolds =
+    yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
 
   const agentScope = yield* AgentScope;
   const commandGate = yield* makeCommandGate;
@@ -586,6 +589,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     // a change made during that pass is rebuilt too.
     yield* forkParked(waitingItems.follow);
     yield* runStartupPhase("waiting-items.reconcile", waitingItems.reconcile).pipe(forkParked);
+    // A bound thread without its hold would leave its environment to Xwing's automatic cleanup.
+    yield* runStartupPhase(
+      "development-environment-holds.reconcile",
+      developmentEnvironmentHolds.reconcile,
+    ).pipe(forkParked);
     yield* forkParked(threadWorkspace.followQuestionDeliveries);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.

@@ -637,7 +637,9 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 const layerXwingOperations = XwingOperations.layer.pipe(Layer.provide(ProcessRunner.layer));
 // One instance: binding, cleanup and the effect worker's releases serialize on its per-environment lock.
 const layerDevelopmentEnvironmentHolds = DevelopmentEnvironmentHolds.layer.pipe(
-  Layer.provide(layerXwingOperations),
+  Layer.provide(
+    Layer.mergeAll(layerXwingOperations, layerXwingEnvironments, ProjectionStoreV2.layer),
+  ),
 );
 // Turn start, rollback and terminal recovery bring back a bound thread's checkout through it.
 const layerDevelopmentEnvironmentCheckouts = DevelopmentEnvironmentCheckouts.layerXwing.pipe(

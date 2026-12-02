@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 
@@ -64,11 +66,13 @@ const run = <A, E>(
     Effect.provide(
       DevelopmentEnvironmentHolds.layer.pipe(
         Layer.provide(
-          Layer.merge(
+          Layer.mergeAll(
             operations,
             Layer.mock(ServerEnvironmentIdentity)({
               getEnvironmentId: Effect.succeed(EnvironmentId.make("server-1")),
             }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+            Layer.mock(XwingEnvironments.XwingEnvironments)({}),
           ),
         ),
       ),

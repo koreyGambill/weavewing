@@ -51,6 +51,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DevelopmentEnvironmentHolds from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
@@ -902,11 +903,13 @@ it.effect.each(["available", "unavailable"] as const)(
         events: yield* Ref.make<ReadonlyArray<string>>([]),
         holds: DevelopmentEnvironmentHolds.layer.pipe(
           Layer.provide(
-            Layer.merge(
+            Layer.mergeAll(
               operations,
               Layer.mock(ServerEnvironmentIdentity)({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
               }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+              Layer.mock(XwingEnvironments.XwingEnvironments)({}),
             ),
           ),
         ),

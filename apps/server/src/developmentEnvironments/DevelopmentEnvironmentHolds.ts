@@ -14,6 +14,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -37,6 +39,12 @@ export const holdThread = <Id extends string>(
   key: string,
   threadIds: ReadonlyArray<Id>,
 ): Id | null => threadIds.find((threadId) => key.startsWith(threadKeyPrefix(threadId))) ?? null;
+
+/**
+ * The period of a hold `reconcile` registers for a binding that has none. The binding's command
+ * is not recorded on the thread, so one fixed period keeps a repeated reconcile on the same key.
+ */
+const RECONCILED_PERIOD = "reconciled";
 
 const holdLabel = (title: string) =>
   `T3 Code: ${title.replace(/\p{Cc}+/gu, " ").trim()}`.slice(0, 200);
@@ -81,6 +89,11 @@ export class DevelopmentEnvironmentHolds extends Context.Service<
       readonly xwingEnvironmentId: XwingEnvironmentId;
       readonly threadId: string;
     }) => Effect.Effect<void, XwingOperationError>;
+    /**
+     * Registers a hold for every binding that should hold an active environment and has none of
+     * this server's holds for its thread there. Failures are logged; the next reconcile retries.
+     */
+    readonly reconcile: Effect.Effect<void>;
   }
 >()("t3/developmentEnvironments/DevelopmentEnvironmentHolds") {}
 
@@ -88,6 +101,8 @@ const decodeXwingEnvironmentId = Schema.decodeUnknownOption(XwingEnvironmentId);
 
 const make = Effect.gen(function* () {
   const operations = yield* XwingOperations.XwingOperations;
+  const catalog = yield* XwingEnvironments.XwingEnvironments;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const identity = yield* ServerEnvironmentIdentity;
   const locks = yield* KeyedLock.make<string>();
   const owner = Effect.map(identity.getEnvironmentId, holdOwner);
@@ -155,11 +170,48 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const reconcile = Effect.gen(function* () {
+    const bindings = yield* projections.listDevelopmentEnvironmentHoldBindings();
+    if (bindings.length === 0) return;
+    const active = new Set<string>(
+      (yield* catalog.list())
+        .filter((environment) => environment.status === "active")
+        .map((environment) => environment.id),
+    );
+    const held = yield* operations.listHolds({ owner: yield* owner });
+    let registered = 0;
+    for (const binding of bindings) {
+      if (!active.has(binding.xwingEnvironmentId)) continue;
+      if (
+        held.some(
+          (hold) =>
+            hold.environmentId === binding.xwingEnvironmentId &&
+            holdThread(hold.key, [binding.threadId]) !== null,
+        )
+      ) {
+        continue;
+      }
+      const exit = yield* Effect.exit(
+        retain({ ...binding, period: RECONCILED_PERIOD }, Effect.void),
+      );
+      if (Exit.isSuccess(exit)) registered += 1;
+    }
+    if (registered > 0) {
+      yield* Effect.logInfo("Registered missing development environment holds", { registered });
+    }
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Development environment holds were not reconciled", cause),
+    ),
+    Effect.withSpan("DevelopmentEnvironmentHolds.reconcile"),
+  );
+
   return DevelopmentEnvironmentHolds.of({
     owner,
     retain,
     exclusive: locks.withLock,
     releaseThread,
+    reconcile,
   });
 });
 

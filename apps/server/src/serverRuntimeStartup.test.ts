@@ -47,6 +47,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
+import * as DevelopmentEnvironmentHolds from "./developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 
@@ -81,6 +82,9 @@ it.effect.each([
       Layer.mock(WaitingItems.WaitingItems)({
         reconcile: Effect.succeed(0),
         follow: Effect.void,
+      }),
+      Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({
+        reconcile: Effect.void,
       }),
       NodeCrypto.layer,
       Layer.succeed(AgentScope, {
