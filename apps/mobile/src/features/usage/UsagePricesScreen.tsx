@@ -149,7 +149,11 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
       setError("This environment is no longer available.");
       return;
     }
-    const plan = planUsagePriceSave({ environment: current, draft: editor.draft, base: editor.base });
+    const plan = planUsagePriceSave({
+      environment: current,
+      draft: editor.draft,
+      base: editor.base,
+    });
     if ("error" in plan) {
       // Saving again after a stale refusal is a deliberate overwrite of the price now shown.
       if (plan.stale) {
@@ -383,8 +387,18 @@ function PriceForm(props: {
             />
           ) : null}
           <View className="flex-1 flex-row justify-end gap-2">
-            <ControlPill variant="pill" label="Cancel" disabled={pending} onPress={props.onCancel} />
-            <ControlPill variant="primary" label="Save" disabled={disabled} onPress={props.onSave} />
+            <ControlPill
+              variant="pill"
+              label="Cancel"
+              disabled={pending}
+              onPress={props.onCancel}
+            />
+            <ControlPill
+              variant="primary"
+              label="Save"
+              disabled={disabled}
+              onPress={props.onSave}
+            />
           </View>
         </View>,
       ])}

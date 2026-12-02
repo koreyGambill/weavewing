@@ -21,7 +21,9 @@ export const USAGE_PRICE_FIELDS = [
 
 export type UsagePriceField = (typeof USAGE_PRICE_FIELDS)[number]["key"];
 
-export type UsagePriceDraft = { readonly model: string } & Readonly<Record<UsagePriceField, string>>;
+export type UsagePriceDraft = { readonly model: string } & Readonly<
+  Record<UsagePriceField, string>
+>;
 
 export function usagePriceDraft(model = "", price?: UsageModelPriceOverride): UsagePriceDraft {
   return {
@@ -42,7 +44,9 @@ const PRICE_TEXT = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
  */
 export function parseUsagePriceDraft(
   draft: UsagePriceDraft,
-): { readonly model: string; readonly price: UsageModelPriceOverride } | { readonly error: string } {
+):
+  | { readonly model: string; readonly price: UsageModelPriceOverride }
+  | { readonly error: string } {
   const model = draft.model.trim();
   if (model === "") return { error: "Enter a model ID." };
   const rates: Partial<Record<UsagePriceField, number>> = {};
@@ -115,7 +119,8 @@ export function readUsagePriceEnvironment(
 
 /** Why prices cannot be edited on the environment right now, or null when they can. */
 export function usagePriceEditBlock(environment: UsagePriceEnvironment): string | null {
-  if (!environment.connected) return `${environment.label} is disconnected. Reconnect to edit prices.`;
+  if (!environment.connected)
+    return `${environment.label} is disconnected. Reconnect to edit prices.`;
   if (environment.settings === null) return `Loading prices from ${environment.label}…`;
   if (!environment.supported) return `Update ${environment.label} to edit model prices.`;
   if (environment.access === "pending") return "Checking permissions…";

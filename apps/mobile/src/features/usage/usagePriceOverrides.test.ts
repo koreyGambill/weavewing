@@ -299,9 +299,9 @@ describe("planUsagePriceSave", () => {
 
 describe("planUsagePriceRemoval", () => {
   it("removes one model with a null entry", () => {
-    expect(
-      planUsagePriceRemoval({ environment: ready, model: "local-llm", price: local }),
-    ).toEqual({ patch: { usagePriceOverrides: { "local-llm": null } } });
+    expect(planUsagePriceRemoval({ environment: ready, model: "local-llm", price: local })).toEqual(
+      { patch: { usagePriceOverrides: { "local-llm": null } } },
+    );
   });
 
   it("does nothing when the price is already gone, and refuses one that changed", () => {
@@ -329,7 +329,10 @@ describe("planUsagePriceRemoval", () => {
       planUsagePriceRemoval({
         environment: {
           ...ready,
-          policy: { organization: "Example Corp", lockedSettings: ["usagePriceOverrides.local-llm"] },
+          policy: {
+            organization: "Example Corp",
+            lockedSettings: ["usagePriceOverrides.local-llm"],
+          },
         },
         model: "local-llm",
         price: local,

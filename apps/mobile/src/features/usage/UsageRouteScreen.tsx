@@ -123,7 +123,8 @@ function UsageScreen(props: {
   const navigation = useNavigation();
   const openPrices = (model?: string) =>
     navigation.navigate("SettingsUsagePrices", {
-      environmentId: selectedEnvironments.length === 1 ? selectedEnvironments[0]!.environmentId : null,
+      environmentId:
+        selectedEnvironments.length === 1 ? selectedEnvironments[0]!.environmentId : null,
       ...(model === undefined ? {} : { model }),
     });
   const limits = useRefreshLimits(
@@ -812,31 +813,31 @@ function ModelsSection(props: {
           };
           const content = (
             <>
-          <View
-            className="size-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: colors[model.provider] }}
-          />
-          <View className="min-w-0 flex-1 gap-0.5">
-            <Text className="text-base text-foreground" numberOfLines={1}>
-              {model.model}
-            </Text>
-            <Text className="text-sm text-foreground-muted">
-              {metric === "tokens"
-                ? `${formatPercent(model.tokenShare)} of tokens · ${
-                    isModelCostUnknown(model) ? "no known rates" : formatUsd(model.costUsd)
-                  }`
-                : isModelCostUnknown(model)
-                  ? `no known rates · ${formatTokens(model.totalTokens)} tokens`
-                  : `${formatPercent(model.costShare)} of cost · ${formatTokens(model.totalTokens)} tokens`}
-            </Text>
-          </View>
-          <Text className="text-base tabular-nums text-foreground">
-            {metric === "tokens"
-              ? formatTokens(model.totalTokens)
-              : isModelCostUnknown(model)
-                ? "Unpriced"
-                : formatUsd(model.costUsd)}
-          </Text>
+              <View
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: colors[model.provider] }}
+              />
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className="text-base text-foreground" numberOfLines={1}>
+                  {model.model}
+                </Text>
+                <Text className="text-sm text-foreground-muted">
+                  {metric === "tokens"
+                    ? `${formatPercent(model.tokenShare)} of tokens · ${
+                        isModelCostUnknown(model) ? "no known rates" : formatUsd(model.costUsd)
+                      }`
+                    : isModelCostUnknown(model)
+                      ? `no known rates · ${formatTokens(model.totalTokens)} tokens`
+                      : `${formatPercent(model.costShare)} of cost · ${formatTokens(model.totalTokens)} tokens`}
+                </Text>
+              </View>
+              <Text className="text-base tabular-nums text-foreground">
+                {metric === "tokens"
+                  ? formatTokens(model.totalTokens)
+                  : isModelCostUnknown(model)
+                    ? "Unpriced"
+                    : formatUsd(model.costUsd)}
+              </Text>
             </>
           );
           return isModelCostUnknown(model) ? (
