@@ -88,6 +88,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { resolveTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import {
   threadPullRequestKeysEqual,
@@ -510,7 +511,13 @@ function recordsLine(records: ThreadHandoffRecordsReceipt | undefined) {
     records.notes ? "its notes" : null,
     records.pullRequests === 0 ? null : counted(records.pullRequests, "linked pull request"),
   ].filter((part) => part !== null);
-  return parts.length === 0 ? null : `- ${parts.join(", ")}.`;
+  const dropped =
+    records.droppedPullRequests === undefined
+      ? ""
+      : ` ${counted(records.droppedPullRequests, "linked pull request")} stayed behind, because ${records.droppedPullRequests === 1 ? "its link does" : "their links do"} not name the pull request sent.`;
+  return parts.length === 0 && dropped === ""
+    ? null
+    : `- ${parts.length === 0 ? "No records." : `${parts.join(", ")}.`}${dropped}`;
 }
 
 const siblingName = (sibling: XwingEnvironmentPullResult) =>
@@ -1832,19 +1839,26 @@ const make = Effect.gen(function* () {
     }
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     const linked = shell === null ? [] : threadPullRequestsOf(shell);
+    let dropped = 0;
     for (const pullRequest of records.pullRequests) {
-      if (linked.some((link) => threadPullRequestKeysEqual(link, pullRequest))) continue;
+      // The URL is what a person opens, so it must name the pull request the link claims.
+      const target = yield* resolveTarget({ url: pullRequest.url }, undefined).pipe(Effect.option);
+      if (Option.isNone(target) || !threadPullRequestKeysEqual(target.value, pullRequest)) {
+        dropped++;
+        continue;
+      }
+      if (linked.some((link) => threadPullRequestKeysEqual(link, target.value))) continue;
       yield* threads
         .dispatch({
           type: "thread.pull-request.link",
           commandId: CommandId.make(
-            `thread-handoff:${threadId}:pull-request:${pullRequest.host}/${pullRequest.repository}#${pullRequest.number}`,
+            `thread-handoff:${threadId}:pull-request:${target.value.host}/${target.value.repository}#${target.value.number}`,
           ),
           threadId,
-          host: pullRequest.host,
-          repository: pullRequest.repository,
-          number: pullRequest.number,
-          url: pullRequest.url,
+          host: target.value.host,
+          repository: target.value.repository,
+          number: target.value.number,
+          url: target.value.url,
           source: pullRequest.source,
           ...(pullRequest.repositoryWebUrl !== undefined && {
             repositoryWebUrl: pullRequest.repositoryWebUrl,
@@ -1852,7 +1866,11 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(failed));
     }
-    return recordsReceiptOf(records);
+    return {
+      ...recordsReceiptOf(records),
+      pullRequests: records.pullRequests.length - dropped,
+      ...(dropped > 0 && { droppedPullRequests: dropped }),
+    };
   });
 
   /** Whether this link already imported the conversation, or the model a new import uses. */

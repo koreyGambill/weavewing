@@ -1503,8 +1503,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
         dispatched: boxDispatched,
       });
+      // A link whose URL names another pull request than its key, as a peer could send.
+      const misnamed = { ...linkedPullRequest, number: 9 };
       const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
-        pullRequests: [linkedPullRequest],
+        pullRequests: [linkedPullRequest, misnamed],
       });
       yield* seedRecords(laptopSide);
 
@@ -1574,10 +1576,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         artifacts: 1,
         notes: true,
         pullRequests: 1,
+        droppedPullRequests: 1,
       });
       assert.include(
         yield* noticeOn(box, threadId),
-        "- 2 question cards (1 still open), 2 checklist items, 1 artifact, its notes, 1 linked pull request.",
+        "- 2 question cards (1 still open), 2 checklist items, 1 artifact, its notes, 1 linked pull request. 1 linked pull request stayed behind, because its link does not name the pull request sent.",
       );
 
       // The open question waits on the user here, and takes their answer.

@@ -4633,6 +4633,8 @@ export const ThreadHandoffRecordsReceipt = Schema.Struct({
   artifacts: NonNegativeInt,
   notes: Schema.Boolean,
   pullRequests: NonNegativeInt,
+  /** Linked pull requests left out because their URL does not name the pull request sent. */
+  droppedPullRequests: Schema.optionalKey(NonNegativeInt),
 });
 export type ThreadHandoffRecordsReceipt = typeof ThreadHandoffRecordsReceipt.Type;
 
