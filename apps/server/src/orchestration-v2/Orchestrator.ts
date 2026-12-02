@@ -18185,6 +18185,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const plan = yield* dispatchOnce(command, sideChatIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
+      Effect.tap((planned) =>
+        limit === undefined
+          ? Effect.void
+          : Effect.forEach(
+              planned.events,
+              (event) =>
+                event.type === "thread.runtime-mode-updated"
+                  ? refuseAboveDispatchModeLimit(command, event.threadId, event.payload)
+                  : Effect.void,
+              { discard: true },
+            ),
+      ),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
@@ -18199,6 +18211,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Selecting the checkout a thread already uses changes nothing.
           command.type === "thread.workspace.select" ||
+          // Applying the access level a thread already holds changes nothing.
+          command.type === "thread.runtime-mode.apply" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           // A repaired mirror may already match.

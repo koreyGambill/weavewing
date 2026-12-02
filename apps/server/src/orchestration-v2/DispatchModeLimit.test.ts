@@ -98,6 +98,62 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
     }),
   );
 
+  it.effect("refuses a limited caller from raising a thread's runtime mode", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:limit-raise-mode");
+      yield* createThread(threadId);
+
+      const refusedSet = yield* orchestrator
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("limit-set"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+      assert.equal(refusedSet._tag, "OrchestratorThreadAboveModeLimitError");
+
+      const refusedApply = yield* orchestrator
+        .dispatch({
+          type: "thread.runtime-mode.apply",
+          commandId: CommandId.make("limit-apply"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+      assert.equal(refusedApply._tag, "OrchestratorThreadAboveModeLimitError");
+
+      const refusedSend = yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: CommandId.make("limit-send"),
+          threadId,
+          messageId: MessageId.make("message:limit-send"),
+          text: "raise via send",
+          attachments: [],
+          runtimeMode: "full-access",
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        })
+        .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+      assert.equal(refusedSend._tag, "OrchestratorThreadAboveModeLimitError");
+      assert.equal((yield* projections.getThreadShell(threadId))?.runtimeMode, "approval-required");
+
+      // Re-applying the mode the thread already holds is a benign no-op.
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.apply",
+        commandId: CommandId.make("noop-apply"),
+        threadId,
+        runtimeMode: "approval-required",
+      });
+      assert.equal((yield* projections.getThreadShell(threadId))?.runtimeMode, "approval-required");
+    }),
+  );
+
   it.effect("refuses to fork a source thread its user raised", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

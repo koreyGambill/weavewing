@@ -15,7 +15,11 @@ vi.mock("./threads", () => ({ threadEnvironment: { applyRuntimeMode: state.apply
 vi.mock("../components/ui/Dialog", () => ({ alert: state.alert }));
 
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { applyThreadRuntimeMode, pendingThreadRuntimeMode } from "./thread-runtime-mode";
+import {
+  applyThreadRuntimeMode,
+  isApplyingThreadRuntimeMode,
+  pendingThreadRuntimeMode,
+} from "./thread-runtime-mode";
 import { getComposerDraftSnapshot, updateComposerDraftSettings } from "./use-composer-drafts";
 
 const ref = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread") };
@@ -51,10 +55,17 @@ it("keeps a send from carrying the access level while Apply saves it, and after 
   updateComposerDraftSettings(threadKey, { runtimeMode: "auto-accept-edits" });
 
   const applying = applyThreadRuntimeMode(ref, "auto-accept-edits");
+  expect(isApplyingThreadRuntimeMode(threadKey)).toBe(true);
   expect(pendingThreadRuntimeMode(threadKey, draftMode(), "full-access")).toBeUndefined();
+
+  // A duplicate tap while Apply is in flight does not dispatch a second command.
+  state.applyRuntimeMode.mockClear();
+  await applyThreadRuntimeMode(ref, "auto-accept-edits");
+  expect(state.applyRuntimeMode).not.toHaveBeenCalled();
 
   finish(AsyncResult.failure(Cause.fail(new Error("offline"))));
   await applying;
+  expect(isApplyingThreadRuntimeMode(threadKey)).toBe(false);
   expect(state.alert.mock.calls[0]?.[0]).toBe("Could not apply the access level");
   expect(pendingThreadRuntimeMode(threadKey, draftMode(), "full-access")).toBe("auto-accept-edits");
 });

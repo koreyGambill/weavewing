@@ -4,7 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
@@ -16,6 +16,22 @@ import { runtimeModeConfig } from "./runtimeModeConfig";
 
 // Threads whose Apply is saving their pending access level, so a send does not save it again.
 const applyingByThreadKey = new Map<string, number>();
+const applyingListeners = new Set<() => void>();
+
+function subscribeApplying(listener: () => void) {
+  applyingListeners.add(listener);
+  return () => {
+    applyingListeners.delete(listener);
+  };
+}
+
+function notifyApplying() {
+  for (const listener of applyingListeners) listener();
+}
+
+function isApplyingRuntimeMode(target: ComposerThreadTarget): boolean {
+  return typeof target !== "string" && applyingByThreadKey.has(scopedThreadKey(target));
+}
 
 /**
  * The access level a send on a started thread applies: the user's pending pick, unless an Apply
@@ -41,26 +57,30 @@ export function releaseRuntimeModeChange(target: ComposerThreadTarget, runtimeMo
 }
 
 /** Saves a started thread's pending access level; the server restarts a running turn under it. */
-export function useApplyThreadRuntimeMode() {
-  const [applying, setApplying] = useState(false);
+export function useApplyThreadRuntimeMode(target: ComposerThreadTarget) {
+  const applying = useSyncExternalStore(
+    subscribeApplying,
+    () => isApplyingRuntimeMode(target),
+    () => false,
+  );
   const applyRuntimeMode = useOrchestrationCommand(threadEnvironment.applyRuntimeMode, {
     reportFailure: false,
   });
-  const apply = async (target: ScopedThreadRef, runtimeMode: RuntimeMode) => {
-    const key = scopedThreadKey(target);
+  const apply = async (ref: ScopedThreadRef, runtimeMode: RuntimeMode) => {
+    const key = scopedThreadKey(ref);
     applyingByThreadKey.set(key, (applyingByThreadKey.get(key) ?? 0) + 1);
-    setApplying(true);
+    notifyApplying();
     const result = await applyRuntimeMode({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, runtimeMode, createdAt: new Date().toISOString() },
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, runtimeMode, createdAt: new Date().toISOString() },
     });
     // Commands settle into a result rather than throwing, so this always runs.
     const remaining = (applyingByThreadKey.get(key) ?? 1) - 1;
     if (remaining === 0) applyingByThreadKey.delete(key);
     else applyingByThreadKey.set(key, remaining);
-    setApplying(false);
+    notifyApplying();
     if (result._tag === "Success") {
-      releaseRuntimeModeChange(target, runtimeMode);
+      releaseRuntimeModeChange(ref, runtimeMode);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(

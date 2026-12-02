@@ -1097,7 +1097,7 @@ export default function ChatView(props: ChatViewProps) {
       ? composerRuntimeMode
       : null;
   const { apply: applyRuntimeModeChange, applying: applyingRuntimeModeChange } =
-    useApplyThreadRuntimeMode();
+    useApplyThreadRuntimeMode(composerDraftTarget);
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.

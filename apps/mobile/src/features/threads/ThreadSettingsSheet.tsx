@@ -10,7 +10,11 @@ import {
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import {
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
@@ -97,7 +101,11 @@ import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { contextCarryResetForPick } from "./context-carry";
-import { applyThreadRuntimeMode } from "../../state/thread-runtime-mode";
+import {
+  applyThreadRuntimeMode,
+  useApplyingThreadRuntimeMode,
+} from "../../state/thread-runtime-mode";
+import { useEnvironmentScope } from "../../state/session";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -309,6 +317,7 @@ type ThreadSettingsSessionProps = {
 type RuntimeModeApply = {
   /** A turn is running, so applying restarts it at the new mode. */
   readonly restartsTurn: boolean;
+  readonly disabled: boolean;
   readonly onApply: () => void;
 };
 
@@ -1035,8 +1044,13 @@ function ThreadSettingsOptionsItem(props: {
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: session.runtimeModeApply.disabled }}
+              disabled={session.runtimeModeApply.disabled}
               onPress={session.runtimeModeApply.onApply}
-              className="flex-row items-center bg-grouped-card px-4 py-2 active:bg-subtle"
+              className={cn(
+                "flex-row items-center bg-grouped-card px-4 py-2 active:bg-subtle",
+                session.runtimeModeApply.disabled && "opacity-50",
+              )}
               style={{ minHeight: ROW_MIN_HEIGHT.item }}
             >
               <Text className="text-sm font-t3-medium text-primary">
@@ -1488,6 +1502,11 @@ export function ExistingThreadSettingsRouteScreen({
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const prompt = useComposerDraft(draftKey).text;
+  const canOperateThread = useEnvironmentScope(
+    route.params.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const applyingRuntimeMode = useApplyingThreadRuntimeMode(threadKey);
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1561,6 +1580,7 @@ export function ExistingThreadSettingsRouteScreen({
         : {
             runtimeModeApply: {
               restartsTurn: threadRuntimeIsActive(selectedThread.runtime),
+              disabled: applyingRuntimeMode || !canOperateThread,
               onApply: () => void applyThreadRuntimeMode(route.params, pendingRuntimeMode),
             },
           })}

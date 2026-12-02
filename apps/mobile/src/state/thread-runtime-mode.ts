@@ -5,6 +5,7 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { useSyncExternalStore } from "react";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
@@ -15,6 +16,31 @@ import { releaseComposerDraftRuntimeMode } from "./use-composer-drafts";
 
 // Threads whose Apply is saving their pending access level, so a send does not save it again.
 const applyingByThreadKey = new Map<string, number>();
+const applyingListeners = new Set<() => void>();
+
+function subscribeApplying(listener: () => void) {
+  applyingListeners.add(listener);
+  return () => {
+    applyingListeners.delete(listener);
+  };
+}
+
+function notifyApplying() {
+  for (const listener of applyingListeners) listener();
+}
+
+export function isApplyingThreadRuntimeMode(threadKey: string): boolean {
+  return applyingByThreadKey.has(threadKey);
+}
+
+/** Whether an Apply is currently saving the access level for `threadKey`. */
+export function useApplyingThreadRuntimeMode(threadKey: string): boolean {
+  return useSyncExternalStore(
+    subscribeApplying,
+    () => applyingByThreadKey.has(threadKey),
+    () => false,
+  );
+}
 
 /**
  * The access level a message on a started thread carries: the user's pending pick, unless an
@@ -39,7 +65,11 @@ export function applyThreadRuntimeMode(
   if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
     return Promise.resolve();
   }
-  applyingByThreadKey.set(threadKey, (applyingByThreadKey.get(threadKey) ?? 0) + 1);
+  if (applyingByThreadKey.has(threadKey)) {
+    return Promise.resolve();
+  }
+  applyingByThreadKey.set(threadKey, 1);
+  notifyApplying();
   return runAtomCommand(
     appAtomRegistry,
     threadEnvironment.applyRuntimeMode,
@@ -49,9 +79,8 @@ export function applyThreadRuntimeMode(
     },
     { label: "apply access level", reportFailure: true, reportDefect: true },
   ).then((result) => {
-    const remaining = (applyingByThreadKey.get(threadKey) ?? 1) - 1;
-    if (remaining === 0) applyingByThreadKey.delete(threadKey);
-    else applyingByThreadKey.set(threadKey, remaining);
+    applyingByThreadKey.delete(threadKey);
+    notifyApplying();
     if (result._tag === "Success") {
       releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
       return;

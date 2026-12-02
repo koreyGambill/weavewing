@@ -29,7 +29,7 @@ const threadMode: RuntimeMode = "full-access";
 
 function PendingAccess(props: { readonly threadId: string; readonly restartsTurn?: boolean }) {
   const target = scopeThreadRef(environmentId, ThreadId.make(props.threadId));
-  const { apply, applying } = useApplyThreadRuntimeMode();
+  const { apply, applying } = useApplyThreadRuntimeMode(target);
   const pick = useComposerDraftStore(
     (store) => store.getComposerDraft(target)?.runtimeMode ?? null,
   );
@@ -108,4 +108,20 @@ it("discards a pending access level", async () => {
   await page.getByRole("button", { name: "Keep the current access level" }).click();
 
   await expect.element(page.getByText("No pending change")).toBeInTheDocument();
+});
+
+it("tracks Apply in-flight state per thread", async () => {
+  let finish = (_result: AtomCommandResult<void, unknown>) => {};
+  mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  pick("thread-a");
+  pick("thread-b");
+  await using screen = await render(<PendingAccess threadId="thread-a" />);
+
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Apply", exact: true })).toBeDisabled();
+
+  await screen.rerender(<PendingAccess threadId="thread-b" />);
+  await expect.element(page.getByRole("button", { name: "Apply", exact: true })).toBeEnabled();
+
+  finish(AsyncResult.success(undefined));
 });
