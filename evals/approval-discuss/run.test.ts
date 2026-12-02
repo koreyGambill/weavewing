@@ -236,6 +236,14 @@ describe("the eval's Codex home", () => {
     expect(() => codexHome(linkedLogin, [live.dir])).toThrow(/live Codex login/);
   });
 
+  it("refuses an eval login hard-linked to the live login", () => {
+    using live = scratch();
+    using evalHome = scratch();
+    NodeFS.writeFileSync(NodePath.join(live.dir, "auth.json"), "live");
+    NodeFS.linkSync(NodePath.join(live.dir, "auth.json"), NodePath.join(evalHome.dir, "auth.json"));
+    expect(() => codexHome(evalHome.dir, [live.dir])).toThrow(/live Codex login/);
+  });
+
   it("resolves a relative eval home to the absolute path Codex receives", () => {
     using live = scratch();
     using evalHome = scratch();

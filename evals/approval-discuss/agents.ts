@@ -297,7 +297,7 @@ export const codexHome = (
   const live = new Set(
     liveHomes.flatMap((path) => [realPath(path), realPath(NodePath.join(path, "auth.json"))]),
   );
-  if (live.has(home) || live.has(realPath(auth)) || isSymlink(auth))
+  if (live.has(home) || live.has(realPath(auth)) || isSymlink(auth) || isHardLinked(auth))
     throw new Error(
       `The eval's Codex home ${home} is, or links to, a live Codex login. Remove that link; the eval needs its own login.`,
     );
@@ -306,6 +306,15 @@ export const codexHome = (
       `The eval's Codex home ${home} has no login. Sign it in once with \`CODEX_HOME=${home} codex login\`; it stays separate from your own Codex login.`,
     );
   return home;
+};
+
+// A hard link to the live login shares its inode, so no path comparison can see it.
+const isHardLinked = (path: string) => {
+  try {
+    return NodeFS.lstatSync(path).nlink > 1;
+  } catch {
+    return false;
+  }
 };
 
 const isSymlink = (path: string) => {
