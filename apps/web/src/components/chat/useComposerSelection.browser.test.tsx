@@ -15,13 +15,19 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+type CommandMock = (value: unknown) => Promise<AtomCommandResult<void, unknown>>;
 const mocks = vi.hoisted(() => ({
-  setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
+  setModelSelection: null as CommandMock | null,
+  setRuntimeMode: null as CommandMock | null,
+  runtimeModeCommand: null as unknown,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useOrchestrationCommand: (() => (value: unknown) => mocks.setModelSelection?.(value)) as never,
+  useOrchestrationCommand: ((command: unknown) => (value: unknown) =>
+    (command === mocks.runtimeModeCommand ? mocks.setRuntimeMode : mocks.setModelSelection)?.(
+      value,
+    )) as never,
 }));
 
 vi.mock(import("../../state/threads"), async (original) => {
@@ -38,15 +44,20 @@ vi.mock(import("../../state/threads"), async (original) => {
 import { render } from "../../../test/render";
 import { deriveEffectiveComposerModelState, useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { threadEnvironment } from "../../state/threads";
+import { toastManager } from "../ui/toast";
 import { useComposerSelection } from "./useComposerSelection";
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
 
 function setup() {
-  const setModelSelection = vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>();
+  const setModelSelection = vi.fn<CommandMock>();
+  const setRuntimeMode = vi.fn<CommandMock>();
   mocks.setModelSelection = setModelSelection;
-  return { setModelSelection };
+  mocks.setRuntimeMode = setRuntimeMode;
+  mocks.runtimeModeCommand = threadEnvironment.setRuntimeMode;
+  return { setModelSelection, setRuntimeMode };
 }
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -79,7 +90,7 @@ function Picker(props: {
   runtime: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
   model?: string;
 }) {
-  const { onProviderModelSelectStable } = useComposerSelection({
+  const { onProviderModelSelectStable, handleRuntimeModeChangeStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: scopeThreadRef(environmentId, props.thread.id),
     draftThread: null,
@@ -99,12 +110,17 @@ function Picker(props: {
     scheduleComposerFocus: () => {},
   });
   return (
-    <button
-      type="button"
-      onClick={() => onProviderModelSelectStable(cursor, props.model ?? stored.model)}
-    >
-      Pick the model
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => onProviderModelSelectStable(cursor, props.model ?? stored.model)}
+      >
+        Pick the model
+      </button>
+      <button type="button" onClick={() => handleRuntimeModeChangeStable("approval-required")}>
+        Require approval
+      </button>
+    </>
   );
 }
 
@@ -204,5 +220,58 @@ it("saves a pick of a seeded model the started thread does not show", async () =
         },
       }),
     ),
+  );
+});
+
+async function pickRuntimeMode(thread: EnvironmentThreadShell) {
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  const screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={thread} runtime={null} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Require approval" }).click();
+  return screen;
+}
+
+it("saves an access-level change on a started thread without waiting for a send", async () => {
+  const { setRuntimeMode } = setup();
+  setRuntimeMode.mockResolvedValue(AsyncResult.success(undefined));
+  const thread = cursorThread("thread-runtime-mode");
+  await using _screen = await pickRuntimeMode(thread);
+
+  await vi.waitFor(() =>
+    expect(setRuntimeMode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId,
+        input: expect.objectContaining({ threadId: thread.id, runtimeMode: "approval-required" }),
+      }),
+    ),
+  );
+  // The thread now holds the mode, so no draft is left to resend or override it.
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
+        ?.runtimeMode ?? null,
+    ).toBeNull(),
+  );
+});
+
+it("shows the thread's access level again when saving a change fails", async () => {
+  const { setRuntimeMode } = setup();
+  setRuntimeMode.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
+  const toast = vi.spyOn(toastManager, "add");
+  const thread = cursorThread("thread-runtime-mode-failed");
+  await using _screen = await pickRuntimeMode(thread);
+
+  await vi.waitFor(() => expect(setRuntimeMode).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
+        ?.runtimeMode ?? null,
+    ).toBeNull(),
+  );
+  expect(toast).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "error", title: "Could not change the access level" }),
   );
 });
