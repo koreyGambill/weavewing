@@ -159,14 +159,17 @@ export class XwingEnvironmentPull extends Context.Service<
       origin: OrchestrationV2LinkOrigin,
     ) => Effect.Effect<XwingEnvironmentCapture, OrchestratorMcpFailure>;
     /**
-     * Captures every repository of the active environment `xwingEnvironment` here, without
-     * touching its checkouts, for a handoff to carry: each packed bundle, and whether it holds
-     * unpushed commits or uncommitted edits. Null when this machine has no such environment. The
-     * bundles stay in the caller's scope.
+     * Captures every repository of the active environment at `<environmentsRoot>/<folder>`,
+     * without touching its checkouts, for a handoff to carry: each packed bundle, and whether it
+     * holds unpushed commits or uncommitted edits. The environment is found by its folder, never
+     * by a name, and a checkout whose real path or Git top level leaves `environmentsRoot` is
+     * skipped with a problem. Null when no environment lives there. The bundles stay in the
+     * caller's scope.
      */
-    readonly collect: (
-      xwingEnvironment: string,
-    ) => Effect.Effect<CollectedEnvironment | null, never, Scope.Scope>;
+    readonly collect: (input: {
+      readonly environmentsRoot: string;
+      readonly folder: string;
+    }) => Effect.Effect<CollectedEnvironment | null, never, Scope.Scope>;
     /**
      * Rebuilds an environment a handoff from `source` carried in one new Xwing environment here,
      * bound to no thread, taking each repository's bundle with `bundleOf`. Never fails: what did
@@ -394,24 +397,43 @@ const make = Effect.gen(function* () {
 
   const collect: XwingEnvironmentPull["Service"]["collect"] = Effect.fn(
     "XwingEnvironmentPull.collect",
-  )(function* (xwingEnvironment) {
-    const found = findEnvironment(
-      yield* xwing.list().pipe(Effect.orElseSucceed(() => [])),
-      xwingEnvironment,
-    );
-    if (found === undefined || found === "ambiguous") return null;
-    const repositories = yield* Effect.forEach(found.repositories, (repository) =>
+  )(function* (input) {
+    const real = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => null));
+    const root = yield* real(input.environmentsRoot);
+    const folder = yield* real(path.join(input.environmentsRoot, input.folder));
+    const inside = (target: string | null): target is string =>
+      root !== null && target !== null && target.startsWith(`${root}${path.sep}`);
+    if (!inside(folder)) return null;
+    let found: XwingEnvironmentSummary | undefined;
+    for (const environment of yield* xwing.list().pipe(Effect.orElseSucceed(() => []))) {
+      if (environment.status === "active" && (yield* real(environment.rootPath)) === folder) {
+        found = environment;
+        break;
+      }
+    }
+    if (found === undefined) return null;
+    const environment = found;
+    const repositories = yield* Effect.forEach(environment.repositories, (repository) =>
       Effect.gen(function* () {
         const name = repository.name;
         if (!repository.present) {
           return { name, repositoryKey: null, problem: "Its checkout is missing." };
+        }
+        const topLevel = (yield* repositoryOf(repository.path))?.topLevel ?? null;
+        if (!inside(yield* real(repository.path)) || !inside(topLevel)) {
+          return {
+            name,
+            repositoryKey: null,
+            problem: "Its checkout is outside the Xwing environments folder.",
+          };
         }
         const identity = yield* repositoryIdentities.resolve(repository.path);
         const repositoryKey = identity === null ? null : repositoryGroupingKeyOf(identity);
         if (identity === null || repositoryKey === null) {
           return { name, repositoryKey, problem: "It has no Git remote." };
         }
-        const packed = yield* packRepository(found, repository, identity).pipe(Effect.result);
+        const packed = yield* packRepository(environment, repository, identity).pipe(Effect.result);
         if (packed._tag === "Failure") {
           return {
             name,
@@ -434,9 +456,9 @@ const make = Effect.gen(function* () {
       }),
     );
     return {
-      xwingEnvironmentId: found.id,
-      ...(found.number === undefined ? {} : { number: found.number }),
-      name: found.name,
+      xwingEnvironmentId: environment.id,
+      ...(environment.number === undefined ? {} : { number: environment.number }),
+      name: environment.name,
       repositories,
     } satisfies CollectedEnvironment;
   });

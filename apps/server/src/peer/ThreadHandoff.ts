@@ -1248,7 +1248,10 @@ const make = Effect.gen(function* () {
     }> = [];
     const seen = new Set<string>();
     for (const id of detected) {
-      const environment = yield* pulls.collect(id);
+      const environment = yield* pulls.collect({
+        environmentsRoot: path.join(home, ".xwing", "envs"),
+        folder: id,
+      });
       if (environment === null) {
         listedHere.push(id);
         continue;

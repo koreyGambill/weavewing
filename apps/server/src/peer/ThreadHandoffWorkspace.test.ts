@@ -1749,6 +1749,95 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("carries only sibling environments whose checkouts stay in the Xwing folder", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const siblings = yield* siblingEnvironments(machines);
+      const envs = path.join(machines.laptopHome, ".xwing", "envs");
+      // An older environment Xwing keeps outside its folder, whose number a command names.
+      const legacy = path.join(machines.laptopHome, "legacy", "973", "weavewing");
+      yield* git(
+        machines.laptopRepo,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "legacy-973",
+        legacy,
+        "origin/main",
+      );
+      yield* write(path.join(legacy, "README.md"), "hello, legacy\n");
+      // An environment in the folder whose checkout links to one outside it.
+      const elsewhere = path.join(machines.laptopHome, "elsewhere", "weavewing");
+      yield* git(
+        machines.laptopRepo,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "linked-974",
+        elsewhere,
+        "origin/main",
+      );
+      yield* write(path.join(elsewhere, "README.md"), "hello, elsewhere\n");
+      const linked = path.join(envs, "974", "weavewing");
+      yield* fileSystem.makeDirectory(path.dirname(linked), { recursive: true });
+      yield* fileSystem.symlink(elsewhere, linked);
+      const outside = (number: number, root: string, checkout: string, branch: string) =>
+        ({
+          id: XwingEnvironmentId.make(`0${number}abcd`),
+          number,
+          name: String(number),
+          status: "active",
+          rootPath: root,
+          createdAt: now,
+          updatedAt: now,
+          repositories: [
+            {
+              name: "weavewing",
+              sourcePath: machines.laptopRepo,
+              path: checkout,
+              branch,
+              present: true,
+            },
+          ],
+        }) satisfies XwingEnvironmentSummary;
+      const made: Array<XwingEnvironmentSummary> = [];
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, [], {
+        siblingEnvironments: made,
+      });
+      const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+        xwing: {
+          catalog: [
+            ...siblings.xwing.catalog,
+            outside(973, path.dirname(legacy), legacy, "legacy-973"),
+            outside(974, path.dirname(linked), linked, "linked-974"),
+          ],
+          commands: [
+            ...siblings.xwing.commands,
+            `git -C ${envs}/973/weavewing commit -am "legacy"`,
+            `git -C ${linked} commit -am "linked"`,
+          ],
+        },
+      });
+
+      const moved = yield* laptopSide.move();
+
+      assert.isTrue(moved.continuation!.sourceArchived);
+      assert.deepStrictEqual(
+        moved.continuation!.siblings?.map(({ source }) => source.number),
+        [970],
+      );
+      assert.strictEqual(made.length, 1);
+      assert.include(
+        yield* noticeOn(box, moved.targetThreadId),
+        "environments 2064, 971, 973, 974, which stay there",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("keeps the source until every sibling environment lands, then finishes it", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
