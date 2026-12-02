@@ -33,7 +33,7 @@ vi.mock("./useOpenLinkedThread", () => ({
   useOpenLinkedThread: () => harness.openLinkedThread,
 }));
 
-import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
 
 const ENV_ID = EnvironmentId.make("env-1");
 
@@ -115,6 +115,39 @@ describe("ThreadSideChatsRow", () => {
         ),
       );
       expect(container.textContent).toBe("");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+});
+
+describe("ThreadContextArchivesRow", () => {
+  it("keeps rewind contextArchive branches reachable as standalone links", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const archives = [
+      makeSideChat("archive-1", "Earlier conversation", { contextArchive: true }),
+      makeSideChat("side-regular", "Regular side chat"),
+    ];
+
+    try {
+      act(() =>
+        root.render(<ThreadContextArchivesRow environmentId={ENV_ID} archives={archives} />),
+      );
+
+      expect(container.textContent).toContain("Earlier conversation");
+      expect(container.textContent).not.toContain("Regular side chat");
+
+      const button = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open earlier conversation Earlier conversation"]',
+      );
+      expect(button).not.toBeNull();
+      await act(async () => button!.click());
+      expect(harness.openLinkedThread).toHaveBeenCalledWith({
+        environmentId: ENV_ID,
+        threadId: ThreadId.make("archive-1"),
+      });
     } finally {
       act(() => root.unmount());
     }

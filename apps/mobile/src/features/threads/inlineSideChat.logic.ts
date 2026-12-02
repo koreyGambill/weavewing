@@ -51,6 +51,7 @@ export interface InlineSideChatSourceMessage {
 export interface InlineSideChatPlacement<T extends InlineSideChatBranch> {
   readonly byMessageId: ReadonlyMap<MessageId, ReadonlyArray<T>>;
   readonly unplaced: ReadonlyArray<T>;
+  readonly contextArchives: ReadonlyArray<T>;
 }
 
 export function isNonArchiveSideChat(sideChat: Pick<EnvironmentThreadShell, "lineage">): boolean {
@@ -97,9 +98,14 @@ export function placeInlineSideChats<T extends InlineSideChatBranch>(
 ): InlineSideChatPlacement<T> {
   const byMessageId = new Map<MessageId, Array<T>>();
   const unplaced: Array<T> = [];
-  const candidates = sideChats.filter(isNonArchiveSideChat);
+  const contextArchives: Array<T> = [];
+  const candidates: Array<T> = [];
+  for (const child of sideChats) {
+    if (isNonArchiveSideChat(child)) candidates.push(child);
+    else contextArchives.push(child);
+  }
   if (candidates.length === 0) {
-    return { byMessageId, unplaced };
+    return { byMessageId, unplaced, contextArchives };
   }
 
   const loadedAssistantMessageIds = new Set<MessageId>();
@@ -131,7 +137,7 @@ export function placeInlineSideChats<T extends InlineSideChatBranch>(
     else byMessageId.set(sourceMessageId, [child]);
   }
 
-  return { byMessageId, unplaced };
+  return { byMessageId, unplaced, contextArchives };
 }
 
 /**

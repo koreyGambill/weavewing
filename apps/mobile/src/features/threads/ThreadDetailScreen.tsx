@@ -235,7 +235,7 @@ import { useThreadAgents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
-import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -2004,10 +2004,16 @@ function ThreadDetailBody(
                       />
                     )}
                     {props.draftMode ? null : (
-                      <ThreadSideChatsRow
-                        environmentId={props.environmentId}
-                        sideChats={sideChatPlacement.unplaced}
-                      />
+                      <>
+                        <ThreadContextArchivesRow
+                          environmentId={props.environmentId}
+                          archives={sideChatPlacement.contextArchives}
+                        />
+                        <ThreadSideChatsRow
+                          environmentId={props.environmentId}
+                          sideChats={sideChatPlacement.unplaced}
+                        />
+                      </>
                     )}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback

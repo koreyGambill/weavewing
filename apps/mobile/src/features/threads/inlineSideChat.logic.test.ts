@@ -114,7 +114,7 @@ describe("placeInlineSideChats", () => {
     expect(placed.unplaced).toEqual([]);
   });
 
-  it("excludes contextArchive branches from both inline placement and unplaced fallback", () => {
+  it("excludes contextArchive branches from inline placement and unplaced fallback while surfacing them as contextArchives", () => {
     const archivedAnchored = branch("archive-1", {
       anchorMessageId: "msg-1",
       contextArchive: true,
@@ -131,6 +131,7 @@ describe("placeInlineSideChats", () => {
 
     expect(placed.byMessageId.get(MessageId.make("msg-1"))).toEqual([regular]);
     expect(placed.unplaced).toEqual([]);
+    expect(placed.contextArchives).toEqual([archivedAnchored, archivedUnplaced]);
   });
 
   it("keeps side chats in unplaced when their anchored source message is not in the loaded history page", () => {

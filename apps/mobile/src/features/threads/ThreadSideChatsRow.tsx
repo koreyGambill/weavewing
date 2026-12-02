@@ -11,6 +11,49 @@ import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
 
 /**
+ * Standalone entry point for rewind `contextArchive` branches ("Earlier conversation"),
+ * keeping archived history reachable after regular side chats move inline.
+ */
+export function ThreadContextArchivesRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly archives: ReadonlyArray<EnvironmentThreadShell>;
+}) {
+  const openLinkedThread = useOpenLinkedThread();
+  const archives = props.archives.filter((branch) => !isNonArchiveSideChat(branch));
+  if (archives.length === 0) return null;
+  return (
+    <View
+      className={cn(
+        "flex-row items-center gap-2 py-2 pl-4",
+        Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen",
+      )}
+    >
+      <SymbolView name="archivebox" size={12} tintColorClassName="accent-foreground-muted" />
+      <Text className="text-xs text-foreground-muted">Earlier</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
+        <View className="flex-row gap-1 pr-4">
+          {archives.map((archive) => (
+            <Pressable
+              key={archive.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Open earlier conversation ${archive.title}`}
+              className="max-w-56 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
+              onPress={() =>
+                openLinkedThread({ environmentId: props.environmentId, threadId: archive.id })
+              }
+            >
+              <Text className="shrink text-xs text-foreground" numberOfLines={1}>
+                {archive.title || "Earlier conversation"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/**
  * Fallback strip for side chats whose source message isn't loaded in the current history page
  * or has no matching anchor or run. Each opens as a standalone thread so no side chat disappears.
  */
