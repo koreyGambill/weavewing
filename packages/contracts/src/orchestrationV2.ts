@@ -1973,11 +1973,9 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 /**
- * What one run carried for a provider switch, or why that run stopped, on that run's own handoff
- * row; clients never receive the record's history. A run that delivers a record another run created
- * gets its own row, and earlier rows keep what their runs said. The item's `running` status marks a
- * summary being generated. Counts after `coveredItems` are set when the run tries to deliver, and
- * the items delivered are `coveredItems - omittedItems`.
+ * What one run carried for a provider switch, or why it stopped, on that run's own handoff row;
+ * earlier runs' rows never change. `running` marks a summary being written. Counts after
+ * `coveredItems` are set when the run tries delivery; it delivered `coveredItems - omittedItems`.
  */
 export const OrchestrationV2HandoffCarry = Schema.Struct({
   mode: Schema.Literals(["whole", "messages", "summary", "recent"]),
