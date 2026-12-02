@@ -14,6 +14,8 @@ export interface ThreadQueueRowControls {
   readonly dismissAccessibilityLabel: string;
   readonly displayText: string;
   readonly isEditing: boolean;
+  /** Why Send now is unavailable for a message that starts on another provider. */
+  readonly sendHint?: string;
 }
 
 export function resolveThreadQueueRowControls(input: {
@@ -21,6 +23,8 @@ export function resolveThreadQueueRowControls(input: {
   readonly canPromoteToSteer: boolean;
   readonly canSendNow: boolean;
   readonly hasSideChatRefresh?: boolean;
+  /** Picks another provider than the active run, so it cannot steer into the running turn. */
+  readonly switchesProvider?: boolean;
   /** Something else holds the composer, such as an open question. */
   readonly editBlocked?: boolean;
   readonly isEditing?: boolean;
@@ -39,7 +43,8 @@ export function resolveThreadQueueRowControls(input: {
       mutationEnabled && !isEditing && input.isGuestMessage !== true && input.editBlocked !== true,
     canSend:
       mutationEnabled &&
-      (input.canSendNow || (input.canPromoteToSteer && !input.hasSideChatRefresh)) &&
+      (input.canSendNow ||
+        (input.canPromoteToSteer && !input.hasSideChatRefresh && !input.switchesProvider)) &&
       !isEditing,
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
     // Editing and sending keep the original text so quoted citations stay linked.
@@ -49,6 +54,9 @@ export function resolveThreadQueueRowControls(input: {
           replaceComposerContextReferences(input.text, (reference) => reference.label),
         ).trim(),
     isEditing,
+    ...(input.switchesProvider && !input.canSendNow
+      ? { sendHint: "Starts on its new provider when the current run ends" }
+      : {}),
   };
 }
 

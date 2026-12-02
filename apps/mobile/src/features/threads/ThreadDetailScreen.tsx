@@ -92,7 +92,10 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  type ActiveTurnComposerAction,
+  sendWaitsForProviderSwitch,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -1554,6 +1557,17 @@ function ThreadDetailBody(
                 ? ("responded" as const)
                 : false;
             }
+            // A send for another provider waits for the run, so the run keeps its approvals.
+            if (
+              sendWaitsForProviderSwitch({
+                activeProviderInstanceId: props.selectedThread.providerInstanceId,
+                selection:
+                  getComposerDraftSnapshot(targetThreadKey).modelSelection ??
+                  props.selectedThread.modelSelection,
+                dispatchMode: followUp,
+              })
+            )
+              return true;
             return (
               props.respondingApprovalId === null &&
               (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&

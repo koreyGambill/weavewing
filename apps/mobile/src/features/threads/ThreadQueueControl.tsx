@@ -189,7 +189,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       return;
     }
     if (action !== "steer" && action !== "remove") return;
-    if (action === "steer" && !workflow?.canSendNow && entry.context?.sideChatRefresh !== undefined)
+    if (
+      action === "steer" &&
+      !workflow?.canSendNow &&
+      (entry.context?.sideChatRefresh !== undefined || entry.switchesProvider)
+    )
       return;
     busyRef.current = true;
     setBusyRunId(runId);
@@ -257,7 +261,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           No messages waiting in this queue.
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map(({ run, text, attachments, context, message, switchesProvider }, index) => {
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
@@ -266,6 +270,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
           canSendNow: workflow?.canSendNow ?? false,
           hasSideChatRefresh: context?.sideChatRefresh !== undefined,
+          switchesProvider,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
@@ -292,6 +297,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             id: "steer",
                             title: "Send now",
                             attributes: { disabled: !controls.canSend },
+                            ...(controls.sendHint ? { subtitle: controls.sendHint } : {}),
                             image: "arrow.up",
                           },
                         ]

@@ -36,6 +36,19 @@ describe("threadQueueControlPresentation", () => {
     },
   );
 
+  it("keeps a message for another provider out of the running turn", () => {
+    const controls = resolveThreadQueueRowControls({
+      busy: false,
+      canSendNow: false,
+      canPromoteToSteer: true,
+      switchesProvider: true,
+      text: "Continue on Claude",
+    });
+
+    expect(controls.canSend).toBe(false);
+    expect(controls.sendHint).toBe("Starts on its new provider when the current run ends");
+  });
+
   it("shows an assistant quote as its quoted text", () => {
     const href = formatAssistantCitationHref({
       version: 1,
