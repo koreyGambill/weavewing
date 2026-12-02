@@ -6294,7 +6294,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    if (command.type === "thread.runtime-mode.set" && updatedThread.runtimeMode !== thread.runtimeMode) {
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      updatedThread.runtimeMode !== thread.runtimeMode
+    ) {
       const projection = yield* loadProjectionForCommand(
         command,
         ["runs", "nodes", "runtimeRequests"],

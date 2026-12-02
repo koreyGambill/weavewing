@@ -8388,52 +8388,54 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       changes: ["approval-required", "auto-accept-edits"],
       expected: [],
     },
-  ] as const)("applies a runtime mode to a running turn: $name", ({ startedAt, changes, expected }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({
-          setPermissionMode: (mode) =>
-            mode === "bypassPermissions"
-              ? Effect.fail(
-                  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-                    method: "setPermissionMode",
-                    cause: "bypass needs the launch flag",
-                  }),
-                )
-              : Effect.void,
-        });
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make(`attempt-live-mode-${startedAt}`),
-            text: "Keep working.",
-            attachments: [],
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-              ...CLAUDE_TEST_RUNTIME_POLICY,
-              runtimeMode: startedAt,
-            }),
-          }),
-        );
-        for (const runtimeMode of changes) {
-          yield* harness.runtime.applyRuntimeMode!({
-            providerThread: harness.providerThread,
-            runtimeMode,
+  ] as const)(
+    "applies a runtime mode to a running turn: $name",
+    ({ startedAt, changes, expected }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeWakeHarnessWithOptions({
+            setPermissionMode: (mode) =>
+              mode === "bypassPermissions"
+                ? Effect.fail(
+                    new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                      method: "setPermissionMode",
+                      cause: "bypass needs the launch flag",
+                    }),
+                  )
+                : Effect.void,
           });
-        }
-        assert.deepEqual(harness.permissionModeChanges, [...expected]);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-live-mode-${startedAt}`),
+              text: "Keep working.",
+              attachments: [],
+              runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                ...CLAUDE_TEST_RUNTIME_POLICY,
+                runtimeMode: startedAt,
+              }),
+            }),
+          );
+          for (const runtimeMode of changes) {
+            yield* harness.runtime.applyRuntimeMode!({
+              providerThread: harness.providerThread,
+              runtimeMode,
+            });
+          }
+          assert.deepEqual(harness.permissionModeChanges, [...expected]);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
           ),
         ),
       ),
-    ),
   );
 
   it.effect.each([

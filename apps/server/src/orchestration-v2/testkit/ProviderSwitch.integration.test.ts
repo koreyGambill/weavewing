@@ -5375,98 +5375,100 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.live("finishes a running turn whose mode changes and starts the next one at the new mode", () =>
-    Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("mode-change-mid-turn");
-      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
-      const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const threadId = ThreadId.make("thread:mode-change-mid-turn");
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const send = (ordinal: number) =>
-          orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
+  it.live(
+    "finishes a running turn whose mode changes and starts the next one at the new mode",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("mode-change-mid-turn");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const threadId = ThreadId.make("thread:mode-change-mid-turn");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (ordinal: number) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`command:mode-change-mid-turn:send:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`message:mode-change-mid-turn:${ordinal}`),
+              text: `Prompt ${ordinal}`,
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make(`command:mode-change-mid-turn:send:${ordinal}`),
+            commandId: CommandId.make("command:mode-change-mid-turn:create"),
             threadId,
-            messageId: MessageId.make(`message:mode-change-mid-turn:${ordinal}`),
-            text: `Prompt ${ordinal}`,
-            attachments: [],
+            projectId: ProjectId.make("project:mode-change-mid-turn"),
+            title: "Mode change mid-turn",
             modelSelection: CLAUDE_MODEL_SELECTION,
-            dispatchMode: { type: "start_immediately" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
           });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:mode-change-mid-turn:create"),
-          threadId,
-          projectId: ProjectId.make("project:mode-change-mid-turn"),
-          title: "Mode change mid-turn",
-          modelSelection: CLAUDE_MODEL_SELECTION,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
-        });
-        yield* send(1);
-        yield* Deferred.await(started);
-        yield* orchestrator.dispatch({
-          type: "thread.runtime-mode.set",
-          commandId: CommandId.make("command:mode-change-mid-turn:mode"),
-          threadId,
-          runtimeMode: "approval-required",
-        });
-        yield* worker.drain();
-        yield* Deferred.succeed(release, undefined);
-        yield* worker.drain();
-        const afterFirst = yield* waitForIdle(threadId);
-        assert.deepEqual(
-          afterFirst.runs.map((run) => [run.status, run.runtimeMode]),
-          [["completed", "full-access"]],
-        );
-        assert.deepEqual(yield* Ref.get(closedSessions), []);
+          yield* send(1);
+          yield* Deferred.await(started);
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("command:mode-change-mid-turn:mode"),
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* worker.drain();
+          yield* Deferred.succeed(release, undefined);
+          yield* worker.drain();
+          const afterFirst = yield* waitForIdle(threadId);
+          assert.deepEqual(
+            afterFirst.runs.map((run) => [run.status, run.runtimeMode]),
+            [["completed", "full-access"]],
+          );
+          assert.deepEqual(yield* Ref.get(closedSessions), []);
 
-        yield* send(2);
-        yield* worker.drain();
-        const afterSecond = yield* waitForIdle(threadId);
-        assert.deepEqual(
-          afterSecond.runs.map((run) => [run.status, run.runtimeMode]),
-          [
-            ["completed", "full-access"],
-            ["completed", "approval-required"],
-          ],
-        );
-        // Claude cannot switch modes in place, so the next turn starts on a reopened session.
-        const second = (yield* Ref.get(capturedTurns)).at(-1);
-        assert.equal(second?.runtimeMode, "approval-required");
-        assert.equal(second?.closedSessionsAtStart, 1);
-      }).pipe(
-        Effect.provide(
-          ProviderReplayHarness.layerWithRegistry(
-            { name: "mode-change-mid-turn", runtimePolicyOverride: { cwd } },
-            ProviderAdapterRegistry.layerFromAdapters([
-              makeTestAdapter({
-                instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-                driver: CLAUDE_DRIVER,
-                capabilities: ClaudeProviderCapabilitiesV2,
-                modelSelection: CLAUDE_MODEL_SELECTION,
-                responseByRunOrdinal: { 1: "First done", 2: "Second done" },
-                capturedTurns,
-                closedSessions,
-                holdFirstTurn: started,
-                releaseFirstTurn: release,
-              }),
-            ]),
+          yield* send(2);
+          yield* worker.drain();
+          const afterSecond = yield* waitForIdle(threadId);
+          assert.deepEqual(
+            afterSecond.runs.map((run) => [run.status, run.runtimeMode]),
+            [
+              ["completed", "full-access"],
+              ["completed", "approval-required"],
+            ],
+          );
+          // Claude cannot switch modes in place, so the next turn starts on a reopened session.
+          const second = (yield* Ref.get(capturedTurns)).at(-1);
+          assert.equal(second?.runtimeMode, "approval-required");
+          assert.equal(second?.closedSessionsAtStart, 1);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "mode-change-mid-turn", runtimePolicyOverride: { cwd } },
+              ProviderAdapterRegistry.layerFromAdapters([
+                makeTestAdapter({
+                  instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  driver: CLAUDE_DRIVER,
+                  capabilities: ClaudeProviderCapabilitiesV2,
+                  modelSelection: CLAUDE_MODEL_SELECTION,
+                  responseByRunOrdinal: { 1: "First done", 2: "Second done" },
+                  capturedTurns,
+                  closedSessions,
+                  holdFirstTurn: started,
+                  releaseFirstTurn: release,
+                }),
+              ]),
+            ),
           ),
-        ),
-      );
-    }),
+        );
+      }),
   );
 
   // regression: a session kept by a queued hand-off is probed when a later change detaches it
