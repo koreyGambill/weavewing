@@ -10500,17 +10500,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               providerSwitchCoveredRuns.map((run) => run.id),
             )),
           ];
-    const providerSwitchTransferId =
-      providerSwitchCoveredRuns.length === 0 || latestHandoffRun === undefined
-        ? null
-        : yield* mapDispatchError(command)(
-            idAllocator.allocate.contextTransfer({
-              sourceThreadId: command.threadId,
-              targetThreadId: command.threadId,
-              type: "provider_handoff",
-            }),
-          );
-    if (providerSwitchTransferId !== null) {
+    const needsProviderSwitchHandoff =
+      providerSwitchCoveredRuns.length > 0 && latestHandoffRun !== undefined;
+    if (needsProviderSwitchHandoff) {
       yield* mapDispatchError(command)(
         commandPolicy.ensureContextHandoff({
           commandId: command.commandId,
@@ -10521,6 +10513,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
+    // Refused only when certain: with a window the adapter knows, which sessions never exceed. A
+    // merge-back delivered with the switch can repeat items turn start would skip, so it is not
+    // checked. Queued sends returned above and fall back at turn start instead.
+    if (
+      isProviderSwitch &&
+      command.contextCarry?.mode === "whole" &&
+      !requiresFullProviderSwitchContext &&
+      needsProviderSwitchHandoff
+    ) {
+      const receivingWindow = adapter.getModelContextWindow?.(modelSelection);
+      if (receivingWindow !== undefined) {
+        const targetNativeId = ensuredProviderThread.nativeThreadRef?.nativeId;
+        const settledTargetHandoffs =
+          targetNativeId == null
+            ? []
+            : (yield* projectionStore
+                .getThreadRecords(command.threadId, ["contextHandoffs"])
+                .pipe(mapDispatchError(command))).contextHandoffs.filter(
+                (handoff) =>
+                  handoff.toProviderThreadId === ensuredProviderThread.id &&
+                  handoff.delivery?.nativeThreadId === targetNativeId &&
+                  handoff.delivery?.status !== "pending",
+              );
+        const wholeOverflow = yield* wholeCarryOverflow({
+          threadId: command.threadId,
+          strategy: providerSwitchNeedsFullContext
+            ? "full_thread_summary"
+            : "delta_since_target_last_seen",
+          coveredRunOrdinals: {
+            from: providerSwitchCoveredRuns[0]!.ordinal,
+            to: providerSwitchCoveredRuns.at(-1)!.ordinal,
+          },
+          items: providerSwitchItems,
+          runs: projection.runs,
+          projectionStore,
+          receivingEnvironmentId: yield* environmentIdentity.getEnvironmentId,
+          alreadyDeliveredItemIds: new Set(settledTargetHandoffs.flatMap(deliveredItemIds)),
+          request: {
+            text: dispatchText,
+            attachments: command.attachments,
+            context: command.context,
+          },
+          providerThread: ensuredProviderThread,
+          modelContextWindow: receivingWindow,
+        }).pipe(mapDispatchError(command));
+        if (wholeOverflow !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: new WholeCarryDoesNotFitError(wholeOverflow),
+          });
+        }
+      }
+    }
+    const providerSwitchTransferId = !needsProviderSwitchHandoff
+      ? null
+      : yield* mapDispatchError(command)(
+          idAllocator.allocate.contextTransfer({
+            sourceThreadId: command.threadId,
+            targetThreadId: command.threadId,
+            type: "provider_handoff",
+          }),
+        );
     const providerSwitchHandoff =
       providerSwitchTransferId === null || latestHandoffRun === undefined
         ? null
@@ -10562,47 +10617,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-    // Refused only when certain: with a window the adapter knows, which sessions never exceed. A
-    // merge-back delivered with the switch can repeat items turn start would skip, so it is not
-    // checked. Queued sends returned above and fall back at turn start instead.
-    const receivingWindow = adapter.getModelContextWindow?.(modelSelection);
-    const settledTargetHandoffs =
-      ensuredProviderThread.nativeThreadRef?.nativeId == null
-        ? []
-        : projection.contextHandoffs.filter(
-            (handoff) =>
-              handoff.toProviderThreadId === ensuredProviderThread.id &&
-              handoff.delivery?.nativeThreadId ===
-                ensuredProviderThread.nativeThreadRef?.nativeId &&
-              handoff.delivery?.status !== "pending",
-          );
-    const wholeOverflow =
-      isProviderSwitch &&
-      command.contextCarry?.mode === "whole" &&
-      !requiresFullProviderSwitchContext &&
-      receivingWindow !== undefined &&
-      providerSwitchHandoff !== null
-        ? yield* wholeCarryOverflow({
-            handoff: providerSwitchHandoff,
-            projectionStore,
-            receivingEnvironmentId: yield* environmentIdentity.getEnvironmentId,
-            alreadyDeliveredItemIds: new Set(settledTargetHandoffs.flatMap(deliveredItemIds)),
-            request: {
-              text: dispatchText,
-              attachments: command.attachments,
-              context: command.context,
-            },
-            providerThread: ensuredProviderThread,
-            modelContextWindow: receivingWindow,
-          }).pipe(mapDispatchError(command))
-        : undefined;
-    if (wholeOverflow !== undefined) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: new WholeCarryDoesNotFitError(wholeOverflow),
-      });
-    }
     const legacyImportRecoveryHandoff =
       (isProviderSwitch || workspaceChanged) &&
       !canResumeAcrossInstances &&

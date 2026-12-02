@@ -858,10 +858,14 @@ describe("handoff delivery", () => {
           },
         ]);
         // At 1,082 tokens free, preflight must admit because compact coverage fits in 1,006 tokens.
+        const runs = [{ id: RunId.make("run:1"), status: "completed" as const }];
         assert.isUndefined(
           yield* ContextHandoffService.wholeCarryOverflow({
-            handoff: prepared,
-            projectionStore: store,
+            threadId: boundaryThreadId,
+            strategy: "full_thread_summary",
+            coveredRunOrdinals: { from: 1, to: 1 },
+            items: twoItems,
+            runs,
             receivingEnvironmentId: null,
             request,
             providerThread: target,
@@ -882,8 +886,11 @@ describe("handoff delivery", () => {
         );
         assert.deepEqual(
           yield* ContextHandoffService.wholeCarryOverflow({
-            handoff: prepared,
-            projectionStore: store,
+            threadId: boundaryThreadId,
+            strategy: "full_thread_summary",
+            coveredRunOrdinals: { from: 1, to: 1 },
+            items: twoItems,
+            runs,
             receivingEnvironmentId: null,
             request,
             providerThread: target,

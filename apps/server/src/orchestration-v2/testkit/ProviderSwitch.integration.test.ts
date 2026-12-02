@@ -139,6 +139,7 @@ function makeTestAdapter(input: {
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
   /** A window the adapter knows without a session, as Claude's catalog does. */
   readonly adapterContextWindow?: number;
+  readonly onAdapterContextWindowRead?: () => void;
   readonly maxPromptChars?: number;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
   readonly tokenUsageByRunOrdinal?: Readonly<
@@ -178,7 +179,12 @@ function makeTestAdapter(input: {
     driver: input.driver,
     ...(input.adapterContextWindow === undefined
       ? {}
-      : { getModelContextWindow: () => input.adapterContextWindow }),
+      : {
+          getModelContextWindow: () => {
+            input.onAdapterContextWindowRead?.();
+            return input.adapterContextWindow;
+          },
+        }),
     getCapabilities: () => Effect.succeed(input.capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
@@ -1359,6 +1365,252 @@ describe("context carry on a provider switch", () => {
       assert.isFalse(result.projection.contextHandoffs.some((handoff) => handoff.history?.carry));
       assert.lengthOf(result.codexTurns, 0);
     }),
+  );
+
+  it.live(
+    "skips handoff scans on ordinary sends and avoids ID allocations and source rereads in whole-carry preflight",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("context-carry-preflight-work");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        let codexWindow = 32_000;
+        let windowReads = 0;
+        let contextHandoffReads = 0;
+        let handoffSourceReads = 0;
+        let transferIdAllocations = 0;
+        let handoffIdAllocations = 0;
+        const resetCounts = () => {
+          windowReads = 0;
+          contextHandoffReads = 0;
+          handoffSourceReads = 0;
+          transferIdAllocations = 0;
+          handoffIdAllocations = 0;
+        };
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: answers,
+            capturedTurns,
+            adapterContextWindow: 200_000,
+            onAdapterContextWindowRead: () => {
+              windowReads += 1;
+            },
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            getModelContextWindow: () => codexWindow,
+            adapterContextWindow: 32_000,
+            onAdapterContextWindowRead: () => {
+              windowReads += 1;
+            },
+          }),
+        ]);
+        // Override Codex's adapter window dynamically so one thread can exercise refusal then admit.
+        const dynamicRegistry = Layer.effect(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          Effect.gen(function* () {
+            const base = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+            return {
+              ...base,
+              get: (instanceId) =>
+                base.get(instanceId).pipe(
+                  Effect.map((adapter) =>
+                    instanceId === CODEX_MODEL_SELECTION.instanceId
+                      ? {
+                          ...adapter,
+                          getModelContextWindow: () => {
+                            windowReads += 1;
+                            return codexWindow;
+                          },
+                        }
+                      : adapter,
+                  ),
+                ),
+            };
+          }),
+        ).pipe(Layer.provide(layerRegistry));
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (
+            id: string,
+            text: string,
+            modelSelection: ModelSelection,
+            contextCarry?: OrchestrationV2ContextCarry,
+          ) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`preflight-work:${id}`),
+              threadId: carryThreadId,
+              messageId: MessageId.make(`preflight-work:${id}`),
+              text,
+              attachments: [],
+              modelSelection,
+              origin: { kind: "user" },
+              createdBy: "user",
+              creationSource: "web",
+              dispatchMode: { type: "start_immediately" },
+              ...(contextCarry === undefined ? {} : { contextCarry }),
+            });
+          const settle = Effect.gen(function* () {
+            yield* waitForIdle(carryThreadId);
+            yield* worker.drain();
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("preflight-work:create"),
+            threadId: carryThreadId,
+            projectId,
+            title: "Preflight work",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          // Establish a native Claude thread, then verify an ordinary send does no handoff work.
+          for (const run of [1, 2, 3, 4, 5]) {
+            yield* send(`run-${run}`, `Request ${run}`, CLAUDE_MODEL_SELECTION);
+            yield* settle;
+          }
+          resetCounts();
+          yield* send("run-6", "Request 6", CLAUDE_MODEL_SELECTION);
+          assert.deepEqual(
+            {
+              windowReads,
+              contextHandoffReads,
+              handoffSourceReads,
+              transferIdAllocations,
+              handoffIdAllocations,
+            },
+            {
+              windowReads: 0,
+              contextHandoffReads: 0,
+              handoffSourceReads: 0,
+              transferIdAllocations: 0,
+              handoffIdAllocations: 0,
+            },
+          );
+          yield* settle;
+
+          // Refused whole switch must not allocate transfer/handoff IDs or reread source rows.
+          resetCounts();
+          const refused = yield* Effect.flip(
+            send("switch-refused", "Switch refused", CODEX_MODEL_SELECTION, { mode: "whole" }),
+          );
+          assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
+          assert.instanceOf(refused.cause, WholeCarryDoesNotFitError);
+          assert.deepEqual(
+            {
+              windowReads,
+              handoffSourceReads,
+              transferIdAllocations,
+              handoffIdAllocations,
+            },
+            {
+              windowReads: 1,
+              handoffSourceReads: 0,
+              transferIdAllocations: 0,
+              handoffIdAllocations: 0,
+            },
+          );
+
+          // Eligible whole switch must evaluate preflight in memory without rereading source rows.
+          codexWindow = 1_000_000;
+          resetCounts();
+          yield* send("switch-admitted", "Switch admitted", CODEX_MODEL_SELECTION, {
+            mode: "whole",
+          });
+          assert.deepEqual(
+            {
+              windowReads,
+              handoffSourceReads,
+              transferIdAllocations,
+              handoffIdAllocations,
+            },
+            {
+              windowReads: 1,
+              handoffSourceReads: 0,
+              transferIdAllocations: 1,
+              handoffIdAllocations: 1,
+            },
+          );
+          yield* settle;
+          const projection = yield* orchestrator.getThreadProjection(carryThreadId);
+          assert.equal(latestRunOf(projection).status, "completed");
+          assert.equal(assertCountsMatchDelivery(projection).omittedItems, 0);
+
+          // Returning to Claude (existing native thread) with Messages first must skip preflight scans.
+          resetCounts();
+          yield* send("switch-back-messages", "Switch back", CLAUDE_MODEL_SELECTION, {
+            mode: "messages",
+          });
+          assert.deepEqual(
+            {
+              windowReads,
+              contextHandoffReads,
+              handoffSourceReads,
+            },
+            {
+              windowReads: 0,
+              contextHandoffReads: 0,
+              handoffSourceReads: 0,
+            },
+          );
+          yield* settle;
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "context-carry-preflight-work",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              dynamicRegistry,
+              {
+                wrapProjectionStore: (store) => ({
+                  ...store,
+                  getThreadRecords: (threadId, fields, filter) => {
+                    if (fields.includes("contextHandoffs")) contextHandoffReads += 1;
+                    return store.getThreadRecords(threadId, fields, filter);
+                  },
+                  getHandoffSourceItems: (threadId, itemIds) => {
+                    handoffSourceReads += 1;
+                    return store.getHandoffSourceItems(threadId, itemIds);
+                  },
+                }),
+                wrapIdAllocator: (allocator) => ({
+                  ...allocator,
+                  allocate: {
+                    ...allocator.allocate,
+                    contextTransfer: (input) => {
+                      transferIdAllocations += 1;
+                      return allocator.allocate.contextTransfer(input);
+                    },
+                    contextHandoff: (input) => {
+                      handoffIdAllocations += 1;
+                      return allocator.allocate.contextHandoff(input);
+                    },
+                  },
+                }),
+              },
+            ),
+          ),
+        );
+      }),
   );
 
   it.live.each([
