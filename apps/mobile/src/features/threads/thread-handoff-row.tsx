@@ -92,8 +92,10 @@ export function ThreadHandoffRow(props: {
   );
   const endpoints = useAtomValue(endpointsAtom);
   if (item.type !== "handoff" || endpoints === null) return null;
-  const color = item.status === "failed" ? "#e11d48" : props.iconColor;
   const carryLine = handoffCarryLine(item);
+  // A carry that did not fit leaves the item completed; the row still reads as a failed handoff.
+  const failed = item.status === "failed" || carryLine?.failed === true;
+  const color = failed ? "#e11d48" : props.iconColor;
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}
@@ -101,7 +103,7 @@ export function ThreadHandoffRow(props: {
       iconColor={color}
       surfaceColor={props.surfaceColor}
       label="Context handoff"
-      failed={item.status === "failed"}
+      failed={failed}
       detail={
         carryLine === null ? null : (
           <Text

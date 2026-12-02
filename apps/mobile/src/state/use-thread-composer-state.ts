@@ -6,6 +6,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { threadSteersDuringCompaction } from "@t3tools/client-runtime/state/thread-workflows";
+import { contextCarryForSend, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -65,7 +66,6 @@ import {
   selectPendingAcknowledgedMessages,
 } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
-import { contextCarryForSend, resolveCarryHandoff } from "../features/threads/context-carry";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import {
@@ -359,17 +359,18 @@ export function useThreadComposerState(input: {
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-  const pendingHandoff = resolveCarryHandoff(
+  const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
       ? null
       : modelSelection,
     serverConfig?.providers ?? [],
   );
-  const pendingContextCarry =
-    pendingHandoff === null
-      ? undefined
-      : contextCarryForSend(selectedDraft.contextCarry, serverConfig);
+  const pendingContextCarry = contextCarryForSend({
+    pending: pendingHandoff !== null,
+    chosen: selectedDraft.contextCarry,
+    capabilities: serverConfig?.environment.capabilities,
+  });
   const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -806,10 +807,11 @@ export function useThreadComposerState(input: {
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
     // A fresh session carries nothing, and a redirect never switches providers.
-    const contextCarry =
-      beforeDispatch === undefined && !freshContext && pendingHandoff !== null
-        ? contextCarryForSend(draft.contextCarry, serverConfig)
-        : undefined;
+    const contextCarry = contextCarryForSend({
+      pending: beforeDispatch === undefined && !freshContext && pendingHandoff !== null,
+      chosen: draft.contextCarry,
+      capabilities: serverConfig?.environment.capabilities,
+    });
     // Like a fresh session, the refresh waits for the next regular prompt in this side chat.
     const refreshSideChatContext =
       beforeDispatch === undefined &&

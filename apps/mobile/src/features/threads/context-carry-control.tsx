@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { contextCarryLabel } from "@t3tools/client-runtime/handoff";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Pressable, View } from "react-native";
 
@@ -10,13 +11,7 @@ import {
   updateComposerDraftSettings,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
-import {
-  contextCarryAvailable,
-  contextCarryForSend,
-  contextCarryFromMenuAction,
-  contextCarryLabel,
-  contextCarryMenuActions,
-} from "./context-carry";
+import { contextCarryFromMenuAction, contextCarryMenuActions } from "./context-carry";
 
 /** The pending handoff's carry choice, kept in the thread's composer draft beside its model pick. */
 export function ContextCarryControl(props: {
@@ -26,15 +21,13 @@ export function ContextCarryControl(props: {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const draftKey = scopedThreadKey(props.environmentId, props.threadId);
   const { contextCarry } = useComposerDraftSettings(draftKey);
-  if (!contextCarryAvailable(config)) return null;
-  // Shows what the send will carry, so a summary the server stopped offering reads as whole.
-  const carry = contextCarryForSend(contextCarry, config);
-  const label = contextCarryLabel(carry);
+  if (config?.environment.capabilities.contextCarry !== true) return null;
+  const label = contextCarryLabel(contextCarry);
   return (
     <View className="items-center pt-1.5">
       <Menu
         title="Context to carry"
-        actions={contextCarryMenuActions(carry, config)}
+        actions={contextCarryMenuActions(contextCarry)}
         onPressAction={({ nativeEvent }) => {
           const picked = contextCarryFromMenuAction(nativeEvent.event);
           if (picked !== null)
