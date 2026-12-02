@@ -30,7 +30,7 @@ export const TERMINAL_WORKSPACE_CHANGED_ERROR_CAPABILITY = "terminalWorkspaceCha
 export const SCHEDULED_TASK_EVENT_SCHEDULE_CAPABILITY = "scheduledTaskEventSchedule";
 /** Scheduled tasks may have a review `agent`; others never see or change such a task. */
 export const AUTOMATIONS_CLIENT_CAPABILITY = "automations";
-/** The client shows every assistant text part on its own; others get each one as a final answer. */
+/** Older fork servers mark every assistant text part `final_answer` for a client without this. */
 export const ASSISTANT_TEXT_PARTS_CAPABILITY = "assistantTextParts";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([

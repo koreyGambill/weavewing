@@ -23,14 +23,11 @@ The rule for changes to `packages/contracts` that cross the wire:
   accepted, because a missing flag has to mean an upstream client.
   The thread stream has an explicit exception for `thread.tool-overrides-updated`. Upstream decodes
   it as `unknown-event` and advances the sequence. Check that behavior for each new event.
-- **Behavior upstream clients cannot change can be steered with values they already know.**
-  Upstream clients fold every assistant text of a settled turn except its last into "Worked for"
-  unless its `phase` is `final_answer`, so answers written between tool calls were hidden on the
-  App Store app. Without `assistantTextParts`, every assistant text turn item goes out as
-  `final_answer` on the thread stream, `getThreadProjection`, `getTurnItem` and the history page,
-  which takes the same `clientCapabilities` list as a query parameter. Their zen mode then shows
-  those texts too, and so do their superseded attempts, because the mapping sees one item at a time
-  and not its attempt's status.
+- **Assistant text goes out with its own `phase` to every client.** Upstream clients fold every
+  assistant text of a settled turn except its last into "Worked for" unless its `phase` is
+  `final_answer`, which matches how Weavewing folds a settled turn. Fork clients still declare
+  `assistantTextParts`, because older fork servers mark every text part `final_answer` for a client
+  that does not.
 - **Methods upstream clients call stay served** under the same names and request shapes. A feature
   the fork dropped answers with a typed error upstream clients show: `projects.createFromThread`
   points to Change folder, and `threadProjectFromScratch` stays unadvertised so they hide the action.
