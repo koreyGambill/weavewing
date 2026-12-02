@@ -141,6 +141,40 @@ describe("pending context handoff", () => {
     },
   );
 
+  it("returns after a carry failure, even when the failed run started", () => {
+    const selection = { instanceId: to, model: "destination" };
+    const failedRun = {
+      ...projection.runs[0]!,
+      ...run("target", 2, to, "destination"),
+      status: "failed" as const,
+      startedAt: "2026-10-11T00:01:00Z",
+      contextHandoffId: ContextHandoffId.make("handoff"),
+    };
+    const handoffItem = (failure: "does_not_fit" | undefined) => ({
+      item: {
+        type: "handoff",
+        runId: RunId.make("target"),
+        carry: { mode: "whole", coveredItems: 3, ...(failure ? { failure } : {}) },
+      },
+    });
+    const withHandoff = (failure: "does_not_fit" | undefined) =>
+      ({
+        ...projection,
+        runs: [...projection.runs, failedRun],
+        visibleTurnItems: [...projection.visibleTurnItems, handoffItem(failure)],
+      }) as unknown as OrchestrationV2ThreadProjection;
+
+    expect(resolvePendingHandoff(withHandoff("does_not_fit"), selection, [])).toEqual({
+      from: [{ instanceId: from, model: "source" }],
+      to: selection,
+    });
+    expect(resolvePendingHandoff(withHandoff(undefined), selection, [])).toBeNull();
+    // Choosing the old provider again needs no handoff.
+    expect(
+      resolvePendingHandoff(withHandoff("does_not_fit"), { instanceId: from, model: "source" }, []),
+    ).toBeNull();
+  });
+
   it("appears on selection, updates the destination, and disappears on returning", () => {
     expect(resolvePendingHandoff(projection, { instanceId: to, model: "first" }, [])).toEqual({
       from: [{ instanceId: from, model: "source" }],

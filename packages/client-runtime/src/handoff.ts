@@ -32,11 +32,21 @@ export function resolvePendingHandoff(
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
+  // A handoff whose carry failed delivered nothing, so the switch is still pending and its run is
+  // not the source; the row returns so the owner can choose another carry and send again.
+  const newestHandoff = projection.visibleTurnItems.findLast(
+    (entry) => entry.item.type === "handoff",
+  )?.item;
+  const failedCarryRunId =
+    newestHandoff?.type === "handoff" && newestHandoff.carry?.failure !== undefined
+      ? newestHandoff.runId
+      : null;
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
   const from = projection.runs.findLast(
     (run) =>
       run.status !== "rolled_back" &&
+      run.id !== failedCarryRunId &&
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
