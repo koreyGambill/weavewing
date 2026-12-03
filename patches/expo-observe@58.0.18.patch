@@ -1,0 +1,59 @@
+diff --git a/android/src/main/java/expo/modules/observe/ObserveModule.kt b/android/src/main/java/expo/modules/observe/ObserveModule.kt
+--- a/android/src/main/java/expo/modules/observe/ObserveModule.kt
++++ b/android/src/main/java/expo/modules/observe/ObserveModule.kt
+@@ -33,7 +33,7 @@ class ObserveModule : Module() {
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+ 
+-  private lateinit var observabilityManager: ObservabilityManager
++  private var observabilityManager: ObservabilityManager? = null
+   private lateinit var appMetricsModule: AppMetricsModule
+ 
+   private var lastIntegrations: Map<String, Any?> = emptyMap()
+@@ -49,15 +49,26 @@ class ObserveModule : Module() {
+           "AppMetricsModule is required by ObserveModule. Make sure expo-app-metrics is installed."
+         }
+         val sessionManager = appMetricsModule.sessionManager
+-        observabilityManager = ObservabilityManager(
+-          context,
+-          appContext.service<ConstantsInterface>(),
+-          sessionManager = sessionManager
+-        )
++        val constants = appContext.service<ConstantsInterface>()
++        val manifest = getManifest(constants)
++        val projectId = manifest?.projectId
++        if (!projectId.isNullOrBlank()) {
++          observabilityManager = ObservabilityManager(
++            context,
++            constants,
++            sessionManager = sessionManager
++          )
++        } else {
++          observabilityManager = null
++          Log.d(
++            OBSERVE_TAG,
++            "ObservabilityManager disabled: manifest or extra.eas.projectId is missing."
++          )
++        }
+       }
+ 
+       OnActivityEntersBackground {
+-        observabilityManager.scheduleBackgroundDispatch()
++        observabilityManager?.scheduleBackgroundDispatch()
+       }
+ 
+       Constant("clientId") {
+@@ -65,9 +76,10 @@ class ObserveModule : Module() {
+       }
+ 
+       AsyncFunction("dispatchEvents") Coroutine { ->
+-        observabilityManager.dispatchUnsentMetrics()
+-        observabilityManager.dispatchUnsentLogs()
+-        observabilityManager.dispatchUnsentSpans()
++        observabilityManager?.dispatchUnsentMetrics()
++        observabilityManager?.dispatchUnsentLogs()
++        observabilityManager?.dispatchUnsentSpans()
++        Unit
+       }
+ 
+       Function("configure") { config: Config ->
