@@ -17,7 +17,7 @@ import { WORKSPACE_BUNDLE_MAX_BYTES } from "./WorkspaceTransfer.ts";
 
 /** A larger evidence file stays behind: it is a recording or build output, and rebuildable. */
 export const EVIDENCE_FILE_MAX_BYTES = 25 * 1024 * 1024;
-/** The most files one archive carries; a folder that would exceed it is skipped. */
+/** The most files one archive carries; once full, walking stops and any remainder stays behind. */
 export const EVIDENCE_ARCHIVE_MAX_FILES = 10_000;
 /** The archive travels through the same upload route as the bundle, so it has the same cap. */
 export const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
@@ -489,53 +489,74 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Every regular file under `relative`, stopping early once carried files would exceed `maxFiles`.
+   * Walks `relative`, collecting entries that fit within the archive's path-length, byte and file
+   * limits and stopping as soon as another fitting file would pass `EVIDENCE_ARCHIVE_MAX_FILES`.
    * It never follows a symlink, so it stays under `root`.
    */
   const walk = Effect.fn("EvidenceTransfer.walk")(function* (
     root: string,
     relative: string,
-    maxFiles: number,
+    state: {
+      readonly archived: Array<{
+        relative: string;
+        sizeBytes: number;
+        ino: Option.Option<bigint>;
+        path: Uint8Array;
+      }>;
+      readonly filtered: Array<string>;
+      totalBytes: number;
+    },
   ) {
-    const files: Array<{ relative: string; sizeBytes: number; ino: Option.Option<bigint> }> = [];
-    const filtered: Array<string> = [];
-    let overLimit = false;
+    const startedWith = state.archived.length;
+    let truncated = false;
     // One call per directory, all inside walk's span.
     const visit: (current: string) => Effect.Effect<void, PlatformError.PlatformError> =
       Effect.fnUntraced(function* (current: string) {
-        if (overLimit) return;
+        if (truncated) return;
         for (const name of (yield* fileSystem.readDirectory(path.join(root, current))).sort()) {
-          if (overLimit) return;
+          if (truncated) return;
           if (neverCarried(name)) continue;
           const child = `${current}/${name}`;
           const info = yield* lstatOption(path.join(root, child));
           if (Option.isNone(info)) continue;
           if (info.value.type === "Directory") {
-            if (EXCLUDED_DIRECTORY.test(name)) filtered.push(`${child}/ (app build)`);
+            if (EXCLUDED_DIRECTORY.test(name)) state.filtered.push(`${child}/ (app build)`);
             else yield* visit(child);
           } else if (info.value.type === "File") {
             const sizeBytes = Number(info.value.size);
             const excluded = excludedFileReason(name);
             if (excluded !== null) {
-              filtered.push(`${child} (${excluded})`);
+              state.filtered.push(`${child} (${excluded})`);
             } else if (hardLinked(info.value)) {
               // A second name for a file can bring one from outside the folder inside it.
-              filtered.push(`${child} (hard link)`);
+              state.filtered.push(`${child} (hard link)`);
             } else if (sizeBytes > EVIDENCE_FILE_MAX_BYTES) {
-              filtered.push(`${child} (over ${EVIDENCE_FILE_MAX_BYTES / (1024 * 1024)} MiB)`);
-            } else if (files.length >= maxFiles) {
-              overLimit = true;
-              return;
+              state.filtered.push(`${child} (over ${EVIDENCE_FILE_MAX_BYTES / (1024 * 1024)} MiB)`);
             } else {
-              files.push({ relative: child, sizeBytes, ino: info.value.ino });
+              const encoded = UTF8_ENCODER.encode(child);
+              const entryBytes = 4 + encoded.byteLength + 8 + sizeBytes;
+              if (encoded.byteLength > ENTRY_PATH_MAX_BYTES) {
+                state.filtered.push(`${child} (path too long)`);
+              } else if (state.totalBytes + entryBytes > EVIDENCE_ARCHIVE_MAX_BYTES) {
+                state.filtered.push(`${child} (over the handoff's total limit)`);
+              } else if (state.archived.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
+                truncated = true;
+                return;
+              } else {
+                state.totalBytes += entryBytes;
+                state.archived.push({
+                  relative: child,
+                  sizeBytes,
+                  ino: info.value.ino,
+                  path: encoded,
+                });
+              }
             }
           }
         }
       });
     yield* visit(relative);
-    return overLimit
-      ? { overLimit: true as const, files: [], filtered: [] }
-      : { overLimit: false as const, files, filtered };
+    return { truncated, added: state.archived.length - startedWith };
   });
 
   /** A file's bytes, or null when it is not the file the listing saw or changed while read. */
@@ -584,8 +605,16 @@ const make = Effect.gen(function* () {
       if (root === null) {
         return { path: null, files: 0, filtered: [], skipped: [] } satisfies PackedEvidence;
       }
-      const files: Array<{ relative: string; sizeBytes: number; ino: Option.Option<bigint> }> = [];
-      const filtered: Array<string> = [];
+      const state = {
+        archived: [] as Array<{
+          relative: string;
+          sizeBytes: number;
+          ino: Option.Option<bigint>;
+          path: Uint8Array;
+        }>,
+        filtered: [] as Array<string>,
+        totalBytes: ARCHIVE_MAGIC.byteLength,
+      };
       const skipped: Array<string> = [];
       for (const folder of folders) {
         const segments = folder.split("/");
@@ -600,28 +629,16 @@ const make = Effect.gen(function* () {
           skipped.push(`${folder}/ (${inspected.skipped})`);
           continue;
         }
-        const walked = yield* walk(root, folder, EVIDENCE_ARCHIVE_MAX_FILES - files.length);
-        if (walked.overLimit) {
-          skipped.push(`${folder}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`);
-          continue;
-        }
-        files.push(...walked.files);
-        filtered.push(...walked.filtered);
-      }
-      const archived: Array<(typeof files)[number] & { path: Uint8Array }> = [];
-      let total = ARCHIVE_MAGIC.byteLength;
-      for (const file of files) {
-        const encoded = UTF8_ENCODER.encode(file.relative);
-        const entryBytes = 4 + encoded.byteLength + 8 + file.sizeBytes;
-        if (encoded.byteLength > ENTRY_PATH_MAX_BYTES) {
-          filtered.push(`${file.relative} (path too long)`);
-        } else if (total + entryBytes > EVIDENCE_ARCHIVE_MAX_BYTES) {
-          filtered.push(`${file.relative} (over the handoff's total limit)`);
-        } else {
-          total += entryBytes;
-          archived.push({ ...file, path: encoded });
+        const walked = yield* walk(root, folder, state);
+        if (walked.truncated) {
+          skipped.push(
+            walked.added > 0
+              ? `${folder}/ (remainder over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`
+              : `${folder}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+          );
         }
       }
+      const { archived, filtered } = state;
       if (archived.length === 0) {
         return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
       }

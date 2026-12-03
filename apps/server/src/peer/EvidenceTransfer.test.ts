@@ -517,7 +517,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
     );
 
     it.effect(
-      "skips a folder over the file limit without walking its remaining subdirectories",
+      "carries files up to the file limit, stops walking early, and reports what stayed behind",
       () => {
         const readDirectories: Array<string> = [];
         const lstatCalls: Array<string> = [];
@@ -542,13 +542,15 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
                 { concurrency: 64 },
               );
               yield* write("evidence/weavewing/many/z/never-visited.log", "too far\n");
-              yield* write("evidence/weavewing/good/keep.md", "keep\n");
+              yield* write("evidence/weavewing/second/after.log", "after\n");
 
-              const packed = yield* packedEntries(evidence, ["weavewing/many", "weavewing/good"]);
+              const packed = yield* evidence.pack(["weavewing/many", "weavewing/second"]);
 
-              assert.deepStrictEqual(packed.entries, [["weavewing/good/keep.md", "keep\n"]]);
+              assert.isNotNull(packed.path);
+              assert.strictEqual(packed.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
               assert.deepStrictEqual(packed.skipped, [
-                `weavewing/many/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+                `weavewing/many/ (remainder over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+                `weavewing/second/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
               ]);
               assert.isFalse(
                 readDirectories.some((directory) => directory.endsWith("/weavewing/many/z")),
@@ -556,13 +558,6 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               assert.isFalse(
                 lstatCalls.some((file) => file.endsWith("/weavewing/many/a/10004.log")),
               );
-
-              const onlyOverCap = yield* evidence.pack(["weavewing/many"]);
-              assert.strictEqual(onlyOverCap?.path ?? null, null);
-              assert.strictEqual(onlyOverCap?.files ?? 0, 0);
-              assert.deepStrictEqual(onlyOverCap?.skipped, [
-                `weavewing/many/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
-              ]);
             }),
           (real) => ({
             ...real,
@@ -575,6 +570,78 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               return real.lstat(file);
             },
           }),
+        );
+      },
+    );
+
+    it.effect(
+      "filters overlong archive paths before counting files toward the archive file limit",
+      () => {
+        const deepDirSegment = "d".repeat(220);
+        const deepDepth = 20;
+        const deepSegments = Array.from({ length: deepDepth }, (_, index) =>
+          index === 0 ? "a" : deepDirSegment,
+        );
+        return withHome(
+          ({ home, evidence }) =>
+            Effect.gen(function* () {
+              const fileSystem = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const folder = path.join(home, "evidence", "weavewing", "filtered-first", "b");
+              yield* fileSystem.makeDirectory(folder, { recursive: true });
+              yield* Effect.forEach(
+                Array.from(
+                  { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES },
+                  (_, index) => index,
+                ),
+                (index) =>
+                  fileSystem.writeFileString(
+                    path.join(folder, `${String(index).padStart(5, "0")}.log`),
+                    "",
+                  ),
+                { concurrency: 64 },
+              );
+
+              const packed = yield* evidence.pack(["weavewing/filtered-first"]);
+
+              assert.strictEqual(packed.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
+              assert.deepStrictEqual(packed.skipped, []);
+              assert.strictEqual(packed.filtered.length, 1);
+              assert.include(packed.filtered[0]!, "(path too long)");
+            }),
+          (real) => {
+            const marker = "/evidence/weavewing/filtered-first";
+            return {
+              ...real,
+              readDirectory: (directory, options) => {
+                const index = directory.indexOf(marker);
+                if (index === -1) return real.readDirectory(directory, options);
+                const suffix = directory.slice(index + marker.length);
+                if (suffix === "") {
+                  return real
+                    .readDirectory(directory, options)
+                    .pipe(Effect.map((entries) => ["a", ...entries]));
+                }
+                const parts = suffix.slice(1).split("/");
+                if (parts[0] !== "a") return real.readDirectory(directory, options);
+                if (parts.length < deepSegments.length) {
+                  return Effect.succeed([deepSegments[parts.length]!]);
+                }
+                return Effect.succeed(["deep.log"]);
+              },
+              lstat: (file) => {
+                const index = file.indexOf(marker);
+                if (index === -1) return real.lstat(file);
+                const suffix = file.slice(index + marker.length);
+                if (!suffix.startsWith("/a")) return real.lstat(file);
+                const parts = suffix.slice(1).split("/");
+                const rootDir = file.slice(0, index + marker.length);
+                return parts.length <= deepSegments.length
+                  ? real.lstat(rootDir)
+                  : real.lstat(`${rootDir}/b/00000.log`);
+              },
+            };
+          },
         );
       },
     );
