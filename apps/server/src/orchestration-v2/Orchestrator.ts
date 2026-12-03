@@ -1695,6 +1695,22 @@ function resolveLegacyImportCarry(input: {
   return inheritedCarry;
 }
 
+/**
+ * Keeps an imported thread's pending carry across dispatch until non-deferred delivery clears it
+ * or `/clear` (`freshContext`) discards it.
+ */
+function resolveNextPendingContextCarry(input: {
+  readonly freshContext: boolean;
+  readonly pendingContextCarry: OrchestrationV2ContextCarry | undefined;
+  readonly preparingLegacyImport: boolean;
+  readonly resolvedCarry: OrchestrationV2ContextCarry | undefined;
+}): OrchestrationV2ContextCarry | undefined {
+  if (input.freshContext) return undefined;
+  if (input.preparingLegacyImport) return input.resolvedCarry;
+  if (input.pendingContextCarry === undefined) return undefined;
+  return input.resolvedCarry ?? input.pendingContextCarry;
+}
+
 function appendContextHandoffId(
   handoffIds: OrchestrationV2ProviderThread["handoffIds"],
   handoffId: OrchestrationV2ContextHandoff["id"] | null,
@@ -2211,10 +2227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projection: Pick<OrchestrationV2ThreadProjection, "checkpointScopes" | "providerSessions">,
     threadId: ThreadId,
     target: OrchestrationV2ProviderThread | undefined,
-    command: {
-      readonly commandId: CommandId;
-      readonly type: OrchestrationV2InternalCommand["type"];
-    },
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
   ) {
     if (target === undefined) return undefined;
     const scopeCwd = projection.checkpointScopes.findLast(
@@ -3510,7 +3523,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     coveredRuns.map((run) => run.id),
                   )),
                 ],
-                carry: queuedRun.contextCarry ?? { mode: "messages" },
+                carry: resolveLegacyImportCarry({
+                  requestedCarry: queuedRun.contextCarry,
+                  requestedCarryExplicit: queuedRun.contextCarryExplicit,
+                  pendingContextCarry: projection.thread.pendingContextCarry,
+                  priorUndeliveredCarry: undefined,
+                }),
                 createdAt: now,
               })
               .pipe(
@@ -3906,8 +3924,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
-      const nextQueuedPendingCarry =
-        legacyImportRecoveryHandoff !== null ? queuedLegacyImportCarry : undefined;
+      const nextQueuedPendingCarry = resolveNextPendingContextCarry({
+        freshContext,
+        pendingContextCarry,
+        preparingLegacyImport: legacyImportRecoveryHandoff !== null,
+        resolvedCarry:
+          legacyImportRecoveryHandoff !== null ? queuedLegacyImportCarry : handoff?.history?.carry,
+      });
       const queuedPendingCarryChanged = !contextCarriesEqual(
         pendingContextCarry,
         nextQueuedPendingCarry,
@@ -10117,7 +10140,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           priorUndeliveredCarry: directPriorImportCarry,
         })
       : undefined;
-    const nextPendingContextCarry = willPrepareLegacyImport ? directLegacyImportCarry : undefined;
+    const directSwitchCarry =
+      !freshContext && (isProviderSwitch || workspaceChanged)
+        ? resolveLegacyImportCarry({
+            requestedCarry: command.contextCarry,
+            requestedCarryExplicit: command.contextCarryExplicit,
+            pendingContextCarry,
+            priorUndeliveredCarry: undefined,
+          })
+        : undefined;
+    const nextPendingContextCarry = resolveNextPendingContextCarry({
+      freshContext,
+      pendingContextCarry,
+      preparingLegacyImport: willPrepareLegacyImport,
+      resolvedCarry: willPrepareLegacyImport ? directLegacyImportCarry : directSwitchCarry,
+    });
     const pendingCarryChanged = !contextCarriesEqual(pendingContextCarry, nextPendingContextCarry);
     if (selectionChanged || pendingCarryChanged) {
       const { pendingContextCarry: _clearedPendingCarry, ...threadWithoutPendingCarry } =
@@ -11014,7 +11051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               items: providerSwitchItems,
               // Callers that send no choice cannot be asked again, so they carry messages first.
               ...(isProviderSwitch || workspaceChanged
-                ? { carry: command.contextCarry ?? { mode: "messages" } }
+                ? { carry: directSwitchCarry ?? { mode: "messages" } }
                 : {}),
               createdAt: now,
             })

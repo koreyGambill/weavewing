@@ -2571,6 +2571,247 @@ describe("context carry on a provider switch", () => {
   );
 
   it.live(
+    "preserves pendingContextCarry after a completed /goal across a folder change and a failed same-folder follow-up",
+    () =>
+      Effect.gen(function* () {
+        const folderA = yield* checkpointWorkspace("imported-goal-folder-a");
+        const folderB = yield* checkpointWorkspace("imported-goal-folder-b");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryMarkdown = "## Post-Goal Summary\n\n- Preserved after /goal.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateMessageSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const failFollowupOnce = yield* Ref.make(false);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "Goal set.",
+              2: "Second turn response.",
+              3: "Retry response.",
+            },
+            capturedTurns,
+            failStartOnce: failFollowupOnce,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const at = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+          const seedImported = (id: ThreadId, prefix: string) =>
+            sink.write({
+              events: [
+                {
+                  id: EventId.make(`${prefix}:created`),
+                  type: "thread.created",
+                  threadId: id,
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  occurredAt: at,
+                  payload: {
+                    id,
+                    projectId,
+                    title: `Imported ${prefix}`,
+                    providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                    modelSelection: CLAUDE_MODEL_SELECTION,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: folderA,
+                    activeProviderThreadId: null,
+                    historyOrigin: "v1_import",
+                    pendingContextCarry: { mode: "summary" },
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: id,
+                    },
+                    forkedFrom: null,
+                    createdBy: "user",
+                    creationSource: "server",
+                    createdAt: at,
+                    updatedAt: at,
+                    archivedAt: null,
+                    settledOverride: null,
+                    settledAt: null,
+                    lastVisitedAt: null,
+                    deletedAt: null,
+                  },
+                },
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 0,
+                  message: {
+                    role: "user",
+                    text: "IMPORTED_WORK_BEFORE_GOAL",
+                    createdAt: "2026-12-01T09:50:00Z",
+                  },
+                }),
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 1,
+                  message: {
+                    role: "assistant",
+                    text: "IMPORTED_ANSWER_BEFORE_GOAL",
+                    createdAt: "2026-12-01T09:51:00Z",
+                  },
+                }),
+              ],
+            });
+
+          // Subcase 1: /goal completes, then thread changes folders, then an older client sends
+          // implicit `{ mode: "whole" }` (no `contextCarryExplicit`) -> preserves Summary.
+          const folderThreadId = ThreadId.make("thread:imported-goal-folder");
+          yield* seedImported(folderThreadId, "imported-goal-folder");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal-folder:goal"),
+            threadId: folderThreadId,
+            messageId: MessageId.make("imported-goal-folder:msg-1"),
+            text: "/goal ship stage 3",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(folderThreadId);
+          yield* worker.drain();
+          assert.deepEqual(
+            (yield* orchestrator.getThreadProjection(folderThreadId)).thread.pendingContextCarry,
+            { mode: "summary" },
+          );
+
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("imported-goal-folder:move"),
+            threadId: folderThreadId,
+            branch: "feature/folder-b",
+            worktreePath: folderB,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal-folder:followup"),
+            threadId: folderThreadId,
+            messageId: MessageId.make("imported-goal-folder:msg-2"),
+            text: "Continue in folder B",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(folderThreadId);
+          yield* worker.drain();
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(folderThreadId)).thread.pendingContextCarry,
+          );
+
+          // Subcase 2: /goal completes, same-folder follow-up fails before acceptance ->
+          // pendingContextCarry stays `{ mode: "summary" }`, and the retry delivers Summary.
+          const failThreadId = ThreadId.make("thread:imported-goal-fail-followup");
+          yield* seedImported(failThreadId, "imported-goal-fail");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal-fail:goal"),
+            threadId: failThreadId,
+            messageId: MessageId.make("imported-goal-fail:msg-1"),
+            text: "/goal stay resilient",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(failThreadId);
+          yield* worker.drain();
+          assert.deepEqual(
+            (yield* orchestrator.getThreadProjection(failThreadId)).thread.pendingContextCarry,
+            { mode: "summary" },
+          );
+
+          yield* Ref.set(failFollowupOnce, true);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal-fail:attempt-1"),
+            threadId: failThreadId,
+            messageId: MessageId.make("imported-goal-fail:msg-2"),
+            text: "Follow-up that fails pre-start",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(failThreadId);
+          yield* worker.drain();
+          const afterFailedFollowup = yield* orchestrator.getThreadProjection(failThreadId);
+          assert.equal(latestRunOf(afterFailedFollowup).status, "failed");
+          assert.deepEqual(afterFailedFollowup.thread.pendingContextCarry, { mode: "summary" });
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal-fail:retry"),
+            threadId: failThreadId,
+            messageId: MessageId.make("imported-goal-fail:msg-3"),
+            text: "Retry after failed follow-up",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(failThreadId);
+          yield* worker.drain();
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(failThreadId)).thread.pendingContextCarry,
+          );
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 4);
+          // Turn 0: /goal on folderThreadId
+          assert.equal(turns[0]!.text, "/goal ship stage 3");
+          // Turn 1: folder-B follow-up with implicit whole -> preserved Summary!
+          assert.include(turns[1]!.text, summaryMarkdown);
+          assert.notInclude(turns[1]!.text, "IMPORTED_WORK_BEFORE_GOAL");
+          // Turn 2: /goal on failThreadId
+          assert.equal(turns[2]!.text, "/goal stay resilient");
+          // Turn 3: retry after failed same-folder follow-up -> preserved Summary!
+          assert.include(turns[3]!.text, summaryMarkdown);
+          assert.notInclude(turns[3]!.text, "IMPORTED_WORK_BEFORE_GOAL");
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "imported-goal-folder-and-fail" },
+              layerRegistry,
+            ).pipe(Layer.provide(textGenerationLayer)),
+          ),
+        );
+      }),
+  );
+
+  it.live(
     "triggers workspaceChanged when a restored native session's folder changes before its first local run",
     () =>
       Effect.gen(function* () {

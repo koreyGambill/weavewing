@@ -94,7 +94,6 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { canForkFromBusySource } from "./ThreadForkService.ts";
 import {
   isRestartNoteContinuation,
@@ -249,7 +248,6 @@ export const layer: Layer.Layer<
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const workspaces = yield* ThreadWorkspace;
     const evidence = yield* Effect.serviceOption(EvidenceService.EvidenceService);
-    const threadCommands = yield* Effect.serviceOption(ThreadCommandExecutor.ThreadCommandExecutor);
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -276,11 +274,7 @@ export const layer: Layer.Layer<
             ],
           });
         });
-        yield* (
-          Option.isSome(threadCommands)
-            ? threadCommands.value.withLock(targetThreadId, clear)
-            : clear
-        ).pipe(
+        yield* threadCommands.withLock(targetThreadId, clear).pipe(
           Effect.catchCause(() =>
             Effect.logWarning("Failed to clear pending context carry after delivery", {
               threadId: targetThreadId,
@@ -508,18 +502,19 @@ export const layer: Layer.Layer<
         const failedHandoffEvents =
           status !== "failed"
             ? []
-            : turnItems
-                .filter(
-                  (candidate) =>
-                    candidate.runId === runId &&
-                    candidate.type === "handoff" &&
-                    (candidate.status === "running" ||
-                      (candidate.carry !== undefined &&
-                        candidate.carry.estimatedTokens === undefined)),
-                )
-                .map((candidate) => {
-                  const { carry: _clearedCarry, ...withoutCarry } = candidate;
-                  return {
+            : turnItems.flatMap((candidate) => {
+                if (
+                  candidate.runId !== runId ||
+                  candidate.type !== "handoff" ||
+                  (candidate.status !== "running" &&
+                    (candidate.carry === undefined ||
+                      candidate.carry.estimatedTokens !== undefined))
+                ) {
+                  return [];
+                }
+                const { carry: _clearedCarry, ...withoutCarry } = candidate;
+                return [
+                  {
                     type: "turn-item.updated" as const,
                     payload: {
                       ...withoutCarry,
@@ -527,8 +522,9 @@ export const layer: Layer.Layer<
                       completedAt: now,
                       updatedAt: now,
                     },
-                  };
-                });
+                  },
+                ];
+              });
         const eventPayloads = [
           ...failedHandoffEvents,
           { type: "turn-item.updated", payload: item },
@@ -656,7 +652,7 @@ export const layer: Layer.Layer<
                   source.status === "interrupted" ||
                   source.status === "cancelled" ||
                   (source.status === "completed" &&
-                    handoff.delivery === undefined &&
+                    (handoff.delivery === undefined || handoff.delivery.status === "pending") &&
                     // Compaction and /goal turns defer history to the next turn.
                     projection.messages.some(
                       (message) =>
