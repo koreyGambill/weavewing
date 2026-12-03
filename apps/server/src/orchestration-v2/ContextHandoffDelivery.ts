@@ -34,24 +34,20 @@ export const deliveredItemIds = (
   return history.sources.flatMap((source) => source.itemIds).filter((id) => !omitted.has(id));
 };
 
-/** The delivered summary envelope a settled canonical summary record occupies, else undefined. */
-export const deliveredSummaryText = (
-  handoff: OrchestrationV2ContextHandoff,
-): string | undefined => {
+/** The delivered envelope a settled zero-item switch record occupies, else undefined. */
+const deliveredEnvelopeText = (handoff: OrchestrationV2ContextHandoff): string | undefined => {
   if (
     handoff.delivery === undefined ||
     handoff.delivery.status === "pending" ||
-    handoff.history?.carry?.mode !== "summary" ||
+    handoff.history?.carry === undefined ||
     deliveredItemIds(handoff).length > 0
   ) {
     return undefined;
   }
-  const text = handoff.summaryText.trim();
-  if (text.length === 0 || text === handoff.history.coverage.trim()) return undefined;
-  return handoff.summaryText;
+  return handoff.summaryText.trim().length === 0 ? undefined : handoff.summaryText;
 };
 
-/** Estimated tokens occupied by settled handoffs in a native session (summaries + verbatim items). */
+/** Estimated tokens occupied by settled handoffs in a native session (envelopes + verbatim items). */
 export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHandoffOccupancy")(
   function* <ReadError>(input: {
     readonly settledHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
@@ -61,11 +57,11 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
   }) {
     const delivered = new Map<string, OrchestrationV2HistoricalMessage>();
     const coverage: Array<string> = [];
-    let summaryTokens = 0;
+    let envelopeTokens = 0;
     for (const handoff of input.settledHandoffs) {
-      const summary = deliveredSummaryText(handoff);
-      if (summary !== undefined) {
-        summaryTokens += historyCost([], summary);
+      const envelope = deliveredEnvelopeText(handoff);
+      if (envelope !== undefined) {
+        envelopeTokens += historyCost([], envelope);
         continue;
       }
       const itemIds = new Set<string>(deliveredItemIds(handoff));
@@ -78,7 +74,7 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
       }
     }
     return (
-      summaryTokens +
+      envelopeTokens +
       (coverage.length === 0 ? 0 : historyCost([...delivered.values()], coverage.join("\n")))
     );
   },
@@ -367,10 +363,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         pending,
         (handoff, index) => {
           const handoffItemIds = histories[index]!.messages.map((message) => message.itemId);
+          const recordDeliveredItems = handoffItemIds.filter((itemId) =>
+            selectedItemIds.has(itemId),
+          );
           return input.persist({
             ...handoff,
-            ...(selected.summarized && handoff.history?.carry !== undefined
-              ? { summaryText: index === canonicalSwitchIndex ? selected.context : "" }
+            ...(handoff.history?.carry !== undefined && recordDeliveredItems.length === 0
+              ? {
+                  summaryText:
+                    selected.messages.length === 0 && index === canonicalSwitchIndex
+                      ? selected.context
+                      : "",
+                }
               : {}),
             ...(handoff.history?.carry === undefined
               ? {}
@@ -387,7 +391,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                       handoff.history?.messages === undefined &&
                       handoff.history?.sources !== undefined
                         ? []
-                        : handoffItemIds.filter((itemId) => selectedItemIds.has(itemId)),
+                        : recordDeliveredItems,
                   },
                 }),
           });

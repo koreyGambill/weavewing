@@ -1819,6 +1819,7 @@ describe("context carry on a provider switch", () => {
           );
           assert.equal(compactRow?.status, "completed");
           assert.isNotNull(compactRow?.completedAt);
+          assert.isUndefined(compactRow?.type === "handoff" ? compactRow.carry : undefined);
           const [switchRecord] = afterCompact.contextHandoffs.filter(
             (handoff) => handoff.history?.carry !== undefined,
           );
@@ -1862,6 +1863,162 @@ describe("context carry on a provider switch", () => {
             ProviderReplayHarness.layerWithRegistry(
               {
                 name: "context-carry-compact-declined-inject",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+              { textGenerationLayer },
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "defers summary handoff across /goal without showing a delivered carry until the next turn",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("context-carry-goal-deferred");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryCalls = yield* Ref.make(0);
+        const summaryMarkdown = "## Summary\n\n- Keep carry pending across deferred /goal.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateNativeHandoffSummary: () =>
+            Ref.update(summaryCalls, (count) => count + 1).pipe(
+              Effect.as({ summary: summaryMarkdown }),
+            ),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Initial Codex answer" },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 2: "Goal accepted", 3: "Follow up answer" },
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("goal-deferred:create"),
+            threadId: carryThreadId,
+            projectId,
+            title: "Deferred summary on /goal",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("goal-deferred:first"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("goal-deferred:first"),
+            text: "First Codex turn",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          // /goal switching to Claude (no native injection) defers inline context without summarizing.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("goal-deferred:goal"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("goal-deferred:goal"),
+            text: "/goal all tests pass",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+            contextCarry: { mode: "summary" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          assert.equal(yield* Ref.get(summaryCalls), 0);
+          const afterGoal = yield* orchestrator.getThreadProjection(carryThreadId);
+          const goalRun = latestRunOf(afterGoal);
+          assert.equal(goalRun.status, "completed");
+          const goalRow = afterGoal.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === goalRun.id,
+          );
+          assert.equal(goalRow?.status, "completed");
+          assert.isNotNull(goalRow?.completedAt);
+          assert.isUndefined(goalRow?.type === "handoff" ? goalRow.carry : undefined);
+          const [switchRecord] = afterGoal.contextHandoffs.filter(
+            (handoff) => handoff.history?.carry !== undefined,
+          );
+          assert.isUndefined(switchRecord?.delivery);
+
+          // Next normal send on Claude generates and delivers the deferred summary.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("goal-deferred:followup"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("goal-deferred:followup"),
+            text: "Follow up after goal",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+            contextCarry: { mode: "summary" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          assert.equal(yield* Ref.get(summaryCalls), 1);
+          const claudeTurns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.driver === CLAUDE_DRIVER,
+          );
+          assert.lengthOf(claudeTurns, 2);
+          assert.equal(claudeTurns[0]!.text, "/goal all tests pass");
+          assert.include(claudeTurns[1]!.text, summaryMarkdown);
+          const afterFollowup = yield* orchestrator.getThreadProjection(carryThreadId);
+          const followupRun = latestRunOf(afterFollowup);
+          const followupRow = afterFollowup.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === followupRun.id,
+          );
+          assert.equal(followupRow?.status, "completed");
+          assert.equal(
+            followupRow?.type === "handoff" ? followupRow.carry?.mode : undefined,
+            "summary",
+          );
+          assert.isAbove(
+            followupRow?.type === "handoff" ? (followupRow.carry?.estimatedTokens ?? 0) : 0,
+            0,
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "context-carry-goal-deferred",
                 runtimePolicyOverride: {
                   cwd,
                   approvalPolicy: "never",

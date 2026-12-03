@@ -61,10 +61,12 @@ how much of the conversation goes with your next message:
   along with references to read back any original item verbatim. For a full-thread switch from a
   provider that supports tool-free native summary forks, Weavewing asks the outgoing provider to
   summarize its native conversation first; for delta switches or other providers, it summarizes the
-  saved conversation transcript with your configured text-generation model. If the summary cannot
-  be generated or does not fit, the message falls back to **Messages first** and the handoff row
-  says "Couldn't summarize · carried messages first" in red (failing only if even the handoff's
-  description cannot fit the receiving model's context window).
+  saved conversation transcript with your configured text-generation model. Commands such as
+  `/compact` and `/goal` that cannot receive inline history defer the summary until your next normal
+  message when the receiving provider cannot inject history natively. If the summary cannot be
+  generated or does not fit the available prompt budget, the message falls back to **Messages
+  first** and the handoff row says "Couldn't summarize · carried messages first" in red (failing
+  only if even the handoff's description cannot fit the available prompt budget).
 - **Recent** sends the newest part of the conversation up to the size you pick, with nothing missing
   inside it, and leaves out everything older.
 

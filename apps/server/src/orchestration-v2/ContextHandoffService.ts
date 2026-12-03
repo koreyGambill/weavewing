@@ -333,7 +333,6 @@ export function handoffItemCarry(handoff: OrchestrationV2ContextHandoff): {
 
 export interface NativeSummaryBoundary {
   readonly run: OrchestrationV2Run;
-  readonly providerThread: OrchestrationV2ProviderThread;
   readonly sourceDriver: ProviderDriverKind;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
@@ -369,7 +368,6 @@ export function resolveNativeSummaryBoundary(input: {
   }
   return {
     run,
-    providerThread,
     sourceDriver: sessionRef.driver,
     nativeSessionId: sessionRef.nativeId,
     nativeTurnId: turnRef.nativeId,

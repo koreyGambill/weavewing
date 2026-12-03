@@ -2324,7 +2324,7 @@ export const layer: Layer.Layer<
         "ProviderTurnStartService.settleRunningHandoffItems",
       )(function* (
         candidateHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
-        status: "failed" | "completed",
+        outcome: "failed" | "deferred",
       ) {
         const settledAt = yield* DateTime.now;
         for (const handoff of candidateHandoffs) {
@@ -2334,7 +2334,26 @@ export const layer: Layer.Layer<
               itemId: handoffRowId(handoff, run.id),
             })
             .pipe(Effect.orElseSucceed(() => undefined));
-          if (own?.type !== "handoff" || own.status !== "running") continue;
+          if (own?.type !== "handoff") continue;
+          if (outcome === "failed" && own.status !== "running") continue;
+          if (outcome === "deferred" && own.status !== "running" && own.carry === undefined) {
+            continue;
+          }
+          const { carry: _clearedCarry, ...withoutCarry } = own;
+          const payload: Extract<OrchestrationV2TurnItem, { type: "handoff" }> =
+            outcome === "deferred"
+              ? {
+                  ...withoutCarry,
+                  status: "completed",
+                  completedAt: own.completedAt ?? settledAt,
+                  updatedAt: settledAt,
+                }
+              : {
+                  ...own,
+                  status: "failed",
+                  completedAt: settledAt,
+                  updatedAt: settledAt,
+                };
           yield* eventSink
             .write({
               events: [
@@ -2345,12 +2364,7 @@ export const layer: Layer.Layer<
                   runId: run.id,
                   providerInstanceId: run.providerInstanceId,
                   occurredAt: settledAt,
-                  payload: {
-                    ...own,
-                    status,
-                    completedAt: settledAt,
-                    updatedAt: settledAt,
-                  },
+                  payload,
                 },
               ],
             })
@@ -2528,8 +2542,8 @@ export const layer: Layer.Layer<
               return;
             }
             if (delivery.deferred) {
-              // Deferred /compact or /goal leaves the handoff pending for the next turn; restore the row from running.
-              yield* settleRunningHandoffItems(allHandoffs, "completed");
+              // Deferred /compact or /goal leaves the handoff pending for the next turn; clear carry until a turn delivers it.
+              yield* settleRunningHandoffItems(allHandoffs, "deferred");
             }
             const start = compact ? session.compactThread! : session.startTurn;
             const {

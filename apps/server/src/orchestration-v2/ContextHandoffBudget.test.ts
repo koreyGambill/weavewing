@@ -1384,6 +1384,97 @@ describe("handoff delivery", () => {
         assert.equal(occupancy, historyCost([], settledSecond.summaryText));
       }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );
+
+  it.effect(
+    "accounts for the coverage envelope once when summary falls back with zero verbatim items",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const hugeItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+          {
+            ...longThread[0]!,
+            id: TurnItemId.make("item:huge-user"),
+            text: `HUGE_ASK ${"u".repeat(12_000)}`,
+          } as OrchestrationV2TurnItem,
+          {
+            ...longThread[1]!,
+            id: TurnItemId.make("item:huge-assistant"),
+            text: `HUGE_ANSWER ${"a".repeat(12_000)}`,
+          } as OrchestrationV2TurnItem,
+        ];
+        const first = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:zero-fallback-1"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items: hugeItems.slice(0, 1),
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const second = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:zero-fallback-2"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items: hugeItems,
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const settledById = new Map<string, OrchestrationV2ContextHandoff>();
+        const reported: Array<OrchestrationV2HandoffCarry> = [];
+        // Tight budget fits the coverage + omission envelope (~200 tokens) but neither 4k-token item.
+        const delivery = yield* deliverContextHandoffs({
+          handoffs: [first, second],
+          providerThread,
+          budget: 600,
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(hugeItems), null, sources),
+          alreadyDeliveredItemIds: new Set(),
+          carry: { mode: "summary" },
+          summarize: () => Effect.succeed(null),
+          persist: (value) =>
+            Effect.sync(() => {
+              settledById.set(value.id, value);
+            }),
+          reportCarry: (_handoff, carry) =>
+            Effect.sync(() => {
+              reported.push(carry);
+            }),
+        });
+        yield* delivery.delivered;
+        const settledFirst = settledById.get(first.id)!;
+        const settledSecond = settledById.get(second.id)!;
+        assert.deepEqual(deliveredItemIds(settledFirst), []);
+        assert.deepEqual(deliveredItemIds(settledSecond), []);
+        assert.equal(settledFirst.summaryText, "");
+        assert.include(settledSecond.summaryText, "omitted 2 items");
+        assert.lengthOf(reported, 1);
+        assert.deepInclude(reported[0], {
+          mode: "summary",
+          fellBack: true,
+          coveredItems: 3,
+          omittedItems: 3,
+        });
+        const occupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [settledFirst, settledSecond],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(hugeItems), null, sources),
+        });
+        assert.isAbove(occupancy, 0);
+        assert.equal(occupancy, historyCost([], settledSecond.summaryText));
+        assert.equal(occupancy, reported[0]!.estimatedTokens);
+      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
 });
 
 it("keeps historical agent provenance first and labels synthetic handoff context", () => {

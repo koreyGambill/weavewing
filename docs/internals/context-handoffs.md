@@ -103,14 +103,17 @@ records deliver as they did before carries existed:
   `TextGeneration.generateMessageSummary({ purpose: "handoff" })` on the thread's
   `textGenerationModelSelection` (falling back to the run's model selection). While summarizing,
   the run's `handoff` turn item stays in `status: "running"`; interrupting or failing the run
-  before delivery settles it to `status: "failed"`, and a late summary checks the attempt is still
-  running before injecting or updating state. If summary generation fails, returns empty text, or
-  the generated summary does not fit the turn's budget, delivery falls back to `selectHistory`
-  (Messages first) and reports `fellBack: true` with its omission counts. On success, the canonical
-  switch record stores the delivered summary in `summaryText` (stripped on the wire), any folded
-  companion switch records clear `summaryText`, and all summarized records mark their source items
-  omitted from verbatim replay so native occupancy counts the combined summary once rather than
-  double-counting or charging raw items.
+  before delivery settles it to `status: "failed"`, a deferred `/compact` or `/goal` settles the
+  command's row to `status: "completed"` without a `carry` result so the handoff stays pending for
+  the next normal turn, and a late summary checks the attempt is still running before injecting or
+  updating state. If summary generation fails, returns empty text, or the generated summary does not
+  fit the turn's budget, delivery falls back to `selectHistory` (Messages first) and reports
+  `fellBack: true` with its omission counts. Whenever a switch delivery carries zero verbatim items
+  (a delivered summary or a coverage-only fallback), the canonical switch record stores the
+  delivered envelope in `summaryText` (stripped on the wire), any folded companion switch records
+  clear `summaryText`, and all summarized records mark their source items omitted from verbatim
+  replay so native occupancy counts the combined envelope once rather than double-counting,
+  under-counting coverage-only fallbacks, or charging raw items.
 - `whole` uses `selectHistory`, so when the switch's records would not deliver everything they
   cover, it delivers what Messages first would and the run's row records `fellBack: true`.
   Anything the switch covers counts: items left out for size, items no longer readable, omissions a
