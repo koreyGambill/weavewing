@@ -772,7 +772,8 @@ const make = Effect.gen(function* () {
             if (pathLength === 0 || pathLength > ENTRY_PATH_MAX_BYTES) return yield* malformed();
             const rawBytes = yield* readExact(archive, length, pathLength, position + 4);
             const raw = yield* Effect.try({
-              try: () => new TextDecoder("utf-8", { fatal: true }).decode(rawBytes),
+              try: () =>
+                new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(rawBytes),
               catch: malformed,
             });
             const checked = safeEvidencePath(raw);

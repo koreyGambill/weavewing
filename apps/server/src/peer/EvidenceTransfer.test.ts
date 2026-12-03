@@ -564,6 +564,32 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         ),
     );
 
+    it.effect("round-trips a folder name that starts with a byte order mark", () =>
+      withHome(({ home, evidence, write }) =>
+        Effect.gen(function* () {
+          const folder = "\uFEFFweavewing/bom";
+          yield* write(`evidence/${folder}/notes.md`, "bom\n");
+          const detected = EvidenceTransfer.threadOutsideWrites({
+            home,
+            ownEnvironments: [],
+            items: itemsOf({
+              type: "file_change",
+              fileName: `${home}/evidence/${folder}/notes.md`,
+            }),
+          });
+          const packed = yield* evidence.pack(detected.evidenceFolders);
+          assert.isNotNull(packed.path);
+          assert.strictEqual(packed.files, 1);
+          const staged = yield* evidence.stage(packed.path);
+          // Same home on both ends, so the exact name already exists and stages as skipped.
+          assert.deepStrictEqual(
+            [...staged.entries.map((entry) => entry.segments.join("/")), ...staged.skipped],
+            ["\uFEFFweavewing/bom/notes.md"],
+          );
+        }),
+      ),
+    );
+
     it.effect(
       "carries files up to the file limit, stops walking early, and reports what stayed behind",
       () => {
