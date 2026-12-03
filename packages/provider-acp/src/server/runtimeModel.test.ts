@@ -1645,13 +1645,33 @@ describe("extractMcpToolCallIdentity", () => {
       });
     }
 
-    for (const title of ["Run tests", "Run question_ask", "Run mcp_other_question_ask"]) {
+    for (const title of [
+      "Run tests",
+      "Run question_ask",
+      "Run t3-code question_ask",
+      "Run mcp_other_question_ask",
+    ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
         toolCallId: `ag-ignore-${title}`,
         kind: "other",
         title,
         status: "in_progress",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toBeUndefined();
+    }
+
+    for (const [title, command] of [
+      ["Run t3-code question_ask", "t3-code question_ask"],
+      ["Run mcp_t3-code_question_ask", "mcp_t3-code_question_ask"],
+    ] as const) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: `ag-exec-${command}`,
+        kind: "execute",
+        title,
+        status: "in_progress",
+        rawInput: { command },
       });
       expect(extractMcpToolCallIdentity(toolCall), title).toBeUndefined();
     }

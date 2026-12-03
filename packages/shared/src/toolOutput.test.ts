@@ -194,6 +194,45 @@ describe("compactDynamicToolOutput", () => {
         output: { id: "A5", answer: 1 },
       }),
     ).toBeUndefined();
+
+    // Unrelated string `output` fields must not be parsed as JSON or turn into errors,
+    // and outer metadata like `threadId` must be preserved even when `output` is empty or oversized.
+    expect(compactDynamicToolOutput({ output: '{"error":"example"}' })).toBeUndefined();
+    expect(compactDynamicToolOutput({ threadId: "thread-1", output: "{}" })).toEqual({
+      threadId: "thread-1",
+    });
+    expect(compactDynamicToolOutput({ threadId: "thread-1", output: "x".repeat(20_000) })).toEqual({
+      threadId: "thread-1",
+    });
+    expect(
+      compactDynamicToolOutput({
+        threadId: "thread-1",
+        output: "Created At: 2026-12-03T06:00:00-07:00\n{}",
+      }),
+    ).toEqual({ threadId: "thread-1" });
+    expect(
+      compactDynamicToolOutput({
+        threadId: "thread-1",
+        output: `Created At: 2026-12-03T06:00:00-07:00\n${"x".repeat(20_000)}`,
+      }),
+    ).toEqual({ threadId: "thread-1" });
+
+    // Structured non-zero exitCode marks the result as failed and blocks question cards.
+    const failedExitOutput = {
+      exitCode: 1,
+      output:
+        'Created At: 2026-12-03T06:00:00-07:00\nCommand output:\n{"content":[],"structuredContent":{"ids":["Q23"]}}',
+    };
+    expect(compactDynamicToolOutput(failedExitOutput, "t3-code.question_ask")?.isError).toBe(true);
+    expect(
+      questionIdsFromToolItem({ toolName: "t3-code.question_ask", output: failedExitOutput }),
+    ).toEqual([]);
+    expect(
+      questionIdsFromToolItem({
+        toolName: "t3-code.question_ask",
+        output: { ...failedExitOutput, exitCode: 0 },
+      }),
+    ).toEqual(["Q23"]);
   });
 
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {

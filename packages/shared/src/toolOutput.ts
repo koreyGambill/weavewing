@@ -150,20 +150,26 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     value.isError === true ||
     value.is_error === true ||
     value._tag === "OrchestratorMcpFailure" ||
-    value.error != null;
+    value.error != null ||
+    (typeof value.exitCode === "number" && value.exitCode !== 0);
   const content = value.structuredContent ?? value.content;
   if (content !== undefined) {
     const nested = readResult(content, budget, depth + 1);
     return { ...nested, failed: failed || nested.failed };
   }
-  if (typeof value.output === "string") {
-    const parsedOutput = parseResultJson(value.output, budget);
-    if (parsedOutput !== undefined) {
-      const nested = readResult(parsedOutput.parsed, budget, depth + 1);
-      if (nested.data !== undefined) {
-        return { ...nested, failed: failed || nested.failed };
+  // Only unwrap Antigravity timestamped command output wrappers, preserving outer metadata
+  // and using an isolated budget so an oversized `output` never discards valid outer fields.
+  if (typeof value.output === "string" && ANTIGRAVITY_RESULT_HEADER.test(value.output)) {
+    const subBudget: ResultReadBudget = { ...budget };
+    const parsedOutput = parseResultJson(value.output, subBudget);
+    if (parsedOutput !== undefined && !subBudget.exceeded) {
+      const nested = readResult(parsedOutput.parsed, subBudget, depth + 1);
+      if (!subBudget.exceeded && nested.data !== undefined) {
+        return { data: { ...value, ...nested.data }, failed: failed || nested.failed };
       }
-      return { data: value, failed: failed || nested.failed };
+      if (!subBudget.exceeded) {
+        return { data: value, failed: failed || nested.failed };
+      }
     }
   }
   return { data: value, failed };
