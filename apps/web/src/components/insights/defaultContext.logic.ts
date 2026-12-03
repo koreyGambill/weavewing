@@ -204,3 +204,31 @@ export function usedContextSources(
     startingTokens: baseline,
   };
 }
+
+/**
+ * Visible slice and vertical spacers for a fixed-height scrollable turn list.
+ * Lists at or below `threshold` render all rows without windowing.
+ */
+export function turnListWindow(
+  totalCount: number,
+  scrollTop: number,
+  rowHeight: number,
+  viewportHeight: number,
+  overscan: number,
+  threshold: number,
+) {
+  if (totalCount <= threshold) {
+    return { start: 0, end: totalCount, topSpacerPx: 0, bottomSpacerPx: 0 };
+  }
+  const visibleCount = Math.ceil(viewportHeight / rowHeight);
+  const maxFirstVisible = Math.max(0, totalCount - visibleCount);
+  const firstVisible = Math.min(maxFirstVisible, Math.floor(Math.max(0, scrollTop) / rowHeight));
+  const start = Math.max(0, firstVisible - overscan);
+  const end = Math.min(totalCount, firstVisible + visibleCount + overscan);
+  return {
+    start,
+    end,
+    topSpacerPx: start * rowHeight,
+    bottomSpacerPx: (totalCount - end) * rowHeight,
+  };
+}

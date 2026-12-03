@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ProviderThreadId,
   RunId,
@@ -170,6 +171,14 @@ export const DefaultContextItem = Schema.Struct({
   ),
 });
 export type DefaultContextItem = typeof DefaultContextItem.Type;
+export const DefaultContextTurnUsage = Schema.Struct({
+  ordinal: PositiveInt,
+  usedTokens: NonNegativeInt,
+  inputTokens: Schema.NullOr(NonNegativeInt),
+  cachedInputTokens: Schema.NullOr(NonNegativeInt),
+  firstInputTokens: Schema.NullOr(PositiveInt),
+});
+export type DefaultContextTurnUsage = typeof DefaultContextTurnUsage.Type;
 export const DefaultContextPreview = Schema.Struct({
   threadId: ThreadId,
   providerInstanceId: ProviderInstanceId,
@@ -200,6 +209,18 @@ export const DefaultContextPreview = Schema.Struct({
   startingContext: Schema.optional(
     Schema.NullOr(
       Schema.Struct({ providerThreadId: ProviderThreadId, promptTokens: NonNegativeInt }),
+    ),
+  ),
+  /**
+   * Per-turn context usage recorded on `providerThreadId`, oldest first. Null when no active
+   * provider thread is available.
+   */
+  turnContext: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        providerThreadId: ProviderThreadId,
+        turns: Schema.Array(DefaultContextTurnUsage),
+      }),
     ),
   ),
   estimateMethod: Schema.String,

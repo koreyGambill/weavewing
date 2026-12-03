@@ -34,7 +34,12 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import { SkillSources } from "../agentContext/SkillSources.ts";
-import { DefaultContext, layer as defaultContextLayer, startingPrompt } from "./DefaultContext.ts";
+import {
+  DefaultContext,
+  layer as defaultContextLayer,
+  providerTurnContext,
+  startingPrompt,
+} from "./DefaultContext.ts";
 import { t3ContextParts } from "./defaultContextParts.ts";
 import { InstructionFootprints } from "./InstructionFootprints.ts";
 import {
@@ -713,6 +718,74 @@ it("takes the starting size only from the first turn of a conversation that bega
   ).toBeNull();
 });
 
+it("projects per-turn context usage only for the active provider thread in ordinal order", () => {
+  const active = "active-provider-thread" as never;
+  const retired = "retired-provider-thread" as never;
+  expect(providerTurnContext({ providerThreadId: null, turns: [] })).toBeNull();
+  expect(providerTurnContext({ providerThreadId: active, turns: undefined })).toBeNull();
+  expect(
+    providerTurnContext({
+      providerThreadId: active,
+      turns: [
+        {
+          providerThreadId: active,
+          ordinal: 3,
+          tokenUsage: {
+            usedTokens: 54_000,
+            inputTokens: 54_000,
+            updatedAt: "t3",
+          },
+        },
+        {
+          providerThreadId: retired,
+          ordinal: 1,
+          tokenUsage: {
+            usedTokens: 99_000,
+            inputTokens: 99_000,
+            cachedInputTokens: 90_000,
+            firstInputTokens: 20_000,
+            updatedAt: "retired",
+          },
+        },
+        {
+          providerThreadId: active,
+          ordinal: 2,
+          tokenUsage: undefined,
+        },
+        {
+          providerThreadId: active,
+          ordinal: 1,
+          tokenUsage: {
+            usedTokens: 36_000,
+            inputTokens: 36_000,
+            cachedInputTokens: 12_000,
+            firstInputTokens: 29_000,
+            updatedAt: "t1",
+          },
+        },
+      ],
+    }),
+  ).toEqual({
+    providerThreadId: active,
+    turns: [
+      {
+        ordinal: 1,
+        usedTokens: 36_000,
+        inputTokens: 36_000,
+        cachedInputTokens: 12_000,
+        firstInputTokens: 29_000,
+      },
+      {
+        ordinal: 3,
+        usedTokens: 54_000,
+        inputTokens: 54_000,
+        cachedInputTokens: null,
+        firstInputTokens: null,
+      },
+    ],
+  });
+});
+
 it.effect("reports the first request's prompt as the starting size, not the turn's latest", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -756,14 +829,45 @@ it.effect("reports the first request's prompt as the starting size, not the turn
           home,
           Context.get(context, DefaultContext).preview({ threadId }),
         );
-        return preview.startingContext;
+        return {
+          startingContext: preview.startingContext,
+          turnContext: preview.turnContext,
+        };
       });
     expect(yield* startingSize(32_700)).toEqual({
-      providerThreadId: "provider-thread",
-      promptTokens: 32_700,
+      startingContext: {
+        providerThreadId: "provider-thread",
+        promptTokens: 32_700,
+      },
+      turnContext: {
+        providerThreadId: "provider-thread",
+        turns: [
+          {
+            ordinal: 1,
+            usedTokens: 76_000,
+            inputTokens: 76_000,
+            cachedInputTokens: null,
+            firstInputTokens: 32_700,
+          },
+        ],
+      },
     });
     // A turn stored before the first input was recorded gets no starting size.
-    expect(yield* startingSize(undefined)).toBeNull();
+    expect(yield* startingSize(undefined)).toEqual({
+      startingContext: null,
+      turnContext: {
+        providerThreadId: "provider-thread",
+        turns: [
+          {
+            ordinal: 1,
+            usedTokens: 76_000,
+            inputTokens: 76_000,
+            cachedInputTokens: null,
+            firstInputTokens: null,
+          },
+        ],
+      },
+    });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -794,6 +898,7 @@ it.effect("previews a draft from its project folder and rejects folders outside 
     const service = Context.get(yield* build(projectRoot), DefaultContext);
     const preview = yield* previewFor(service, null);
     expect(preview.lastTurn).toBeNull();
+    expect(preview.turnContext).toBeNull();
     expect(preview.cwd).toBe(projectRoot);
     expect(preview.items.find((item) => item.category === "files")?.label).toBe(
       path.join(projectRoot, "AGENTS.md"),

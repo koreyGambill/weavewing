@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ProviderThread,
   type ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
+import { formatContextWindowTokens, formatCount } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
@@ -263,4 +264,85 @@ export function contextBreakdown(usage: BreakdownInput) {
     kinds,
     compactsAtPercent: threshold === null || max === null ? null : percentOf(threshold, max),
   };
+}
+
+export interface ContextTurnUsageInput {
+  readonly ordinal: number;
+  readonly usedTokens: number;
+  readonly inputTokens?: number | null;
+  readonly cachedInputTokens?: number | null;
+}
+
+export interface ContextTurnHistoryRow {
+  readonly ordinal: number;
+  readonly usedTokens: number;
+  readonly deltaTokens: number | null;
+  readonly inputTokens: number | null;
+  readonly cachedInputTokens: number | null;
+  readonly cacheHitPercent: number | null;
+}
+
+/**
+ * Per-turn context size, change from the previous turn (or `startingTokens` on the first turn),
+ * and prompt cache hit rate. Returned newest first so the latest turn is visible without scrolling.
+ */
+export function contextTurnHistory(
+  turns: ReadonlyArray<ContextTurnUsageInput>,
+  startingTokens: number | null = null,
+): ReadonlyArray<ContextTurnHistoryRow> {
+  const sorted = [...turns].sort((a, b) => a.ordinal - b.ordinal);
+  const rows: ContextTurnHistoryRow[] = [];
+  let previousUsed: number | null = null;
+  for (let index = 0; index < sorted.length; index += 1) {
+    const turn = sorted[index]!;
+    const usedTokens = Math.max(0, turn.usedTokens);
+    const inputTokens = turn.inputTokens ?? null;
+    const cachedInputTokens = turn.cachedInputTokens ?? null;
+    const deltaTokens =
+      index === 0
+        ? startingTokens !== null
+          ? usedTokens - startingTokens
+          : null
+        : previousUsed !== null
+          ? usedTokens - previousUsed
+          : null;
+    const cacheHitPercent =
+      inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
+        ? Math.min(100, Math.max(0, Math.round((cachedInputTokens / inputTokens) * 100)))
+        : null;
+    rows.push({
+      ordinal: turn.ordinal,
+      usedTokens,
+      deltaTokens,
+      inputTokens,
+      cachedInputTokens,
+      cacheHitPercent,
+    });
+    previousUsed = usedTokens;
+  }
+  return rows.reverse();
+}
+
+export function formatContextTurnDelta(deltaTokens: number | null): string {
+  if (deltaTokens === null) return "-";
+  if (deltaTokens === 0) return "0";
+  return deltaTokens > 0
+    ? `+${formatContextWindowTokens(deltaTokens)}`
+    : `-${formatContextWindowTokens(Math.abs(deltaTokens))}`;
+}
+
+export function formatContextTurnSummary(row: ContextTurnHistoryRow): string {
+  const delta =
+    row.deltaTokens === null
+      ? ""
+      : row.deltaTokens > 0
+        ? ` (+${formatCount(row.deltaTokens)})`
+        : row.deltaTokens < 0
+          ? ` (-${formatCount(Math.abs(row.deltaTokens))})`
+          : " (0)";
+  const cache =
+    row.cacheHitPercent !== null && row.inputTokens !== null && row.cachedInputTokens !== null
+      ? `, ${formatCount(row.cachedInputTokens)} of ${formatCount(row.inputTokens)} input cached (${row.cacheHitPercent}%)`
+      : "";
+  return `Turn ${row.ordinal}: ${formatCount(row.usedTokens)} context${delta}${cache}`;
 }

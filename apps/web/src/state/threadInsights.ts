@@ -22,7 +22,7 @@ export const threadContextGet = createEnvironmentRpcQueryAtomFamily(connectionAt
 export const threadDefaultContextGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "threadInsights:defaultContext",
   tag: WS_METHODS.threadDefaultContextGet,
-  staleTimeMs: 30_000,
+  staleTimeMs: 0,
   idleTtlMs: 0,
 });
 

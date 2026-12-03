@@ -8,6 +8,7 @@ import {
   homeOf,
   shortenPath,
   splitPath,
+  turnListWindow,
   usedContextSources,
 } from "./defaultContext.logic";
 
@@ -228,5 +229,37 @@ describe("usedContextSources", () => {
 
   it("returns null when the provider's default context is unsupported", () => {
     expect(usedContextSources({ ...preview(items), support: "unsupported" }, 1, active)).toBeNull();
+  });
+});
+
+describe("turnListWindow", () => {
+  it("renders all rows without spacers at or below the threshold", () => {
+    expect(turnListWindow(20, 100, 20, 160, 6, 20)).toEqual({
+      start: 0,
+      end: 20,
+      topSpacerPx: 0,
+      bottomSpacerPx: 0,
+    });
+  });
+
+  it("windows long lists with overscan and clamps scrollPastEnd", () => {
+    expect(turnListWindow(250, 0, 20, 160, 6, 20)).toEqual({
+      start: 0,
+      end: 14,
+      topSpacerPx: 0,
+      bottomSpacerPx: 236 * 20,
+    });
+    expect(turnListWindow(250, 2_000, 20, 160, 6, 20)).toEqual({
+      start: 94,
+      end: 114,
+      topSpacerPx: 94 * 20,
+      bottomSpacerPx: 136 * 20,
+    });
+    expect(turnListWindow(250, 99_999, 20, 160, 6, 20)).toEqual({
+      start: 236,
+      end: 250,
+      topSpacerPx: 236 * 20,
+      bottomSpacerPx: 0,
+    });
   });
 });

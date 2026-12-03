@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderInstanceId,
+  type ProviderThreadId,
   ThreadInsightsError,
 } from "@t3tools/contracts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
@@ -150,6 +151,41 @@ export function startingPrompt(input: {
     );
   const promptTokens = first?.tokenUsage?.firstInputTokens;
   return promptTokens === undefined ? null : { providerThreadId: providerThread.id, promptTokens };
+}
+
+/**
+ * Per-turn context usage on `providerThreadId`, sorted oldest first. Turns without recorded usage
+ * are omitted.
+ */
+export function providerTurnContext(input: {
+  readonly providerThreadId: ProviderThreadId | null;
+  readonly turns:
+    | ReadonlyArray<
+        Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "tokenUsage">
+      >
+    | undefined;
+}): Exclude<DefaultContextPreview["turnContext"], undefined> {
+  const { providerThreadId, turns } = input;
+  if (providerThreadId === null || turns === undefined) return null;
+  return {
+    providerThreadId,
+    turns: turns
+      .filter(
+        (
+          turn,
+        ): turn is Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal"> & {
+          readonly tokenUsage: NonNullable<OrchestrationV2ProviderTurn["tokenUsage"]>;
+        } => turn.providerThreadId === providerThreadId && turn.tokenUsage !== undefined,
+      )
+      .toSorted((a, b) => a.ordinal - b.ordinal)
+      .map((turn) => ({
+        ordinal: turn.ordinal,
+        usedTokens: turn.tokenUsage.usedTokens,
+        inputTokens: turn.tokenUsage.inputTokens ?? null,
+        cachedInputTokens: turn.tokenUsage.cachedInputTokens ?? null,
+        firstInputTokens: turn.tokenUsage.firstInputTokens ?? null,
+      })),
+  };
 }
 const failure = (message: string) => (cause: unknown) =>
   new ThreadInsightsError({ message, cause });
@@ -483,6 +519,10 @@ const make = Effect.gen(function* () {
             instanceId,
             driver,
           });
+    const turnContext = providerTurnContext({
+      providerThreadId,
+      turns: providerRecords?.providerTurns,
+    });
     return {
       preview: {
         threadId: input.threadId,
@@ -506,6 +546,7 @@ const make = Effect.gen(function* () {
                 injectedBytes: lastFootprint.parts.reduce((sum, part) => sum + part.bytes, 0),
               },
         startingContext,
+        turnContext,
         estimateMethod:
           "UTF-8 bytes divided by four, rounded up; not tokenizer counts. Instruction files are what the provider documents loading for this folder, not what it reported.",
       } satisfies DefaultContextPreview,
