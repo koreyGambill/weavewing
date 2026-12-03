@@ -2750,9 +2750,20 @@ export const layer: Layer.Layer<
                     path.resolve(cwd),
                     withWorkspaceLease(path.resolve(cwd), start(input, captureStartingRun)),
                   );
+            const MAX_RUNTIME_MODE_START_RETRIES = 8;
             let providerTurn = yield* startOnce;
             // Nothing reached the provider, so starting again resolves the thread's new mode.
-            while (providerTurn === RUNTIME_MODE_CHANGED_DURING_START) {
+            for (
+              let retries = 0;
+              providerTurn === RUNTIME_MODE_CHANGED_DURING_START;
+              retries += 1
+            ) {
+              if (retries >= MAX_RUNTIME_MODE_START_RETRIES) {
+                return yield* new ProviderTurnStartError({
+                  runId: input.runId,
+                  cause: "Thread access level kept changing while starting the turn.",
+                });
+              }
               providerTurn = yield* startOnce;
             }
             if (providerTurn !== undefined) {

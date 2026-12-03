@@ -3599,3 +3599,17 @@ effectIt.effect("starts again under a runtime mode the thread changed to during 
     ).toEqual(["approval-required"]);
   }),
 );
+
+effectIt.effect(
+  "fails with ProviderTurnStartError instead of looping forever if runtime mode keeps changing during startup",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
+      harness.writeIfRunCurrent.mockImplementation(() =>
+        Effect.succeed({ committed: false, runtimeModeChanged: true as const, storedEvents: [] }),
+      );
+      const failure = yield* Effect.flip(harness.start);
+      expect(failure._tag).toBe("ProviderTurnStartError");
+      expect(harness.writeIfRunCurrent).toHaveBeenCalledTimes(9);
+    }),
+);

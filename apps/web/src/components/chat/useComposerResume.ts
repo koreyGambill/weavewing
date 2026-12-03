@@ -151,7 +151,7 @@ export function useComposerResume(input: ComposerResumeInput) {
             attachments: [],
           },
           runtimeMode,
-          ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
+          ...runtimeModeChange,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: "start",
         },
@@ -160,7 +160,11 @@ export function useComposerResume(input: ComposerResumeInput) {
         setComposerContextCarry(composerDraftTarget, null);
       }
       if (turnResult._tag === "Success" && runtimeModeChange !== undefined) {
-        releaseRuntimeModeChange(threadRef, runtimeModeChange, turnResult.value.sequence);
+        releaseRuntimeModeChange(
+          threadRef,
+          runtimeModeChange.runtimeModeChange,
+          turnResult.value.sequence,
+        );
       }
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);

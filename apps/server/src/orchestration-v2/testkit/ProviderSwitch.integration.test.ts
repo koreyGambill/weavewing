@@ -5376,7 +5376,7 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live(
-    "finishes a running turn whose mode changes and starts the next one at the new mode",
+    "restarts a running Claude turn when thread.runtime-mode.set narrows the mode, reopening the session",
     () =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("mode-change-mid-turn");
@@ -5424,30 +5424,20 @@ describe("orchestration v2 provider switching", () => {
             threadId,
             runtimeMode: "approval-required",
           });
-          yield* worker.drain();
           yield* Deferred.succeed(release, undefined);
           yield* worker.drain();
-          const afterFirst = yield* waitForIdle(threadId);
+          const afterRestart = yield* waitForIdle(threadId);
           assert.deepEqual(
-            afterFirst.runs.map((run) => [run.status, run.runtimeMode]),
-            [["completed", "full-access"]],
-          );
-          assert.deepEqual(yield* Ref.get(closedSessions), []);
-
-          yield* send(2);
-          yield* worker.drain();
-          const afterSecond = yield* waitForIdle(threadId);
-          assert.deepEqual(
-            afterSecond.runs.map((run) => [run.status, run.runtimeMode]),
+            afterRestart.runs.map((run) => [run.status, run.runtimeMode]),
             [
-              ["completed", "full-access"],
+              ["interrupted", "full-access"],
               ["completed", "approval-required"],
             ],
           );
-          // Claude cannot switch modes in place, so the next turn starts on a reopened session.
-          const second = (yield* Ref.get(capturedTurns)).at(-1);
-          assert.equal(second?.runtimeMode, "approval-required");
-          assert.equal(second?.closedSessionsAtStart, 1);
+          // Claude cannot switch modes in place, so the continuation starts on a reopened session.
+          const continuation = (yield* Ref.get(capturedTurns)).at(-1);
+          assert.equal(continuation?.runtimeMode, "approval-required");
+          assert.equal(continuation?.closedSessionsAtStart, 1);
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -5458,7 +5448,7 @@ describe("orchestration v2 provider switching", () => {
                   driver: CLAUDE_DRIVER,
                   capabilities: ClaudeProviderCapabilitiesV2,
                   modelSelection: CLAUDE_MODEL_SELECTION,
-                  responseByRunOrdinal: { 1: "First done", 2: "Second done" },
+                  responseByRunOrdinal: { 1: "First done", 2: "Restarted under supervised" },
                   capturedTurns,
                   closedSessions,
                   holdFirstTurn: started,

@@ -1573,7 +1573,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
-          ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
+          ...runtimeModeChange,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
@@ -1614,7 +1614,7 @@ export function useComposerSend(input: ComposerSendInput) {
         if (runtimeModeChange !== undefined) {
           releaseRuntimeModeChange(
             composerDraftTarget,
-            runtimeModeChange,
+            runtimeModeChange.runtimeModeChange,
             startResult.value.sequence,
           );
         }

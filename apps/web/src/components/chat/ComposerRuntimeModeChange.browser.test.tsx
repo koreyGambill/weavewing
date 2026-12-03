@@ -117,7 +117,10 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
   const target = pick("thread-in-flight");
   await using _screen = await render(<PendingAccess threadId="thread-in-flight" />);
-  expect(readRuntimeModeChange(target, threadMode)).toBe("approval-required");
+  expect(readRuntimeModeChange(target, threadMode)).toEqual({
+    runtimeModeChange: "approval-required",
+    expectedRuntimeMode: "full-access",
+  });
 
   // 1. Apply fails: a concurrent Send waits for Apply and still carries the pending pick.
   await page.getByRole("button", { name: "Apply", exact: true }).click();
@@ -126,7 +129,10 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   finish(AsyncResult.failure(Cause.fail(new Error("offline"))));
   const failedApplied = await failedWait;
   expect(failedApplied).toBeUndefined();
-  expect(readRuntimeModeChange(target, failedApplied ?? threadMode)).toBe("approval-required");
+  expect(readRuntimeModeChange(target, failedApplied ?? threadMode)).toEqual({
+    runtimeModeChange: "approval-required",
+    expectedRuntimeMode: "full-access",
+  });
   await expect.element(page.getByText("Access level pending: Supervised")).toBeInTheDocument();
 
   // 2. While Apply for "auto-accept-edits" is in flight, user picks narrower "approval-required":
@@ -140,7 +146,10 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   finish(AsyncResult.success(undefined));
   const applied = await newerPickWait;
   expect(applied).toBe("auto-accept-edits");
-  expect(readRuntimeModeChange(target, applied ?? threadMode)).toBe("approval-required");
+  expect(readRuntimeModeChange(target, applied ?? threadMode)).toEqual({
+    runtimeModeChange: "approval-required",
+    expectedRuntimeMode: "auto-accept-edits",
+  });
 
   // 3. Apply succeeds with no newer pick: Send waits for Apply, then carries no duplicate change.
   mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
@@ -176,12 +185,18 @@ it("keeps a newer pick when Apply finishes before Send checks in-flight Applies,
     expect(await awaitPendingRuntimeModeApply(target)).toBeUndefined();
   });
   // Shell sequence 9 < receipt sequence 10 -> Apply's full-access is authoritative, so approval-required rides.
-  expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
+  expect(readRuntimeModeChange(target, "approval-required")).toEqual({
+    runtimeModeChange: "approval-required",
+    expectedRuntimeMode: "full-access",
+  });
 
   // Another device later returns the thread to full-access at sequence 11 -> newer projection wins.
   mocks.liveRuntimeMode = "full-access";
   mocks.liveSequence = 11;
-  expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
+  expect(readRuntimeModeChange(target, "approval-required")).toEqual({
+    runtimeModeChange: "approval-required",
+    expectedRuntimeMode: "full-access",
+  });
 
   // And if the newer projection at sequence 12 returned to approval-required, a matching pick is a no-op.
   mocks.liveRuntimeMode = "approval-required";
@@ -194,7 +209,10 @@ it("keeps a newer pick when Apply finishes before Send checks in-flight Applies,
   releaseRuntimeModeChange(target, "full-access", 14);
   releaseRuntimeModeChange(target, "approval-required", 13);
   useComposerDraftStore.getState().setRuntimeMode(target, "approval-required");
-  expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
+  expect(readRuntimeModeChange(target, "approval-required")).toEqual({
+    runtimeModeChange: "approval-required",
+    expectedRuntimeMode: "full-access",
+  });
 
   mocks.liveRuntimeMode = null;
   mocks.liveSequence = null;

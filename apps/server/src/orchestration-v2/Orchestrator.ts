@@ -8210,6 +8210,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...currentRootNode, status: "interrupted", completedAt: now },
       });
     }
+    // Cancel pending runtime requests from the superseded attempt in the same commit so an
+    // approval clicked before the native interrupt finishes cannot be forwarded to the old turn.
+    for (const request of input.projection.runtimeRequests) {
+      if (
+        request.status !== "pending" ||
+        !input.projection.nodes.some(
+          (node) => node.id === request.nodeId && node.runId === targetRun.id,
+        )
+      ) {
+        continue;
+      }
+      yield* emitEvent({
+        type: "runtime-request.updated",
+        threadId: input.command.threadId,
+        runId: targetRun.id,
+        nodeId: request.nodeId,
+        providerInstanceId: targetRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...request,
+          status: "cancelled",
+          resolvedAt: now,
+          responseCapability: { type: "not_resumable", reason: "The run was interrupted." },
+        },
+      });
+    }
     if (selectionChanged) {
       yield* emitEvent({
         type: providerInstanceChanged
@@ -8873,6 +8899,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.dispatchMode,
       command.deliveryIntent,
     );
+    let runtimeModeRestartRequired =
+      command.runtimeMode !== undefined && dispatchMode.type === "restart_active";
+    // Never steer into a running turn whose recorded access level differs from the thread's.
+    if (dispatchMode.type === "steer_active") {
+      const steerTargetId = dispatchMode.targetRunId;
+      const steerTarget = projection.runs.find((run) => run.id === steerTargetId);
+      if (
+        steerTarget?.runtimeMode !== undefined &&
+        steerTarget.runtimeMode !== projection.thread.runtimeMode
+      ) {
+        dispatchMode = { type: "restart_active", targetRunId: steerTarget.id };
+        runtimeModeRestartRequired = true;
+      }
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -8917,7 +8957,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const freshContext = command.freshContext === true;
     let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+      | {
+          readonly runId: RunId;
+          readonly reason: string;
+          readonly skipsHeldQueue?: true;
+          readonly failOnInterruptError?: true;
+        }
       | undefined;
     if (
       (freshContext || command.refreshSideChatContext === true) &&
@@ -8940,6 +8985,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: target.id,
             reason: "Stopped to send a new message",
             skipsHeldQueue: true,
+            ...(runtimeModeRestartRequired ? { failOnInterruptError: true as const } : {}),
           };
         }
       }
@@ -8956,6 +9002,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (target !== undefined && target.providerInstanceId !== command.modelSelection.instanceId) {
+        if (
+          runtimeModeRestartRequired &&
+          target.status === "running" &&
+          !(yield* stopReachedRun(command, command.threadId, target.id))
+        ) {
+          queuedRunStop = {
+            runId: target.id,
+            reason: "Stopped to send a new message",
+            skipsHeldQueue: true,
+            failOnInterruptError: true,
+          };
+        }
         dispatchMode = { type: "queue_after_active" };
       }
     }
@@ -9083,6 +9141,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: target.id,
           reason: "Stopped to send a new message",
           skipsHeldQueue: true,
+          ...(runtimeModeRestartRequired ? { failOnInterruptError: true as const } : {}),
         };
         dispatchMode = { type: "queue_after_active" };
       }
@@ -9724,6 +9783,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunId: runId,
           targetRunId: queuedRunStop.runId,
           reason: queuedRunStop.reason,
+          ...(queuedRunStop.failOnInterruptError ? { failOnInterruptError: true as const } : {}),
           now,
         });
       }
@@ -16004,6 +16064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly queuedRunId: RunId;
       readonly targetRunId: RunId | undefined;
       readonly reason: string;
+      readonly failOnInterruptError?: true;
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
@@ -16043,8 +16104,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       // A failed interrupt may have written part of its events, so they are kept apart.
-      // The queued command then waits for the turn to end.
+      // Runtime-mode restarts fail the command so the wider turn cannot keep running after a
+      // downgrade; other queued commands wait for the turn to end.
       if (Exit.isFailure(interrupted)) {
+        if (input.failOnInterruptError === true) {
+          return yield* Effect.failCause(interrupted.cause);
+        }
         yield* Effect.logWarning("queued command could not stop the running turn", {
           threadId: command.threadId,
           runId: targetRunId,
@@ -17780,7 +17845,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
-      case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
@@ -17819,6 +17883,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.tool-overrides.set":
         yield* dispatchThreadToolOverridesSet(command, events, effects);
         break;
+      case "thread.runtime-mode.set":
       case "thread.runtime-mode.apply": {
         const { runtimeMode } = yield* projectionStore
           .getThread(command.threadId)
@@ -18252,7 +18317,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Selecting the checkout a thread already uses changes nothing.
           command.type === "thread.workspace.select" ||
-          // Applying the access level a thread already holds changes nothing.
+          // Applying or setting the access level a thread already holds changes nothing.
+          command.type === "thread.runtime-mode.set" ||
           command.type === "thread.runtime-mode.apply" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
@@ -18452,7 +18518,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     if (
-      (command.type === "message.dispatch" || command.type === "thread.runtime-mode.apply") &&
+      (command.type === "message.dispatch" ||
+        command.type === "thread.runtime-mode.set" ||
+        command.type === "thread.runtime-mode.apply") &&
       committed.storedEvents.some(
         ({ event }) =>
           event.type === "run.updated" &&

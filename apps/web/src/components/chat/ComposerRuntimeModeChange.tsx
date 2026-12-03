@@ -105,20 +105,28 @@ export async function awaitPendingRuntimeModeApply(
   }
 }
 
+export interface PendingRuntimeModeDispatch {
+  readonly runtimeModeChange: RuntimeMode;
+  readonly expectedRuntimeMode: RuntimeMode;
+}
+
 /**
- * The access level a send on a started thread applies: the user's pending pick, if it still
- * differs from the thread's latest committed mode. Call `awaitPendingRuntimeModeApply` first.
+ * The access level a send on a started thread applies: the user's pending pick paired with the
+ * thread's latest committed mode so the server can refuse stale overwrites. Call
+ * `awaitPendingRuntimeModeApply` first.
  */
 export function readRuntimeModeChange(
   target: ComposerThreadTarget,
   fallbackThreadRuntimeMode: RuntimeMode,
-): RuntimeMode | undefined {
+): PendingRuntimeModeDispatch | undefined {
   if (typeof target === "string") {
     return undefined;
   }
   const committedMode = resolveCommittedRuntimeMode(target, fallbackThreadRuntimeMode);
   const pick = useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode ?? null;
-  return pick !== null && pick !== committedMode ? pick : undefined;
+  return pick !== null && pick !== committedMode
+    ? { runtimeModeChange: pick, expectedRuntimeMode: committedMode }
+    : undefined;
 }
 
 /** Drops the pending pick once the thread holds it, unless the user picked again meanwhile. */

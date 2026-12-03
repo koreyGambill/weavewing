@@ -599,13 +599,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
               modelSelection: context.selectedModelSelection,
               ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
               runtimeMode,
-              ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
+              ...runtimeModeChange,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,
             },
           });
     if (result._tag === "Success" && runtimeModeChange !== undefined) {
-      releaseRuntimeModeChange(threadRef, runtimeModeChange, result.value.sequence);
+      releaseRuntimeModeChange(
+        threadRef,
+        runtimeModeChange.runtimeModeChange,
+        result.value.sequence,
+      );
     }
     if (result._tag === "Failure") {
       setOptimisticUserMessages((messages) =>

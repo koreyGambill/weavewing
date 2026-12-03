@@ -17,6 +17,7 @@ import {
   ProviderTurnId,
   type RunId,
   type RuntimeMode,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -1568,5 +1569,159 @@ it.live(
       }
       assert.equal(after.thread.runtimeMode, "auto");
       assert.deepEqual(after.runs, []);
+    }),
+);
+
+it.live(
+  "narrowing through legacy thread.runtime-mode.set restarts a running turn and prevents steering under the old mode",
+  () =>
+    Effect.gen(function* () {
+      const claudeLikeCapabilities: OrchestrationV2ProviderCapabilities = {
+        ...fixedModeCapabilities,
+        turns: {
+          ...fixedModeCapabilities.turns,
+          supportsActiveSteering: true,
+          supportsSteeringByInterruptRestart: false,
+          supportsQueuedMessages: true,
+        },
+      };
+      const scenario = yield* runtimeModeScenario("legacy-set", claudeLikeCapabilities);
+      const [after, captured] = yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        yield* scenario.untilTurnRuns(
+          Effect.gen(function* () {
+            yield* orchestrator.dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make("command:runtime-mode-legacy-set:narrow"),
+              threadId: ThreadId.make("thread:runtime-mode-legacy-set"),
+              runtimeMode: "approval-required",
+            });
+            yield* worker.drain();
+          }),
+        );
+        return [yield* scenario.projection, yield* Ref.get(scenario.state)] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(after.thread.runtimeMode, "approval-required");
+      assert.deepEqual(captured.steered ?? [], []);
+      assert.deepEqual(
+        captured.started.map((turn) => turn.runtimeMode),
+        ["full-access", "approval-required"],
+      );
+      assert.deepEqual(
+        captured.opened.map((open) => open.runtimeMode),
+        ["full-access", "approval-required"],
+      );
+    }),
+);
+
+it.live(
+  "dispatchMessage turns a steer into a restart when the running turn's recorded runtimeMode differs from the thread's",
+  () =>
+    Effect.gen(function* () {
+      const activeSteeringCaps: OrchestrationV2ProviderCapabilities = {
+        ...pooledCapabilities,
+        turns: { ...pooledCapabilities.turns, supportsActiveSteering: true },
+      };
+      const scenario = yield* runtimeModeScenario("steer-mismatch", activeSteeringCaps);
+      const [after, captured] = yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        // Simulate a thread whose mode already narrowed while run 1's recorded runtimeMode is still full-access.
+        const current = yield* scenario.projection;
+        const occurredAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:steer-mismatch:narrow"),
+              type: "thread.runtime-mode-updated",
+              threadId: current.thread.id,
+              occurredAt,
+              payload: { ...current.thread, runtimeMode: "approval-required" },
+            },
+          ],
+        });
+        yield* scenario.untilTurnRuns(
+          scenario.send("follow-up", {
+            text: "Follow up at narrowed mode",
+            deliveryIntent: "steer",
+          }),
+        );
+        return [yield* scenario.projection, yield* Ref.get(scenario.state)] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.deepEqual(captured.steered ?? [], []);
+      assert.deepEqual(
+        captured.started.map((turn) => [turn.runtimeMode, turn.text]),
+        [
+          ["full-access", "first"],
+          ["approval-required", "Follow up at narrowed mode"],
+        ],
+      );
+      assert.equal(after.runs.at(-1)?.runtimeMode, "approval-required");
+    }),
+);
+
+it.live(
+  "interrupt-and-restart cancels pending runtime requests from the superseded attempt in the same commit",
+  () =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario("cancel-pending-req", pooledCapabilities);
+      const [after, respondFailure] = yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        const running = yield* scenario.projection;
+        const run = running.runs[0]!;
+        const providerTurn = running.providerTurns[0]!;
+        const requestId = RuntimeRequestId.make("request:cancel-pending-req:1");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:cancel-pending-req:request"),
+              type: "runtime-request.updated",
+              threadId: running.thread.id,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: run.rootNodeId!,
+                providerTurnId: providerTurn.id,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: running.providerSessions[0]!.id,
+                },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        yield* scenario.untilTurnRuns(scenario.applyMode("approval-required"));
+        const respondError = yield* Effect.flip(
+          orchestrator.dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("command:cancel-pending-req:respond"),
+            threadId: running.thread.id,
+            requestId,
+            response: { kind: "approval", decision: "accept" },
+          }),
+        );
+        return [yield* scenario.projection, respondError] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(after.runtimeRequests[0]?.status, "cancelled");
+      assert.equal(respondFailure._tag, "OrchestratorDispatchError");
     }),
 );
