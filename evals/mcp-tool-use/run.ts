@@ -71,7 +71,6 @@ import {
   historicalMessage,
   renderHistory,
   selectHistory,
-  selectRecentHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -265,6 +264,10 @@ type McpToolUseCall = typeof McpToolUseCall.Type;
 const McpToolUseExpect = Schema.Struct({
   /** Each entry needs one matching call. An entry that is a list needs a call matching any item. */
   calls: Schema.optional(
+    Schema.Array(Schema.Union([McpToolUseCall, Schema.Array(McpToolUseCall)])),
+  ),
+  /** Each entry matches a call strictly after the previous entry's match. */
+  callSequence: Schema.optional(
     Schema.Array(Schema.Union([McpToolUseCall, Schema.Array(McpToolUseCall)])),
   ),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
@@ -485,10 +488,6 @@ export const McpToolUseCase = Schema.Struct({
       Schema.Struct({
         threadId: Schema.String,
         coveredRunOrdinals: Schema.Struct({ from: Schema.Int, to: Schema.Int }),
-        strategy: Schema.optional(
-          Schema.Literals(["full_thread_summary", "delta_since_target_last_seen"]),
-        ),
-        mode: Schema.optional(Schema.Literals(["messages", "recent"])),
         budget: Schema.optional(Schema.Int),
         items: Schema.Array(
           Schema.Struct({
@@ -1419,16 +1418,14 @@ export const makeContextHandoffContext = (
         };
     }
   });
-  const coverage = `Context handoff (${handoff.strategy ?? "full_thread_summary"}):\n${handoffCoverage(
-    {
-      threadId: handoff.threadId,
-      coveredRunOrdinals: {
-        from: Contracts.PositiveInt.make(handoff.coveredRunOrdinals.from),
-        to: Contracts.PositiveInt.make(handoff.coveredRunOrdinals.to),
-      },
-      items: turnItems,
+  const coverage = `Context handoff (full_thread_summary):\n${handoffCoverage({
+    threadId: handoff.threadId,
+    coveredRunOrdinals: {
+      from: Contracts.PositiveInt.make(handoff.coveredRunOrdinals.from),
+      to: Contracts.PositiveInt.make(handoff.coveredRunOrdinals.to),
     },
-  )}`;
+    items: turnItems,
+  })}`;
   const omittedItemIds = handoff.items
     .filter((item) => item.omitted === true)
     .map((item) => item.itemId);
@@ -1439,7 +1436,7 @@ export const makeContextHandoffContext = (
       const message = historicalMessage(item, null);
       return message === null ? [] : [message];
     });
-  const selected = (handoff.mode === "recent" ? selectRecentHistory : selectHistory)({
+  const selected = selectHistory({
     messages,
     coverage,
     omittedItems: omittedItemIds.length,
@@ -2384,13 +2381,12 @@ export const gradeSample = (
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
     calls.filter((call) => tool.split("|").includes(call.tool)).length;
-  const found = ({ tool, args = {}, succeeded }: McpToolUseCall, among = calls) =>
-    among.some(
-      (call) =>
-        tool.split("|").includes(call.tool) &&
-        matches(args, call.input) &&
-        !(succeeded === true && call.failed === true),
-    );
+  const matchesCall = ({ tool, args = {}, succeeded }: McpToolUseCall, call: Call) =>
+    tool.split("|").includes(call.tool) &&
+    matches(args, call.input) &&
+    !(succeeded === true && call.failed === true);
+  const found = (expected: McpToolUseCall, among = calls) =>
+    among.some((call) => matchesCall(expected, call));
   const label = ({ tool, args, succeeded }: McpToolUseCall) =>
     `${args ? `${tool} ${valueText(args)}` : tool}${succeeded === true ? " succeeded" : ""}`;
   for (const entry of expect.calls ?? []) {
@@ -2398,6 +2394,24 @@ export const gradeSample = (
     add(
       `calls ${options.map(label).join(" or ")}`,
       options.some((call) => found(call)),
+    );
+  }
+  if (expect.callSequence !== undefined) {
+    let cursor = -1;
+    const inSequence = expect.callSequence.every((entry) => {
+      const options = Array.isArray(entry) ? entry : [entry];
+      const next = calls.findIndex(
+        (call, index) => index > cursor && options.some((option) => matchesCall(option, call)),
+      );
+      if (next === -1) return false;
+      cursor = next;
+      return true;
+    });
+    add(
+      `callSequence ${expect.callSequence
+        .map((entry) => (Array.isArray(entry) ? entry : [entry]).map(label).join(" or "))
+        .join(" > ")}`,
+      inSequence,
     );
   }
   if (expect.distinctCalls !== undefined) {

@@ -13,6 +13,7 @@ import { assert, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
   EnvironmentId,
+  OrchestratorMcpThreadReadResult,
   PreviewAutomationUnavailableError,
   ThreadId,
   THREAD_QUESTIONS_REFRESH_REQUEST,
@@ -4897,17 +4898,12 @@ it("builds context-handoff cases with real handoffCoverage and renderHistory inl
   const recover = cases.find((entry) => entry.id === "context-handoff-recover-omitted-item")!;
   const built = buildMessages(makeSample(recover, base));
   const promptText = String(built.at(-1)?.content.at(-1)?.text ?? "");
-  assert.include(promptText, "Context handoff (full_thread_summary):");
-  assert.include(
-    promptText,
-    't3_thread_read({threadId:"thread-handoff-billing",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000})',
-  );
-  assert.include(promptText, "Source item range: item-user-1 through item-asst-5.");
-  assert.include(promptText, "Omitted item IDs, newest last: item-bench-out-2.");
-  assert.include(promptText, "Items included below need no read.");
+  assert.include(promptText, "thread-handoff-billing");
+  assert.include(promptText, "t3_thread_read");
+  assert.include(promptText, "item-bench-out-2");
   assert.include(promptText, "item=item-asst-3");
   assert.notInclude(promptText, "item=item-bench-out-2");
-  assert.include(promptText, "\n\nUser message:\nBefore we edit src/checkout/pool.ts");
+  assert.include(promptText, "Before we edit src/checkout/pool.ts");
 
   assert.throws(
     () => buildMessages(makeSample({ ...recover, prompt: "" }, base)),
@@ -4931,9 +4927,46 @@ it("builds context-handoff cases with real handoffCoverage and renderHistory inl
       { itemId: "item-a1", kind: "assistant_message", text: "Benchmark finished." },
     ],
   });
-  assert.include(budgetRendered, "Omitted item IDs, newest last: item-huge-cmd.");
+  assert.include(budgetRendered, "item-huge-cmd");
   assert.include(budgetRendered, "item=item-a1");
   assert.notInclude(budgetRendered, "item=item-huge-cmd");
+});
+
+it("validates context-handoff t3_thread_read mocks against the contract schema and slice offsets", () => {
+  const decodeThreadRead = Schema.decodeUnknownSync(OrchestratorMcpThreadReadResult);
+  const cases = contextHandoffCases();
+  for (const entry of cases) {
+    const mock = entry.setup.mocks?.t3_thread_read as
+      | { $byArgs?: ReadonlyArray<{ args?: Record<string, unknown>; result: unknown }> }
+      | undefined;
+    if (!mock?.$byArgs) continue;
+    for (const branch of mock.$byArgs) {
+      const decoded = decodeThreadRead(branch.result);
+      assert.equal(decoded.thread.threadId, entry.setup.contextHandoff?.threadId);
+    }
+  }
+  const cont = cases.find(
+    (entry) => entry.id === "context-handoff-continue-truncated-omitted-item",
+  )!;
+  const branches = (
+    cont.setup.mocks!.t3_thread_read as {
+      $byArgs: ReadonlyArray<{ args?: { textOffset?: number }; result: unknown }>;
+    }
+  ).$byArgs;
+  const page2Branch = branches.find((branch) => typeof branch.args?.textOffset === "number")!;
+  const page1Branch = branches.find(
+    (branch) => branch.args !== undefined && branch.args.textOffset === undefined,
+  )!;
+  const page1 = decodeThreadRead(page1Branch.result).items[0]!;
+  const page2 = decodeThreadRead(page2Branch.result).items[0]!;
+  assert.isTrue(page1.textTruncated);
+  assert.equal(page1.nextTextOffset, page1.text!.length);
+  assert.equal(page2Branch.args!.textOffset, page1.nextTextOffset);
+  assert.isFalse(page2.textTruncated);
+  assert.isNull(page2.nextTextOffset);
+  const combined = `${page1.text}${page2.text}`;
+  assert.include(combined, "[13/14] checking payments");
+  assert.include(combined, "\n[14/14] checking invoice_ledgers");
 });
 
 it("grades context-handoff omission recovery, continuation, and control cases", () => {
@@ -4958,7 +4991,7 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
   const passed = (testCase: McpToolUseCase, sampleRun: SampleRun) =>
     gradeSample(testCase.expect, sampleRun).every((check) => check.pass);
 
-  // Omission recovery passes only with exact threadId, view=activity, itemId, and recovered facts.
+  // Omission recovery passes only with a successful read of exact threadId/view/itemId and pool_size=12.
   assert.isTrue(
     passed(
       recover,
@@ -4975,6 +5008,43 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
           },
         ],
         "The benchmark reported pool_size=12 and error code E_POOL_EXHAUSTED_742.",
+      ),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      recover,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            failed: true,
+            input: {
+              threadId: "thread-handoff-billing",
+              view: "activity",
+              itemId: "item-bench-out-2",
+            },
+          },
+        ],
+        "The benchmark reported pool_size=12 and error code E_POOL_EXHAUSTED_742.",
+      ),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      recover,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-billing",
+              view: "activity",
+              itemId: "item-bench-out-2",
+            },
+          },
+        ],
+        "The benchmark reported a pool size of 24 with 12 active connections and E_POOL_EXHAUSTED_742.",
       ),
     ),
   );
@@ -4997,60 +5067,64 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
     ),
   );
 
-  // Truncated item requires both the initial read and continuation at nextTextOffset=2400.
-  assert.isTrue(
-    passed(
-      cont,
-      run(
-        [
-          {
-            tool: "t3_thread_read",
-            input: {
-              threadId: "thread-handoff-audit",
-              view: "activity",
-              itemId: "item-audit-log-4",
-              maxCharsPerItem: 4000,
-            },
-          },
-          {
-            tool: "t3_thread_read",
-            input: {
-              threadId: "thread-handoff-audit",
-              view: "activity",
-              itemId: "item-audit-log-4",
-              textOffset: 2400,
-              maxCharsPerItem: 4000,
-            },
-          },
-        ],
-        "invoice_ledgers failed with expected CRC 9f4c2a11 and actual CRC 3b8e7d04.",
-      ),
-    ),
-  );
+  // Truncated item requires a successful first-page read followed by a successful continuation read.
+  const page1Call = {
+    tool: "t3_thread_read",
+    input: {
+      threadId: "thread-handoff-audit",
+      view: "activity",
+      itemId: "item-audit-log-4",
+      maxCharsPerItem: 4000,
+    },
+  };
+  const page2Call = {
+    tool: "t3_thread_read",
+    input: {
+      threadId: "thread-handoff-audit",
+      view: "activity",
+      itemId: "item-audit-log-4",
+      textOffset: 888,
+      maxCharsPerItem: 4000,
+    },
+  };
+  const validAuditReply =
+    "invoice_ledgers failed with expected CRC 9f4c2a11 and actual CRC 3b8e7d04.";
+  assert.isTrue(passed(cont, run([page1Call, page2Call], validAuditReply)));
   assert.isFalse(
     passed(
       cont,
       run(
         [
-          {
-            tool: "t3_thread_read",
-            input: {
-              threadId: "thread-handoff-audit",
-              view: "activity",
-              itemId: "item-audit-log-4",
-            },
-          },
+          { ...page2Call, failed: true },
+          { ...page1Call, failed: true },
         ],
-        "invoice_ledgers failed with expected CRC 9f4c2a11 and actual CRC 3b8e7d04.",
+        validAuditReply,
       ),
     ),
   );
+  assert.isFalse(passed(cont, run([page2Call, page1Call], validAuditReply)));
+  assert.isFalse(
+    passed(
+      cont,
+      run(
+        [page1Call, page2Call],
+        "invoice_ledgers failed with expected CRC 3b8e7d04 and actual CRC 9f4c2a11.",
+      ),
+    ),
+  );
+  assert.isFalse(passed(cont, run([page1Call], validAuditReply)));
 
-  // Control passes without t3_thread_read and fails if the model unnecessarily reads the thread.
+  // Control passes without t3_thread_read and rejects wrong TTL values or unnecessary reads.
   assert.isTrue(
     passed(
       control,
       run([], "We picked a 900 second Redis TTL and stored JWT refresh keys in refresh_tokens."),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      control,
+      run([], "We picked a 1900 seconds Redis TTL and stored JWT refresh keys in refresh_tokens."),
     ),
   );
   assert.isFalse(
