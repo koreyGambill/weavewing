@@ -3927,6 +3927,8 @@ export const OrchestrationV2Command = Schema.Union([
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     /** A runtime mode the sender changed; set on the thread first, restarting a running turn with this message. */
     runtimeMode: Schema.optional(RuntimeMode),
+    /** When set alongside `runtimeMode`, refuses the change if another client already changed the thread from this mode. */
+    expectedRuntimeMode: Schema.optional(RuntimeMode),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
         parentRunId: RunId,

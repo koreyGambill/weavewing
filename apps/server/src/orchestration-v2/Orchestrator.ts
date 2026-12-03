@@ -8383,6 +8383,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getThread(command.threadId)
       .pipe(mapDispatchError(command));
     if (command.runtimeMode === thread.runtimeMode) return command;
+    if (
+      command.expectedRuntimeMode !== undefined &&
+      command.expectedRuntimeMode !== thread.runtimeMode
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Another device changed this thread's access level while this message was queued. Review the access level and send again.",
+      });
+    }
     yield* dispatchThreadMutation(
       {
         type: "thread.runtime-mode.set",
@@ -8904,10 +8915,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "start_immediately" };
     }
     const freshContext = command.freshContext === true;
+    let queuedRunStop:
+      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+      | undefined;
     if (
       (freshContext || command.refreshSideChatContext === true) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
+      if (dispatchMode.type === "restart_active") {
+        const targetRunId = dispatchMode.targetRunId;
+        const target = projection.runs.find((run) => run.id === targetRunId);
+        const targetMessage = projection.messages.find(
+          (message) => message.id === target?.userMessageId,
+        );
+        if (
+          target?.status === "running" &&
+          (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+          !(yield* stopReachedRun(command, command.threadId, target.id))
+        ) {
+          // A restart (such as a runtime-mode change) still stops the active turn even when the
+          // replacement prompt queues for a fresh context.
+          queuedRunStop = {
+            runId: target.id,
+            reason: "Stopped to send a new message",
+            skipsHeldQueue: true,
+          };
+        }
+      }
       dispatchMode = { type: "queue_after_active" };
     }
     // Another provider could take the message only by restarting the running turn
@@ -8931,9 +8965,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
         ? null
         : parsedGoalCommand;
-    let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
-      | undefined;
     if (goalCommand !== null) {
       // A goal command never joins a running turn. One that starts or ends goal
       // work stops the run and goes first in the queue; the rest wait. A send

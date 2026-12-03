@@ -196,8 +196,10 @@ function startWithMissingWorktree(
         Layer.succeed(ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
         }),
+        ThreadCommandExecutor.layer,
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
+        ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         Layer.succeed(FileSystem.FileSystem, {
@@ -1396,6 +1398,7 @@ function makeLocalCommandHarness(input: {
         Layer.succeed(ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
         }),
+        ThreadCommandExecutor.layer,
         Layer.mock(ThreadWorkspace)({
           waitingWork: () =>
             Effect.succeed({

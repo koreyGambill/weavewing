@@ -11,12 +11,62 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { appAtomRegistry } from "./atom-registry";
 import { readEnvironmentScope } from "./session";
-import { threadEnvironment } from "./threads";
+import { environmentThreadShells, threadEnvironment } from "./threads";
 import { releaseComposerDraftRuntimeMode } from "./use-composer-drafts";
 
 // Threads whose Apply is saving their pending access level; sends wait for it to settle first.
 const applyingByThreadKey = new Map<string, Promise<RuntimeMode | undefined>>();
+// Most recent committed mode from Apply/Send, used if the thread shell projection lags behind.
+const lastCommittedByThreadKey = new Map<
+  string,
+  { readonly from: RuntimeMode | undefined; readonly to: RuntimeMode }
+>();
 const applyingListeners = new Set<() => void>();
+
+function readLiveThreadRuntimeMode(ref: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): RuntimeMode | undefined {
+  return environmentThreadShells?.threadShellAtom
+    ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.runtimeMode
+    : undefined;
+}
+
+/**
+ * Resolves the thread's latest committed access level from the live shell and any recent local
+ * Apply that has not yet echoed back through the projection.
+ */
+export function resolveCommittedThreadRuntimeMode(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  fallbackThreadRuntimeMode: RuntimeMode,
+): RuntimeMode {
+  const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  const liveMode = readLiveThreadRuntimeMode(ref);
+  const lastCommitted = lastCommittedByThreadKey.get(threadKey);
+  if (lastCommitted !== undefined) {
+    if (liveMode === lastCommitted.to) {
+      lastCommittedByThreadKey.delete(threadKey);
+      return liveMode;
+    }
+    if (liveMode === undefined || liveMode === lastCommitted.from) {
+      return lastCommitted.to;
+    }
+    lastCommittedByThreadKey.delete(threadKey);
+    return liveMode;
+  }
+  return liveMode ?? fallbackThreadRuntimeMode;
+}
+
+export function recordCommittedThreadRuntimeMode(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  runtimeMode: RuntimeMode,
+): void {
+  const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  lastCommittedByThreadKey.set(threadKey, {
+    from: readLiveThreadRuntimeMode(ref),
+    to: runtimeMode,
+  });
+}
 
 function subscribeApplying(listener: () => void) {
   applyingListeners.add(listener);
@@ -91,6 +141,7 @@ export function applyThreadRuntimeMode(
     { label: "apply access level", reportFailure: true, reportDefect: true },
   ).then((result): RuntimeMode | undefined => {
     if (result._tag === "Success") {
+      recordCommittedThreadRuntimeMode(ref, runtimeMode);
       releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
       return runtimeMode;
     }

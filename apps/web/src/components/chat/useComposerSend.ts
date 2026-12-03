@@ -1495,6 +1495,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure === null && turnAttachmentsResult._tag === "Failure") {
       failure = turnAttachmentsResult;
     }
+    if (isServerThread && failure === null && pendingTurn?.stopRequested !== true) {
+      await awaitPendingRuntimeModeApply(composerDraftTarget);
+    }
 
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
@@ -1548,11 +1551,8 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
-      const appliedRuntimeMode = isServerThread
-        ? await awaitPendingRuntimeModeApply(composerDraftTarget)
-        : undefined;
       const runtimeModeChange = isServerThread
-        ? readRuntimeModeChange(composerDraftTarget, appliedRuntimeMode ?? activeThread.runtimeMode)
+        ? readRuntimeModeChange(composerDraftTarget, activeThread.runtimeMode)
         : undefined;
       const startPromise = startThreadTurn({
         environmentId,

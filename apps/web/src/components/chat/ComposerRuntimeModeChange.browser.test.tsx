@@ -28,13 +28,17 @@ import {
 const environmentId = EnvironmentId.make("environment-local");
 const threadMode: RuntimeMode = "full-access";
 
-function PendingAccess(props: { readonly threadId: string; readonly restartsTurn?: boolean }) {
+function PendingAccess(props: {
+  readonly threadId: string;
+  readonly restartsTurn?: boolean;
+  readonly threadMode?: RuntimeMode;
+}) {
   const target = scopeThreadRef(environmentId, ThreadId.make(props.threadId));
   const { apply, applying } = useApplyThreadRuntimeMode(target);
   const pick = useComposerDraftStore(
     (store) => store.getComposerDraft(target)?.runtimeMode ?? null,
   );
-  if (pick === null || pick === threadMode) return <p>No pending change</p>;
+  if (pick === null || pick === (props.threadMode ?? threadMode)) return <p>No pending change</p>;
   return (
     <ComposerBannerStack
       items={[
@@ -122,6 +126,30 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   const settledApplied = await settledWait;
   expect(settledApplied).toBe("approval-required");
   expect(readRuntimeModeChange(target, settledApplied ?? threadMode)).toBeUndefined();
+});
+
+it("keeps a newer pick when Apply finishes before Send checks in-flight Applies", async () => {
+  let finish = (_result: AtomCommandResult<void, unknown>) => {};
+  mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const target = scopeThreadRef(environmentId, ThreadId.make("thread-settled-during-prep"));
+  // Thread starts at approval-required; user applies full-access, then picks approval-required again.
+  useComposerDraftStore.getState().setRuntimeMode(target, "full-access");
+  await using _screen = await render(
+    <PendingAccess threadId="thread-settled-during-prep" threadMode="approval-required" />,
+  );
+
+  // Click Apply ("full-access") while thread render still holds approval-required.
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await vi.waitFor(() => expect(mocks.applyRuntimeMode).toHaveBeenCalledOnce());
+  // User picks approval-required again while Apply is in flight.
+  useComposerDraftStore.getState().setRuntimeMode(target, "approval-required");
+  // Apply settles BEFORE Send calls awaitPendingRuntimeModeApply (e.g. during attachment upload).
+  finish(AsyncResult.success(undefined));
+  await vi.waitFor(async () => {
+    expect(await awaitPendingRuntimeModeApply(target)).toBeUndefined();
+  });
+  // Even with the stale render closure's "approval-required", Send sees full-access was committed.
+  expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
 });
 
 it("discards a pending access level", async () => {

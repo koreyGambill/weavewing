@@ -456,7 +456,10 @@ describe("queued task operation access", () => {
     expect(state.runtime).not.toHaveBeenCalled();
     expect(state.start).toHaveBeenCalledWith(
       expect.objectContaining({
-        input: expect.objectContaining({ runtimeModeChange: "approval-required" }),
+        input: expect.objectContaining({
+          runtimeModeChange: "approval-required",
+          expectedRuntimeMode: "full-access",
+        }),
       }),
     );
   });

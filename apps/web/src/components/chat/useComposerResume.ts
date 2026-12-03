@@ -134,11 +134,8 @@ export function useComposerResume(input: ComposerResumeInput) {
       });
       if (settingsResult._tag === "Failure") return settingsResult;
       const threadRef = scopeThreadRef(environmentId, threadId);
-      const appliedRuntimeMode = await awaitPendingRuntimeModeApply(threadRef);
-      const runtimeModeChange = readRuntimeModeChange(
-        threadRef,
-        appliedRuntimeMode ?? activeThread.runtimeMode,
-      );
+      await awaitPendingRuntimeModeApply(threadRef);
+      const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
       const turnResult = await startThreadTurn({
         environmentId,
         input: {

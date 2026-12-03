@@ -99,6 +99,7 @@ import {
 import {
   awaitPendingThreadRuntimeModeApply,
   pendingThreadRuntimeMode,
+  resolveCommittedThreadRuntimeMode,
 } from "./thread-runtime-mode";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -842,8 +843,11 @@ export function useThreadComposerState(input: {
       );
       return null;
     }
-    const appliedRuntimeMode = await awaitPendingThreadRuntimeModeApply(threadKey);
-    const effectiveThreadRuntimeMode = appliedRuntimeMode ?? thread.runtimeMode;
+    await awaitPendingThreadRuntimeModeApply(threadKey);
+    const effectiveThreadRuntimeMode = resolveCommittedThreadRuntimeMode(
+      { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id },
+      thread.runtimeMode,
+    );
     const settledDraftRuntimeMode = getComposerDraftSnapshot(threadKey).runtimeMode;
     const pendingRuntimeMode = pendingThreadRuntimeMode(
       settledDraftRuntimeMode,

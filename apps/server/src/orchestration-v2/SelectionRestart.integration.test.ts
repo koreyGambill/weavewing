@@ -1172,6 +1172,8 @@ interface SendFields {
   readonly model?: string;
   readonly text?: string;
   readonly runtimeMode?: RuntimeMode;
+  readonly expectedRuntimeMode?: RuntimeMode;
+  readonly freshContext?: boolean;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly dispatchMode?: { readonly type: "start_immediately" | "queue_after_active" };
 }
@@ -1230,6 +1232,10 @@ const runtimeModeScenario = Effect.fn("SelectionRestartTest.runtimeModeScenario"
           model: fields.model ?? initialSelection.model,
         },
         ...(fields.runtimeMode === undefined ? {} : { runtimeMode: fields.runtimeMode }),
+        ...(fields.expectedRuntimeMode === undefined
+          ? {}
+          : { expectedRuntimeMode: fields.expectedRuntimeMode }),
+        ...(fields.freshContext === true ? { freshContext: true } : {}),
         ...(fields.deliveryIntent === undefined ? {} : { deliveryIntent: fields.deliveryIntent }),
         dispatchMode: fields.dispatchMode ?? { type: "start_immediately" },
       });
@@ -1499,5 +1505,64 @@ it.live(
         ["full-access", "approval-required"],
       );
       assert.include(interruptedTurnId, after.runs[0]!.activeAttemptId!);
+    }),
+);
+
+it.live(
+  "a fresh-context send carrying a downgraded access level stops the running turn and starts the replacement under the new mode",
+  () =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario("fresh-downgrade", pooledCapabilities);
+      const [after, captured] = yield* Effect.gen(function* () {
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        yield* scenario.untilTurnRuns(
+          scenario.send("fresh-narrower", {
+            text: "Start fresh under Supervised.",
+            runtimeMode: "approval-required",
+            freshContext: true,
+            deliveryIntent: "auto",
+          }),
+        );
+        return [yield* scenario.projection, yield* Ref.get(scenario.state)] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(after.thread.runtimeMode, "approval-required");
+      assert.deepEqual(
+        after.providerTurns.map((turn) => turn.status),
+        ["interrupted", "running"],
+      );
+      assert.deepEqual(
+        captured.started.map((turn) => [turn.runtimeMode, turn.text]),
+        [
+          ["full-access", "first"],
+          ["approval-required", "Start fresh under Supervised."],
+        ],
+      );
+    }),
+);
+
+it.live(
+  "refuses a message carrying runtimeMode when expectedRuntimeMode no longer matches the thread",
+  () =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario("expected-conflict", pooledCapabilities);
+      const [after, failure] = yield* Effect.gen(function* () {
+        yield* scenario.create;
+        // Another device changed the thread from full-access to auto while mobile uploaded attachments.
+        yield* scenario.applyMode("auto");
+        const error = yield* Effect.flip(
+          scenario.send("stale-mobile", {
+            text: "Queued mobile change",
+            runtimeMode: "approval-required",
+            expectedRuntimeMode: "full-access",
+          }),
+        );
+        return [yield* scenario.projection, error] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(failure._tag, "OrchestratorDispatchError");
+      assert.equal(after.thread.runtimeMode, "auto");
+      assert.deepEqual(after.runs, []);
     }),
 );

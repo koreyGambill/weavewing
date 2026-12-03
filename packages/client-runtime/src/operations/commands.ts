@@ -210,6 +210,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly runtimeMode: RuntimeMode;
   /** An access level the user changed for an existing thread; the send applies it first. */
   readonly runtimeModeChange?: RuntimeMode;
+  /** When set alongside `runtimeModeChange`, refuses if another client already changed the thread from this mode. */
+  readonly expectedRuntimeMode?: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
@@ -975,6 +977,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(contextCarry === undefined ? {} : { contextCarry }),
         ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
         ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
+        ...(input.expectedRuntimeMode === undefined
+          ? {}
+          : { expectedRuntimeMode: input.expectedRuntimeMode }),
         dispatchMode: { type: "start_immediately" },
       },
       resendAfterSocketLoss,
@@ -1010,6 +1015,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
+      ...(input.expectedRuntimeMode === undefined
+        ? {}
+        : { expectedRuntimeMode: input.expectedRuntimeMode }),
       dispatchMode,
     },
     resendAfterSocketLoss,

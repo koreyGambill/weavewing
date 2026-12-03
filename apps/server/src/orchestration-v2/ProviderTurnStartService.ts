@@ -60,6 +60,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
 import * as EventSink from "./EventSink.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
@@ -216,6 +217,7 @@ export const layer: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
+  | ThreadCommandExecutor.ThreadCommandExecutor
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadWorkspace
 > = Layer.effect(
@@ -224,6 +226,7 @@ export const layer: Layer.Layer<
     const receivingEnvironmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
     const scope = yield* Effect.scope;
     const eventSink = yield* EventSink.EventSinkV2;
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2195,14 +2198,19 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
-      const runningWrite = yield* eventSink.writeIfRunCurrent({
-        threadId: projection.thread.id,
-        runId: run.id,
-        activeAttemptId: attempt.id,
-        expectedStatus: "starting",
-        expectedThreadRuntimeMode: projection.thread.runtimeMode,
-        events,
-      });
+      // Serialize with thread commands so runtime-mode.apply cannot read "starting" and commit
+      // after this write commits "running" under the previous mode.
+      const runningWrite = yield* threadCommands.withLock(
+        projection.thread.id,
+        eventSink.writeIfRunCurrent({
+          threadId: projection.thread.id,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          expectedThreadRuntimeMode: projection.thread.runtimeMode,
+          events,
+        }),
+      );
       if (runningWrite.runtimeModeChanged === true) return RUNTIME_MODE_CHANGED_DURING_START;
       if (!runningWrite.committed) {
         return;

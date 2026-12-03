@@ -1033,6 +1033,7 @@ describe("V2 environment commands", () => {
           },
           runtimeMode: "approval-required",
           runtimeModeChange: "approval-required",
+          expectedRuntimeMode: "full-access",
           interactionMode: "default",
           createdAt: "2026-06-06T00:00:00.000Z",
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, capableHost));
@@ -1040,6 +1041,7 @@ describe("V2 environment commands", () => {
         expect(commands[0]).toMatchObject({
           type: "message.dispatch",
           runtimeMode: "approval-required",
+          expectedRuntimeMode: "full-access",
         });
       }).pipe(Effect.provide(layerTestRandom)),
   );

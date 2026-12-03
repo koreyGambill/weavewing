@@ -11,7 +11,13 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     command(input),
 }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => true }));
-vi.mock("./threads", () => ({ threadEnvironment: { applyRuntimeMode: state.applyRuntimeMode } }));
+vi.mock("./threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
+    threadEnvironment: { applyRuntimeMode: state.applyRuntimeMode },
+  };
+});
 vi.mock("../components/ui/Dialog", () => ({ alert: state.alert }));
 
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -20,6 +26,7 @@ import {
   awaitPendingThreadRuntimeModeApply,
   isApplyingThreadRuntimeMode,
   pendingThreadRuntimeMode,
+  resolveCommittedThreadRuntimeMode,
 } from "./thread-runtime-mode";
 import { getComposerDraftSnapshot, updateComposerDraftSettings } from "./use-composer-drafts";
 
@@ -83,4 +90,17 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   await applyingBroader;
   expect(applied).toBe("auto-accept-edits");
   expect(pendingThreadRuntimeMode(draftMode(), applied ?? "full-access")).toBe("approval-required");
+
+  // Even when Apply finishes BEFORE Send awaits it, resolveCommittedThreadRuntimeMode keeps the
+  // committed Apply mode so a newer pick matching the stale render closure is never dropped.
+  state.applyRuntimeMode.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  updateComposerDraftSettings(threadKey, { runtimeMode: "full-access" });
+  const applyingFull = applyThreadRuntimeMode(ref, "full-access");
+  updateComposerDraftSettings(threadKey, { runtimeMode: "approval-required" });
+  finish(AsyncResult.success(undefined));
+  await applyingFull;
+  expect(await awaitPendingThreadRuntimeModeApply(threadKey)).toBeUndefined();
+  const committedAfterSettle = resolveCommittedThreadRuntimeMode(ref, "approval-required");
+  expect(committedAfterSettle).toBe("full-access");
+  expect(pendingThreadRuntimeMode(draftMode(), committedAfterSettle)).toBe("approval-required");
 });

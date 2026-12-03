@@ -7,7 +7,8 @@ import type { RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
-import { threadEnvironment } from "../../state/threads";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -16,6 +17,11 @@ import { runtimeModeConfig } from "./runtimeModeConfig";
 
 // Threads whose Apply is saving their pending access level; sends wait for it to settle first.
 const applyingByThreadKey = new Map<string, Set<Promise<RuntimeMode | undefined>>>();
+// Most recent committed mode from Apply/Send, used if the thread shell projection lags behind.
+const lastCommittedByThreadKey = new Map<
+  string,
+  { readonly from: RuntimeMode | undefined; readonly to: RuntimeMode }
+>();
 const applyingListeners = new Set<() => void>();
 
 function subscribeApplying(listener: () => void) {
@@ -27,6 +33,32 @@ function subscribeApplying(listener: () => void) {
 
 function notifyApplying() {
   for (const listener of applyingListeners) listener();
+}
+
+function readLiveThreadRuntimeMode(target: ScopedThreadRef): RuntimeMode | undefined {
+  return appAtomRegistry.get(environmentThreadShells.threadShellAtom(target))?.runtimeMode;
+}
+
+function resolveCommittedRuntimeMode(
+  target: ScopedThreadRef,
+  fallbackThreadRuntimeMode: RuntimeMode,
+): RuntimeMode {
+  const key = scopedThreadKey(target);
+  const liveMode = readLiveThreadRuntimeMode(target);
+  const lastCommitted = lastCommittedByThreadKey.get(key);
+  if (lastCommitted !== undefined) {
+    if (liveMode === lastCommitted.to) {
+      lastCommittedByThreadKey.delete(key);
+      return liveMode;
+    }
+    if (liveMode === undefined || liveMode === lastCommitted.from) {
+      return lastCommitted.to;
+    }
+    // Another device moved the thread elsewhere; trust the newer projection.
+    lastCommittedByThreadKey.delete(key);
+    return liveMode;
+  }
+  return liveMode ?? fallbackThreadRuntimeMode;
 }
 
 function isApplyingRuntimeMode(target: ComposerThreadTarget): boolean {
@@ -57,21 +89,29 @@ export async function awaitPendingRuntimeModeApply(
 
 /**
  * The access level a send on a started thread applies: the user's pending pick, if it still
- * differs from the thread's committed mode. Call `awaitPendingRuntimeModeApply` first.
+ * differs from the thread's latest committed mode. Call `awaitPendingRuntimeModeApply` first.
  */
 export function readRuntimeModeChange(
   target: ComposerThreadTarget,
-  threadRuntimeMode: RuntimeMode,
+  fallbackThreadRuntimeMode: RuntimeMode,
 ): RuntimeMode | undefined {
   if (typeof target === "string") {
     return undefined;
   }
+  const committedMode = resolveCommittedRuntimeMode(target, fallbackThreadRuntimeMode);
   const pick = useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode ?? null;
-  return pick !== null && pick !== threadRuntimeMode ? pick : undefined;
+  return pick !== null && pick !== committedMode ? pick : undefined;
 }
 
 /** Drops the pending pick once the thread holds it, unless the user picked again meanwhile. */
 export function releaseRuntimeModeChange(target: ComposerThreadTarget, runtimeMode: RuntimeMode) {
+  if (typeof target !== "string") {
+    const key = scopedThreadKey(target);
+    lastCommittedByThreadKey.set(key, {
+      from: readLiveThreadRuntimeMode(target),
+      to: runtimeMode,
+    });
+  }
   const store = useComposerDraftStore.getState();
   if (store.getComposerDraft(target)?.runtimeMode === runtimeMode) {
     store.setRuntimeMode(target, null);

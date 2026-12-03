@@ -356,6 +356,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
+      ThreadCommandExecutor.layer,
       TurnItemPositionStore.layer,
       // Read for the lines naming what waits on the user ahead of a turn.
       layerThreadWorkspaceProvided,

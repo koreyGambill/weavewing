@@ -824,6 +824,7 @@ export function createThreadOutboxDelivery(): {
     // Only an explicit change recorded by this client rides on the message; legacy `runtimeMode`
     // snapshots from older app builds are ignored on existing threads so they cannot revert changes.
     let runtimeModeChange: RuntimeMode | undefined;
+    let expectedRuntimeMode: RuntimeMode | undefined;
     if (queuedMessage.runtimeModeChange !== undefined) {
       const { from, to } = queuedMessage.runtimeModeChange;
       if (to !== thread.runtimeMode) {
@@ -840,6 +841,7 @@ export function createThreadOutboxDelivery(): {
           );
         }
         runtimeModeChange = to;
+        expectedRuntimeMode = from;
       }
     }
 
@@ -968,6 +970,7 @@ export function createThreadOutboxDelivery(): {
         }),
         runtimeMode: sendSettings.runtimeMode,
         ...(runtimeModeChange === undefined ? {} : { runtimeModeChange }),
+        ...(expectedRuntimeMode === undefined ? {} : { expectedRuntimeMode }),
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",

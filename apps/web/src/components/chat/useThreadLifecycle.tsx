@@ -580,11 +580,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       interactionMode: DEFAULT_INTERACTION_MODE,
     });
     const threadRef = scopeThreadRef(environmentId, threadId);
-    const appliedRuntimeMode = await awaitPendingRuntimeModeApply(threadRef);
-    const runtimeModeChange = readRuntimeModeChange(
-      threadRef,
-      appliedRuntimeMode ?? activeThread.runtimeMode,
-    );
+    await awaitPendingRuntimeModeApply(threadRef);
+    const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
     const result =
       settingsResult._tag === "Failure"
         ? settingsResult
