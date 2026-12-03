@@ -88,13 +88,13 @@ export interface ThreadOutsideWrites {
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const validSegment = (segment: string) =>
   segment !== "" && segment !== "." && segment !== ".." && !segment.includes("\0");
+const validFolderSegment = (segment: string) =>
+  validSegment(segment) && UTF8_ENCODER.encode(segment).byteLength <= NAME_MAX_BYTES;
 // Control characters, non-space whitespace, whitespace runs, leading/trailing space, backslashes,
 // quotes/backticks, grouping/shell/glob characters, and sentence punctuation.
 const IMPLAUSIBLE_SEGMENT = /[\p{Cc}\\'"`()[\]{}<>,;:!?…*$|&=~“”‘’]|[^\S ]| {2,}|^ | $|\.\s|\.$/u;
 const plausibleSegment = (segment: string) =>
-  validSegment(segment) &&
-  UTF8_ENCODER.encode(segment).byteLength <= NAME_MAX_BYTES &&
-  !IMPLAUSIBLE_SEGMENT.test(segment);
+  validFolderSegment(segment) && !IMPLAUSIBLE_SEGMENT.test(segment);
 
 const lookupFailureReason = (error: PlatformError.PlatformError): string => {
   const code =
@@ -301,19 +301,18 @@ export function threadOutsideWrites(input: {
   );
   const folders = new Set<string>();
   const environments = new Set<string>();
-  const addFolder = (project: string | undefined, work: string | undefined) => {
-    if (
-      project !== undefined &&
-      work !== undefined &&
-      plausibleSegment(project) &&
-      plausibleSegment(work)
-    ) {
+  const addFolder = (
+    project: string | undefined,
+    work: string | undefined,
+    accept: (segment: string) => boolean,
+  ) => {
+    if (project !== undefined && work !== undefined && accept(project) && accept(work)) {
       folders.add(`${project}/${work}`);
     }
   };
   const addWritten = (path: string) => {
     const [, project, work] = evidence.exec(path) ?? [];
-    addFolder(project, work);
+    addFolder(project, work, validFolderSegment);
     const id = environment.exec(path)?.[1];
     if (id !== undefined) environments.add(id);
   };
@@ -334,7 +333,9 @@ export function threadOutsideWrites(input: {
       // Missing a folder the thread wrote is worse than carrying one it only named.
       if (!read.confident) {
         for (const word of read.words) {
-          for (const [, project, work] of word.matchAll(namedInWord)) addFolder(project, work);
+          for (const [, project, work] of word.matchAll(namedInWord)) {
+            addFolder(project, work, plausibleSegment);
+          }
         }
       }
     }

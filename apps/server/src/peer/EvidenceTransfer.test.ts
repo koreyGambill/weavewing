@@ -302,6 +302,39 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
         "weavewing/v1.2",
       ]);
     });
+
+    it("keeps confirmed file changes and parsed write targets with punctuation or repeated spaces, while rejecting segments over 255 bytes", () => {
+      const found = EvidenceTransfer.threadOutsideWrites({
+        home: "/Users/me",
+        ownEnvironments: [],
+        items: itemsOf(
+          { type: "file_change", fileName: "/Users/me/evidence/weavewing/pc (copy)/notes.md" },
+          { type: "file_change", fileName: "/Users/me/evidence/weavewing/two  spaces/notes.md" },
+          {
+            type: "command_execution",
+            input: 'mkdir -p "$HOME/evidence/weavewing/v1.2. notes"',
+          },
+          {
+            type: "command_execution",
+            input: "echo ok > '/Users/me/evidence/weavewing/release./out.log'",
+          },
+          {
+            type: "file_change",
+            fileName: `/Users/me/evidence/weavewing/${"a".repeat(256)}/out.log`,
+          },
+          {
+            type: "command_execution",
+            input: `mkdir -p "$HOME/evidence/weavewing/${"é".repeat(128)}"`,
+          },
+        ),
+      });
+      assert.deepStrictEqual(found.evidenceFolders, [
+        "weavewing/pc (copy)",
+        "weavewing/release.",
+        "weavewing/two  spaces",
+        "weavewing/v1.2. notes",
+      ]);
+    });
   });
 
   describe("pack", () => {
