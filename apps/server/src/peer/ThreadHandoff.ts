@@ -1389,8 +1389,14 @@ const make = Effect.gen(function* () {
           refused("This thread's evidence folders could not be read for the handoff."),
         ),
       );
+    if (packed.skipped.length > 0) {
+      yield* Effect.logInfo("thread-handoff.evidence-skipped", {
+        threadId: thread.id,
+        skipped: EvidenceTransfer.listedPaths(packed.skipped),
+      });
+    }
     const files = yield* Effect.forEach(
-      [captured.bundlePath, ...(packed === null ? [] : [packed.path])],
+      [captured.bundlePath, ...(packed.path === null ? [] : [packed.path])],
       packFile,
     );
     const siblings = yield* collectSiblings(outside.otherEnvironments);
@@ -1548,8 +1554,11 @@ const make = Effect.gen(function* () {
       tip: captured.tip,
       branch,
       snapshot: captured.snapshot,
-      ...(packed !== null && {
-        evidence: { archive: blobOf(1), filtered: EvidenceTransfer.listedPaths(packed.filtered) },
+      ...(packed.path !== null && {
+        evidence: {
+          archive: blobOf(1),
+          filtered: EvidenceTransfer.listedPaths([...packed.filtered, ...packed.skipped]),
+        },
       }),
       ...(listedEnvironments.length > 0 && {
         otherEnvironments: [...new Set(listedEnvironments)].sort().slice(0, 50),

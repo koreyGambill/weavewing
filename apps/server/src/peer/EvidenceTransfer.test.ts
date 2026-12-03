@@ -8,7 +8,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
+import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -111,8 +111,9 @@ const packedEntries = (
     const fileSystem = yield* FileSystem.FileSystem;
     const packed = yield* evidence.pack(folders);
     return {
-      entries: packed === null ? [] : entriesOf(yield* fileSystem.readFile(packed.path)),
+      entries: packed?.path == null ? [] : entriesOf(yield* fileSystem.readFile(packed.path)),
       filtered: packed?.filtered ?? [],
+      skipped: packed?.skipped ?? [],
     };
   });
 
@@ -245,6 +246,62 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       });
       assert.deepStrictEqual(found.otherEnvironments, ["970", "971", "972", "973", "974", "9750"]);
     });
+
+    it("rejects overlong segments, whitespace runs and sentence punctuation as candidate folders", () => {
+      const paragraph =
+        "implementer-heavy.lock and released immediately after the one command so two heavy runs never collide on the same machine while building the desktop bundle and running the changed-files gate across every package in the repository without exhausting available memory or CPU.";
+      const maxLengthName = "a".repeat(255);
+      const found = EvidenceTransfer.threadOutsideWrites({
+        home: "/Users/me",
+        ownEnvironments: [],
+        items: itemsOf(
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "Hold ~/evidence/weavewing/${paragraph}"'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "See ~/evidence/weavewing/${"é".repeat(128)}/out.log"'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "See ~/evidence/weavewing/two  spaces/out.log"'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "See ~/evidence/weavewing/notes, updated."'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "See ~/evidence/weavewing/pc (copy)"'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "See ~/evidence/weavewing/pc; next"'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'echo "See ~/evidence/weavewing/pc?"'`,
+          },
+          {
+            type: "command_execution",
+            input: `bash -c 'cp ~/evidence/weavewing/trailing /tmp/out'`,
+          },
+          {
+            type: "command_execution",
+            input: `python3 -c "open('/Users/me/evidence/weavewing/${maxLengthName}/out.txt', 'w')"`,
+          },
+          {
+            type: "command_execution",
+            input: `python3 -c "open('/Users/me/evidence/weavewing/v1.2/out.txt', 'w')"`,
+          },
+        ),
+      });
+      assert.deepStrictEqual(found.evidenceFolders, [
+        `weavewing/${maxLengthName}`,
+        "weavewing/v1.2",
+      ]);
+    });
   });
 
   describe("pack", () => {
@@ -350,28 +407,143 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       ),
     );
 
-    it.effect("carries at most the file limit and lists the rest", () =>
-      withHome(({ home, evidence }) =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const folder = path.join(home, "evidence", "weavewing", "many");
-          yield* fileSystem.makeDirectory(folder, { recursive: true });
-          for (let index = 0; index <= EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES; index++) {
-            yield* fileSystem.writeFileString(
-              path.join(folder, `${String(index).padStart(5, "0")}.log`),
-              "",
-            );
-          }
+    it.effect("skips a candidate folder whose lookup fails and still packs sibling folders", () =>
+      withHome(
+        ({ home, evidence, write }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* write("evidence/weavewing/pc/notes.md", "notes\n");
+            yield* fileSystem.makeDirectory(path.join(home, "evidence", "locked"), {
+              recursive: true,
+            });
+            const tooLong = `weavewing/${"a".repeat(260)}`;
 
-          const packed = yield* evidence.pack(["weavewing/many"]);
+            const packed = yield* packedEntries(evidence, [
+              tooLong,
+              "locked/unreadable",
+              "weavewing/pc",
+            ]);
 
-          assert.strictEqual(packed?.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
-          assert.deepStrictEqual(packed?.filtered, [
-            "weavewing/many/10000.log (over the 10000-file limit)",
-          ]);
+            assert.deepStrictEqual(packed.entries, [["weavewing/pc/notes.md", "notes\n"]]);
+            assert.deepStrictEqual(packed.skipped, [
+              `${tooLong}/ (path too long)`,
+              "locked/unreadable/ (permission denied)",
+            ]);
+
+            const onlySkipped = yield* evidence.pack([tooLong, "locked/unreadable"]);
+            assert.strictEqual(onlySkipped?.path ?? null, null);
+            assert.strictEqual(onlySkipped?.files ?? 0, 0);
+            assert.deepStrictEqual(onlySkipped?.skipped, [
+              `${tooLong}/ (path too long)`,
+              "locked/unreadable/ (permission denied)",
+            ]);
+          }),
+        (real) => ({
+          ...real,
+          lstat: (file) =>
+            file.endsWith("/locked/unreadable")
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "lstat",
+                    pathOrDescriptor: file,
+                  }),
+                )
+              : real.lstat(file),
         }),
       ),
+    );
+
+    it.effect("still fails when reading an existing folder that should travel fails", () =>
+      withHome(
+        ({ evidence, write }) =>
+          Effect.gen(function* () {
+            yield* write("evidence/weavewing/broken/notes.md", "notes\n");
+
+            const error = yield* evidence.pack(["weavewing/broken"]).pipe(Effect.flip);
+
+            assert.strictEqual(error.reason._tag, "PermissionDenied");
+          }),
+        (real) => ({
+          ...real,
+          readDirectory: (directory, options) =>
+            directory.endsWith("/weavewing/broken")
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "readDirectory",
+                    pathOrDescriptor: directory,
+                  }),
+                )
+              : real.readDirectory(directory, options),
+        }),
+      ),
+    );
+
+    it.effect(
+      "skips a folder over the file limit without walking its remaining subdirectories",
+      () => {
+        const readDirectories: Array<string> = [];
+        const lstatCalls: Array<string> = [];
+        return withHome(
+          ({ home, evidence, write }) =>
+            Effect.gen(function* () {
+              const fileSystem = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const firstSubdir = path.join(home, "evidence", "weavewing", "many", "a");
+              yield* fileSystem.makeDirectory(firstSubdir, { recursive: true });
+              const extraFiles = 5;
+              yield* Effect.forEach(
+                Array.from(
+                  { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES + extraFiles },
+                  (_, index) => index,
+                ),
+                (index) =>
+                  fileSystem.writeFileString(
+                    path.join(firstSubdir, `${String(index).padStart(5, "0")}.log`),
+                    "",
+                  ),
+                { concurrency: 64 },
+              );
+              yield* write("evidence/weavewing/many/z/never-visited.log", "too far\n");
+              yield* write("evidence/weavewing/good/keep.md", "keep\n");
+
+              const packed = yield* packedEntries(evidence, ["weavewing/many", "weavewing/good"]);
+
+              assert.deepStrictEqual(packed.entries, [["weavewing/good/keep.md", "keep\n"]]);
+              assert.deepStrictEqual(packed.skipped, [
+                `weavewing/many/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+              ]);
+              assert.isFalse(
+                readDirectories.some((directory) => directory.endsWith("/weavewing/many/z")),
+              );
+              assert.isFalse(
+                lstatCalls.some((file) => file.endsWith("/weavewing/many/a/10004.log")),
+              );
+
+              const onlyOverCap = yield* evidence.pack(["weavewing/many"]);
+              assert.strictEqual(onlyOverCap?.path ?? null, null);
+              assert.strictEqual(onlyOverCap?.files ?? 0, 0);
+              assert.deepStrictEqual(onlyOverCap?.skipped, [
+                `weavewing/many/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+              ]);
+            }),
+          (real) => ({
+            ...real,
+            readDirectory: (directory, options) => {
+              readDirectories.push(directory);
+              return real.readDirectory(directory, options);
+            },
+            lstat: (file) => {
+              lstatCalls.push(file);
+              return real.lstat(file);
+            },
+          }),
+        );
+      },
     );
   });
 

@@ -17,7 +17,7 @@ import { WORKSPACE_BUNDLE_MAX_BYTES } from "./WorkspaceTransfer.ts";
 
 /** A larger evidence file stays behind: it is a recording or build output, and rebuildable. */
 export const EVIDENCE_FILE_MAX_BYTES = 25 * 1024 * 1024;
-/** The most files one archive carries; the sender leaves the rest out and lists them. */
+/** The most files one archive carries; a folder that would exceed it is skipped. */
 export const EVIDENCE_ARCHIVE_MAX_FILES = 10_000;
 /** The archive travels through the same upload route as the bundle, so it has the same cap. */
 export const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
@@ -50,7 +50,8 @@ const EXCLUDED_DIRECTORY = /\.app$/i;
 const NEVER_CARRIED_SEGMENTS = new Set([".git", ".t3"]);
 
 const EVIDENCE_ROOT_NAME = "evidence";
-const ARCHIVE_MAGIC = new TextEncoder().encode("T3EVIDENCE1\n");
+const UTF8_ENCODER = new TextEncoder();
+const ARCHIVE_MAGIC = UTF8_ENCODER.encode("T3EVIDENCE1\n");
 const ENTRY_PATH_MAX_BYTES = 4096;
 // The longest file or folder name common file systems accept.
 const NAME_MAX_BYTES = 255;
@@ -87,6 +88,28 @@ export interface ThreadOutsideWrites {
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const validSegment = (segment: string) =>
   segment !== "" && segment !== "." && segment !== ".." && !segment.includes("\0");
+// Control characters, non-space whitespace, whitespace runs, leading/trailing space, backslashes,
+// quotes/backticks, grouping/shell/glob characters, and sentence punctuation.
+const IMPLAUSIBLE_SEGMENT = /[\p{Cc}\\'"`()[\]{}<>,;:!?…*$|&=~“”‘’]|[^\S ]| {2,}|^ | $|\.\s|\.$/u;
+const plausibleSegment = (segment: string) =>
+  validSegment(segment) &&
+  UTF8_ENCODER.encode(segment).byteLength <= NAME_MAX_BYTES &&
+  !IMPLAUSIBLE_SEGMENT.test(segment);
+
+const lookupFailureReason = (error: PlatformError.PlatformError): string => {
+  const code =
+    typeof error.reason.cause === "object" &&
+    error.reason.cause !== null &&
+    "code" in error.reason.cause &&
+    typeof error.reason.cause.code === "string"
+      ? error.reason.cause.code
+      : null;
+  if (code === "ENAMETOOLONG") return "path too long";
+  if (error.reason._tag === "PermissionDenied" || code === "EACCES" || code === "EPERM") {
+    return "permission denied";
+  }
+  return code !== null ? `could not look up (${code})` : "could not look up";
+};
 
 /** Why a file of this name never travels, or null when it may. */
 const excludedFileReason = (name: string) =>
@@ -272,15 +295,18 @@ export function threadOutsideWrites(input: {
   );
   // Every evidence path a command names, for commands no reading can be trusted on, found in its
   // words once quotes and escapes are decoded, so a folder may hold spaces.
-  const namedInWord = new RegExp(`${home}/${EVIDENCE_ROOT_NAME}/([^/'"\\n]+)/([^/'"\\n]+)`, "g");
+  const namedInWord = new RegExp(
+    `${home}/${EVIDENCE_ROOT_NAME}/([^/'"\\r\\n]+)/([^/'"\\r\\n]+)`,
+    "g",
+  );
   const folders = new Set<string>();
   const environments = new Set<string>();
   const addFolder = (project: string | undefined, work: string | undefined) => {
     if (
       project !== undefined &&
       work !== undefined &&
-      validSegment(project) &&
-      validSegment(work)
+      plausibleSegment(project) &&
+      plausibleSegment(work)
     ) {
       folders.add(`${project}/${work}`);
     }
@@ -323,11 +349,15 @@ export const listedPaths = (paths: ReadonlyArray<string>) =>
     ? paths
     : [...paths.slice(0, LISTED_PATHS_MAX - 1), `and ${paths.length - LISTED_PATHS_MAX + 1} more`];
 
-/** A packed archive in the caller's scope, with the evidence paths it left out and why. */
+/**
+ * A packed archive in the caller's scope, with the evidence paths and folders it left out and why.
+ * `path` is null when no file traveled.
+ */
 export interface PackedEvidence {
-  readonly path: string;
+  readonly path: string | null;
   readonly files: number;
   readonly filtered: ReadonlyArray<string>;
+  readonly skipped: ReadonlyArray<string>;
 }
 
 /**
@@ -357,12 +387,13 @@ export class EvidenceTransfer extends Context.Service<
   EvidenceTransfer,
   {
     /**
-     * Packs `folders` (`<project>/<work>`), or returns null when no file would travel. Symlinks
-     * are never followed, and a file that changes while it is read is left out.
+     * Packs `folders` (`<project>/<work>`). Symlinks are never followed, candidate folders whose
+     * lookup fails or whose files exceed the archive limit are skipped with a reason, and a file
+     * that changes while it is read is left out.
      */
     readonly pack: (
       folders: ReadonlyArray<string>,
-    ) => Effect.Effect<PackedEvidence | null, PlatformError.PlatformError, Scope.Scope>;
+    ) => Effect.Effect<PackedEvidence, PlatformError.PlatformError, Scope.Scope>;
     /** Checks every entry of an archive and every folder on its way, without writing anything. */
     readonly stage: (
       archivePath: string,
@@ -424,14 +455,56 @@ const make = Effect.gen(function* () {
       Effect.map((info) => Option.isSome(info) && info.value.type === "Directory"),
     );
 
-  /** Every regular file under `relative`; it never follows a symlink, so it stays under `root`. */
-  const walk = Effect.fn("EvidenceTransfer.walk")(function* (root: string, relative: string) {
+  /**
+   * Confirms a candidate `<project>/<work>` folder is a real directory under `root`, distinguishing
+   * missing or non-directory paths from lookup failures such as `ENAMETOOLONG` or `EACCES`.
+   */
+  const inspectCandidate = Effect.fnUntraced(function* (
+    root: string,
+    project: string,
+    work: string,
+  ) {
+    const projectPath = path.join(root, project);
+    const workPath = path.join(root, project, work);
+    return yield* Effect.gen(function* () {
+      const projectInfo = yield* lstatOption(projectPath);
+      if (Option.isNone(projectInfo) || projectInfo.value.type !== "Directory") {
+        return "missing" as const;
+      }
+      const workInfo = yield* lstatOption(workPath);
+      if (Option.isNone(workInfo) || workInfo.value.type !== "Directory") {
+        return "missing" as const;
+      }
+      const real = yield* fileSystem.realPath(workPath).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+      );
+      if (Option.isNone(real) || real.value !== workPath) return "missing" as const;
+      return "ready" as const;
+    }).pipe(Effect.catch((error) => Effect.succeed({ skipped: lookupFailureReason(error) })));
+  });
+
+  /**
+   * Every regular file under `relative`, stopping early once carried files would exceed `maxFiles`.
+   * It never follows a symlink, so it stays under `root`.
+   */
+  const walk = Effect.fn("EvidenceTransfer.walk")(function* (
+    root: string,
+    relative: string,
+    maxFiles: number,
+  ) {
     const files: Array<{ relative: string; sizeBytes: number; ino: Option.Option<bigint> }> = [];
     const filtered: Array<string> = [];
+    let overLimit = false;
     // One call per directory, all inside walk's span.
     const visit: (current: string) => Effect.Effect<void, PlatformError.PlatformError> =
       Effect.fnUntraced(function* (current: string) {
+        if (overLimit) return;
         for (const name of (yield* fileSystem.readDirectory(path.join(root, current))).sort()) {
+          if (overLimit) return;
           if (neverCarried(name)) continue;
           const child = `${current}/${name}`;
           const info = yield* lstatOption(path.join(root, child));
@@ -449,6 +522,9 @@ const make = Effect.gen(function* () {
               filtered.push(`${child} (hard link)`);
             } else if (sizeBytes > EVIDENCE_FILE_MAX_BYTES) {
               filtered.push(`${child} (over ${EVIDENCE_FILE_MAX_BYTES / (1024 * 1024)} MiB)`);
+            } else if (files.length >= maxFiles) {
+              overLimit = true;
+              return;
             } else {
               files.push({ relative: child, sizeBytes, ino: info.value.ino });
             }
@@ -456,7 +532,9 @@ const make = Effect.gen(function* () {
         }
       });
     yield* visit(relative);
-    return { files, filtered };
+    return overLimit
+      ? { overLimit: true as const, files: [], filtered: [] }
+      : { overLimit: false as const, files, filtered };
   });
 
   /** A file's bytes, or null when it is not the file the listing saw or changed while read. */
@@ -502,9 +580,12 @@ const make = Effect.gen(function* () {
   const pack: EvidenceTransfer["Service"]["pack"] = Effect.fn("EvidenceTransfer.pack")(
     function* (folders) {
       const root = yield* realEvidenceRoot;
-      if (root === null) return null;
+      if (root === null) {
+        return { path: null, files: 0, filtered: [], skipped: [] } satisfies PackedEvidence;
+      }
       const files: Array<{ relative: string; sizeBytes: number; ino: Option.Option<bigint> }> = [];
       const filtered: Array<string> = [];
+      const skipped: Array<string> = [];
       for (const folder of folders) {
         const segments = folder.split("/");
         if (segments.length !== 2 || !segments.every(validSegment) || segments.some(neverCarried)) {
@@ -512,31 +593,27 @@ const make = Effect.gen(function* () {
         }
         const [project, work] = segments as [string, string];
         // Each folder must be a directory of its own, so the walk never leaves `~/evidence`.
-        if (
-          !(yield* isRealDirectory(path.join(root, project))) ||
-          !(yield* isRealDirectory(path.join(root, project, work)))
-        ) {
+        const inspected = yield* inspectCandidate(root, project, work);
+        if (inspected === "missing") continue;
+        if (inspected !== "ready") {
+          skipped.push(`${folder}/ (${inspected.skipped})`);
           continue;
         }
-        if (
-          (yield* fileSystem.realPath(path.join(root, project, work))) !==
-          path.join(root, project, work)
-        ) {
+        const walked = yield* walk(root, folder, EVIDENCE_ARCHIVE_MAX_FILES - files.length);
+        if (walked.overLimit) {
+          skipped.push(`${folder}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`);
           continue;
         }
-        const walked = yield* walk(root, folder);
         files.push(...walked.files);
         filtered.push(...walked.filtered);
       }
       const archived: Array<(typeof files)[number] & { path: Uint8Array }> = [];
       let total = ARCHIVE_MAGIC.byteLength;
       for (const file of files) {
-        const encoded = new TextEncoder().encode(file.relative);
+        const encoded = UTF8_ENCODER.encode(file.relative);
         const entryBytes = 4 + encoded.byteLength + 8 + file.sizeBytes;
         if (encoded.byteLength > ENTRY_PATH_MAX_BYTES) {
           filtered.push(`${file.relative} (path too long)`);
-        } else if (archived.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
-          filtered.push(`${file.relative} (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`);
         } else if (total + entryBytes > EVIDENCE_ARCHIVE_MAX_BYTES) {
           filtered.push(`${file.relative} (over the handoff's total limit)`);
         } else {
@@ -544,7 +621,9 @@ const make = Effect.gen(function* () {
           archived.push({ ...file, path: encoded });
         }
       }
-      if (archived.length === 0) return null;
+      if (archived.length === 0) {
+        return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
+      }
 
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-evidence-" });
       const archivePath = path.join(directory, "evidence.bin");
@@ -568,11 +647,14 @@ const make = Effect.gen(function* () {
           }
         }),
       );
-      if (written === 0) return null;
+      if (written === 0) {
+        return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
+      }
       return {
         path: archivePath,
         files: written,
         filtered,
+        skipped,
       } satisfies PackedEvidence;
     },
   );
@@ -585,7 +667,7 @@ const make = Effect.gen(function* () {
       segments.length < 3 ||
       !segments.every(validSegment) ||
       segments.some(neverCarried) ||
-      segments.some((segment) => new TextEncoder().encode(segment).byteLength > NAME_MAX_BYTES)
+      segments.some((segment) => UTF8_ENCODER.encode(segment).byteLength > NAME_MAX_BYTES)
     ) {
       return null;
     }
