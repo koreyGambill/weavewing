@@ -36,6 +36,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -55,10 +56,23 @@ import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSc
 import * as Contracts from "@t3tools/contracts";
 import {
   EnvironmentId,
+  MessageId,
+  NonNegativeInt,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  ProviderThreadId,
   PullRequestState,
+  RunId,
   ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import {
+  handoffCoverage,
+  historicalMessage,
+  renderHistory,
+  selectHistory,
+  selectRecentHistory,
+} from "@t3tools/provider-core/server/handoffBudget";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
@@ -462,6 +476,32 @@ export const McpToolUseCase = Schema.Struct({
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
+    ),
+    /**
+     * Inline provider context handoff built from real `handoffCoverage`, `selectHistory`, and
+     * `renderHistory` ahead of `prompt`.
+     */
+    contextHandoff: Schema.optional(
+      Schema.Struct({
+        threadId: Schema.String,
+        coveredRunOrdinals: Schema.Struct({ from: Schema.Int, to: Schema.Int }),
+        strategy: Schema.optional(
+          Schema.Literals(["full_thread_summary", "delta_since_target_last_seen"]),
+        ),
+        mode: Schema.optional(Schema.Literals(["messages", "recent"])),
+        budget: Schema.optional(Schema.Int),
+        items: Schema.Array(
+          Schema.Struct({
+            itemId: Schema.String,
+            kind: Schema.Literals(["user_message", "assistant_message", "command_execution"]),
+            text: Schema.String,
+            command: Schema.optional(Schema.String),
+            exitCode: Schema.optional(Schema.Int),
+            runId: Schema.optional(Schema.String),
+            omitted: Schema.optional(Schema.Boolean),
+          }),
+        ),
+      }),
     ),
   }),
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
@@ -1325,6 +1365,90 @@ const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTo
   return { type: "tool_result", tool_use_id: id, content };
 };
 
+const HANDOFF_TIMESTAMP = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+
+export const makeContextHandoffContext = (
+  handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
+): string => {
+  const threadId = ThreadId.make(handoff.threadId);
+  const providerThreadId = ProviderThreadId.make("provider-thread:previous");
+  const turnItems: ReadonlyArray<OrchestrationV2TurnItem> = handoff.items.map((item, index) => {
+    const base = {
+      id: TurnItemId.make(item.itemId),
+      threadId,
+      runId: RunId.make(item.runId ?? "run:1"),
+      nodeId: null,
+      providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: NonNegativeInt.make(index),
+      status: "completed" as const,
+      title: null,
+      startedAt: HANDOFF_TIMESTAMP,
+      completedAt: HANDOFF_TIMESTAMP,
+      updatedAt: HANDOFF_TIMESTAMP,
+    };
+    switch (item.kind) {
+      case "user_message":
+        return {
+          ...base,
+          type: "user_message" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          messageId: MessageId.make(`msg:${item.itemId}`),
+          inputIntent: "turn_start" as const,
+          text: item.text,
+          attachments: [],
+        };
+      case "assistant_message":
+        return {
+          ...base,
+          type: "assistant_message" as const,
+          messageId: MessageId.make(`msg:${item.itemId}`),
+          text: item.text,
+          streaming: false,
+        };
+      case "command_execution":
+        return {
+          ...base,
+          type: "command_execution" as const,
+          input: item.command ?? "bash",
+          output: item.text,
+          ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+        };
+    }
+  });
+  const coverage = `Context handoff (${handoff.strategy ?? "full_thread_summary"}):\n${handoffCoverage(
+    {
+      threadId: handoff.threadId,
+      coveredRunOrdinals: {
+        from: Contracts.PositiveInt.make(handoff.coveredRunOrdinals.from),
+        to: Contracts.PositiveInt.make(handoff.coveredRunOrdinals.to),
+      },
+      items: turnItems,
+    },
+  )}`;
+  const omittedItemIds = handoff.items
+    .filter((item) => item.omitted === true)
+    .map((item) => item.itemId);
+  const omittedSet = new Set(omittedItemIds);
+  const messages = turnItems
+    .filter((item) => !omittedSet.has(item.id))
+    .flatMap((item) => {
+      const message = historicalMessage(item, null);
+      return message === null ? [] : [message];
+    });
+  const selected = (handoff.mode === "recent" ? selectRecentHistory : selectHistory)({
+    messages,
+    coverage,
+    omittedItems: omittedItemIds.length,
+    omittedItemIds,
+    budget: handoff.budget ?? 128_000,
+  });
+  return renderHistory(selected.messages, selected.context);
+};
+
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
 export const buildMessages = (sample: Sample) => {
   const { testCase, base, tools } = sample;
@@ -1336,9 +1460,13 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
-  if (testCase.prompt === "" && (role !== "top" || sideChat !== undefined)) {
+  const contextHandoff = testCase.setup.contextHandoff;
+  if (
+    testCase.prompt === "" &&
+    (role !== "top" || sideChat !== undefined || contextHandoff !== undefined)
+  ) {
     throw new Error(
-      `${testCase.id}: Empty-prompt replay requires a top-level thread without side-chat context.`,
+      `${testCase.id}: Empty-prompt replay requires a top-level thread without side-chat or context-handoff context.`,
     );
   }
   const sideChatContext =
@@ -1348,6 +1476,8 @@ export const buildMessages = (sample: Sample) => {
           parentThreadId: ThreadId.make(sideChat.parentThreadId),
           digest: sideChat.digest,
         });
+  const contextHandoffContext =
+    contextHandoff === undefined ? undefined : makeContextHandoffContext(contextHandoff);
   const native = role === "native-subagent";
   const notes = [
     native
@@ -1403,8 +1533,9 @@ export const buildMessages = (sample: Sample) => {
   const userText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
-  // T3 lists what waits on the user ahead of a user's own message, after any side-chat context.
+  // T3 lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
+    contextHandoffContext ?? "",
     sideChatContext ?? "",
     role === "top" && testCase.setup.questions !== undefined
       ? t3WaitingContext({

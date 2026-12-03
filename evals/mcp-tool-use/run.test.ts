@@ -26,6 +26,7 @@ import {
   failedEarly,
   executeCodex,
   gradeSample,
+  makeContextHandoffContext,
   makeSample,
   ranCalls,
   McpToolUseCase,
@@ -4881,4 +4882,193 @@ it("answers a $byArgs mock with the first entry whose args match the call", () =
       projectId: "project-app",
     }),
   ).toBe("here");
+});
+
+const contextHandoffCases = () =>
+  NodeFS.readFileSync(new URL("./cases/context-handoff.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeMcpToolUseCase(line));
+
+it("builds context-handoff cases with real handoffCoverage and renderHistory inline context", () => {
+  const cases = contextHandoffCases();
+  assert.equal(new Set(cases.map((entry) => entry.id)).size, 3);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const recover = cases.find((entry) => entry.id === "context-handoff-recover-omitted-item")!;
+  const built = buildMessages(makeSample(recover, base));
+  const promptText = String(built.at(-1)?.content.at(-1)?.text ?? "");
+  assert.include(promptText, "Context handoff (full_thread_summary):");
+  assert.include(
+    promptText,
+    't3_thread_read({threadId:"thread-handoff-billing",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000})',
+  );
+  assert.include(promptText, "Source item range: item-user-1 through item-asst-5.");
+  assert.include(promptText, "Omitted item IDs, newest last: item-bench-out-2.");
+  assert.include(promptText, "Items included below need no read.");
+  assert.include(promptText, "item=item-asst-3");
+  assert.notInclude(promptText, "item=item-bench-out-2");
+  assert.include(promptText, "\n\nUser message:\nBefore we edit src/checkout/pool.ts");
+
+  assert.throws(
+    () => buildMessages(makeSample({ ...recover, prompt: "" }, base)),
+    /Empty-prompt replay/,
+  );
+
+  // Tight budgets drop oversized tool output through real selectHistory and list its ID as omitted.
+  const budgetRendered = makeContextHandoffContext({
+    threadId: "thread-budget",
+    coveredRunOrdinals: { from: 1, to: 1 },
+    budget: 900,
+    items: [
+      { itemId: "item-u1", kind: "user_message", text: "Run the checkout benchmark." },
+      {
+        itemId: "item-huge-cmd",
+        kind: "command_execution",
+        command: "pnpm bench",
+        exitCode: 1,
+        text: "bench-line\n".repeat(400),
+      },
+      { itemId: "item-a1", kind: "assistant_message", text: "Benchmark finished." },
+    ],
+  });
+  assert.include(budgetRendered, "Omitted item IDs, newest last: item-huge-cmd.");
+  assert.include(budgetRendered, "item=item-a1");
+  assert.notInclude(budgetRendered, "item=item-huge-cmd");
+});
+
+it("grades context-handoff omission recovery, continuation, and control cases", () => {
+  const cases = contextHandoffCases();
+  const recover = cases.find((entry) => entry.id === "context-handoff-recover-omitted-item")!;
+  const cont = cases.find(
+    (entry) => entry.id === "context-handoff-continue-truncated-omitted-item",
+  )!;
+  const control = cases.find(
+    (entry) => entry.id === "context-handoff-included-items-no-read-control",
+  )!;
+  const run = (
+    calls: ReadonlyArray<Omit<SampleRun["calls"][number], "step">>,
+    finalText: string,
+  ): SampleRun => ({
+    calls: calls.map((call, index) => ({ ...call, step: index + 1 })),
+    text: finalText,
+    finalText,
+    stopReason: "end_turn",
+    linked: [],
+  });
+  const passed = (testCase: McpToolUseCase, sampleRun: SampleRun) =>
+    gradeSample(testCase.expect, sampleRun).every((check) => check.pass);
+
+  // Omission recovery passes only with exact threadId, view=activity, itemId, and recovered facts.
+  assert.isTrue(
+    passed(
+      recover,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-billing",
+              view: "activity",
+              itemId: "item-bench-out-2",
+              maxCharsPerItem: 4000,
+            },
+          },
+        ],
+        "The benchmark reported pool_size=12 and error code E_POOL_EXHAUSTED_742.",
+      ),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      recover,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-billing",
+              view: "messages",
+              itemId: "item-bench-out-2",
+            },
+          },
+        ],
+        "The benchmark reported pool_size=12 and error code E_POOL_EXHAUSTED_742.",
+      ),
+    ),
+  );
+
+  // Truncated item requires both the initial read and continuation at nextTextOffset=2400.
+  assert.isTrue(
+    passed(
+      cont,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-audit",
+              view: "activity",
+              itemId: "item-audit-log-4",
+              maxCharsPerItem: 4000,
+            },
+          },
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-audit",
+              view: "activity",
+              itemId: "item-audit-log-4",
+              textOffset: 2400,
+              maxCharsPerItem: 4000,
+            },
+          },
+        ],
+        "invoice_ledgers failed with expected CRC 9f4c2a11 and actual CRC 3b8e7d04.",
+      ),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      cont,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-audit",
+              view: "activity",
+              itemId: "item-audit-log-4",
+            },
+          },
+        ],
+        "invoice_ledgers failed with expected CRC 9f4c2a11 and actual CRC 3b8e7d04.",
+      ),
+    ),
+  );
+
+  // Control passes without t3_thread_read and fails if the model unnecessarily reads the thread.
+  assert.isTrue(
+    passed(
+      control,
+      run([], "We picked a 900 second Redis TTL and stored JWT refresh keys in refresh_tokens."),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      control,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-cache",
+              view: "activity",
+              itemId: "item-lint-1",
+            },
+          },
+        ],
+        "We picked a 900 second Redis TTL and stored JWT refresh keys in refresh_tokens.",
+      ),
+    ),
+  );
 });

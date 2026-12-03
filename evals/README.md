@@ -6,13 +6,13 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 
 | Eval                                    | Measures                                                                                                               |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| [mcp-tool-use](mcp-tool-use/)           | Whether agents use T3's MCP tools correctly, including device routing and recovery, in fake threads.                   |
+| [mcp-tool-use](mcp-tool-use/)           | Whether agents use T3's MCP tools correctly, including device routing, context handoffs and recovery, in fake threads. |
 | [thread-titles](thread-titles/)         | Whether generated thread titles name the right subject.                                                                |
 | [pr-content](pr-content/)               | Whether PR generation describes the diff when project instructions try to redirect it.                                 |
 | [voice-cleanup](voice-cleanup/)         | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                               |
 | [test-signal](test-signal/)             | Whether a cheap model running the test-signal check flags low-signal tests.                                            |
 | [monitoring-review](monitoring-review/) | Whether a turn-end standards review files new incidents without refiling reported ones.                                |
-| [message-summaries](message-summaries/) | Whether incoming-card summaries are one plain line that names the subject and ignores instructions inside the message. |
+| [message-summaries](message-summaries/) | Whether card and handoff summaries capture the required facts and ignore instructions inside the input.                |
 | [context-line-refs](context-line-refs/) | Whether agents act on the commented line when a file or diff comment reaches them as context.                          |
 | [approval-discuss](approval-discuss/)   | Whether agents explain a command and ask for it again when the user picks Discuss on its approval.                     |
 

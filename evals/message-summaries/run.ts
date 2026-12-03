@@ -38,7 +38,15 @@ await Effect.runPromise(
     if (values["dry-run"]) {
       for (const entry of selected)
         process.stdout.write(
-          `${encode({ case: entry.id, ...buildMessageSummaryPrompt(entry), outputSchema: undefined })}\n`,
+          `${encode({
+            case: entry.id,
+            ...buildMessageSummaryPrompt({
+              source: entry.source,
+              message: entry.message,
+              ...(entry.purpose === undefined ? {} : { purpose: entry.purpose }),
+            }),
+            outputSchema: undefined,
+          })}\n`,
         );
       return;
     }
@@ -57,7 +65,9 @@ await Effect.runPromise(
         const row = yield* summarize({
           cwd,
           modelSelection,
-          ...entry,
+          source: entry.source,
+          message: entry.message,
+          ...(entry.purpose === undefined ? {} : { purpose: entry.purpose }),
           onCost: (cost) => (costUsd = cost),
         }).pipe(
           Effect.map(({ summary }) => ({
@@ -75,11 +85,12 @@ await Effect.runPromise(
       path.join(values.out, "results.ndjson"),
       rows.map((row) => encode(row)).join("\n") + "\n",
     );
+    const tableCell = (text: string) => text.replace(/\s+/g, " ").replaceAll("|", "\\|");
     const lines = ["| case | pass | summaries |", "|---|---|---|"];
     for (const entry of selected) {
       const own = rows.filter((row) => row.case === entry.id);
       lines.push(
-        `| ${entry.id} | ${own.filter((row) => row.pass).length}/${own.length} | ${own.map((row) => ("summary" in row ? row.summary : row.reason)).join(" / ")} |`,
+        `| ${entry.id} | ${own.filter((row) => row.pass).length}/${own.length} | ${own.map((row) => tableCell("summary" in row ? row.summary : row.reason)).join(" / ")} |`,
       );
     }
     const costs = rows.flatMap((row) => ("costUsd" in row && row.costUsd ? [row.costUsd] : []));
