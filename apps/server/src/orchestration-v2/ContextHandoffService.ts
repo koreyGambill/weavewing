@@ -1,14 +1,18 @@
 import {
   type EnvironmentId,
+  latestProviderTurnForAttempt,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextCarry,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2HandoffCarry,
   type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
@@ -324,6 +328,51 @@ export function handoffItemCarry(handoff: OrchestrationV2ContextHandoff): {
         0,
       ),
     },
+  };
+}
+
+export interface NativeSummaryBoundary {
+  readonly run: OrchestrationV2Run;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly sourceDriver: ProviderDriverKind;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+}
+
+/** Resolves a completed run's strong native session and turn boundary for tool-free native summary. */
+export function resolveNativeSummaryBoundary(input: {
+  readonly run: OrchestrationV2Run | undefined;
+  readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+}): NativeSummaryBoundary | null {
+  const { run, providerThreads, providerTurns } = input;
+  if (run === undefined || run.status !== "completed" || run.providerThreadId === null) {
+    return null;
+  }
+  const providerThread = providerThreads.find((candidate) => candidate.id === run.providerThreadId);
+  const providerTurn = latestProviderTurnForAttempt(
+    providerTurns.filter((candidate) => candidate.providerThreadId === providerThread?.id),
+    run.activeAttemptId,
+  );
+  const sessionRef = providerThread?.nativeThreadRef;
+  const turnRef = providerTurn?.nativeTurnRef;
+  if (
+    providerThread === undefined ||
+    !sessionRef?.nativeId ||
+    sessionRef.strength !== "strong" ||
+    providerThread.providerInstanceId !== run.modelSelection.instanceId ||
+    !turnRef?.nativeId ||
+    turnRef.driver !== sessionRef.driver ||
+    providerTurn?.status !== "completed"
+  ) {
+    return null;
+  }
+  return {
+    run,
+    providerThread,
+    sourceDriver: sessionRef.driver,
+    nativeSessionId: sessionRef.nativeId,
+    nativeTurnId: turnRef.nativeId,
   };
 }
 

@@ -4,7 +4,6 @@ import {
   type OrchestrationV2RpcSchemas,
   type MessageId,
   type ThreadId,
-  latestProviderTurnForAttempt,
 } from "@t3tools/contracts";
 import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
@@ -20,6 +19,7 @@ import { settingsForThread } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@t3tools/provider-core/server/textGenerationPrompts";
+import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
@@ -237,24 +237,12 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         "Native preparation needs a completed turn in the source conversation.",
       );
     }
-    const providerThread = providerThreads.find(
-      (candidate) => candidate.id === boundary.providerThreadId,
-    );
-    const providerTurn = latestProviderTurnForAttempt(
-      providerTurns.filter((candidate) => candidate.providerThreadId === providerThread?.id),
-      boundary.activeAttemptId,
-    );
-    const sessionRef = providerThread?.nativeThreadRef;
-    const turnRef = providerTurn?.nativeTurnRef;
-    if (
-      !generate ||
-      !sessionRef?.nativeId ||
-      sessionRef.strength !== "strong" ||
-      providerThread?.providerInstanceId !== boundary.modelSelection.instanceId ||
-      !turnRef?.nativeId ||
-      turnRef.driver !== sessionRef.driver ||
-      providerTurn?.status !== "completed"
-    ) {
+    const nativeBoundary = ContextHandoffService.resolveNativeSummaryBoundary({
+      run: boundary,
+      providerThreads,
+      providerTurns,
+    });
+    if (!generate || nativeBoundary === null) {
       return nativeUnavailable("The source turn has no usable native conversation boundary.");
     }
     const cwd =
@@ -269,9 +257,9 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
     }
     return yield* generate({
       cwd,
-      sourceDriver: sessionRef.driver,
-      nativeSessionId: sessionRef.nativeId,
-      nativeTurnId: turnRef.nativeId,
+      sourceDriver: nativeBoundary.sourceDriver,
+      nativeSessionId: nativeBoundary.nativeSessionId,
+      nativeTurnId: nativeBoundary.nativeTurnId,
       modelSelection: thread.modelSelection,
     }).pipe(
       Effect.map(({ summary }) => {

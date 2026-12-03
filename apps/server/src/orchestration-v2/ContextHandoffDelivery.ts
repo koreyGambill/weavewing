@@ -34,6 +34,56 @@ export const deliveredItemIds = (
   return history.sources.flatMap((source) => source.itemIds).filter((id) => !omitted.has(id));
 };
 
+/** The delivered summary envelope a settled canonical summary record occupies, else undefined. */
+export const deliveredSummaryText = (
+  handoff: OrchestrationV2ContextHandoff,
+): string | undefined => {
+  if (
+    handoff.delivery === undefined ||
+    handoff.delivery.status === "pending" ||
+    handoff.history?.carry?.mode !== "summary" ||
+    deliveredItemIds(handoff).length > 0
+  ) {
+    return undefined;
+  }
+  const text = handoff.summaryText.trim();
+  if (text.length === 0 || text === handoff.history.coverage.trim()) return undefined;
+  return handoff.summaryText;
+};
+
+/** Estimated tokens occupied by settled handoffs in a native session (summaries + verbatim items). */
+export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHandoffOccupancy")(
+  function* <ReadError>(input: {
+    readonly settledHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+    readonly readSources: (
+      sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
+  }) {
+    const delivered = new Map<string, OrchestrationV2HistoricalMessage>();
+    const coverage: Array<string> = [];
+    let summaryTokens = 0;
+    for (const handoff of input.settledHandoffs) {
+      const summary = deliveredSummaryText(handoff);
+      if (summary !== undefined) {
+        summaryTokens += historyCost([], summary);
+        continue;
+      }
+      const itemIds = new Set<string>(deliveredItemIds(handoff));
+      if (itemIds.size === 0) continue;
+      coverage.push(handoff.history?.coverage ?? "");
+      const messages =
+        handoff.history?.messages ?? (yield* input.readSources(handoff.history?.sources ?? []));
+      for (const message of messages) {
+        if (itemIds.has(message.itemId)) delivered.set(message.itemId, message);
+      }
+    }
+    return (
+      summaryTokens +
+      (coverage.length === 0 ? 0 : historyCost([...delivered.values()], coverage.join("\n")))
+    );
+  },
+);
+
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <
@@ -85,14 +135,20 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly isActive?: () => Effect.Effect<boolean>;
   }) {
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
+    const inject = nativeThreadId === undefined ? undefined : input.inject;
     const pending = input.handoffs.filter(
       (handoff) =>
         nativeThreadId === undefined ||
         handoff.delivery?.nativeThreadId !== nativeThreadId ||
         handoff.delivery.status === "pending",
     );
-    if (pending.length === 0 || (input.deferInline && input.inject === undefined))
-      return { context: "", delivered: Effect.void, unsent: Effect.void };
+    if (pending.length === 0 || (input.deferInline && inject === undefined))
+      return {
+        context: "",
+        delivered: Effect.void,
+        unsent: Effect.void,
+        deferred: pending.length > 0,
+      };
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     const named = (handoff: OrchestrationV2ContextHandoff) =>
       handoff.history?.messages === undefined ? (handoff.history?.sources ?? []) : [];
@@ -205,7 +261,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         coveredItems: switchCoveredItems,
       });
       if (input.isActive !== undefined && !(yield* input.isActive())) {
-        return { context: "", delivered: Effect.void, unsent: Effect.void };
+        return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
       }
       const trimmed = generated?.trim() ?? "";
       if (trimmed.length > 0) {
@@ -269,12 +325,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       (carry.mode === "whole" &&
         (switchCarry(selected).omittedItems > 0 ||
           (oldContext !== "" && fullCoverage === coverage)));
+    const canonicalSwitchIndex = switchIndexes.at(-1);
     const report = (reported: OrchestrationV2HandoffCarry): Effect.Effect<void, PersistError> =>
-      input.reportCarry === undefined || switchIndexes.length === 0
+      input.reportCarry === undefined || canonicalSwitchIndex === undefined
         ? Effect.void
-        : input.reportCarry(pending[switchIndexes.at(-1)!]!, reported);
+        : input.reportCarry(pending[canonicalSwitchIndex]!, reported);
     const fail = input.deferInline
-      ? Effect.succeed({ context: "", delivered: Effect.void, unsent: Effect.void })
+      ? Effect.succeed({
+          context: "",
+          delivered: Effect.void,
+          unsent: Effect.void,
+          deferred: true,
+        })
       : Effect.fail(new ContextHandoffBudgetError());
     const reportDelivered = (selected: Selected) =>
       report(
@@ -290,6 +352,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
               ...(fellBack(selected) ? { fellBack: true as const } : {}),
             },
       );
+    const persistedOmittedItemIds = (selected: Selected, index: number) =>
+      selected.summarized
+        ? [
+            ...new Set([
+              ...histories[index]!.priorOmittedIds,
+              ...histories[index]!.messages.map((message) => message.itemId),
+            ]),
+          ]
+        : omittedOf(selected, index);
     const persist = (status: "pending" | "injected" | "inline", selected: Selected) => {
       const selectedItemIds = new Set(selected.messages.map((message) => message.itemId));
       return Effect.forEach(
@@ -299,7 +370,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           return input.persist({
             ...handoff,
             ...(selected.summarized && handoff.history?.carry !== undefined
-              ? { summaryText: selected.context }
+              ? { summaryText: index === canonicalSwitchIndex ? selected.context : "" }
               : {}),
             ...(handoff.history?.carry === undefined
               ? {}
@@ -310,7 +381,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                   delivery: {
                     nativeThreadId,
                     status,
-                    omittedItemIds: omittedOf(selected, index),
+                    omittedItemIds: persistedOmittedItemIds(selected, index),
                     // `deliveredItemIds` derives these from the sources a record names.
                     itemIds:
                       handoff.history?.messages === undefined &&
@@ -325,7 +396,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       );
     };
     const unsent = Effect.forEach(pending, input.persist, { discard: true });
-    const inject = nativeThreadId === undefined ? undefined : input.inject;
     const injecting = inject !== undefined;
     if (injecting) {
       const selected = select(budget);
@@ -343,13 +413,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       if (yield* inject({ messages: selected.messages, context: selected.context })) {
         yield* persist("injected", selected);
         yield* reportDelivered(selected);
-        return { context: "", delivered: Effect.void, unsent: Effect.void };
+        return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
       }
     }
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
       if (injecting) yield* unsent;
-      return { context: "", delivered: Effect.void, unsent: Effect.void };
+      return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: true };
     }
     // Only inline history shares the prompt's length limit; injection travels in its own request.
     const selected = select(
@@ -366,6 +436,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       context: renderHistory(selected.messages, selected.context),
       delivered: persist("inline", selected).pipe(Effect.andThen(reportDelivered(selected))),
       unsent,
+      deferred: false,
     };
   },
 );

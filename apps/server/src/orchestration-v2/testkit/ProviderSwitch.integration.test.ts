@@ -126,6 +126,7 @@ function makeTestAdapter(input: {
   readonly refuseStarts?: Ref.Ref<number>;
   readonly refusalCause?: unknown;
   readonly failInjectionOnce?: Ref.Ref<boolean>;
+  readonly declineInjection?: boolean;
   readonly nativeThreadGeneration?: Ref.Ref<number>;
   readonly failResume?: boolean;
   readonly failResumeOnce?: Ref.Ref<boolean>;
@@ -280,16 +281,20 @@ function makeTestAdapter(input: {
                 return yield* unimplemented(input.driver, "simulated native resume failure");
               return providerThread;
             }),
-          ...(input.injectedHistory === undefined
+          ...(input.injectedHistory === undefined && input.declineInjection !== true
             ? {}
             : {
                 injectHistory: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
-                  Ref.update(input.injectedHistory!, (current) => [
-                    ...current,
-                    ...historyResponseItems(history.messages, history.context),
-                  ]).pipe(
+                  (input.injectedHistory === undefined
+                    ? Effect.void
+                    : Ref.update(input.injectedHistory, (current) => [
+                        ...current,
+                        ...historyResponseItems(history.messages, history.context),
+                      ])
+                  ).pipe(
                     Effect.andThen(
                       Effect.gen(function* () {
+                        if (input.declineInjection === true) return false;
                         if (
                           input.failInjectionOnce !== undefined &&
                           (yield* Ref.getAndSet(input.failInjectionOnce, false))
@@ -1602,6 +1607,407 @@ describe("context carry on a provider switch", () => {
       );
       assert.equal(handoffRow?.status, "failed");
     }),
+  );
+
+  it.live.each(["prepared-run.fail", "thread.archive"] as const)(
+    "settles a running summary handoff row to failed when a preparing switch ends via %s",
+    (action) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace(`context-carry-preparing-${action}`);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Claude reply" },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`preparing-${action}:create`),
+            threadId: carryThreadId,
+            projectId,
+            title: "Preparing summary handoff",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`preparing-${action}:first`),
+            threadId: carryThreadId,
+            messageId: MessageId.make(`preparing-${action}:first`),
+            text: "Start on Claude",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`preparing-${action}:switch`),
+            threadId: carryThreadId,
+            messageId: MessageId.make(`preparing-${action}:switch`),
+            text: "Switch to Codex while preparing workspace",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "defer_start" },
+            contextCarry: { mode: "summary" },
+          });
+          const before = yield* orchestrator.getThreadProjection(carryThreadId);
+          const preparingRun = latestRunOf(before);
+          assert.equal(preparingRun.status, "preparing");
+          const runningHandoff = before.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === preparingRun.id,
+          );
+          assert.equal(runningHandoff?.status, "running");
+
+          if (action === "prepared-run.fail") {
+            yield* orchestrator.dispatch({
+              type: "prepared-run.fail",
+              commandId: CommandId.make("preparing-fail:end"),
+              threadId: carryThreadId,
+              runId: preparingRun.id,
+              failure: makeProviderFailure({
+                class: "validation_error",
+                message: "Workspace setup failed",
+              }),
+            });
+          } else {
+            yield* orchestrator.dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make("preparing-archive:end"),
+              threadId: carryThreadId,
+            });
+          }
+
+          const after = yield* orchestrator.getThreadProjection(carryThreadId);
+          const settledHandoff = after.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === preparingRun.id,
+          );
+          assert.equal(settledHandoff?.status, "failed");
+          assert.isNotNull(settledHandoff?.completedAt);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: `context-carry-preparing-${action}`,
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "does not leave a deferred /compact summary handoff row running when native injection declines",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("context-carry-compact-declined-inject");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryMarkdown = "## Summary\n\n- Keep carry pending across declined /compact.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateNativeHandoffSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Initial Claude answer" },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            declineInjection: true,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("compact-declined:create"),
+            threadId: carryThreadId,
+            projectId,
+            title: "Declined inject on /compact",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("compact-declined:first"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("compact-declined:first"),
+            text: "First Claude turn",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          // /compact switching to Codex tries native injection, which declines and defers to next turn.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("compact-declined:compact"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("compact-declined:compact"),
+            text: "/compact",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+            contextCarry: { mode: "summary" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          const afterCompact = yield* orchestrator.getThreadProjection(carryThreadId);
+          const compactRun = latestRunOf(afterCompact);
+          assert.equal(compactRun.status, "completed");
+          const compactRow = afterCompact.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === compactRun.id,
+          );
+          assert.equal(compactRow?.status, "completed");
+          assert.isNotNull(compactRow?.completedAt);
+          const [switchRecord] = afterCompact.contextHandoffs.filter(
+            (handoff) => handoff.history?.carry !== undefined,
+          );
+          assert.isUndefined(switchRecord?.delivery);
+
+          // Next normal send on Codex picks up the deferred switch record and delivers its summary.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("compact-declined:followup"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("compact-declined:followup"),
+            text: "Follow up after compact",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+            contextCarry: { mode: "summary" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          const codexTurns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.driver === CODEX_DRIVER,
+          );
+          assert.lengthOf(codexTurns, 2);
+          assert.include(codexTurns[1]!.text, summaryMarkdown);
+          const afterFollowup = yield* orchestrator.getThreadProjection(carryThreadId);
+          const followupRun = latestRunOf(afterFollowup);
+          const followupRow = afterFollowup.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === followupRun.id,
+          );
+          assert.equal(followupRow?.status, "completed");
+          assert.isAbove(
+            followupRow?.type === "handoff" ? (followupRow.carry?.estimatedTokens ?? 0) : 0,
+            0,
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "context-carry-compact-declined-inject",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+              { textGenerationLayer },
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "charges overlapping summary switch records once in native occupancy without forcing recovery",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("context-carry-overlapping-occupancy");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failCodexStartOnce = yield* Ref.make(true);
+        const codexGeneration = yield* Ref.make(0);
+        // ~9k-token summary: fits once inside a 32k window (16k usable after work reserve),
+        // but double-counting (~18k) would exhaust budget and force a fresh-session recovery.
+        const nineKTokenSummary = `## Summary\n\n${"s".repeat(26_000)}`;
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateNativeHandoffSummary: () =>
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateNativeHandoffSummary",
+                detail: "force portable summary",
+              }),
+            ),
+          generateMessageSummary: () => Effect.succeed({ summary: nineKTokenSummary }),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "Claude answer 1",
+              3: "Claude answer 3",
+              5: "Claude answer 5",
+            },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failStartOnce: failCodexStartOnce,
+            nativeThreadGeneration: codexGeneration,
+            getModelContextWindow: () => 32_000,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (
+            key: string,
+            modelSelection: ModelSelection,
+            contextCarry?: OrchestrationV2ContextCarry,
+          ) =>
+            Effect.gen(function* () {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`overlap:${key}`),
+                threadId: carryThreadId,
+                messageId: MessageId.make(`overlap:${key}`),
+                text: `Prompt ${key}`,
+                attachments: [],
+                modelSelection,
+                origin: { kind: "user" },
+                createdBy: "user",
+                creationSource: "web",
+                dispatchMode: { type: "start_immediately" },
+                ...(contextCarry === undefined ? {} : { contextCarry }),
+              });
+              yield* waitForIdle(carryThreadId);
+              yield* worker.drain();
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("overlap:create"),
+            threadId: carryThreadId,
+            projectId,
+            title: "Overlapping summary occupancy",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          // Run 1 (Claude)
+          yield* send("c1", CLAUDE_MODEL_SELECTION);
+          // Run 2 (Codex switch #1, fails before start -> switch record #1 stays pending)
+          yield* send("x1-fails", CODEX_MODEL_SELECTION, { mode: "summary" });
+          // Run 3 (Claude again)
+          yield* send("c2", CLAUDE_MODEL_SELECTION);
+          // Run 4 (Codex switch #2, overlaps switch record #1 -> both settle together as one summary)
+          yield* send("x2-delivers", CODEX_MODEL_SELECTION, { mode: "summary" });
+          // Run 5 (small Claude turn)
+          yield* send("c3", CLAUDE_MODEL_SELECTION);
+          // Run 6 (follow-up delta back to Codex with NO native token telemetry)
+          yield* send("x3-followup", CODEX_MODEL_SELECTION, { mode: "messages" });
+
+          const codexTurns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.driver === CODEX_DRIVER,
+          );
+          assert.lengthOf(codexTurns, 2);
+          // Single-counted ~9k summary leaves ~7k room, so Run 6 resumes the same Codex native thread.
+          assert.equal(codexTurns[1]!.nativeThreadId, codexTurns[0]!.nativeThreadId);
+          const projection = yield* orchestrator.getThreadProjection(carryThreadId);
+          const followupRun = latestRunOf(projection);
+          assert.isFalse(
+            projection.turnItems.some(
+              (item) =>
+                item.runId === followupRun.id &&
+                item.type === "handoff" &&
+                item.title === "Recovered context",
+            ),
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "context-carry-overlapping-occupancy",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+              { textGenerationLayer },
+            ),
+          ),
+        );
+      }),
   );
 });
 

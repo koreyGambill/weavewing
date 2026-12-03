@@ -2016,6 +2016,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return withId;
       });
 
+  const failRunningHandoffTurnItems = Effect.fn("Orchestrator.failRunningHandoffTurnItems")(
+    function* (input: {
+      readonly emitEvent: ReturnType<typeof emit>;
+      readonly threadId: ThreadId;
+      readonly run: Pick<OrchestrationV2Run, "id" | "providerInstanceId">;
+      readonly nodeId?: NodeId | undefined;
+      readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly now: DateTime.Utc;
+    }) {
+      for (const handoffItem of input.turnItems) {
+        if (
+          handoffItem.runId !== input.run.id ||
+          handoffItem.type !== "handoff" ||
+          handoffItem.status !== "running"
+        ) {
+          continue;
+        }
+        yield* input.emitEvent({
+          type: "turn-item.updated",
+          threadId: input.threadId,
+          runId: input.run.id,
+          nodeId: input.nodeId ?? handoffItem.nodeId ?? undefined,
+          providerInstanceId: input.run.providerInstanceId,
+          occurredAt: input.now,
+          payload: {
+            ...handoffItem,
+            status: "failed",
+            completedAt: input.now,
+            updatedAt: input.now,
+          },
+        });
+      }
+    },
+  );
+
   // Detaching kills background work running inside the provider process.
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
@@ -6301,7 +6336,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         preparingRuns.length === 0
           ? []
           : (yield* loadProjectionForCommand(command, ["turnItems"], {
-              turnItemTypes: ["command_execution"],
+              turnItemTypes: ["command_execution", "handoff"],
               turnItemRunIds: preparingRuns.map((run) => run.id),
             })).turnItems;
       for (const run of projection.runs.filter((candidate) => activeRunIds.has(candidate.id))) {
@@ -6315,6 +6350,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       for (const run of preparingRuns) {
+        yield* failRunningHandoffTurnItems({
+          emitEvent,
+          threadId: command.threadId,
+          run,
+          turnItems: preparationItems,
+          now,
+        });
         const preparationItem = preparationItems.find(
           (item) =>
             item.runId === run.id &&
@@ -14101,7 +14143,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projection = yield* loadProjectionForCommand(
       command,
       ["runs", "attempts", "nodes", "providerThreads", "turnItems"],
-      { turnItemTypes: ["command_execution"], turnItemRunId: command.runId },
+      { turnItemTypes: ["command_execution", "handoff"], turnItemRunId: command.runId },
     );
     const state = preparedRunState(command, projection);
     if (state === null) {
@@ -14147,6 +14189,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
         updatedAt: now,
       },
+    });
+    yield* failRunningHandoffTurnItems({
+      emitEvent,
+      threadId: command.threadId,
+      run: state.run,
+      nodeId: state.rootNode.id,
+      turnItems: projection.turnItems,
+      now,
     });
     yield* emitEvent({
       type: "turn-item.updated",
@@ -15479,29 +15529,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      for (const handoffItem of projection.turnItems) {
-        if (
-          handoffItem.runId !== run.id ||
-          handoffItem.type !== "handoff" ||
-          handoffItem.status !== "running"
-        ) {
-          continue;
-        }
-        yield* emitEvent({
-          type: "turn-item.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          nodeId: rootNode.id,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: {
-            ...handoffItem,
-            status: "failed",
-            completedAt: now,
-            updatedAt: now,
-          },
-        });
-      }
+      yield* failRunningHandoffTurnItems({
+        emitEvent,
+        threadId: command.threadId,
+        run,
+        nodeId: rootNode.id,
+        turnItems: projection.turnItems,
+        now,
+      });
       yield* emitEvent({
         type: "run-attempt.updated",
         threadId: command.threadId,

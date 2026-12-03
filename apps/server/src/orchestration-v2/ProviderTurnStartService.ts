@@ -69,13 +69,13 @@ import {
   estimateTextTokens,
   contextUsageForHandoff,
   historicalMessage,
-  historyCost,
   latestNativeContextUsage,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -1303,30 +1303,12 @@ export const layer: Layer.Layer<
                 0,
               );
               // Delivered history occupies the session as rendered, wherever its items are stored.
-              const delivered = new Map<string, OrchestrationV2HistoricalMessage>();
-              const coverage: Array<string> = [];
-              for (const handoff of settledHandoffs) {
-                const itemIds = new Set<string>(deliveredHandoffItemIds(handoff));
-                if (
-                  itemIds.size === 0 &&
-                  handoff.history?.carry?.mode === "summary" &&
-                  handoff.summaryText.length > 0
-                ) {
-                  coverage.push(handoff.summaryText);
-                  continue;
-                }
-                if (itemIds.size === 0) continue;
-                coverage.push(handoff.history?.coverage ?? "");
-                const messages =
-                  handoff.history?.messages ?? (yield* readSources(handoff.history?.sources ?? []));
-                for (const message of messages)
-                  if (itemIds.has(message.itemId)) delivered.set(message.itemId, message);
-              }
               return (
                 native +
-                (coverage.length === 0
-                  ? 0
-                  : historyCost([...delivered.values()], coverage.join("\n")))
+                (yield* deliveredHandoffOccupancy({
+                  settledHandoffs,
+                  readSources,
+                }))
               );
             }),
           );
@@ -2338,40 +2320,43 @@ export const layer: Layer.Layer<
         handoff: OrchestrationV2ContextHandoff,
         carry: OrchestrationV2HandoffCarry,
       ) => writeHandoffCarryRow(handoff, carry, "completed");
-      const failRunningHandoffItems = Effect.fn("ProviderTurnStartService.failRunningHandoffItems")(
-        function* (candidateHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) {
-          const failedAt = yield* DateTime.now;
-          for (const handoff of candidateHandoffs) {
-            const own = yield* projectionStore
-              .getTurnItem({
-                threadId: projection.thread.id,
-                itemId: handoffRowId(handoff, run.id),
-              })
-              .pipe(Effect.orElseSucceed(() => undefined));
-            if (own?.type !== "handoff" || own.status !== "running") continue;
-            yield* eventSink
-              .write({
-                events: [
-                  {
-                    id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-                    type: "turn-item.updated",
-                    threadId: projection.thread.id,
-                    runId: run.id,
-                    providerInstanceId: run.providerInstanceId,
-                    occurredAt: failedAt,
-                    payload: {
-                      ...own,
-                      status: "failed",
-                      completedAt: failedAt,
-                      updatedAt: failedAt,
-                    },
+      const settleRunningHandoffItems = Effect.fn(
+        "ProviderTurnStartService.settleRunningHandoffItems",
+      )(function* (
+        candidateHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+        status: "failed" | "completed",
+      ) {
+        const settledAt = yield* DateTime.now;
+        for (const handoff of candidateHandoffs) {
+          const own = yield* projectionStore
+            .getTurnItem({
+              threadId: projection.thread.id,
+              itemId: handoffRowId(handoff, run.id),
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (own?.type !== "handoff" || own.status !== "running") continue;
+          yield* eventSink
+            .write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                  type: "turn-item.updated",
+                  threadId: projection.thread.id,
+                  runId: run.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: settledAt,
+                  payload: {
+                    ...own,
+                    status,
+                    completedAt: settledAt,
+                    updatedAt: settledAt,
                   },
-                ],
-              })
-              .pipe(Effect.catchCause(() => Effect.void));
-          }
-        },
-      );
+                },
+              ],
+            })
+            .pipe(Effect.catchCause(() => Effect.void));
+        }
+      });
       const summarizeHandoff = Effect.fn("ProviderTurnStartService.summarizeHandoff")(
         function* (summaryInput: {
           readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
@@ -2404,47 +2389,29 @@ export const layer: Layer.Layer<
             const switchHandoff = summaryInput.switchHandoffs[0]!;
             const boundary = projection.runs.findLast(
               (candidate) =>
+                candidate.ordinal === switchHandoff.coveredRunOrdinals.to &&
                 candidate.ordinal < run.ordinal &&
                 candidate.ordinal > (rewind?.runOrdinal ?? 0) &&
                 candidate.status === "completed",
             );
-            const sourceProviderThread =
+            const nativeBoundary =
               boundary !== undefined &&
-              boundary.ordinal === switchHandoff.coveredRunOrdinals.to &&
               boundary.providerThreadId !== null &&
               switchHandoff.fromProviderThreadIds.includes(boundary.providerThreadId)
-                ? projection.providerThreads.find(
-                    (candidate) => candidate.id === boundary.providerThreadId,
-                  )
-                : undefined;
-            const sourceProviderTurn =
-              sourceProviderThread === undefined || boundary === undefined
-                ? undefined
-                : latestProviderTurnForAttempt(
-                    projection.providerTurns.filter(
-                      (candidate) => candidate.providerThreadId === sourceProviderThread.id,
-                    ),
-                    boundary.activeAttemptId,
-                  );
-            const sessionRef = sourceProviderThread?.nativeThreadRef;
-            const turnRef = sourceProviderTurn?.nativeTurnRef;
-            if (
-              boundary !== undefined &&
-              sourceProviderThread !== undefined &&
-              sessionRef?.nativeId &&
-              sessionRef.strength === "strong" &&
-              sourceProviderThread.providerInstanceId === boundary.modelSelection.instanceId &&
-              turnRef?.nativeId &&
-              turnRef.driver === sessionRef.driver &&
-              sourceProviderTurn?.status === "completed"
-            ) {
+                ? ContextHandoffService.resolveNativeSummaryBoundary({
+                    run: boundary,
+                    providerThreads: projection.providerThreads,
+                    providerTurns: projection.providerTurns,
+                  })
+                : null;
+            if (nativeBoundary !== null) {
               const nativeSummary = yield* generator
                 .generateNativeHandoffSummary({
                   cwd: resolvedRuntimePolicy.cwd,
-                  sourceDriver: sessionRef.driver,
-                  nativeSessionId: sessionRef.nativeId,
-                  nativeTurnId: turnRef.nativeId,
-                  modelSelection: boundary.modelSelection,
+                  sourceDriver: nativeBoundary.sourceDriver,
+                  nativeSessionId: nativeBoundary.nativeSessionId,
+                  nativeTurnId: nativeBoundary.nativeTurnId,
+                  modelSelection: nativeBoundary.run.modelSelection,
                 })
                 .pipe(
                   Effect.map(({ summary }) => summary.trim() || null),
@@ -2557,8 +2524,12 @@ export const layer: Layer.Layer<
               persist: persistHandoff,
             });
             if (!(yield* isCurrentAttemptInStatus("running"))) {
-              yield* failRunningHandoffItems(allHandoffs);
+              yield* settleRunningHandoffItems(allHandoffs, "failed");
               return;
+            }
+            if (delivery.deferred) {
+              // Deferred /compact or /goal leaves the handoff pending for the next turn; restore the row from running.
+              yield* settleRunningHandoffItems(allHandoffs, "completed");
             }
             const start = compact ? session.compactThread! : session.startTurn;
             const {
@@ -2636,7 +2607,9 @@ export const layer: Layer.Layer<
               { discard: true },
             );
           });
-          yield* deliver.pipe(Effect.onError(() => failRunningHandoffItems(allHandoffs)));
+          yield* deliver.pipe(
+            Effect.onError(() => settleRunningHandoffItems(allHandoffs, "failed")),
+          );
         },
         Effect.mapError((cause) =>
           cause._tag === "ProviderAdapterTurnStartError"

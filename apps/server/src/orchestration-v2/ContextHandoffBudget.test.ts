@@ -35,7 +35,11 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
-import { deliverContextHandoffs, deliveredItemIds } from "./ContextHandoffDelivery.ts";
+import {
+  deliverContextHandoffs,
+  deliveredHandoffOccupancy,
+  deliveredItemIds,
+} from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -1270,6 +1274,115 @@ describe("handoff delivery", () => {
       assert.isDefined(reported[0]!.omittedToolItems);
       assert.isAbove(reported[0]!.estimatedTokens ?? 0, 0);
     }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect("does not summarize when deferInline cannot inject", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const sample = longThread.slice(0, 3);
+      const prepared = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId: RunId.make("run:target"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        items: sample,
+        carry: { mode: "summary" },
+        createdAt: now,
+      });
+      let summarizeCalls = 0;
+      const delivery = yield* deliverContextHandoffs({
+        handoffs: [prepared],
+        providerThread: { ...providerThread, nativeThreadRef: null },
+        budget: 64_000,
+        deferInline: true,
+        readSources: (sources) =>
+          ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
+        alreadyDeliveredItemIds: new Set(),
+        carry: { mode: "summary" },
+        inject: () => Effect.succeed(true),
+        summarize: () =>
+          Effect.sync(() => {
+            summarizeCalls++;
+            return "Should not be called";
+          }),
+        persist: () => Effect.void,
+      });
+      assert.equal(summarizeCalls, 0);
+      assert.equal(delivery.context, "");
+    }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect(
+    "stores one canonical summary and marks all source items omitted on overlapping summary deliveries",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const firstSlice = longThread.slice(0, 6);
+        const secondSlice = longThread.slice(0, 9);
+        const first = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:target-1"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 2 },
+          strategy: "full_thread_summary",
+          items: firstSlice,
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const second = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:target-2"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 3 },
+          strategy: "full_thread_summary",
+          items: secondSlice,
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const settledById = new Map<string, OrchestrationV2ContextHandoff>();
+        const summaryMarkdown = "## Combined Summary\n\n- Single canonical summary.";
+        const delivery = yield* deliverContextHandoffs({
+          handoffs: [first, second],
+          providerThread,
+          budget: 64_000,
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(secondSlice), null, sources),
+          // Overlapping item already delivered in an earlier turn must not leak into deliveredItemIds.
+          alreadyDeliveredItemIds: new Set([firstSlice[0]!.id]),
+          carry: { mode: "summary" },
+          summarize: () => Effect.succeed(summaryMarkdown),
+          persist: (value) =>
+            Effect.sync(() => {
+              settledById.set(value.id, value);
+            }),
+        });
+        yield* delivery.delivered;
+        const settledFirst = settledById.get(first.id)!;
+        const settledSecond = settledById.get(second.id)!;
+        assert.deepEqual(deliveredItemIds(settledFirst), []);
+        assert.deepEqual(deliveredItemIds(settledSecond), []);
+        assert.equal(settledFirst.summaryText, "");
+        assert.include(settledSecond.summaryText, summaryMarkdown);
+        const occupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [settledFirst, settledSecond],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(secondSlice), null, sources),
+        });
+        assert.equal(occupancy, historyCost([], settledSecond.summaryText));
+      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );
 });
 
