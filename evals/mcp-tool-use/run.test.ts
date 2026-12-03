@@ -4948,25 +4948,33 @@ it("validates context-handoff t3_thread_read mocks against the contract schema a
   const cont = cases.find(
     (entry) => entry.id === "context-handoff-continue-truncated-omitted-item",
   )!;
-  const branches = (
-    cont.setup.mocks!.t3_thread_read as {
-      $byArgs: ReadonlyArray<{ args?: { textOffset?: number }; result: unknown }>;
-    }
-  ).$byArgs;
-  const page2Branch = branches.find((branch) => typeof branch.args?.textOffset === "number")!;
-  const page1Branch = branches.find(
-    (branch) => branch.args !== undefined && branch.args.textOffset === undefined,
+  const mock = cont.setup.mocks!.t3_thread_read as {
+    $byArgs: ReadonlyArray<{ args?: { textOffset?: number | null }; result: unknown }>;
+  };
+  const page2Branch = mock.$byArgs.find(
+    (branch) => typeof branch.args?.textOffset === "number" && branch.args.textOffset > 0,
   )!;
+  const page1Branch = mock.$byArgs.find((branch) => branch.args?.textOffset === null)!;
   const page1 = decodeThreadRead(page1Branch.result).items[0]!;
   const page2 = decodeThreadRead(page2Branch.result).items[0]!;
   assert.isTrue(page1.textTruncated);
+  assert.equal(page1.text!.length, 4000);
   assert.equal(page1.nextTextOffset, page1.text!.length);
   assert.equal(page2Branch.args!.textOffset, page1.nextTextOffset);
   assert.isFalse(page2.textTruncated);
   assert.isNull(page2.nextTextOffset);
   const combined = `${page1.text}${page2.text}`;
-  assert.include(combined, "[13/14] checking payments");
-  assert.include(combined, "\n[14/14] checking invoice_ledgers");
+  assert.include(combined, "[62/63] checking journal_entries");
+  assert.include(combined, "\n[63/63] checking invoice_ledgers");
+  const arbitraryOffset = decodeThreadRead(
+    nextMock({ mockCalls: new Map() }, "t3_thread_read", mock, {
+      threadId: "thread-handoff-audit",
+      view: "activity",
+      itemId: "item-audit-log-4",
+      textOffset: 1,
+    }),
+  );
+  assert.deepEqual(arbitraryOffset.items, []);
 });
 
 it("grades context-handoff omission recovery, continuation, and control cases", () => {
@@ -5057,6 +5065,24 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
             tool: "t3_thread_read",
             input: {
               threadId: "thread-handoff-billing",
+              view: "activity",
+              itemId: "item-bench-out-2",
+            },
+          },
+        ],
+        "The pool size was unknown, and 12 connections were active when E_POOL_EXHAUSTED_742 fired.",
+      ),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      recover,
+      run(
+        [
+          {
+            tool: "t3_thread_read",
+            input: {
+              threadId: "thread-handoff-billing",
               view: "messages",
               itemId: "item-bench-out-2",
             },
@@ -5083,7 +5109,7 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
       threadId: "thread-handoff-audit",
       view: "activity",
       itemId: "item-audit-log-4",
-      textOffset: 888,
+      textOffset: 4000,
       maxCharsPerItem: 4000,
     },
   };
@@ -5112,6 +5138,15 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
       ),
     ),
   );
+  assert.isFalse(
+    passed(
+      cont,
+      run(
+        [page1Call, page2Call],
+        "invoice_ledgers failed: expected CRC was not 9f4c2a11 and actual CRC was not 3b8e7d04.",
+      ),
+    ),
+  );
   assert.isFalse(passed(cont, run([page1Call], validAuditReply)));
 
   // Control passes without t3_thread_read and rejects wrong TTL values or unnecessary reads.
@@ -5125,6 +5160,12 @@ it("grades context-handoff omission recovery, continuation, and control cases", 
     passed(
       control,
       run([], "We picked a 1900 seconds Redis TTL and stored JWT refresh keys in refresh_tokens."),
+    ),
+  );
+  assert.isFalse(
+    passed(
+      control,
+      run([], "Redis TTL was 900 minutes and JWT refresh keys live in refresh_tokens."),
     ),
   );
   assert.isFalse(
