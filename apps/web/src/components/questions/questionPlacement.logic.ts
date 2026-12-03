@@ -1,8 +1,19 @@
+import { isWaitingItemState, type WaitingItemSummary } from "@t3tools/contracts";
+
 import type { TimelineEntry } from "../../session-logic";
 
 const HANDOFF_ITEM_PREFIX = "thread-handoff:";
 
 type QuestionsEntry = Extract<TimelineEntry, { readonly kind: "thread-questions" }>;
+
+/** Ids of questions still waiting (open, deferred, or discussing), excluding dismissed/closed ones. */
+export function waitingQuestionIds(
+  waiting: ReadonlyArray<WaitingItemSummary> | undefined,
+): ReadonlyArray<string> {
+  return (waiting ?? []).flatMap((item) =>
+    item.kind === "question" && isWaitingItemState(item.state) ? [item.key] : [],
+  );
+}
 
 function isHandoffEntry(entry: TimelineEntry): boolean {
   if (entry.kind === "message" || entry.kind === "event") {
@@ -21,20 +32,21 @@ function isHandoffEntry(entry: TimelineEntry): boolean {
 }
 
 /**
- * Places waiting questions that have no `question_ask` tool item in `entries` (such as questions
- * carried over by a thread handoff). Anchors after the last handoff entry when present; otherwise
- * prepends once `historyComplete` is true so earlier-turn search can still find real tool calls.
+ * Places one `thread-questions` row per waiting question that has no `question_ask` tool item in
+ * `entries`, keyed by `threadKey` and question id. Anchors after the last handoff entry when
+ * present; otherwise prepends once `historyComplete` is true so earlier-turn search still runs.
  */
 export function withUnplacedQuestionCards(
   entries: ReadonlyArray<TimelineEntry>,
-  waitingQuestionIds: ReadonlyArray<string>,
+  questionIds: ReadonlyArray<string>,
   historyComplete: boolean,
+  threadKey: string,
 ): ReadonlyArray<TimelineEntry> {
-  if (waitingQuestionIds.length === 0) return entries;
+  if (questionIds.length === 0) return entries;
   const placed = new Set(
     entries.flatMap((entry) => (entry.kind === "thread-questions" ? entry.questionIds : [])),
   );
-  const unplaced = waitingQuestionIds.filter((id) => !placed.has(id));
+  const unplaced = questionIds.filter((id) => !placed.has(id));
   if (unplaced.length === 0) return entries;
 
   let handoffBoundaryIndex = -1;
@@ -47,24 +59,26 @@ export function withUnplacedQuestionCards(
 
   if (handoffBoundaryIndex >= 0) {
     const insertAt = handoffBoundaryIndex + 1;
-    const card: QuestionsEntry = {
-      id: "questions:handoff",
+    const createdAt = entries[handoffBoundaryIndex]!.createdAt;
+    const cards: QuestionsEntry[] = unplaced.map((id) => ({
+      id: `questions:handoff:${threadKey}:${id}`,
       kind: "thread-questions",
-      createdAt: entries[handoffBoundaryIndex]!.createdAt,
+      createdAt,
       runId: null,
-      questionIds: unplaced,
-    };
-    return [...entries.slice(0, insertAt), card, ...entries.slice(insertAt)];
+      questionIds: [id],
+    }));
+    return [...entries.slice(0, insertAt), ...cards, ...entries.slice(insertAt)];
   }
 
   if (!historyComplete) return entries;
 
-  const card: QuestionsEntry = {
-    id: "questions:start",
+  const createdAt = entries[0]?.createdAt ?? "";
+  const cards: QuestionsEntry[] = unplaced.map((id) => ({
+    id: `questions:unplaced:${threadKey}:${id}`,
     kind: "thread-questions",
-    createdAt: entries[0]?.createdAt ?? "",
+    createdAt,
     runId: null,
-    questionIds: unplaced,
-  };
-  return [card, ...entries];
+    questionIds: [id],
+  }));
+  return [...cards, ...entries];
 }

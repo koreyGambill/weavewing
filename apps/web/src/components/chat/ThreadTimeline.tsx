@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { RunId, ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
@@ -93,8 +94,13 @@ export function ThreadTimeline({
   const waitingTaskRefs = useThreadWaitingTaskRefs(threadDetailRef);
   const waitingQuestionIds = useThreadWaitingQuestionIds(threadDetailRef);
   const withQuestions =
-    entriesInput.waitingCards === true && waitingQuestionIds !== ""
-      ? withUnplacedQuestionCards(plainEntries, waitingQuestionIds.split(","), historyComplete)
+    entriesInput.waitingCards === true && threadDetailRef !== null && waitingQuestionIds !== ""
+      ? withUnplacedQuestionCards(
+          plainEntries,
+          waitingQuestionIds.split(","),
+          historyComplete,
+          scopedThreadKey(threadDetailRef),
+        )
       : plainEntries;
   const withTasks =
     entriesInput.waitingCards === true && waitingTaskRefs !== ""

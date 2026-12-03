@@ -31,6 +31,7 @@ import type {
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { waitingQuestionIds } from "../components/questions/questionPlacement.logic";
 import {
   selectLinkableMessages,
   type LinkableMessage,
@@ -328,10 +329,7 @@ export function useThreadWaitingTaskRefs(ref: ScopedThreadRef | null): string {
 export function useThreadWaitingQuestionIds(ref: ScopedThreadRef | null): string {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
-    (shell) =>
-      (shell?.waiting ?? [])
-        .flatMap((item) => (item.kind === "question" ? [item.key] : []))
-        .join(","),
+    (shell) => waitingQuestionIds(shell?.waiting).join(","),
   );
 }
 

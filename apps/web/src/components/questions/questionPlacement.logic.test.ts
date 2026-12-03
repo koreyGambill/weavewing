@@ -1,10 +1,12 @@
+import type { WaitingItemSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
-import { withUnplacedQuestionCards } from "./questionPlacement.logic";
+import { waitingQuestionIds, withUnplacedQuestionCards } from "./questionPlacement.logic";
 
 const CREATED_AT = "2026-11-25T10:00:00.000Z";
 const LATER_AT = "2026-11-25T10:05:00.000Z";
+const THREAD_KEY = "env-1:t1";
 
 const questions = (id: string, questionIds: ReadonlyArray<string>) =>
   ({
@@ -32,6 +34,36 @@ const handoffNotice = (threadId: string, createdAt = CREATED_AT) =>
     projectedItem: { item: { id: `thread-handoff:notice:${threadId}` } },
   }) as unknown as TimelineEntry;
 
+const waitingItem = (
+  kind: WaitingItemSummary["kind"],
+  key: string,
+  state: WaitingItemSummary["state"],
+): WaitingItemSummary => ({
+  kind,
+  ref: key,
+  key,
+  title: key,
+  state,
+});
+
+describe("waitingQuestionIds", () => {
+  it("keeps open, deferred, and discussing questions and excludes dismissed/closed/non-questions", () => {
+    expect(
+      waitingQuestionIds([
+        waitingItem("question", "Q1", "open"),
+        waitingItem("question", "Q2", "deferred"),
+        waitingItem("question", "Q3", "discussing"),
+        waitingItem("question", "Q4", "dismissed"),
+        waitingItem("question", "Q5", "settled"),
+        waitingItem("question", "Q6", "replaced"),
+        waitingItem("task", "T1", "open"),
+        waitingItem("qa", "L1/C1", "open"),
+      ]),
+    ).toEqual(["Q1", "Q2", "Q3"]);
+    expect(waitingQuestionIds(undefined)).toEqual([]);
+  });
+});
+
 describe("withUnplacedQuestionCards", () => {
   it("places carried-over questions right after the handoff boundary", () => {
     const imported = message("t1:000000", "thread-handoff:turn-item:t1:000000", CREATED_AT);
@@ -39,11 +71,11 @@ describe("withUnplacedQuestionCards", () => {
     const localReply = message("local-1", "item-local-1", LATER_AT);
     const entries = [imported, notice, localReply];
 
-    expect(withUnplacedQuestionCards(entries, ["Q7"], true)).toEqual([
+    expect(withUnplacedQuestionCards(entries, ["Q7"], true, THREAD_KEY)).toEqual([
       imported,
       notice,
       {
-        id: "questions:handoff",
+        id: `questions:handoff:${THREAD_KEY}:Q7`,
         kind: "thread-questions",
         createdAt: CREATED_AT,
         runId: null,
@@ -53,20 +85,31 @@ describe("withUnplacedQuestionCards", () => {
     ]);
   });
 
-  it("places carried-over questions at the end when there are no local turns after handoff", () => {
+  it("emits one timeline row per carried-over question with thread-scoped ids", () => {
     const imported = message("t1:000000", "thread-handoff:turn-item:t1:000000", CREATED_AT);
     const entries = [imported];
 
-    expect(withUnplacedQuestionCards(entries, ["Q7", "Q8"], false)).toEqual([
+    expect(withUnplacedQuestionCards(entries, ["Q7", "Q8"], false, THREAD_KEY)).toEqual([
       imported,
       {
-        id: "questions:handoff",
+        id: `questions:handoff:${THREAD_KEY}:Q7`,
         kind: "thread-questions",
         createdAt: CREATED_AT,
         runId: null,
-        questionIds: ["Q7", "Q8"],
+        questionIds: ["Q7"],
+      },
+      {
+        id: `questions:handoff:${THREAD_KEY}:Q8`,
+        kind: "thread-questions",
+        createdAt: CREATED_AT,
+        runId: null,
+        questionIds: ["Q8"],
       },
     ]);
+
+    const otherThreadEntries = withUnplacedQuestionCards(entries, ["Q7"], false, "env-2:t2");
+    expect(otherThreadEntries[1]?.id).toBe("questions:handoff:env-2:t2:Q7");
+    expect(otherThreadEntries[1]?.id).not.toBe(`questions:handoff:${THREAD_KEY}:Q7`);
   });
 
   it("does not duplicate questions already placed by a local question_ask tool item", () => {
@@ -74,10 +117,10 @@ describe("withUnplacedQuestionCards", () => {
     const localAsk = questions("tool-ask-8", ["Q8"]);
     const entries = [imported, localAsk];
 
-    expect(withUnplacedQuestionCards(entries, ["Q7", "Q8"], true)).toEqual([
+    expect(withUnplacedQuestionCards(entries, ["Q7", "Q8"], true, THREAD_KEY)).toEqual([
       imported,
       {
-        id: "questions:handoff",
+        id: `questions:handoff:${THREAD_KEY}:Q7`,
         kind: "thread-questions",
         createdAt: CREATED_AT,
         runId: null,
@@ -87,17 +130,24 @@ describe("withUnplacedQuestionCards", () => {
     ]);
   });
 
-  it("places unplaced waiting questions at the start when history is complete without a handoff", () => {
+  it("places one unplaced row per waiting question at the start when history is complete without a handoff", () => {
     const local = message("local-1", "item-local-1", CREATED_AT);
     const entries = [local];
 
-    expect(withUnplacedQuestionCards(entries, ["Q7"], true)).toEqual([
+    expect(withUnplacedQuestionCards(entries, ["Q7", "Q8"], true, THREAD_KEY)).toEqual([
       {
-        id: "questions:start",
+        id: `questions:unplaced:${THREAD_KEY}:Q7`,
         kind: "thread-questions",
         createdAt: CREATED_AT,
         runId: null,
         questionIds: ["Q7"],
+      },
+      {
+        id: `questions:unplaced:${THREAD_KEY}:Q8`,
+        kind: "thread-questions",
+        createdAt: CREATED_AT,
+        runId: null,
+        questionIds: ["Q8"],
       },
       local,
     ]);
@@ -107,12 +157,12 @@ describe("withUnplacedQuestionCards", () => {
     const local = message("local-1", "item-local-1", CREATED_AT);
     const entries = [local];
 
-    expect(withUnplacedQuestionCards(entries, ["Q7"], false)).toBe(entries);
+    expect(withUnplacedQuestionCards(entries, ["Q7"], false, THREAD_KEY)).toBe(entries);
   });
 
   it("returns entries unchanged when nothing is unplaced", () => {
     const entries = [questions("tool-ask-1", ["Q1"])];
-    expect(withUnplacedQuestionCards(entries, ["Q1"], true)).toBe(entries);
-    expect(withUnplacedQuestionCards(entries, [], true)).toBe(entries);
+    expect(withUnplacedQuestionCards(entries, ["Q1"], true, THREAD_KEY)).toBe(entries);
+    expect(withUnplacedQuestionCards(entries, [], true, THREAD_KEY)).toBe(entries);
   });
 });
