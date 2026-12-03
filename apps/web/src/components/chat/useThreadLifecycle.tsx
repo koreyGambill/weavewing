@@ -535,18 +535,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
   const childThreadInputs = useChildThreadInputs(activeThreadRef);
-  const childApprovalTitles = new Map<string, string>();
-  for (const child of childThreadInputs) {
-    if ((!child.hasPendingApprovals && !child.discussingApproval) || !child.title.endsWith("...")) {
-      continue;
-    }
-    const childRef = scopeThreadRef(child.environmentId, child.id);
-    const task = findSubagent(input.projection, environmentId, childRef);
-    const title = task?.title?.trim() || task?.remoteChild?.title?.trim();
-    if (title?.startsWith(child.title.slice(0, -3)) && title.length > child.title.length) {
-      childApprovalTitles.set(scopedThreadKey(childRef), title);
-    }
-  }
+  const childApprovalTitles = useAtomValue(childApprovalTitlesAtom(childThreadInputs));
   const childInputNow = childInputNowItem({
     childThreadInputs,
     childApprovalTitles,
@@ -792,6 +781,39 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     threadStatusLine,
   };
 }
+
+const childApprovalTitlesAtom = Atom.family((children: ReadonlyArray<EnvironmentThreadShell>) =>
+  Atom.make((get) => {
+    const titles = new Map<string, string>();
+    for (const child of children) {
+      if (
+        (!child.hasPendingApprovals && !child.discussingApproval) ||
+        !child.title.endsWith("...")
+      ) {
+        continue;
+      }
+      const parent =
+        child.lineage.relationshipToParent === "subagent" && child.lineage.parentThreadId !== null
+          ? scopeThreadRef(child.environmentId, child.lineage.parentThreadId)
+          : child.delegatedFrom;
+      if (!parent) continue;
+
+      const projection = get(environmentThreadDetails.quietThreadAtom(parent))?.projection ?? null;
+      const childRef = scopeThreadRef(child.environmentId, child.id);
+      const task = findSubagent(projection, parent.environmentId, childRef);
+      if (!task) continue;
+
+      const prefix = child.title.slice(0, -3);
+      const title = [task.title, task.remoteChild?.title, task.prompt]
+        .map((candidate) => candidate?.trim())
+        .find(
+          (candidate) => candidate?.startsWith(prefix) && candidate.length > child.title.length,
+        );
+      if (title) titles.set(scopedThreadKey(childRef), title);
+    }
+    return titles;
+  }),
+);
 
 function findSubagent(
   projection: ThreadLifecycleInput["projection"],

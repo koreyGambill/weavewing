@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import { Atom } from "effect/reactivity";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, NodeId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
@@ -39,6 +40,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { environmentThreadDetails } from "../../state/threads";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -99,13 +101,19 @@ it.each([
   );
 });
 
-it.each([false, true])(
-  "recovers the full approval title from the parent task (remote: %s)",
-  async (remote) => {
+it.each([
+  { remote: false, nested: false, explicit: true },
+  { remote: true, nested: false, explicit: true },
+  { remote: false, nested: false, explicit: false },
+  { remote: true, nested: true, explicit: true },
+])(
+  "recovers the full approval title (remote: $remote, nested: $nested, explicit: $explicit)",
+  async ({ remote, nested, explicit }) => {
     setup();
     const parent = threadInput("parent", "main");
     const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
     const childId = ThreadId.make("child");
+    const taskParent = nested ? threadInput("intermediate", "main") : parent;
     const fullTitle =
       "Check whether concurrent archive readers get every entry, including the last file in each manifest";
     state.childThreadInputs = [
@@ -114,7 +122,10 @@ it.each([false, true])(
         environmentId: childEnvironmentId,
         title: fullTitle.slice(0, 69) + "...",
         hasPendingApprovals: true,
-        lineage: { sideChat: false },
+        lineage: remote
+          ? { parentThreadId: null }
+          : { parentThreadId: taskParent.activeThreadId, relationshipToParent: "subagent" },
+        delegatedFrom: remote ? { ...taskParent.activeThreadRef, title: "Parent" } : null,
       } as EnvironmentThreadShell,
     ];
     const baseProjection = makeThreadProjectionFixture();
@@ -123,7 +134,7 @@ it.each([false, true])(
       subagents: [
         {
           id: NodeId.make("task"),
-          threadId: parent.activeThreadId,
+          threadId: taskParent.activeThreadId,
           runId: null,
           parentNodeId: NodeId.make("parent"),
           origin: "app_owned",
@@ -131,7 +142,7 @@ it.each([false, true])(
           driver: ProviderDriverKind.make("codex"),
           providerInstanceId: baseProjection.thread.providerInstanceId,
           providerThreadId: null,
-          title: fullTitle,
+          title: explicit ? fullTitle : null,
           childThreadId: remote ? null : childId,
           ...(remote
             ? {
@@ -143,7 +154,7 @@ it.each([false, true])(
               }
             : {}),
           nativeTaskRef: null,
-          prompt: "Check how the archive handles concurrent readers.",
+          prompt: explicit ? "Check how the archive handles concurrent readers." : fullTitle,
           model: null,
           status: "waiting",
           result: null,
@@ -153,13 +164,21 @@ it.each([false, true])(
         },
       ],
     } satisfies NonNullable<Parameters<typeof useThreadLifecycle>[0]["projection"]>;
+    const parentKey = taskParent.activeThreadKey;
+    const parentDetail = Atom.make({ environmentId, projection });
+    const emptyDetail = Atom.make(null);
+    using _parentDetail = vi
+      .spyOn(environmentThreadDetails, "quietThreadAtom")
+      .mockImplementation((ref) =>
+        scopedThreadKey(ref) === parentKey ? parentDetail : emptyDetail,
+      );
     await using screen = await render(
       <RestoreBranchHarness
         thread={parent}
         currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
-        projection={projection}
+        projection={nested ? baseProjection : projection}
       />,
       { router: "/environment:test/parent" },
     );
