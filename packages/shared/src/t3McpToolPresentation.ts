@@ -405,7 +405,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
 
 function normalizeT3McpToolLabel(value: string): string {
-  return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+  const withoutSuffix = value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+  // Antigravity ACP prefixes native MCP tool titles with "Run " or "Running "; only strip
+  // before a known MCP/T3 server prefix so arbitrary shell titles like "Run tests" stay untouched.
+  return withoutSuffix.replace(/^(?:Run|Running)\s+(?=(?:mcp[-_]{1,2}|t3[-_ ]?code))/i, "");
 }
 
 // Timelines resolve every work row's tool name on each update; names repeat across updates.

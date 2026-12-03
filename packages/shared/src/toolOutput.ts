@@ -27,12 +27,19 @@ const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
 const QUESTION_ASK_TOOL_NAME = "question_ask";
-const TRACKED_ANSWER_TOOL = /^(?:(?:mcp__)?t3[-_]?code(?:[-_]direct)?(?:__|[.:/_]))?answer_give$/i;
+const T3_TOOL_PREFIX =
+  "(?:(?:(?:Run|Running)\\s+)?(?:mcp[-_]{1,2})?t3[-_ ]?code(?:[-_ ]direct)?(?:__|[-_.:/ ]|\\s*·\\s*))?";
+const T3_TOOL_SUFFIX = "(?:\\s+(?:complete|completed))?";
+const TRACKED_ANSWER_TOOL = new RegExp(`^${T3_TOOL_PREFIX}answer_give${T3_TOOL_SUFFIX}$`, "i");
 // Review tools have no presentation entry, so the T3 server prefix is matched here.
-const EVIDENCE_RECORD_TOOL =
-  /^(?:(?:mcp__)?t3[-_]?code(?:[-_]direct)?(?:__|[.:/_]))?evidence_record$/i;
-const LIST_WRITE_TOOL =
-  /^(?:(?:mcp__)?t3[-_]?code(?:[-_]direct)?(?:__|[.:/_]))?list_(?:update|rewrite)$/i;
+const EVIDENCE_RECORD_TOOL = new RegExp(`^${T3_TOOL_PREFIX}evidence_record${T3_TOOL_SUFFIX}$`, "i");
+const LIST_WRITE_TOOL = new RegExp(
+  `^${T3_TOOL_PREFIX}list_(?:update|rewrite)${T3_TOOL_SUFFIX}$`,
+  "i",
+);
+// Antigravity prepends timestamp and command headers before native MCP and acp-mcp-call JSON results.
+const ANTIGRAVITY_RESULT_HEADER =
+  /^(?:Created At:[^\n]*\r?\n)(?:Completed At:[^\n]*\r?\n)?(?:Command exited with code 0\.?\r?\n)?(?:\r?\n)*(?:Command output:\r?\n)?/;
 const EVIDENCE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const MAX_CONTENT_BLOCKS = 32;
 const MAX_ENVELOPE_DEPTH = 4;
@@ -80,27 +87,43 @@ interface CompactToolOutput {
   filedTasks?: string[];
 }
 
+function parseResultJson(
+  value: string,
+  budget: ResultReadBudget,
+): { readonly parsed: unknown } | undefined {
+  if (value.length > budget.remainingBytes) {
+    budget.exceeded = true;
+    return undefined;
+  }
+  const bytes = encoder.encode(value).byteLength;
+  if (bytes > budget.remainingBytes) {
+    budget.exceeded = true;
+    return undefined;
+  }
+  budget.remainingBytes -= bytes;
+  try {
+    return { parsed: JSON.parse(value) };
+  } catch {
+    const header = ANTIGRAVITY_RESULT_HEADER.exec(value);
+    if (!header) return undefined;
+    const body = value.slice(header[0].length).trim();
+    if (!body) return undefined;
+    try {
+      return { parsed: JSON.parse(body) };
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
   if (depth > MAX_ENVELOPE_DEPTH || budget.remainingNodes-- <= 0) {
     budget.exceeded = true;
     return { failed: false };
   }
   if (typeof value === "string") {
-    if (value.length > budget.remainingBytes) {
-      budget.exceeded = true;
-      return { failed: false };
-    }
-    const bytes = encoder.encode(value).byteLength;
-    if (bytes > budget.remainingBytes) {
-      budget.exceeded = true;
-      return { failed: false };
-    }
-    budget.remainingBytes -= bytes;
-    try {
-      return readResult(JSON.parse(value), budget, depth + 1);
-    } catch {
-      return { failed: false };
-    }
+    const result = parseResultJson(value, budget);
+    return result === undefined ? { failed: false } : readResult(result.parsed, budget, depth + 1);
   }
   if (Array.isArray(value)) {
     if (value.length > MAX_CONTENT_BLOCKS) {
@@ -132,6 +155,16 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   if (content !== undefined) {
     const nested = readResult(content, budget, depth + 1);
     return { ...nested, failed: failed || nested.failed };
+  }
+  if (typeof value.output === "string") {
+    const parsedOutput = parseResultJson(value.output, budget);
+    if (parsedOutput !== undefined) {
+      const nested = readResult(parsedOutput.parsed, budget, depth + 1);
+      if (nested.data !== undefined) {
+        return { ...nested, failed: failed || nested.failed };
+      }
+      return { data: value, failed: failed || nested.failed };
+    }
   }
   return { data: value, failed };
 }
@@ -413,7 +446,7 @@ export function questionIdsFromToolItem(item: {
   readonly output?: unknown;
 }): ReadonlyArray<string> {
   if (resolveT3McpToolId(item.toolName) !== QUESTION_ASK_TOOL_NAME) return [];
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? [] : (output?.questionIds ?? []);
 }
 

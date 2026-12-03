@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   T3_MCP_TOOL_NAMES,
+  resolveT3McpMessageTool,
   resolveT3McpSummaryAction,
   resolveT3McpToolDefinition,
+  resolveT3McpToolId,
   resolveT3McpToolPresentation,
 } from "./t3McpToolPresentation.ts";
 
@@ -38,6 +40,24 @@ describe("resolveT3McpToolPresentation", () => {
       resolveT3McpToolPresentation("t3-code-thread_opencode2-adapter_delegate_task")?.displayName,
     ).toBe("Delegate a child task");
     expect(resolveT3McpToolPresentation("t3-code-thread_opencode2-adapter_not_a_tool")).toBeNull();
+  });
+
+  it("strips Antigravity's leading Run/Running prefix only for known MCP/T3 prefixes", () => {
+    expect(resolveT3McpToolId("Run mcp_t3-code_question_ask")).toBe("question_ask");
+    expect(resolveT3McpToolId("Running mcp_t3-code_question_ask")).toBe("question_ask");
+    expect(resolveT3McpToolId("Run mcp_t3-code_delegate_task completed")).toBe("delegate_task");
+    expect(resolveT3McpToolId("Run mcp__t3-code__html_render")).toBe("html_render");
+    expect(resolveT3McpToolId("Run t3-code.question_ask")).toBe("question_ask");
+    expect(resolveT3McpMessageTool("Run mcp_t3-code_delegate_task")).toBe("delegate_task");
+    expect(resolveT3McpToolPresentation("Run mcp_t3-code_question_ask")?.displayName).toBe(
+      "Ask questions",
+    );
+    // Arbitrary shell commands or non-T3 servers must not be misclassified.
+    expect(resolveT3McpToolId("Run tests")).toBeNull();
+    expect(resolveT3McpToolId("Run question_ask")).toBeNull();
+    expect(resolveT3McpToolId("Run delegate_task")).toBeNull();
+    expect(resolveT3McpToolId("Run mcp__another-server__question_ask")).toBeNull();
+    expect(resolveT3McpToolId("Run mcp_another-server_question_ask")).toBeNull();
   });
 });
 

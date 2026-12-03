@@ -1626,6 +1626,37 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
+  it("recognizes Antigravity native Run mcp_t3-code_* titles without claiming shell Run commands", () => {
+    for (const [title, tool] of [
+      ["Run mcp_t3-code_question_ask", "question_ask"],
+      ["Run mcp_t3-code_delegate_task", "delegate_task"],
+      ["Running mcp_t3-code_html_render", "html_render"],
+    ] as const) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: `ag-${tool}`,
+        kind: "other",
+        title,
+        status: "in_progress",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
+        server: "t3-code",
+        tool,
+      });
+    }
+
+    for (const title of ["Run tests", "Run question_ask", "Run mcp_other_question_ask"]) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: `ag-ignore-${title}`,
+        kind: "other",
+        title,
+        status: "in_progress",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toBeUndefined();
+    }
+  });
+
   it("leaves ordinary execute calls unidentified", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",

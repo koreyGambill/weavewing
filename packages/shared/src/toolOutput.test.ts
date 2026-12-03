@@ -104,6 +104,98 @@ describe("compactDynamicToolOutput", () => {
     ).toEqual(many.slice(0, 100));
   });
 
+  it("extracts cards from Antigravity native Run mcp_t3-code_* and acp-mcp-call outputs", () => {
+    const nativeQuestionOutput =
+      'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"ids":["Q1"]}';
+    expect(compactDynamicToolOutput(nativeQuestionOutput, "Run mcp_t3-code_question_ask")).toEqual({
+      questionIds: ["Q1"],
+    });
+    expect(
+      questionIdsFromToolItem({
+        toolName: "Run mcp_t3-code_question_ask",
+        output: nativeQuestionOutput,
+      }),
+    ).toEqual(["Q1"]);
+
+    const fallbackQuestionOutput = {
+      output:
+        'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\nCommand exited with code 0.\n\nCommand output:\n{"content":[],"structuredContent":{"ids":["Q21"]}}',
+    };
+    expect(compactDynamicToolOutput(fallbackQuestionOutput, "t3-code.question_ask")).toEqual({
+      questionIds: ["Q21"],
+    });
+    expect(
+      questionIdsFromToolItem({
+        toolName: "t3-code.question_ask",
+        output: fallbackQuestionOutput,
+      }),
+    ).toEqual(["Q21"]);
+
+    const fallbackNoExitLine = {
+      output:
+        'Created At: 2026-12-03T06:00:00-07:00\nCommand output:\n{"content":[{"type":"text","text":"{\\"ids\\":[\\"Q22\\"]}"}]}',
+    };
+    expect(
+      questionIdsFromToolItem({
+        toolName: "t3-code.question_ask",
+        output: fallbackNoExitLine,
+      }),
+    ).toEqual(["Q22"]);
+
+    // A non-zero exit code command must not have its JSON extracted as a successful result.
+    expect(
+      compactDynamicToolOutput(
+        {
+          output:
+            'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\nCommand exited with code 1.\n\nCommand output:\n{"ids":["Q99"]}',
+        },
+        "t3-code.question_ask",
+      ),
+    ).toBeUndefined();
+
+    // Antigravity native prefixes for list_update, list_rewrite, answer_give, evidence_record.
+    expect(
+      filedTasksFromToolItem({
+        toolName: "Run mcp_t3-code_list_update",
+        output:
+          'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"filedTasks":["T7"]}',
+      }),
+    ).toEqual(["T7"]);
+    expect(
+      filedTasksFromToolItem({
+        toolName: "Run mcp_t3-code_list_rewrite",
+        output: { filedTasks: ["T8"] },
+      }),
+    ).toEqual(["T8"]);
+    expect(
+      trackedAnswerFromToolItem({
+        toolName: "Run mcp_t3-code_answer_give",
+        status: "completed",
+        output:
+          'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"id":"A4","answer":1,"state":"answered"}',
+      }),
+    ).toEqual({ id: "A4", n: 1 });
+    expect(
+      evidenceLandingIdFromToolItem({
+        toolName: "Run mcp_t3-code_evidence_record",
+        output:
+          'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"landingId":"2026-12-03-antigravity"}',
+      }),
+    ).toBe("2026-12-03-antigravity");
+
+    // Bare "Run <tool>" without a T3 MCP prefix must not match.
+    expect(
+      filedTasksFromToolItem({ toolName: "Run list_update", output: { filedTasks: ["T9"] } }),
+    ).toEqual([]);
+    expect(
+      trackedAnswerFromToolItem({
+        toolName: "Run answer_give",
+        status: "completed",
+        output: { id: "A5", answer: 1 },
+      }),
+    ).toBeUndefined();
+  });
+
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {
     const output = {
       thread: { threadId: "thread-1", messages: ["Private message"] },

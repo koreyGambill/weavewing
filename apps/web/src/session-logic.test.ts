@@ -1489,6 +1489,40 @@ describe("HTML renders in the timeline", () => {
     expect(turn(ask, false).some((entry) => entry.kind === "thread-questions")).toBe(false);
   });
 
+  it("renders inline question cards for Antigravity Run mcp_t3-code_question_ask and acp-mcp-call items", () => {
+    const nativeAsk: OrchestrationV2TurnItem = {
+      ...base("ag-native", 2),
+      type: "dynamic_tool",
+      toolName: "Run mcp_t3-code_question_ask",
+      input: { questions: [{ prompt: "Ship?" }] },
+      output:
+        'Created At: 2026-12-03T06:00:00-07:00\nCompleted At: 2026-12-03T06:00:01-07:00\n{"ids":["Q1"]}',
+    };
+    expect(turn(nativeAsk, true).find((entry) => entry.kind === "thread-questions")).toMatchObject({
+      id: "ag-native",
+      runId,
+      questionIds: ["Q1"],
+    });
+
+    const fallbackAsk: OrchestrationV2TurnItem = {
+      ...base("ag-fallback", 2),
+      type: "dynamic_tool",
+      toolName: "t3-code.question_ask",
+      input: { questions: [{ prompt: "Ship?" }] },
+      output: {
+        output:
+          'Created At: 2026-12-03T06:00:00-07:00\nCommand output:\n{"content":[],"structuredContent":{"ids":["Q21"]}}',
+      },
+    };
+    expect(
+      turn(fallbackAsk, true).find((entry) => entry.kind === "thread-questions"),
+    ).toMatchObject({
+      id: "ag-fallback",
+      runId,
+      questionIds: ["Q21"],
+    });
+  });
+
   it("keeps the held tool entry until the complete tracked answer can render", () => {
     const answer: OrchestrationV2TurnItem = {
       ...base("render", 2),
