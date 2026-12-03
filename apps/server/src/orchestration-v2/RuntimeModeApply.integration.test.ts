@@ -93,6 +93,7 @@ interface RestartAdapterState {
     readonly release: Deferred.Deferred<void>;
   };
   readonly onInterruptTurn?: Deferred.Deferred<ProviderTurnId>;
+  readonly holdInterruptTurn?: Deferred.Deferred<void>;
 }
 
 function makeRestartAdapter(
@@ -308,6 +309,10 @@ function makeRestartAdapter(
               const onInterruptTurn = (yield* Ref.get(state)).onInterruptTurn;
               if (onInterruptTurn !== undefined) {
                 yield* Deferred.succeed(onInterruptTurn, interruptInput.providerTurnId);
+              }
+              const holdInterruptTurn = (yield* Ref.get(state)).holdInterruptTurn;
+              if (holdInterruptTurn !== undefined) {
+                yield* Deferred.await(holdInterruptTurn);
               }
               const active = (yield* Ref.get(state)).activeTurn;
               if (active !== null) {
@@ -913,7 +918,8 @@ it.live(
         "stop-queue-cancel-pending-req",
         stopAndQueueCapabilities,
       );
-      const [beforeDrain, respondFailure] = yield* Effect.gen(function* () {
+      const releaseInterrupt = yield* Deferred.make<void>();
+      const [applyEvents, beforeDrain, respondFailure] = yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         yield* scenario.create;
@@ -950,8 +956,18 @@ it.live(
             },
           ],
         });
-        // Apply commits the downgrade and queues the interrupt; do not drain the provider interrupt yet.
-        yield* scenario.applyMode("approval-required");
+        yield* Ref.update(scenario.state, (current) => ({
+          ...current,
+          holdInterruptTurn: releaseInterrupt,
+        }));
+        // Dispatch Apply directly without draining while the provider interrupt is held so
+        // settlement cannot cancel the pending request before these assertions run.
+        const applied = yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.apply",
+          commandId: CommandId.make("command:stop-queue-cancel-pending-req:apply"),
+          threadId: running.thread.id,
+          runtimeMode: "approval-required",
+        });
         const immediatelyAfter = yield* scenario.projection;
         const respondError = yield* Effect.flip(
           orchestrator.dispatch({
@@ -962,9 +978,19 @@ it.live(
             decision: "accept",
           }),
         );
-        return [immediatelyAfter, respondError] as const;
-      }).pipe(Effect.provide(scenario.layer));
+        return [applied.storedEvents, immediatelyAfter, respondError] as const;
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releaseInterrupt, undefined)),
+        Effect.provide(scenario.layer),
+      );
 
+      assert.equal(beforeDrain.runs[0]?.status, "running");
+      assert.isTrue(
+        applyEvents.some(
+          ({ event }) =>
+            event.type === "runtime-request.updated" && event.payload.status === "cancelled",
+        ),
+      );
       assert.equal(beforeDrain.runtimeRequests[0]?.status, "cancelled");
       assert.equal(respondFailure._tag, "OrchestratorDispatchError");
     }),
