@@ -6426,8 +6426,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
-    // A runtime mode change keeps its session so a running turn finishes; the next turn start
-    // reopens a session that cannot switch modes in place.
+    // A runtime mode change lets ProviderSessionManager reopen an incompatible session on the next
+    // turn start; running turns are restarted by the runtime-mode command path.
     if (liveSessions.length > 0 && command.type !== "thread.runtime-mode.set") {
       yield* Effect.forEach(
         liveSessions,
@@ -7593,6 +7593,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | "subagents"
       | "attempts"
       | "nodes"
+      | "runtimeRequests"
       | "thread"
       | "turnItems"
     >;

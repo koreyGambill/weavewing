@@ -96,6 +96,18 @@ vi.mock("./server", async () => {
 
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 
+vi.mock("./shell", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const Option = await import("effect/Option");
+  return {
+    environmentShell: {
+      stateValueAtom: () => Atom.make(() => ({ snapshot: Option.none() })),
+    },
+  };
+});
+
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
+
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
