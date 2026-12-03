@@ -22,6 +22,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   contextUsageForHandoff,
@@ -1761,6 +1762,56 @@ describe("handoff delivery", () => {
         assert.equal(summaryOccupancy, historyCost([], legacySummaryEnvelope));
         assert.equal(coverageOccupancy, historyCost([], legacyCoverageOnlyRecord.summaryText));
       }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect("propagates isActive read failures instead of silently returning empty context", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const sample = longThread.slice(0, 3);
+      const prepared = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId: RunId.make("run:is-active-error"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        items: sample,
+        carry: { mode: "summary" },
+        createdAt: now,
+      });
+      let persisted = 0;
+      let injected = 0;
+      const result = yield* Effect.result(
+        deliverContextHandoffs({
+          handoffs: [prepared],
+          providerThread,
+          budget: 10_000,
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
+          alreadyDeliveredItemIds: new Set(),
+          summarize: () => Effect.succeed("## Summary\n\n- Kept work."),
+          isActive: () => Effect.fail("projection-read-failed" as const),
+          inject: () =>
+            Effect.sync(() => {
+              injected += 1;
+              return true;
+            }),
+          persist: () =>
+            Effect.sync(() => {
+              persisted += 1;
+            }),
+        }),
+      );
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) {
+        assert.equal(result.failure, "projection-read-failed");
+      }
+      assert.equal(injected, 0);
+      assert.equal(persisted, 0);
+    }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );
 });
 

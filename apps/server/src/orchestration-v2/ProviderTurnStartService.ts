@@ -2532,8 +2532,7 @@ export const layer: Layer.Layer<
               carry: hasOwnSwitchHandoff ? run.contextCarry : undefined,
               reportCarry: reportHandoffCarry,
               summarize: summarizeHandoff,
-              isActive: () =>
-                isCurrentAttemptInStatus("running").pipe(Effect.orElseSucceed(() => false)),
+              isActive: () => isCurrentAttemptInStatus("running"),
               ...(session.injectHistory === undefined
                 ? {}
                 : {

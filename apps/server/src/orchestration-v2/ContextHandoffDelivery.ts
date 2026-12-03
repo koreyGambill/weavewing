@@ -77,6 +77,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     PersistError = never,
     BudgetError = never,
     ReadError = never,
+    ActiveError = never,
   >(input: {
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     readonly providerThread: OrchestrationV2ProviderThread;
@@ -118,7 +119,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       readonly coveredItems: number;
     }) => Effect.Effect<string | null>;
     /** Checked after async summary generation so an interrupted run does not inject or overwrite. */
-    readonly isActive?: () => Effect.Effect<boolean>;
+    readonly isActive?: () => Effect.Effect<boolean, ActiveError>;
   }) {
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
     const inject = nativeThreadId === undefined ? undefined : input.inject;
