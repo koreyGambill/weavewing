@@ -135,6 +135,7 @@ import {
   taskRevealRef,
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadAnswerCard } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
@@ -1984,7 +1985,10 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
         if (!discuss) focusNearestComposer(from);
       }}
       onAsked={() => {
-        if (ask.about?.kind === "question") revealQuestionInChat(key, ask.about.ref);
+        if (ask.about?.kind === "question")
+          revealQuestionInChat(key, ask.about.ref, () =>
+            useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
+          );
         else if (ask.about?.kind === "qa") revealQaInChat(key, ask.about);
         else if (ask.about?.kind === "task")
           revealTaskInChat(key, ask.about.ref, () =>

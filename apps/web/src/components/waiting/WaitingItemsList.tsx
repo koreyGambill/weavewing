@@ -155,7 +155,10 @@ function WaitingItemRow({
   const Icon = WAITING_KIND_ICON[item.kind];
   const threadKey = scopedThreadKey(threadRef);
   const show = () => {
-    if (item.kind === "question") revealQuestionInChat(threadKey, item.key);
+    if (item.kind === "question")
+      revealQuestionInChat(threadKey, item.key, () =>
+        useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
+      );
     else if (item.kind === "qa") revealQaInChat(threadKey, item);
     else
       revealTaskInChat(threadKey, item.ref, () =>

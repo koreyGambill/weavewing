@@ -12,12 +12,14 @@ import {
 import { useThreadEvidence } from "../../state/evidence";
 import {
   useThreadHasSubagents,
+  useThreadWaitingQuestionIds,
   useThreadWaitingTaskRefs,
   useThreadWaitsOnQa,
 } from "../../state/entities";
 import { ThreadEvidenceContext } from "../evidence/ThreadEvidenceContext";
 import { placedLandingIds, timelineMayHoldQa, withLandingCards } from "../evidence/qaCard.logic";
 import { withQuestionDismissals } from "../questions/questionDismissals.logic";
+import { withUnplacedQuestionCards } from "../questions/questionPlacement.logic";
 import { withUnplacedTaskCards } from "../tasks/taskPlacement.logic";
 import { useMountedTrackedAnswerTimeline, useThreadTrackedAsks } from "../../state/threads";
 import { withUnplacedAnswerCards } from "../answers/answerPlacement.logic";
@@ -89,10 +91,15 @@ export function ThreadTimeline({
     placedLandingIds(plainEntries),
   );
   const waitingTaskRefs = useThreadWaitingTaskRefs(threadDetailRef);
+  const waitingQuestionIds = useThreadWaitingQuestionIds(threadDetailRef);
+  const withQuestions =
+    entriesInput.waitingCards === true && waitingQuestionIds !== ""
+      ? withUnplacedQuestionCards(plainEntries, waitingQuestionIds.split(","), historyComplete)
+      : plainEntries;
   const withTasks =
     entriesInput.waitingCards === true && waitingTaskRefs !== ""
-      ? withUnplacedTaskCards(plainEntries, waitingTaskRefs.split(","), historyComplete)
-      : plainEntries;
+      ? withUnplacedTaskCards(withQuestions, waitingTaskRefs.split(","), historyComplete)
+      : withQuestions;
   const withAnswers =
     trackedAsks === undefined ? withTasks : withUnplacedAnswerCards(withTasks, trackedAsks);
   const entries =

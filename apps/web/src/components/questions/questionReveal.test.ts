@@ -71,4 +71,42 @@ describe("revealQuestionInChat", () => {
     });
     add.mockRestore();
   });
+
+  it("opens Questions when no chat is open for the thread and a fallback is provided", () => {
+    const openQuestions = vi.fn();
+    revealQuestionInChat("env-1:q-closed", "Q7", openQuestions);
+    expect(openQuestions).toHaveBeenCalledOnce();
+    const late = vi.fn(() => true);
+    expect(servePendingQuestionReveal("env-1:q-closed", late)).toBe(false);
+    expect(late).not.toHaveBeenCalled();
+  });
+
+  it("opens Questions instead of showing a toast when the open chat has no card for the question", () => {
+    const add = vi.spyOn(toastManager, "add");
+    const openQuestions = vi.fn();
+    const unsubscribe = subscribeQuestionReveal("env-1:q-ported", () => false);
+    revealQuestionInChat("env-1:q-ported", "Q7", openQuestions);
+    unsubscribe();
+    expect(openQuestions).toHaveBeenCalledOnce();
+    expect(add).not.toHaveBeenCalled();
+    add.mockRestore();
+  });
+
+  it("opens Questions only once when a search ends without finding the question", () => {
+    const openQuestions = vi.fn();
+    let notFound: (() => void) | undefined;
+    const unsubscribe = subscribeQuestionReveal(
+      "env-1:q-search-fallback",
+      (_target, onNotFound) => {
+        notFound = onNotFound;
+        return true;
+      },
+    );
+    revealQuestionInChat("env-1:q-search-fallback", "Q7", openQuestions);
+    unsubscribe();
+    expect(openQuestions).not.toHaveBeenCalled();
+    notFound?.();
+    notFound?.();
+    expect(openQuestions).toHaveBeenCalledOnce();
+  });
 });

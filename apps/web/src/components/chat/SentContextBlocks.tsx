@@ -20,6 +20,7 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
 import { revealQuestionInChat } from "../questions/questionReveal";
 import {
@@ -212,7 +213,11 @@ function ShowQuestionButton({ questionId }: { questionId: string }) {
     <InlineButton
       tone="muted"
       className="ms-auto"
-      onClick={() => revealQuestionInChat(scopedThreadKey(threadRef), questionId)}
+      onClick={() =>
+        revealQuestionInChat(scopedThreadKey(threadRef), questionId, () =>
+          useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
+        )
+      }
     >
       Show question
     </InlineButton>

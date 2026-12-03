@@ -64,15 +64,30 @@ export function subscribeQuestionReveal(threadKey: string, listener: RevealListe
 
 export const threadQuestionElementId = (questionId: string) => `thread-question-${questionId}`;
 
-/** Scrolls the thread's chat to a question's card, or says it is not in the loaded chat. */
-export function revealQuestionInChat(threadKey: string, questionId: string) {
-  requestQuestionReveal(threadKey, questionId, () =>
-    toastManager.add({
-      type: "info",
-      title: `${questionId} is not in the loaded part of the chat`,
-      description: "Load earlier turns at the top of the chat, then try again.",
-    }),
-  );
+/**
+ * Scrolls the thread's chat to a question's card. When the chat cannot show the card (for example,
+ * a question carried over by a thread handoff whose asking turn is not in the timeline), runs
+ * `openQuestions` when provided instead of showing a toast; if no chat is open yet and
+ * `openQuestions` is provided, opens Questions immediately and leaves no request behind.
+ */
+export function revealQuestionInChat(
+  threadKey: string,
+  questionId: string,
+  openQuestions?: () => void,
+) {
+  const onNotFound =
+    openQuestions ??
+    (() =>
+      toastManager.add({
+        type: "info",
+        title: `${questionId} is not in the loaded part of the chat`,
+        description: "Load earlier turns at the top of the chat, then try again.",
+      }));
+  if (requestQuestionReveal(threadKey, questionId, onNotFound) !== "pending") return;
+  if (openQuestions !== undefined) {
+    pending.delete(threadKey);
+    openQuestions();
+  }
 }
 
 const QA_REVEAL_PREFIX = "qa:";

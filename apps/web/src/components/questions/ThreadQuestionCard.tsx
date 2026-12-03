@@ -71,6 +71,7 @@ import {
   transferHasImage,
   useQuestionNoteImages,
 } from "./questionNoteImages";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { revealQuestionInChat, threadQuestionElementId } from "./questionReveal";
 import {
   removeWaitingItemDiscuss,
@@ -257,7 +258,12 @@ export function ThreadQuestionCard({
       Reopen
     </HelpButton>
   ) : null;
-  const reveal = onReveal ?? ((id: string) => revealQuestionInChat(scopedThreadKey(threadRef), id));
+  const reveal =
+    onReveal ??
+    ((id: string) =>
+      revealQuestionInChat(scopedThreadKey(threadRef), id, () =>
+        useRightPanelStore.getState().open(threadRef, "questions", "tile-2"),
+      ));
   const nextReference = (
     <NextReferenceButton
       item={{ kind: "question", questionId: question.id }}
