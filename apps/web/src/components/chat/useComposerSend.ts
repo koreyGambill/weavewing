@@ -1612,7 +1612,11 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         turnStartSucceeded = true;
         if (runtimeModeChange !== undefined) {
-          releaseRuntimeModeChange(composerDraftTarget, runtimeModeChange);
+          releaseRuntimeModeChange(
+            composerDraftTarget,
+            runtimeModeChange,
+            startResult.value.sequence,
+          );
         }
         if (answerDraft) clearSentTrackedAnswer(composerDraftTarget, answerDraft);
         if (pendingTurn !== null) {

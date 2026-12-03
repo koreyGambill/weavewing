@@ -605,7 +605,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             },
           });
     if (result._tag === "Success" && runtimeModeChange !== undefined) {
-      releaseRuntimeModeChange(threadRef, runtimeModeChange);
+      releaseRuntimeModeChange(threadRef, runtimeModeChange, result.value.sequence);
     }
     if (result._tag === "Failure") {
       setOptimisticUserMessages((messages) =>

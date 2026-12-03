@@ -5,23 +5,35 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { useSyncExternalStore } from "react";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { appAtomRegistry } from "./atom-registry";
 import { readEnvironmentScope } from "./session";
+import { environmentShell } from "./shell";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import { releaseComposerDraftRuntimeMode } from "./use-composer-drafts";
 
 // Threads whose Apply is saving their pending access level; sends wait for it to settle first.
 const applyingByThreadKey = new Map<string, Promise<RuntimeMode | undefined>>();
-// Most recent committed mode from Apply/Send, used if the thread shell projection lags behind.
+// Most recent committed mode and receipt sequence from Apply/Send, used only while the shell
+// projection is still strictly behind that receipt sequence.
 const lastCommittedByThreadKey = new Map<
   string,
-  { readonly from: RuntimeMode | undefined; readonly to: RuntimeMode }
+  { readonly mode: RuntimeMode; readonly sequence: number | undefined }
 >();
 const applyingListeners = new Set<() => void>();
+
+function receiptSequence(value: unknown): number | undefined {
+  return typeof value === "object" &&
+    value !== null &&
+    "sequence" in value &&
+    typeof value.sequence === "number"
+    ? value.sequence
+    : undefined;
+}
 
 function readLiveThreadRuntimeMode(ref: {
   readonly environmentId: EnvironmentId;
@@ -32,9 +44,16 @@ function readLiveThreadRuntimeMode(ref: {
     : undefined;
 }
 
+function readLiveShellSequence(ref: { readonly environmentId: EnvironmentId }): number | undefined {
+  if (!environmentShell?.stateValueAtom) return undefined;
+  return Option.getOrUndefined(
+    appAtomRegistry.get(environmentShell.stateValueAtom(ref.environmentId)).snapshot,
+  )?.snapshotSequence;
+}
+
 /**
  * Resolves the thread's latest committed access level from the live shell and any recent local
- * Apply that has not yet echoed back through the projection.
+ * Apply/Send whose receipt sequence has not yet reached the shell projection.
  */
 export function resolveCommittedThreadRuntimeMode(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
@@ -42,17 +61,18 @@ export function resolveCommittedThreadRuntimeMode(
 ): RuntimeMode {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   const liveMode = readLiveThreadRuntimeMode(ref);
+  const liveSequence = readLiveShellSequence(ref);
   const lastCommitted = lastCommittedByThreadKey.get(threadKey);
   if (lastCommitted !== undefined) {
-    if (liveMode === lastCommitted.to) {
+    if (
+      liveSequence !== undefined &&
+      lastCommitted.sequence !== undefined &&
+      liveSequence >= lastCommitted.sequence
+    ) {
       lastCommittedByThreadKey.delete(threadKey);
-      return liveMode;
+      return liveMode ?? fallbackThreadRuntimeMode;
     }
-    if (liveMode === undefined || liveMode === lastCommitted.from) {
-      return lastCommitted.to;
-    }
-    lastCommittedByThreadKey.delete(threadKey);
-    return liveMode;
+    return lastCommitted.mode;
   }
   return liveMode ?? fallbackThreadRuntimeMode;
 }
@@ -60,11 +80,12 @@ export function resolveCommittedThreadRuntimeMode(
 export function recordCommittedThreadRuntimeMode(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   runtimeMode: RuntimeMode,
+  sequence?: number,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   lastCommittedByThreadKey.set(threadKey, {
-    from: readLiveThreadRuntimeMode(ref),
-    to: runtimeMode,
+    mode: runtimeMode,
+    sequence,
   });
 }
 
@@ -141,7 +162,7 @@ export function applyThreadRuntimeMode(
     { label: "apply access level", reportFailure: true, reportDefect: true },
   ).then((result): RuntimeMode | undefined => {
     if (result._tag === "Success") {
-      recordCommittedThreadRuntimeMode(ref, runtimeMode);
+      recordCommittedThreadRuntimeMode(ref, runtimeMode, receiptSequence(result.value));
       releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
       return runtimeMode;
     }

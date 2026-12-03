@@ -78,6 +78,7 @@ vi.mock("./workspace", async () => {
     },
   };
 });
+vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -464,14 +465,42 @@ describe("queued task operation access", () => {
     );
   });
 
-  it("restores a delayed runtimeModeChange when another device already changed the thread's mode", async () => {
+  it("forwards an explicit runtimeModeChange even when the cached shell already shows the target mode", async () => {
     setOperateGrant("secondary", true);
-    appAtomRegistry.set(state.threadShells, [{ ...state.thread, runtimeMode: "auto" }]);
+    // Shell cache lags behind an Apply of full-access and still shows approval-required.
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, runtimeMode: "approval-required" },
+    ]);
     await state.manager.enqueue(
       message({ runtimeModeChange: { from: "full-access", to: "approval-required" } }),
     );
     await runDrain();
-    expect(state.start).not.toHaveBeenCalled();
+    expect(state.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          runtimeModeChange: "approval-required",
+          expectedRuntimeMode: "full-access",
+        }),
+      }),
+    );
+  });
+
+  it("restores a delayed runtimeModeChange when the server rejects a mode conflict", async () => {
+    setOperateGrant("secondary", true);
+    state.start.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail({
+          _tag: "OrchestrationDispatchCommandError",
+          message:
+            "Another device changed this thread's access level while this message was queued.",
+        }),
+      ),
+    );
+    await state.manager.enqueue(
+      message({ runtimeModeChange: { from: "full-access", to: "approval-required" } }),
+    );
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });
 

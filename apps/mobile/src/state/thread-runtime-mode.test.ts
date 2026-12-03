@@ -1,9 +1,20 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ applyRuntimeMode: vi.fn(), alert: vi.fn() }));
+const state = vi.hoisted(() => ({
+  applyRuntimeMode: vi.fn(),
+  alert: vi.fn(),
+  liveRuntimeMode: null as
+    | "approval-required"
+    | "auto-accept-edits"
+    | "auto"
+    | "full-access"
+    | null,
+  liveSequence: null as number | null,
+}));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
@@ -11,10 +22,29 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     command(input),
 }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => true }));
+vi.mock("./shell", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentShell: {
+      stateValueAtom: () =>
+        Atom.make(() => ({
+          snapshot:
+            state.liveSequence === null
+              ? Option.none()
+              : Option.some({ snapshotSequence: state.liveSequence }),
+        })),
+    },
+  };
+});
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
+    environmentThreadShells: {
+      threadShellAtom: () =>
+        Atom.make(() =>
+          state.liveRuntimeMode === null ? null : { runtimeMode: state.liveRuntimeMode },
+        ),
+    },
     threadEnvironment: { applyRuntimeMode: state.applyRuntimeMode },
   };
 });
@@ -92,15 +122,25 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   expect(pendingThreadRuntimeMode(draftMode(), applied ?? "full-access")).toBe("approval-required");
 
   // Even when Apply finishes BEFORE Send awaits it, resolveCommittedThreadRuntimeMode keeps the
-  // committed Apply mode so a newer pick matching the stale render closure is never dropped.
+  // committed Apply mode while the shell sequence is still behind the receipt sequence.
+  state.liveRuntimeMode = "approval-required";
+  state.liveSequence = 9;
   state.applyRuntimeMode.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
   updateComposerDraftSettings(threadKey, { runtimeMode: "full-access" });
   const applyingFull = applyThreadRuntimeMode(ref, "full-access");
   updateComposerDraftSettings(threadKey, { runtimeMode: "approval-required" });
-  finish(AsyncResult.success(undefined));
+  finish(AsyncResult.success({ sequence: 10 }));
   await applyingFull;
   expect(await awaitPendingThreadRuntimeModeApply(threadKey)).toBeUndefined();
-  const committedAfterSettle = resolveCommittedThreadRuntimeMode(ref, "approval-required");
-  expect(committedAfterSettle).toBe("full-access");
-  expect(pendingThreadRuntimeMode(draftMode(), committedAfterSettle)).toBe("approval-required");
+  const committedWhileLagging = resolveCommittedThreadRuntimeMode(ref, "approval-required");
+  expect(committedWhileLagging).toBe("full-access");
+  expect(pendingThreadRuntimeMode(draftMode(), committedWhileLagging)).toBe("approval-required");
+
+  // Once a newer projection arrives (sequence >= receipt) showing another device returned the
+  // thread to approval-required, the cache is cleared and the newer projection wins.
+  state.liveRuntimeMode = "approval-required";
+  state.liveSequence = 11;
+  expect(resolveCommittedThreadRuntimeMode(ref, "full-access")).toBe("approval-required");
+  state.liveRuntimeMode = null;
+  state.liveSequence = null;
 });

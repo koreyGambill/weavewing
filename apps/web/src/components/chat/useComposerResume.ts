@@ -160,7 +160,7 @@ export function useComposerResume(input: ComposerResumeInput) {
         setComposerContextCarry(composerDraftTarget, null);
       }
       if (turnResult._tag === "Success" && runtimeModeChange !== undefined) {
-        releaseRuntimeModeChange(threadRef, runtimeModeChange);
+        releaseRuntimeModeChange(threadRef, runtimeModeChange, turnResult.value.sequence);
       }
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);

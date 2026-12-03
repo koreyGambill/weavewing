@@ -72,6 +72,7 @@ import {
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import { recordCommittedThreadRuntimeMode } from "./thread-runtime-mode";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -821,28 +822,19 @@ export function createThreadOutboxDelivery(): {
       return restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
 
-    // Only an explicit change recorded by this client rides on the message; legacy `runtimeMode`
-    // snapshots from older app builds are ignored on existing threads so they cannot revert changes.
+    // Always forward an explicit queued change on capable hosts so the server's per-thread lock
+    // decides whether to apply, accept, or refuse it (even when the local shell cache lags behind).
     let runtimeModeChange: RuntimeMode | undefined;
     let expectedRuntimeMode: RuntimeMode | undefined;
     if (queuedMessage.runtimeModeChange !== undefined) {
-      const { from, to } = queuedMessage.runtimeModeChange;
-      if (to !== thread.runtimeMode) {
-        if (from !== thread.runtimeMode) {
-          return restoreQueuedMessage(
-            queuedMessage,
-            "Another device changed this thread's access level while this message was queued. Review the access level and send again.",
-          );
-        }
-        if (serverConfig.environment.capabilities.runtimeModeApply !== true) {
-          return restoreQueuedMessage(
-            queuedMessage,
-            "This server does not support changing the access level with a message. Update the server or keep the current access level.",
-          );
-        }
-        runtimeModeChange = to;
-        expectedRuntimeMode = from;
+      if (serverConfig.environment.capabilities.runtimeModeApply !== true) {
+        return restoreQueuedMessage(
+          queuedMessage,
+          "This server does not support changing the access level with a message. Update the server or keep the current access level.",
+        );
       }
+      runtimeModeChange = queuedMessage.runtimeModeChange.to;
+      expectedRuntimeMode = queuedMessage.runtimeModeChange.from;
     }
 
     if (settings.interactionMode !== thread.interactionMode) {
@@ -989,12 +981,17 @@ export function createThreadOutboxDelivery(): {
       return restoreQueuedMessage(persistedMessage, failure.message);
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
+    const sequence = deliveredSequence(deliveryResult);
+    if (runtimeModeChange !== undefined) {
+      recordCommittedThreadRuntimeMode(
+        { environmentId: queuedMessage.environmentId, threadId: queuedMessage.threadId },
+        runtimeModeChange,
+        sequence,
+      );
+    }
     const delivered =
-      (await completeQueuedMessageDelivery(
-        persistedMessage,
-        deliveryRevision,
-        deliveredSequence(deliveryResult),
-      )) === "removed";
+      (await completeQueuedMessageDelivery(persistedMessage, deliveryRevision, sequence)) ===
+      "removed";
     if (delivered) {
       acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);
     }

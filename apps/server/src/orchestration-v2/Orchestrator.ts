@@ -8387,7 +8387,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.expectedRuntimeMode !== undefined &&
       command.expectedRuntimeMode !== thread.runtimeMode
     ) {
-      return yield* new OrchestratorDispatchError({
+      // Pre-commit rejection so ThreadMessageIntake releases any claimed attachment copies.
+      return yield* new OrchestratorCommandRejectedError({
         commandId: command.commandId,
         commandType: command.type,
         cause:

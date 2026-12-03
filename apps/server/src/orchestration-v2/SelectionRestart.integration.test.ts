@@ -32,6 +32,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -1561,7 +1562,10 @@ it.live(
         return [yield* scenario.projection, error] as const;
       }).pipe(Effect.provide(scenario.layer));
 
-      assert.equal(failure._tag, "OrchestratorDispatchError");
+      assert.equal(failure._tag, "OrchestratorCommandRejectedError");
+      if (failure._tag === "OrchestratorCommandRejectedError") {
+        assert.isTrue(ThreadMessageIntake.dispatchWasNotAccepted(failure));
+      }
       assert.equal(after.thread.runtimeMode, "auto");
       assert.deepEqual(after.runs, []);
     }),

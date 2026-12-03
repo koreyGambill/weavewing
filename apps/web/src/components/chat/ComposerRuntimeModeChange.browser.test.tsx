@@ -2,17 +2,41 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
-  applyRuntimeMode: vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>(),
+  applyRuntimeMode: vi.fn<(value: unknown) => Promise<AtomCommandResult<unknown, unknown>>>(),
+  liveRuntimeMode: null as RuntimeMode | null,
+  liveSequence: null as number | null,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useOrchestrationCommand: (() => (value: unknown) => mocks.applyRuntimeMode(value)) as never,
+}));
+vi.mock(import("../../state/shell"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  environmentShell: {
+    stateValueAtom: () =>
+      Atom.make(() => ({
+        snapshot:
+          mocks.liveSequence === null
+            ? Option.none()
+            : Option.some({ snapshotSequence: mocks.liveSequence }),
+      })),
+  } as never,
+}));
+vi.mock(import("../../state/threads"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  environmentThreadShells: {
+    threadShellAtom: () =>
+      Atom.make(() =>
+        mocks.liveRuntimeMode === null ? null : { runtimeMode: mocks.liveRuntimeMode },
+      ),
+  } as never,
 }));
 
 import { render } from "../../../test/render";
@@ -128,9 +152,11 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   expect(readRuntimeModeChange(target, settledApplied ?? threadMode)).toBeUndefined();
 });
 
-it("keeps a newer pick when Apply finishes before Send checks in-flight Applies", async () => {
-  let finish = (_result: AtomCommandResult<void, unknown>) => {};
+it("keeps a newer pick when Apply finishes before Send checks in-flight Applies, and trusts newer projections by sequence", async () => {
+  let finish = (_result: AtomCommandResult<unknown, unknown>) => {};
   mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  mocks.liveRuntimeMode = "approval-required";
+  mocks.liveSequence = 9;
   const target = scopeThreadRef(environmentId, ThreadId.make("thread-settled-during-prep"));
   // Thread starts at approval-required; user applies full-access, then picks approval-required again.
   useComposerDraftStore.getState().setRuntimeMode(target, "full-access");
@@ -143,13 +169,26 @@ it("keeps a newer pick when Apply finishes before Send checks in-flight Applies"
   await vi.waitFor(() => expect(mocks.applyRuntimeMode).toHaveBeenCalledOnce());
   // User picks approval-required again while Apply is in flight.
   useComposerDraftStore.getState().setRuntimeMode(target, "approval-required");
-  // Apply settles BEFORE Send calls awaitPendingRuntimeModeApply (e.g. during attachment upload).
-  finish(AsyncResult.success(undefined));
+  // Apply settles at sequence 10 BEFORE Send checks in-flight Applies, while shell is still at 9.
+  finish(AsyncResult.success({ sequence: 10 }));
   await vi.waitFor(async () => {
     expect(await awaitPendingRuntimeModeApply(target)).toBeUndefined();
   });
-  // Even with the stale render closure's "approval-required", Send sees full-access was committed.
+  // Shell sequence 9 < receipt sequence 10 -> Apply's full-access is authoritative, so approval-required rides.
   expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
+
+  // Another device later returns the thread to full-access at sequence 11 -> newer projection wins.
+  mocks.liveRuntimeMode = "full-access";
+  mocks.liveSequence = 11;
+  expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
+
+  // And if the newer projection at sequence 12 returned to approval-required, a matching pick is a no-op.
+  mocks.liveRuntimeMode = "approval-required";
+  mocks.liveSequence = 12;
+  expect(readRuntimeModeChange(target, "full-access")).toBeUndefined();
+
+  mocks.liveRuntimeMode = null;
+  mocks.liveSequence = null;
 });
 
 it("discards a pending access level", async () => {

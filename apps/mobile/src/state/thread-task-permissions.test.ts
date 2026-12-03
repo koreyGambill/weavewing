@@ -132,6 +132,7 @@ vi.mock("./use-thread-detail", () => ({
   useSelectedThreadVisibleTurnItems: () => [],
 }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
+vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {

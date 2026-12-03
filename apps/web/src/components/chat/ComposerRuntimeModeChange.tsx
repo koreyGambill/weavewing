@@ -4,10 +4,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { useSyncExternalStore } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
@@ -17,10 +19,11 @@ import { runtimeModeConfig } from "./runtimeModeConfig";
 
 // Threads whose Apply is saving their pending access level; sends wait for it to settle first.
 const applyingByThreadKey = new Map<string, Set<Promise<RuntimeMode | undefined>>>();
-// Most recent committed mode from Apply/Send, used if the thread shell projection lags behind.
+// Most recent committed mode and receipt sequence from Apply/Send, used only while the shell
+// projection is still strictly behind that receipt sequence.
 const lastCommittedByThreadKey = new Map<
   string,
-  { readonly from: RuntimeMode | undefined; readonly to: RuntimeMode }
+  { readonly mode: RuntimeMode; readonly sequence: number | undefined }
 >();
 const applyingListeners = new Set<() => void>();
 
@@ -35,8 +38,23 @@ function notifyApplying() {
   for (const listener of applyingListeners) listener();
 }
 
+function receiptSequence(value: unknown): number | undefined {
+  return typeof value === "object" &&
+    value !== null &&
+    "sequence" in value &&
+    typeof value.sequence === "number"
+    ? value.sequence
+    : undefined;
+}
+
 function readLiveThreadRuntimeMode(target: ScopedThreadRef): RuntimeMode | undefined {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(target))?.runtimeMode;
+}
+
+function readLiveShellSequence(target: ScopedThreadRef): number | undefined {
+  return Option.getOrUndefined(
+    appAtomRegistry.get(environmentShell.stateValueAtom(target.environmentId)).snapshot,
+  )?.snapshotSequence;
 }
 
 function resolveCommittedRuntimeMode(
@@ -45,18 +63,18 @@ function resolveCommittedRuntimeMode(
 ): RuntimeMode {
   const key = scopedThreadKey(target);
   const liveMode = readLiveThreadRuntimeMode(target);
+  const liveSequence = readLiveShellSequence(target);
   const lastCommitted = lastCommittedByThreadKey.get(key);
   if (lastCommitted !== undefined) {
-    if (liveMode === lastCommitted.to) {
+    if (
+      liveSequence !== undefined &&
+      lastCommitted.sequence !== undefined &&
+      liveSequence >= lastCommitted.sequence
+    ) {
       lastCommittedByThreadKey.delete(key);
-      return liveMode;
+      return liveMode ?? fallbackThreadRuntimeMode;
     }
-    if (liveMode === undefined || liveMode === lastCommitted.from) {
-      return lastCommitted.to;
-    }
-    // Another device moved the thread elsewhere; trust the newer projection.
-    lastCommittedByThreadKey.delete(key);
-    return liveMode;
+    return lastCommitted.mode;
   }
   return liveMode ?? fallbackThreadRuntimeMode;
 }
@@ -104,12 +122,16 @@ export function readRuntimeModeChange(
 }
 
 /** Drops the pending pick once the thread holds it, unless the user picked again meanwhile. */
-export function releaseRuntimeModeChange(target: ComposerThreadTarget, runtimeMode: RuntimeMode) {
+export function releaseRuntimeModeChange(
+  target: ComposerThreadTarget,
+  runtimeMode: RuntimeMode,
+  sequence?: number,
+) {
   if (typeof target !== "string") {
     const key = scopedThreadKey(target);
     lastCommittedByThreadKey.set(key, {
-      from: readLiveThreadRuntimeMode(target),
-      to: runtimeMode,
+      mode: runtimeMode,
+      sequence,
     });
   }
   const store = useComposerDraftStore.getState();
@@ -137,7 +159,7 @@ export function useApplyThreadRuntimeMode(target: ComposerThreadTarget) {
       input: { threadId: ref.threadId, runtimeMode, createdAt: new Date().toISOString() },
     }).then((result): RuntimeMode | undefined => {
       if (result._tag === "Success") {
-        releaseRuntimeModeChange(ref, runtimeMode);
+        releaseRuntimeModeChange(ref, runtimeMode, receiptSequence(result.value));
         return runtimeMode;
       }
       if (!isAtomCommandInterrupted(result)) {
