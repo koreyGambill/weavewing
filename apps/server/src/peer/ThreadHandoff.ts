@@ -515,6 +515,18 @@ const CLOSING_COUNT = /^and (\d+) more$/;
 const listedCount = (paths: ReadonlyArray<string>) =>
   paths.reduce((sum, entry) => sum + Number(CLOSING_COUNT.exec(entry)?.[1] ?? 1), 0);
 
+/** Formats a path list that may already end with `and N more`, showing up to `REPORTED_NOTICE_PATHS`. */
+const listedCapped = (paths: ReadonlyArray<string>) => {
+  const total = listedCount(paths);
+  const shown = paths
+    .filter((entry) => !CLOSING_COUNT.test(entry))
+    .slice(0, REPORTED_NOTICE_PATHS)
+    .map(peerText);
+  return total <= shown.length
+    ? shown.join(", ")
+    : `${shown.join(", ")} and ${total - shown.length} more`;
+};
+
 /** One line naming the records a thread holds, or null when it holds none. */
 function recordsLine(records: ThreadHandoffRecordsReceipt | undefined) {
   if (records === undefined) return null;
@@ -614,6 +626,7 @@ function workspaceNotice(input: {
   readonly plan: { readonly commit: string; readonly restoreSnapshot: string | null };
   readonly evidence: ThreadHandoffEvidenceReceipt | undefined;
   readonly evidenceProblem: string | null;
+  readonly skippedEvidenceFolders: ReadonlyArray<string>;
   readonly records: ThreadHandoffRecordsReceipt | undefined;
   readonly siblings: ReadonlyArray<XwingEnvironmentPullResult>;
   readonly otherEnvironments: ReadonlyArray<string>;
@@ -628,6 +641,7 @@ function workspaceNotice(input: {
   const source = peerText(input.sourceLabel);
   const filtered = input.evidence?.filtered ?? [];
   const filteredCount = listedCount(filtered);
+  const skippedFolderCount = listedCount(input.skippedEvidenceFolders);
   const siblingFailures = input.siblings.flatMap((sibling) =>
     sibling.repositories.flatMap((repository) =>
       repository.status === "pulled"
@@ -673,6 +687,9 @@ function workspaceNotice(input: {
           .slice(0, REPORTED_FILTERED_PATHS)
           .map(peerText)
           .join(", ")}.`,
+    skippedFolderCount === 0
+      ? null
+      : `${counted(skippedFolderCount, "evidence folder")} could not be carried in full and stayed on ${source}: ${listedCapped(input.skippedEvidenceFolders)}.`,
     siblingFailures.length === 0
       ? null
       : `Some work from other Xwing environments did not land here, and stays on ${source}: ${siblingFailures.join("; ")}`,
@@ -687,7 +704,10 @@ function workspaceNotice(input: {
   return {
     message: lines.join("\n\n"),
     level:
-      receipt.worktreePath === null || input.evidenceProblem !== null || siblingFailures.length > 0
+      receipt.worktreePath === null ||
+      input.evidenceProblem !== null ||
+      skippedFolderCount > 0 ||
+      siblingFailures.length > 0
         ? ("warning" as const)
         : ("info" as const),
   };
@@ -1557,8 +1577,11 @@ const make = Effect.gen(function* () {
       ...(packed.path !== null && {
         evidence: {
           archive: blobOf(1),
-          filtered: EvidenceTransfer.listedPaths([...packed.filtered, ...packed.skipped]),
+          filtered: EvidenceTransfer.listedPaths(packed.filtered),
         },
+      }),
+      ...(packed.skipped.length > 0 && {
+        skippedEvidenceFolders: EvidenceTransfer.listedPaths(packed.skipped),
       }),
       ...(listedEnvironments.length > 0 && {
         otherEnvironments: [...new Set(listedEnvironments)].sort().slice(0, 50),
@@ -1871,12 +1894,22 @@ const make = Effect.gen(function* () {
                 : sent?.nativeSession === undefined
                   ? null
                   : (landed.nativeSession ?? null);
+          const skippedEvidenceNotice =
+            sent?.skippedEvidenceFolders === undefined || sent.skippedEvidenceFolders.length === 0
+              ? null
+              : `${counted(listedCount(sent.skippedEvidenceFolders), "evidence folder")} could not be carried in full and stayed here: ${listedCapped(sent.skippedEvidenceFolders)}.`;
+          const extraNotices = [
+            native?.problem != null && nativeOutcome === null
+              ? `The ${driverLabel(native.driver)} session stayed here: ${native.problem} ${label} continues from the conversation.`
+              : null,
+            skippedEvidenceNotice,
+          ].filter((part) => part !== null);
           const notice =
             problem ??
             (sent === null
               ? "Only the conversation moved. This thread's files stay on this machine."
-              : native?.problem != null && nativeOutcome === null
-                ? `The ${driverLabel(native.driver)} session stayed here: ${native.problem} ${label} continues from the conversation.`
+              : extraNotices.length > 0
+                ? extraNotices.join(" ")
                 : null);
           return {
             sequence: archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
@@ -2950,6 +2983,7 @@ const make = Effect.gen(function* () {
         plan: next.plan,
         evidence,
         evidenceProblem,
+        skippedEvidenceFolders: workspace.skippedEvidenceFolders ?? [],
         records: recordsReceipt ?? undefined,
         siblings: (next.siblings ?? []).map((entry) => entry.result),
         otherEnvironments: workspace.otherEnvironments ?? [],

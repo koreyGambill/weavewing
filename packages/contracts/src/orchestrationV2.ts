@@ -4729,6 +4729,11 @@ export const ThreadHandoffWorkspace = Schema.Struct({
     }),
   ),
   /**
+   * Evidence folders (or their remainders) the source could not carry, with why, such as a failed
+   * lookup or the archive file limit. Carried even when no archive travels.
+   */
+  skippedEvidenceFolders: Schema.optionalKey(ThreadHandoffPathList),
+  /**
    * Other Xwing environments the thread worked in on the source that stay there: clean ones, and
    * any whose work could not travel.
    */

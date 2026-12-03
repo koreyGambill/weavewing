@@ -47,6 +47,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
@@ -964,9 +965,12 @@ const laptopHandoff = (
     /** Pull requests linked to the thread. */
     readonly pullRequests?: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    /** Custom FileSystem used only by EvidenceTransfer on the source machine. */
+    readonly evidenceFileSystem?: (real: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
 ) =>
   Effect.gen(function* () {
+    const baseFileSystem = yield* FileSystem.FileSystem;
     let uploads = 0;
     const flakyUploads = Layer.effect(
       HttpClient.HttpClient,
@@ -1031,7 +1035,15 @@ const laptopHandoff = (
             Layer.provide(NodeServices.layer),
           ),
         ),
-        Layer.provide(EvidenceTransfer.layer),
+        Layer.provide(
+          options.evidenceFileSystem === undefined
+            ? EvidenceTransfer.layer
+            : EvidenceTransfer.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(FileSystem.FileSystem, options.evidenceFileSystem(baseFileSystem)),
+                ),
+              ),
+        ),
         Layer.provide(
           layerSessionImport(machines.laptopProviders, options.sessionProcess, releaseEvents),
         ),
@@ -1661,6 +1673,111 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           notice?.type === "system_notice" ? notice.message : "",
           "weavewing/pc/README.md",
         );
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "warns on both machines with the skipped folder reason when every evidence folder is skipped",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+          evidenceFileSystem: (real) => ({
+            ...real,
+            lstat: (file) =>
+              file.endsWith("/evidence/weavewing/pc")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "lstat",
+                      pathOrDescriptor: file,
+                    }),
+                  )
+                : real.lstat(file),
+          }),
+        });
+
+        const moved = yield* laptopSide.move();
+
+        const continuation = moved.continuation!;
+        assert.isTrue(continuation.sourceArchived);
+        assert.isUndefined(continuation.evidence);
+        assert.include(continuation.notice ?? "", "1 evidence folder");
+        assert.include(continuation.notice ?? "", "weavewing/pc/ (permission denied)");
+
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        const notice = target.visibleTurnItems
+          .map(({ item }) => item)
+          .find((item) => item.type === "system_notice");
+        assert.strictEqual(notice?.type, "system_notice");
+        if (notice?.type === "system_notice") {
+          assert.strictEqual(notice.level, "warning");
+          assert.include(notice.message, "1 evidence folder");
+          assert.include(notice.message, "weavewing/pc/ (permission denied)");
+          assert.notInclude(notice.message, "evidence file");
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "reports skipped evidence folders separately from filtered files even when many files are filtered",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* write(path.join(laptopEvidenceOf(machines), ".env"), "SECRET=1\n");
+        yield* fileSystem.makeDirectory(path.join(machines.laptopHome, "evidence", "locked"), {
+          recursive: true,
+        });
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+          xwing: {
+            catalog: [],
+            commands: ["mkdir -p ~/evidence/locked/unreadable"],
+          },
+          evidenceFileSystem: (real) => ({
+            ...real,
+            lstat: (file) =>
+              file.endsWith("/evidence/locked/unreadable")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "lstat",
+                      pathOrDescriptor: file,
+                    }),
+                  )
+                : real.lstat(file),
+          }),
+        });
+
+        const moved = yield* laptopSide.move();
+
+        const continuation = moved.continuation!;
+        assert.strictEqual(continuation.evidence?.merged, 1);
+        assert.deepStrictEqual(continuation.evidence?.filtered, [
+          "weavewing/pc/.env (secret-like file)",
+          "weavewing/pc/Weavewing.app/ (app build)",
+          "weavewing/pc/recording.mov (over 25 MiB)",
+          "weavewing/pc/statev2.sqlite (database copy or app build)",
+        ]);
+
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        const notice = target.visibleTurnItems
+          .map(({ item }) => item)
+          .find((item) => item.type === "system_notice");
+        assert.strictEqual(notice?.type, "system_notice");
+        if (notice?.type === "system_notice") {
+          assert.strictEqual(notice.level, "warning");
+          assert.include(notice.message, "4 evidence files stayed on ");
+          assert.include(notice.message, "1 evidence folder");
+          assert.include(notice.message, "locked/unreadable/ (permission denied)");
+        }
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
