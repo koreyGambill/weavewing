@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -38,6 +38,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -116,19 +117,42 @@ it.each([false, true])(
         lineage: { sideChat: false },
       } as EnvironmentThreadShell,
     ];
+    const baseProjection = makeThreadProjectionFixture();
     const projection = {
-      thread: { archivedAt: null, deletedAt: null },
-      runs: [],
+      ...baseProjection,
       subagents: [
         {
+          id: NodeId.make("task"),
+          threadId: parent.activeThreadId,
+          runId: null,
+          parentNodeId: NodeId.make("parent"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: "codex",
+          providerInstanceId: baseProjection.thread.providerInstanceId,
+          providerThreadId: null,
           title: fullTitle,
           childThreadId: remote ? null : childId,
-          remoteChild: remote
-            ? { threadId: childId, environmentId: childEnvironmentId }
-            : undefined,
+          ...(remote
+            ? {
+                remoteChild: {
+                  threadId: childId,
+                  environmentId: childEnvironmentId,
+                  label: "Remote",
+                },
+              }
+            : {}),
+          nativeTaskRef: null,
+          prompt: "Check how the archive handles concurrent readers.",
+          model: null,
+          status: "waiting",
+          result: null,
+          startedAt: baseProjection.updatedAt,
+          completedAt: null,
+          updatedAt: baseProjection.updatedAt,
         },
       ],
-    } as NonNullable<Parameters<typeof useThreadLifecycle>[0]["projection"]>;
+    } satisfies NonNullable<Parameters<typeof useThreadLifecycle>[0]["projection"]>;
     await using screen = await render(
       <RestoreBranchHarness
         thread={parent}
@@ -139,9 +163,8 @@ it.each([false, true])(
       />,
       { router: "/environment:test/parent" },
     );
-    await expect
-      .element(screen.getByRole("button", { name: fullTitle, exact: true }))
-      .toHaveAttribute("title", fullTitle);
+    await screen.getByRole("button", { name: fullTitle, exact: true }).hover();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent(fullTitle);
   },
 );
 

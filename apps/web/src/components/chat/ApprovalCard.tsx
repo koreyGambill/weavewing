@@ -27,6 +27,7 @@ import { CardStatusBadge, type CardBadgeVariant } from "../questions/QuestionSta
 import { CardReasonForm, HelpButton, ThreadCard } from "../questions/ThreadCardShell";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const APPROVAL_ICONS = {
   command: TerminalIcon,
@@ -115,6 +116,12 @@ export function ApprovalCard({
       <span className="min-w-0 wrap-anywhere">{option.label}</span>
     </HelpButton>
   );
+  const heading = (
+    <h3 className="min-w-0 font-medium leading-snug wrap-anywhere">
+      {presentation.label}
+      {source ? <span className="font-normal text-muted-foreground"> · {source}</span> : null}
+    </h3>
+  );
 
   return (
     <ThreadCard
@@ -124,10 +131,14 @@ export function ApprovalCard({
       heading={
         <div className="flex min-w-0 flex-1 items-start gap-2 text-sm">
           <KindIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
-          <h3 className="min-w-0 font-medium leading-snug wrap-anywhere" title={source}>
-            {presentation.label}
-            {source ? <span className="font-normal text-muted-foreground"> · {source}</span> : null}
-          </h3>
+          {source ? (
+            <Tooltip>
+              <TooltipTrigger render={heading} />
+              <TooltipPopup>{source}</TooltipPopup>
+            </Tooltip>
+          ) : (
+            heading
+          )}
         </div>
       }
       controls={<ApprovalStatusBadge status={status} />}

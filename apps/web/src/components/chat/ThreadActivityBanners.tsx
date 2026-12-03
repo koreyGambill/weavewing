@@ -74,17 +74,23 @@ export function childInputNowItem(input: {
     description: childThreadInputs.map((child, index) => {
       const key = scopedThreadKey(scopeThreadRef(child.environmentId, child.id));
       const title = input.childApprovalTitles.get(key) ?? child.title;
+      const openChild = (
+        <InlineButton tone="muted" onClick={() => onOpenThread(child.id, child.environmentId)}>
+          {title}
+        </InlineButton>
+      );
       return (
         <Fragment key={key}>
           {index > 0 ? " " : null}
           <span className="whitespace-nowrap">
-            <InlineButton
-              tone="muted"
-              title={child.hasPendingApprovals ? title : undefined}
-              onClick={() => onOpenThread(child.id, child.environmentId)}
-            >
-              {title}
-            </InlineButton>
+            {child.hasPendingApprovals ? (
+              <Tooltip>
+                <TooltipTrigger render={openChild} />
+                <TooltipPopup>{title}</TooltipPopup>
+              </Tooltip>
+            ) : (
+              openChild
+            )}
             {index < childThreadInputs.length - 1 ? "," : null}
           </span>
         </Fragment>

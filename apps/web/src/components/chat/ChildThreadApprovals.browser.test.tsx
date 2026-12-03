@@ -53,7 +53,9 @@ it("shows a failed decision and clears the error when the user retries", async (
       titles={new Map([[scopedThreadKey(thread), title]])}
     />,
   );
-  await expect.element(screen.getByRole("heading")).toHaveTextContent(`Command approval · ${title}`);
+  await expect
+    .element(screen.getByRole("heading"))
+    .toHaveTextContent(`Command approval · ${title}`);
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
