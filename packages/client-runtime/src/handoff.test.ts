@@ -505,12 +505,13 @@ describe("pending context handoff", () => {
       },
     );
 
-    // Imported thread WITH a restored native session resumes natively -> hidden on same provider.
+    // Imported thread WITH a restored native session resumes natively -> hidden on same provider & folder.
     const nativeThreadId = ProviderThreadId.make("pt-imported");
     const withNativeSession = {
       ...importedBase,
       thread: {
         ...importedBase.thread,
+        worktreePath: "/repo/folder-a",
         activeProviderThreadId: nativeThreadId,
       },
       providerThreads: [
@@ -520,13 +521,28 @@ describe("pending context handoff", () => {
           providerInstanceId: from,
           providerSessionId: null,
           nativeThreadRef: { driver: "claudeAgent", nativeId: "native-1", strength: "strong" },
-          nativeMetadata: { importedHistory: true },
+          nativeMetadata: { importedHistory: true, restoredCwd: "/repo/folder-a" },
         },
       ],
     } as unknown as OrchestrationV2ThreadProjection;
     expect(
       resolvePendingHandoff(withNativeSession, selection, [], { contextCarryMoves: true }),
     ).toBeNull();
+    // Moving a restored native session to another folder before the first local run needs a fresh
+    // conversation and shows the Context carry picker.
+    const restoredMovedFolder = {
+      ...withNativeSession,
+      thread: {
+        ...withNativeSession.thread,
+        worktreePath: "/repo/folder-b",
+      },
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(restoredMovedFolder, selection, [], { contextCarryMoves: true }),
+    ).toEqual({
+      from: [],
+      to: selection,
+    });
     // Switching away from the imported native session before the first run falls back to text.
     expect(
       resolvePendingHandoff(withNativeSession, { instanceId: to, model: "dest" }, [], {
@@ -537,7 +553,29 @@ describe("pending context handoff", () => {
       to: { instanceId: to, model: "dest" },
     });
 
-    // Once the first run has started/completed/queued, no import handoff is pending.
+    // A failed first run before delivery keeps the import handoff pending so the retry still shows carry.
+    const afterFailedFirstRun = {
+      ...importedBase,
+      thread: {
+        ...importedBase.thread,
+        pendingContextCarry: { mode: "summary" as const },
+      },
+      runs: [
+        {
+          ...projection.runs[0]!,
+          status: "failed" as const,
+          startedAt: projection.runs[0]!.startedAt,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(afterFailedFirstRun, selection, [], { contextCarryMoves: true }),
+    ).toEqual({
+      from: [],
+      to: selection,
+    });
+
+    // Once the first run has completed and cleared pendingContextCarry, no import handoff is pending.
     const afterFirstRun = {
       ...importedBase,
       runs: [projection.runs[0]!],

@@ -81,6 +81,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly advertiseThreadStop?: boolean;
   readonly advertiseContextCarry?: boolean;
+  readonly advertiseContextCarryMoves?: boolean;
   readonly advertiseContextCarrySummary?: boolean;
   readonly advertiseRuntimeModeApply?: boolean;
 }) {
@@ -134,6 +135,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           sideChatContextRefresh: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
           ...(input.advertiseContextCarry === true ? { contextCarry: true } : {}),
+          ...(input.advertiseContextCarryMoves === true ? { contextCarryMoves: true } : {}),
           ...(input.advertiseContextCarrySummary === true ? { contextCarrySummary: true } : {}),
           ...(input.advertiseRuntimeModeApply === false ? {} : { runtimeModeApply: true }),
         },
@@ -279,17 +281,19 @@ describe("V2 environment commands", () => {
     "sends a context carry, the whole conversation by default, when the server honors it",
     () =>
       Effect.gen(function* () {
-        const send = Effect.fn(function* (
+        const sendFull = Effect.fn(function* (
           advertiseContextCarry: boolean,
           contextCarry: OrchestrationV2ContextCarry | undefined,
           dispatchMode?: "start",
           advertiseContextCarrySummary = false,
+          advertiseContextCarryMoves = false,
         ) {
           const commands: OrchestrationV2Command[] = [];
           const supervisor = yield* makeSupervisor({
             commands,
             projects: [],
             advertiseContextCarry,
+            advertiseContextCarryMoves,
             advertiseContextCarrySummary,
           });
           yield* startThreadTurn({
@@ -308,7 +312,26 @@ describe("V2 environment commands", () => {
             ...(dispatchMode === undefined ? {} : { dispatchMode }),
           }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
           const [command] = commands;
-          return command?.type === "message.dispatch" ? command.contextCarry : "not dispatched";
+          return command?.type === "message.dispatch"
+            ? {
+                contextCarry: command.contextCarry,
+                contextCarryExplicit: command.contextCarryExplicit,
+              }
+            : "not dispatched";
+        });
+        const send = Effect.fn(function* (
+          advertiseContextCarry: boolean,
+          contextCarry: OrchestrationV2ContextCarry | undefined,
+          dispatchMode?: "start",
+          advertiseContextCarrySummary = false,
+        ) {
+          const result = yield* sendFull(
+            advertiseContextCarry,
+            contextCarry,
+            dispatchMode,
+            advertiseContextCarrySummary,
+          );
+          return typeof result === "string" ? result : result.contextCarry;
         });
         const recent = { mode: "recent", tokens: 32_000 } as const;
         expect(yield* send(true, recent)).toEqual(recent);
@@ -321,12 +344,34 @@ describe("V2 environment commands", () => {
         expect(yield* send(false, recent)).toBeUndefined();
         expect(yield* send(false, undefined)).toBeUndefined();
 
-        const approve = Effect.fn(function* (contextCarry?: OrchestrationV2ContextCarry) {
+        // Only emit contextCarryExplicit when the server advertises contextCarryMoves AND a carry was chosen.
+        expect(yield* sendFull(true, { mode: "whole" }, undefined, false, false)).toEqual({
+          contextCarry: { mode: "whole" },
+          contextCarryExplicit: undefined,
+        });
+        expect(yield* sendFull(true, { mode: "whole" }, undefined, false, true)).toEqual({
+          contextCarry: { mode: "whole" },
+          contextCarryExplicit: true,
+        });
+        expect(yield* sendFull(true, { mode: "summary" }, "start", true, true)).toEqual({
+          contextCarry: { mode: "summary" },
+          contextCarryExplicit: true,
+        });
+        expect(yield* sendFull(true, undefined, undefined, true, true)).toEqual({
+          contextCarry: { mode: "whole" },
+          contextCarryExplicit: undefined,
+        });
+
+        const approveFull = Effect.fn(function* (
+          contextCarry?: OrchestrationV2ContextCarry,
+          advertiseContextCarryMoves = false,
+        ) {
           const commands: OrchestrationV2Command[] = [];
           const supervisor = yield* makeSupervisor({
             commands,
             projects: [],
             advertiseContextCarry: true,
+            advertiseContextCarryMoves,
           });
           yield* resolveGuestMessage({
             threadId: v2ThreadId,
@@ -335,11 +380,34 @@ describe("V2 environment commands", () => {
             ...(contextCarry === undefined ? {} : { contextCarry }),
           }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
           const [command] = commands;
-          return command?.type === "message.dispatch" ? command.contextCarry : "not dispatched";
+          return command?.type === "message.dispatch"
+            ? {
+                contextCarry: command.contextCarry,
+                contextCarryExplicit: command.contextCarryExplicit,
+              }
+            : "not dispatched";
         });
         // An approved guest message is a send too, and carries the same way.
-        expect(yield* approve()).toEqual({ mode: "whole" });
-        expect(yield* approve(recent)).toEqual(recent);
+        expect(yield* approveFull()).toEqual({
+          contextCarry: { mode: "whole" },
+          contextCarryExplicit: undefined,
+        });
+        expect(yield* approveFull(recent)).toEqual({
+          contextCarry: recent,
+          contextCarryExplicit: undefined,
+        });
+        expect(yield* approveFull(undefined, true)).toEqual({
+          contextCarry: { mode: "whole" },
+          contextCarryExplicit: undefined,
+        });
+        expect(yield* approveFull({ mode: "whole" }, true)).toEqual({
+          contextCarry: { mode: "whole" },
+          contextCarryExplicit: true,
+        });
+        expect(yield* approveFull(recent, true)).toEqual({
+          contextCarry: recent,
+          contextCarryExplicit: true,
+        });
       }).pipe(Effect.provide(layerTestRandom)),
   );
 

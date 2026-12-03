@@ -264,7 +264,7 @@ export function GuestPendingMessages({
     const contextCarry =
       useComposerDraftStore.getState().getComposerDraft(threadRef)?.contextCarry ??
       pendingContextCarry;
-    await resolveGuestMessage({
+    const result = await resolveGuestMessage({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
@@ -274,6 +274,9 @@ export function GuestPendingMessages({
         ...(contextCarry === undefined ? {} : { contextCarry }),
       },
     });
+    if (decision === "send" && result._tag === "Success" && contextCarry !== undefined) {
+      useComposerDraftStore.getState().setContextCarry(threadRef, null);
+    }
     setBusyIds((ids) => {
       const next = new Set(ids);
       next.delete(guestMessageId);

@@ -3774,7 +3774,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          const next = contextCarry?.mode === "whole" ? null : contextCarry;
+          const next = contextCarry;
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey];
             if (Equal.equals(existing?.contextCarry ?? null, next)) {

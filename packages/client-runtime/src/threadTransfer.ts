@@ -1,4 +1,10 @@
-import type { PeerLinkSummary, ThreadHandoffResult } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ContextCarry,
+  PeerLinkSummary,
+  ThreadHandoffResult,
+} from "@t3tools/contracts";
+
+import { contextCarryLabel } from "./handoff.ts";
 
 /**
  * Why a handoff to `link` would carry only the conversation, when this side can tell before
@@ -15,6 +21,25 @@ export function linkConversationOnlyReason(
   return link.access === "full-access"
     ? null
     : `The link to ${link.label} is not paired with full access, which carrying files needs.`;
+}
+
+/**
+ * When a reachable destination's advertised capabilities mean the selected context carry will
+ * degrade on arrival, explains what the destination will actually do before confirmation.
+ */
+export function linkContextCarryNote(
+  link: Pick<PeerLinkSummary, "label" | "capabilities">,
+  carry: OrchestrationV2ContextCarry,
+): string | null {
+  const capabilities = link.capabilities;
+  if (capabilities === undefined) return null;
+  if (carry.mode !== "whole" && capabilities.contextCarryMoves !== true) {
+    return `${link.label} runs an older version and cannot apply ${contextCarryLabel(carry)} on arrival; it will leave the provider session here and use its default carry.`;
+  }
+  if (carry.mode === "summary" && capabilities.contextCarrySummary !== true) {
+    return `${link.label} does not support Summary carry; it will leave the provider session here and carry the whole saved conversation as text instead.`;
+  }
+  return null;
 }
 
 /** The reason a handoff was refused because its files cannot travel, or null for other failures. */

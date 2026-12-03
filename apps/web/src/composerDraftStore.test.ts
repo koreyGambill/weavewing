@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { resolvePendingContextCarry } from "@t3tools/client-runtime/handoff";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -2114,12 +2115,40 @@ describe("composerDraftStore modelSelection", () => {
     });
     expect(carryOf()).toBeUndefined();
 
-    // A carry alone keeps an otherwise empty draft, and whole is the absence of a choice.
+    // A carry alone keeps an otherwise empty draft, including an explicit whole override
+    // over an imported thread's pending carry; null clears it back to unset.
     resetComposerDraftStore();
     useComposerDraftStore.getState().setContextCarry(threadRef, { mode: "summary" });
     expect(carryOf()).toEqual({ mode: "summary" });
     useComposerDraftStore.getState().setContextCarry(threadRef, { mode: "whole" });
+    expect(carryOf()).toEqual({ mode: "whole" });
+    const pendingHandoff = { from: [], to: claude("claude-opus-4-6") };
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff,
+        draftCarry: carryOf(),
+        threadPendingCarry: { mode: "summary" },
+        summaryAvailable: true,
+      }),
+    ).toEqual({ mode: "whole" });
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff,
+        draftCarry: carryOf(),
+        threadPendingCarry: { mode: "recent", tokens: 64_000 },
+        summaryAvailable: true,
+      }),
+    ).toEqual({ mode: "whole" });
+    useComposerDraftStore.getState().setContextCarry(threadRef, null);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff,
+        draftCarry: carryOf(),
+        threadPendingCarry: { mode: "summary" },
+        summaryAvailable: true,
+      }),
+    ).toEqual({ mode: "summary" });
   });
 
   it("marks picker writes explicit and seeding writes non-explicit", () => {

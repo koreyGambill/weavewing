@@ -766,7 +766,11 @@ const make = Effect.gen(function* () {
       : yield* relocate(link);
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     const { peer } = answered.value;
-    return { ...(yield* withLabel(answered.value.link, peer.label)), status: "reachable" };
+    return {
+      ...(yield* withLabel(answered.value.link, peer.label)),
+      status: "reachable",
+      capabilities: peer.capabilities,
+    };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {

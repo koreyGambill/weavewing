@@ -14,6 +14,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import {
   CommandId,
   latestProviderTurnForAttempt,
+  type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextHandoffSource,
@@ -93,6 +94,7 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { canForkFromBusySource } from "./ThreadForkService.ts";
 import {
   isRestartNoteContinuation,
@@ -247,6 +249,46 @@ export const layer: Layer.Layer<
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const workspaces = yield* ThreadWorkspace;
     const evidence = yield* Effect.serviceOption(EvidenceService.EvidenceService);
+    const threadCommands = yield* Effect.serviceOption(ThreadCommandExecutor.ThreadCommandExecutor);
+    const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
+      function* (
+        targetThreadId: ThreadId,
+        providerInstanceId: OrchestrationV2Run["providerInstanceId"],
+      ) {
+        const clear = Effect.gen(function* () {
+          const current = yield* projectionStore.getThreadRecords(targetThreadId, []);
+          if (current.thread.pendingContextCarry === undefined) return;
+          const { pendingContextCarry: _cleared, ...threadWithoutPendingCarry } = current.thread;
+          const clearedAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: targetThreadId }),
+                type: "thread.metadata-updated",
+                threadId: targetThreadId,
+                providerInstanceId,
+                occurredAt: clearedAt,
+                payload: {
+                  ...threadWithoutPendingCarry,
+                  updatedAt: clearedAt,
+                },
+              },
+            ],
+          });
+        });
+        yield* (
+          Option.isSome(threadCommands)
+            ? threadCommands.value.withLock(targetThreadId, clear)
+            : clear
+        ).pipe(
+          Effect.catchCause(() =>
+            Effect.logWarning("Failed to clear pending context carry after delivery", {
+              threadId: targetThreadId,
+            }),
+          ),
+        );
+      },
+    );
     // The lines are advice, so a failed read leaves them out rather than failing the turn.
     const readWaitingContext = Effect.fn("ProviderTurnStartService.readWaitingContext")(
       function* (
@@ -463,22 +505,30 @@ export const layer: Layer.Layer<
           updatedAt: now,
           ...input.item,
         };
-        const failedHandoffEvents = turnItems
-          .filter(
-            (candidate) =>
-              candidate.runId === runId &&
-              candidate.type === "handoff" &&
-              candidate.status === "running",
-          )
-          .map((candidate) => ({
-            type: "turn-item.updated" as const,
-            payload: {
-              ...candidate,
-              status: "failed" as const,
-              completedAt: now,
-              updatedAt: now,
-            },
-          }));
+        const failedHandoffEvents =
+          status !== "failed"
+            ? []
+            : turnItems
+                .filter(
+                  (candidate) =>
+                    candidate.runId === runId &&
+                    candidate.type === "handoff" &&
+                    (candidate.status === "running" ||
+                      (candidate.carry !== undefined &&
+                        candidate.carry.estimatedTokens === undefined)),
+                )
+                .map((candidate) => {
+                  const { carry: _clearedCarry, ...withoutCarry } = candidate;
+                  return {
+                    type: "turn-item.updated" as const,
+                    payload: {
+                      ...withoutCarry,
+                      status: "failed" as const,
+                      completedAt: now,
+                      updatedAt: now,
+                    },
+                  };
+                });
         const eventPayloads = [
           ...failedHandoffEvents,
           { type: "turn-item.updated", payload: item },
@@ -2347,7 +2397,9 @@ export const layer: Layer.Layer<
             })
             .pipe(Effect.orElseSucceed(() => undefined));
           if (own?.type !== "handoff") continue;
-          if (outcome === "failed" && own.status !== "running") continue;
+          const undeliveredCarry =
+            own.carry !== undefined && own.carry.estimatedTokens === undefined;
+          if (outcome === "failed" && own.status !== "running" && !undeliveredCarry) continue;
           if (outcome === "deferred" && own.status !== "running" && own.carry === undefined) {
             continue;
           }
@@ -2361,7 +2413,7 @@ export const layer: Layer.Layer<
                   updatedAt: settledAt,
                 }
               : {
-                  ...own,
+                  ...withoutCarry,
                   status: "failed",
                   completedAt: settledAt,
                   updatedAt: settledAt,
@@ -2438,26 +2490,40 @@ export const layer: Layer.Layer<
                 : projection.providerThreads.find(
                     (candidate) => candidate.id === boundary.providerThreadId,
                   );
-            // `getTurnStartContext` loads only the current run's checkpoint scope; read all scopes
-            // on demand so a folder move resolves the outgoing conversation's original folder cwd.
+            // `getTurnStartContext` loads only the current run's node and checkpoint scope; resolve
+            // the boundary run's own root node -> checkpointScopeId so multi-folder scope ordering
+            // and shared-scope nodeId overwrites both resolve the boundary's exact checkout cwd.
+            const resolveBoundaryScopeCwd = (
+              nodes: ReadonlyArray<OrchestrationV2ExecutionNode>,
+              scopes: ReadonlyArray<OrchestrationV2CheckpointScope>,
+            ) => {
+              if (boundary === undefined) return undefined;
+              const boundaryScopeId =
+                boundary.rootNodeId === null
+                  ? null
+                  : (nodes.find((node) => node.id === boundary.rootNodeId)?.checkpointScopeId ??
+                    null);
+              if (boundaryScopeId !== null) {
+                const byId = scopes.find((scope) => scope.id === boundaryScopeId);
+                if (byId !== undefined) return byId.cwd;
+              }
+              return scopes.find(
+                (scope) =>
+                  scope.kind === "root_run" &&
+                  (boundary.rootNodeId != null
+                    ? scope.nodeId === boundary.rootNodeId
+                    : scope.runId === boundary.id),
+              )?.cwd;
+            };
             const sourceCheckpointScopeCwd =
-              nativeBoundary === null || boundary?.providerThreadId == null
+              nativeBoundary === null || boundary === undefined
                 ? undefined
-                : (projection.checkpointScopes.findLast(
-                    (scope) =>
-                      scope.kind === "root_run" &&
-                      scope.providerThreadId === boundary.providerThreadId,
-                  )?.cwd ??
+                : (resolveBoundaryScopeCwd(projection.nodes, projection.checkpointScopes) ??
                   (yield* projectionStore
-                    .getThreadRecords(projection.thread.id, ["checkpointScopes"])
+                    .getThreadRecords(projection.thread.id, ["nodes", "checkpointScopes"])
                     .pipe(
-                      Effect.map(
-                        ({ checkpointScopes }) =>
-                          checkpointScopes.findLast(
-                            (scope) =>
-                              scope.kind === "root_run" &&
-                              scope.providerThreadId === boundary.providerThreadId,
-                          )?.cwd,
+                      Effect.map(({ nodes, checkpointScopes }) =>
+                        resolveBoundaryScopeCwd(nodes, checkpointScopes),
                       ),
                       Effect.orElseSucceed(() => undefined),
                     )));
@@ -2468,6 +2534,7 @@ export const layer: Layer.Layer<
                   projection.providerSessions.find(
                     (session) => session.id === sourceProviderThread?.providerSessionId,
                   )?.cwd ??
+                  sourceProviderThread?.nativeMetadata?.restoredCwd ??
                   resolvedRuntimePolicy.cwd);
             if (nativeBoundary !== null && nativeSummaryCwd != null) {
               const nativeSummary = yield* generator
@@ -2561,7 +2628,7 @@ export const layer: Layer.Layer<
             session.promptCharsLeft === undefined
               ? undefined
               : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
-          const hasOwnSwitchHandoff = allHandoffs.some(
+          const ownSwitchHandoff = allHandoffs.findLast(
             (handoff) => handoff.targetRunId === run.id && handoff.history?.carry !== undefined,
           );
           const deliver = Effect.gen(function* () {
@@ -2576,8 +2643,14 @@ export const layer: Layer.Layer<
                 : // History replaces the one-character stand-in.
                   { maxInlineChars: promptCharsLeft + 1 }),
               alreadyDeliveredItemIds: deliveredItemIds,
-              // Only a run that created a pending switch record overrides carry; follow-ups preserve a deferred switch's stored choice.
-              carry: hasOwnSwitchHandoff ? run.contextCarry : undefined,
+              // A run that created its own switch/import record uses its resolved carry; a
+              // follow-up after deferred /compact or /goal honors only an explicit override.
+              carry:
+                ownSwitchHandoff?.history?.carry ??
+                (run.contextCarry !== undefined &&
+                (run.contextCarryExplicit === true || run.contextCarry.mode !== "whole")
+                  ? run.contextCarry
+                  : undefined),
               reportCarry: reportHandoffCarry,
               summarize: summarizeHandoff,
               isActive: () => isCurrentAttemptInStatus("running"),
@@ -2642,6 +2715,9 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
+                ...(!delivery.deferred && projection.thread.pendingContextCarry !== undefined
+                  ? [clearPendingContextCarry(projection.thread.id, run.providerInstanceId)]
+                  : []),
                 ...(sideChatContext === "" ||
                 sideChatHandoff === undefined ||
                 nativeThreadId == null

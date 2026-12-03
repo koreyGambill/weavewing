@@ -3314,6 +3314,13 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         });
         assert.isTrue(wholeNative.nativeInstalled);
         assert.isUndefined(wholeNative.projection.thread.pendingContextCarry);
+        const restoredPt = wholeNative.projection.providerThreads.find(
+          (candidate) => candidate.id === wholeNative.projection.thread.activeProviderThreadId,
+        );
+        assert.equal(
+          restoredPt?.nativeMetadata?.restoredCwd,
+          wholeNative.projection.thread.worktreePath,
+        );
 
         // Whole mode with nativeSession: "skip" keeps pendingContextCarry: { mode: "whole" }.
         const wholeTextOnly = yield* runCase({

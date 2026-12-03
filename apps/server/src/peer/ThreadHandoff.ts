@@ -2668,6 +2668,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.result);
       if (installed._tag === "Failure") return yield* notRestored(installed.failure.message);
       const now = yield* DateTime.now;
+      const restoredCwd = input.worktreePath?.trim() || undefined;
       const providerThread = {
         ...importedProviderThread({
           id: providerThreadId,
@@ -2678,7 +2679,10 @@ const make = Effect.gen(function* () {
           createdAt: now,
           updatedAt: now,
         }),
-        nativeMetadata: { importedHistory: true as const },
+        nativeMetadata: {
+          importedHistory: true as const,
+          ...(restoredCwd === undefined ? {} : { restoredCwd }),
+        },
       };
       // Thread commands write whole thread rows, so the re-read and the write hold their lock.
       const bound = yield* threadCommands

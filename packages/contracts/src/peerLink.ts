@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { ExecutionEnvironmentCapabilities } from "./environment.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -38,6 +39,8 @@ export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
+  /** Advertised capabilities from the latest reachable probe. */
+  capabilities: Schema.optionalKey(ExecutionEnvironmentCapabilities),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 

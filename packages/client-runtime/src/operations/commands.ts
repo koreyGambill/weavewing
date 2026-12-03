@@ -567,17 +567,27 @@ function sentContextCarry(
     readonly environment: {
       readonly capabilities: {
         readonly contextCarry?: boolean;
+        readonly contextCarryMoves?: boolean;
         readonly contextCarrySummary?: boolean;
       };
     };
   },
   chosen: OrchestrationV2ContextCarry | undefined,
-): OrchestrationV2ContextCarry | undefined {
-  if (config.environment.capabilities.contextCarry !== true) return undefined;
-  if (chosen?.mode === "summary" && config.environment.capabilities.contextCarrySummary !== true) {
-    return { mode: "whole" };
-  }
-  return chosen ?? { mode: "whole" };
+): {
+  readonly contextCarry?: OrchestrationV2ContextCarry;
+  readonly contextCarryExplicit?: true;
+} {
+  if (config.environment.capabilities.contextCarry !== true) return {};
+  const contextCarry: OrchestrationV2ContextCarry =
+    chosen?.mode === "summary" && config.environment.capabilities.contextCarrySummary !== true
+      ? { mode: "whole" }
+      : (chosen ?? { mode: "whole" });
+  return {
+    contextCarry,
+    ...(config.environment.capabilities.contextCarryMoves === true && chosen !== undefined
+      ? { contextCarryExplicit: true as const }
+      : {}),
+  };
 }
 /** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
 export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (
@@ -592,7 +602,7 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
       guestMessageId: input.guestMessageId,
     });
   }
-  const contextCarry = sentContextCarry(yield* getInitialServerConfig(), input.contextCarry);
+  const carryFields = sentContextCarry(yield* getInitialServerConfig(), input.contextCarry);
   return yield* dispatch({
     type: "message.dispatch",
     origin: { kind: "user" },
@@ -602,7 +612,7 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
     guestMessageId: input.guestMessageId,
     text: "",
     attachments: [],
-    ...(contextCarry === undefined ? {} : { contextCarry }),
+    ...carryFields,
     dispatchMode: { type: "queue_after_active" },
     createdBy: "user",
     creationSource: input.creationSource ?? "web",
@@ -873,7 +883,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         "This server does not support changing the access level with a message. Update the server or keep the current access level.",
     });
   }
-  const contextCarry = sentContextCarry(config, input.contextCarry);
+  const carryFields = sentContextCarry(config, input.contextCarry);
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,
@@ -974,7 +984,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
         ...(input.freshContext ? { freshContext: true } : {}),
-        ...(contextCarry === undefined ? {} : { contextCarry }),
+        ...carryFields,
         ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
         ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
         ...(input.expectedRuntimeMode === undefined
@@ -1011,7 +1021,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(contextCarry === undefined ? {} : { contextCarry }),
+      ...carryFields,
       ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),

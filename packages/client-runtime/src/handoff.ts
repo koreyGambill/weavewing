@@ -96,22 +96,32 @@ export function resolvePendingHandoff(
           )?.cwd ??
           projection.providerSessions?.find(
             (session) => session.id === activeProviderThread?.providerSessionId,
-          )?.cwd);
+          )?.cwd ??
+          activeProviderThread?.nativeMetadata?.restoredCwd);
     if (activeConversationCwd !== undefined && activeConversationCwd !== targetCwd) {
       return { from: [from], to: selection };
     }
   }
   if (projection.thread?.historyOrigin === "v1_import") {
-    const hasRun = projection.runs.some(
+    const hasInFlightRun = projection.runs.some(
+      (run) =>
+        run.status === "preparing" ||
+        run.status === "queued" ||
+        run.status === "starting" ||
+        run.status === "running",
+    );
+    const hasDeliveredRun = projection.runs.some(
       (run) =>
         run.status !== "rolled_back" &&
         (run.status === "completed" ||
           run.status === "running" ||
           run.status === "queued" ||
-          run.startedAt !== null ||
-          (run.status === "starting" && run.contextHandoffId !== null)),
+          (run.status === "starting" && run.contextHandoffId !== null) ||
+          (run.status === "interrupted" && run.startedAt !== null)),
     );
-    if (!hasRun) {
+    const hasPendingImportCarry =
+      !hasInFlightRun && projection.thread.pendingContextCarry !== undefined;
+    if (!hasDeliveredRun || hasPendingImportCarry) {
       const activeProviderThread =
         projection.thread.activeProviderThreadId === null
           ? undefined
@@ -127,8 +137,12 @@ export function resolvePendingHandoff(
       const targetProvider = providers.find(
         (provider) => provider.instanceId === selection.instanceId,
       );
+      const restoredCwd = activeProviderThread?.nativeMetadata?.restoredCwd;
+      const restoredInDifferentFolder =
+        restoredCwd !== undefined && targetCwd !== null && restoredCwd !== targetCwd;
       const reusesImportedSession =
         activeProviderThread !== undefined &&
+        !restoredInDifferentFolder &&
         (activeProviderThread.providerInstanceId === selection.instanceId ||
           (sourceProvider?.continuation?.groupKey !== undefined &&
             sourceProvider.driver === targetProvider?.driver &&

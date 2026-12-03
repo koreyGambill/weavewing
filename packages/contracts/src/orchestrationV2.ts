@@ -1019,6 +1019,8 @@ export const OrchestrationV2Run = Schema.Struct({
   contextCarry: Schema.optional(OrchestrationV2ContextCarry),
   /** The thread's runtime mode when the provider turn started; runs from before it was recorded have none. */
   runtimeMode: Schema.optional(RuntimeMode),
+  /** True when a move-aware client explicitly chose `contextCarry`. */
+  contextCarryExplicit: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1389,6 +1391,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
    * starting empty, and the turn recovers with the text.
    */
   importedHistory: Schema.optional(Schema.Literal(true)),
+  /** Checkout directory where a restored native session was installed before its first local run. */
+  restoredCwd: Schema.optionalKey(TrimmedNonEmptyString),
   claudeAttachmentBudget: Schema.optional(
     Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
   ),
@@ -3910,6 +3914,7 @@ export const OrchestrationV2Command = Schema.Union([
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
     contextCarry: OrchestrationV2Run.fields.contextCarry,
+    contextCarryExplicit: OrchestrationV2Run.fields.contextCarryExplicit,
     /** Capture recent messages from the side-chat tree for this send. */
     refreshSideChatContext: Schema.optional(Schema.Boolean),
     commandId: CommandId,

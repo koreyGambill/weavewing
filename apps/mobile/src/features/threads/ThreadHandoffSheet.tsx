@@ -7,6 +7,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import {
   conversationOnlyReason,
   handoffResultSummary,
+  linkContextCarryNote,
   linkConversationOnlyReason,
 } from "@t3tools/client-runtime/thread-transfer";
 import {
@@ -242,6 +243,9 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               {conversationOnly === null ? (
                 targets.map((link) => {
                   const reason = linkConversationOnlyReason(link, { carriesFiles });
+                  const carryNote = carriesMoves
+                    ? linkContextCarryNote(link, effectiveContextCarry)
+                    : null;
                   return (
                     <View key={link.environmentId} className="gap-1">
                       <Button
@@ -252,6 +256,9 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
                         fullWidth
                       />
                       {reason && <Text>{reason}</Text>}
+                      {carryNote && (
+                        <Text className="text-xs text-foreground-muted">{carryNote}</Text>
+                      )}
                       {pending === link.environmentId && link.access === "full-access" && (
                         <Text>
                           Preparing the project on {link.label} if it needs one. A first clone can

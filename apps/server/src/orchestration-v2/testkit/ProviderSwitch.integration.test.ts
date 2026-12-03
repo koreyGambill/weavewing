@@ -10,6 +10,8 @@ import {
   CommandId,
   type ChatAttachment,
   EventId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -1724,6 +1726,1021 @@ describe("context carry on a provider switch", () => {
             ProviderReplayHarness.layerWithRegistry({ name: "imported-carry" }, layerRegistry).pipe(
               Layer.provide(textGenerationLayer),
             ),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "preserves pendingContextCarry for older clients' implicit whole (normal send and guest approval) and honors explicit whole override",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("imported-carry-compat");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryMarkdown = "## Imported Summary\n\n- Preserved across older client send.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateMessageSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Handled imported turn." },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const at = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+
+          const seedImported = (id: ThreadId, prefix: string) =>
+            sink.write({
+              events: [
+                {
+                  id: EventId.make(`${prefix}:created`),
+                  type: "thread.created",
+                  threadId: id,
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  occurredAt: at,
+                  payload: {
+                    id,
+                    projectId,
+                    title: `Imported ${prefix}`,
+                    providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                    modelSelection: CLAUDE_MODEL_SELECTION,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: cwd,
+                    activeProviderThreadId: null,
+                    historyOrigin: "v1_import",
+                    pendingContextCarry: { mode: "summary" },
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: id,
+                    },
+                    forkedFrom: null,
+                    createdBy: "user",
+                    creationSource: "server",
+                    createdAt: at,
+                    updatedAt: at,
+                    archivedAt: null,
+                    settledOverride: null,
+                    settledAt: null,
+                    lastVisitedAt: null,
+                    deletedAt: null,
+                  },
+                },
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 0,
+                  message: {
+                    role: "user",
+                    text: "VERBATIM_IMPORTED_SECRET_PROMPT",
+                    createdAt: "2026-12-01T09:50:00Z",
+                  },
+                }),
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 1,
+                  message: {
+                    role: "assistant",
+                    text: "VERBATIM_IMPORTED_SECRET_REPLY",
+                    createdAt: "2026-12-01T09:51:00Z",
+                  },
+                }),
+              ],
+            });
+
+          // 1. Older client implicit whole on normal send preserves pendingContextCarry: summary.
+          const olderNormalId = ThreadId.make("thread:compat-older-normal");
+          yield* seedImported(olderNormalId, "compat-older-normal");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("compat-older-normal:first"),
+            threadId: olderNormalId,
+            messageId: MessageId.make("compat-older-normal:msg"),
+            text: "Normal send from older client",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(olderNormalId);
+          yield* worker.drain();
+
+          // 2. Older client implicit whole on guest approval preserves pendingContextCarry: summary.
+          const olderGuestId = ThreadId.make("thread:compat-older-guest");
+          const shareId = GuestShareId.make("guest-share:compat");
+          const guestMessageId = GuestMessageId.make("guest-msg:compat");
+          yield* seedImported(olderGuestId, "compat-older-guest");
+          const guestExpiresAt = DateTime.formatIso(
+            DateTime.add(yield* DateTime.now, { hours: 24 }),
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.guest-share.open",
+            commandId: CommandId.make("compat-guest:open"),
+            threadId: olderGuestId,
+            shareId,
+            host: "env.t3.test",
+            expiresAt: guestExpiresAt,
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.guest-share.redeem",
+            commandId: CommandId.make("compat-guest:redeem"),
+            threadId: olderGuestId,
+            shareId,
+            guestName: "Sam",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.guest-message.submit",
+            commandId: CommandId.make("compat-guest:submit"),
+            threadId: olderGuestId,
+            shareId,
+            guestMessageId,
+            text: "Guest question from older client",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("compat-guest:approve"),
+            threadId: olderGuestId,
+            messageId: MessageId.make("compat-guest:approve-msg"),
+            guestMessageId,
+            text: "",
+            attachments: [],
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+          });
+          yield* waitForIdle(olderGuestId);
+          yield* worker.drain();
+
+          // 3. Stage-3 explicit whole override replaces pendingContextCarry: summary with whole.
+          const explicitWholeId = ThreadId.make("thread:compat-explicit-whole");
+          yield* seedImported(explicitWholeId, "compat-explicit-whole");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("compat-explicit-whole:first"),
+            threadId: explicitWholeId,
+            messageId: MessageId.make("compat-explicit-whole:msg"),
+            text: "Explicit whole from Stage-3 client",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            contextCarryExplicit: true,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(explicitWholeId);
+          yield* worker.drain();
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 3);
+          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.notInclude(turns[0]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
+          assert.include(turns[1]!.text, summaryMarkdown);
+          assert.notInclude(turns[1]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
+          assert.notInclude(turns[2]!.text, summaryMarkdown);
+          assert.include(turns[2]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
+          assert.include(turns[2]!.text, "VERBATIM_IMPORTED_SECRET_REPLY");
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "imported-carry-compat" },
+              layerRegistry,
+            ).pipe(Layer.provide(textGenerationLayer)),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "keeps both separately-draining queued sends on folder B's provider thread and checkpoint scope after a folder move",
+    () =>
+      Effect.gen(function* () {
+        const folderA = yield* checkpointWorkspace("queued-move-a");
+        const folderB = yield* checkpointWorkspace("queued-move-b");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const holdFirstTurn = yield* Deferred.make<void>();
+        const releaseFirstTurn = yield* Deferred.make<void>();
+        const nativeThreadGeneration = yield* Ref.make(0);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "Finished turn 1 in folder A.",
+              2: "Turn 2 fails and holds queue.",
+              3: "Finished queued turn 1 in folder B.",
+              4: "Finished queued turn 2 in folder B.",
+            },
+            capturedTurns,
+            failedRunOrdinals: new Set([2]),
+            holdRunOrdinal: 2,
+            holdFirstTurn,
+            releaseFirstTurn,
+            nativeThreadGeneration,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const queuedMoveThreadId = ThreadId.make("thread:queued-folder-move-two");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("queued-move:create"),
+            threadId: queuedMoveThreadId,
+            projectId,
+            title: "Queued folder move",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: folderA,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queued-move:turn-1"),
+            threadId: queuedMoveThreadId,
+            messageId: MessageId.make("queued-move:msg-1"),
+            text: "Completed work in folder A",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(queuedMoveThreadId);
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queued-move:turn-2"),
+            threadId: queuedMoveThreadId,
+            messageId: MessageId.make("queued-move:msg-2"),
+            text: "Active work in folder A that will fail and hold queue",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* Deferred.await(holdFirstTurn);
+
+          // Queue two same-provider messages while in folder A; the second has an attachment so
+          // queuedRunBatch drains them as two separate runs.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queued-move:queue-1"),
+            threadId: queuedMoveThreadId,
+            messageId: MessageId.make("queued-move:qmsg-1"),
+            text: "First queued follow-up",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queued-move:queue-2"),
+            threadId: queuedMoveThreadId,
+            messageId: MessageId.make("queued-move:qmsg-2"),
+            text: "Second queued follow-up with attachment",
+            attachments: [
+              {
+                type: "file",
+                id: "att-separate-drain",
+                name: "note.txt",
+                mimeType: "text/plain",
+                sizeBytes: 12,
+              } satisfies ChatAttachment,
+            ],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+          });
+
+          // Release turn 2 -> fails and holds the queued runs so the thread becomes idle for folder move.
+          yield* Deferred.succeed(releaseFirstTurn, undefined);
+          yield* waitForIdle(queuedMoveThreadId);
+          yield* worker.drain();
+
+          // Move thread to folder B via agent worktree handoff while the two runs sit queued,
+          // then resume the queue.
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("queued-move:move"),
+            threadId: queuedMoveThreadId,
+            branch: "feature/moved-b",
+            worktreePath: folderB,
+            expectedWorktreePath: folderA,
+            workspaceChange: "agent-handoff",
+          });
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("queued-move:resume"),
+            threadId: queuedMoveThreadId,
+          });
+          yield* waitForIdle(queuedMoveThreadId);
+          yield* worker.drain();
+
+          const projection = yield* orchestrator.getThreadProjection(queuedMoveThreadId);
+          const completedRuns = projection.runs
+            .filter((run) => run.status === "completed")
+            .toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.lengthOf(completedRuns, 3);
+          const [runA, runQ1, runQ2] = completedRuns;
+          assert.notEqual(runQ1!.providerThreadId, runA!.providerThreadId);
+          assert.equal(runQ2!.providerThreadId, runQ1!.providerThreadId);
+          const scopeOf = (run: (typeof completedRuns)[number]) => {
+            const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
+            return projection.checkpointScopes.find(
+              (scope) => scope.id === rootNode?.checkpointScopeId,
+            );
+          };
+          assert.equal(scopeOf(runA!)?.cwd, folderA);
+          assert.equal(scopeOf(runQ1!)?.cwd, folderB);
+          assert.equal(scopeOf(runQ2!)?.cwd, folderB);
+          assert.equal(scopeOf(runQ2!)?.providerThreadId, runQ1!.providerThreadId);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "queued-folder-move" }, layerRegistry),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "preserves imported pendingContextCarry across a pre-start failure, honors explicit override and /clear, and marks failed non-summary rows failed",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("imported-retry-failure");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failSessionOpen = yield* Ref.make(true);
+        const summaryMarkdown = "## Retried Summary\n\n- Survived first-turn start failure.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateMessageSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "Turn 1 reply.",
+              2: "Turn 2 reply after retry.",
+            },
+            capturedTurns,
+            failSessionOpen,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const at = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+          const seedImported = (
+            id: ThreadId,
+            prefix: string,
+            pendingContextCarry: OrchestrationV2ContextCarry,
+          ) =>
+            sink.write({
+              events: [
+                {
+                  id: EventId.make(`${prefix}:created`),
+                  type: "thread.created",
+                  threadId: id,
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  occurredAt: at,
+                  payload: {
+                    id,
+                    projectId,
+                    title: `Imported ${prefix}`,
+                    providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                    modelSelection: CLAUDE_MODEL_SELECTION,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: cwd,
+                    activeProviderThreadId: null,
+                    historyOrigin: "v1_import",
+                    pendingContextCarry,
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: id,
+                    },
+                    forkedFrom: null,
+                    createdBy: "user",
+                    creationSource: "server",
+                    createdAt: at,
+                    updatedAt: at,
+                    archivedAt: null,
+                    settledOverride: null,
+                    settledAt: null,
+                    lastVisitedAt: null,
+                    deletedAt: null,
+                  },
+                },
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 0,
+                  message: {
+                    role: "user",
+                    text: "ORIGINAL_RETRY_USER_TEXT",
+                    createdAt: "2026-12-01T09:50:00Z",
+                  },
+                }),
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 1,
+                  message: {
+                    role: "assistant",
+                    text: "ORIGINAL_RETRY_ASSISTANT_TEXT",
+                    createdAt: "2026-12-01T09:51:00Z",
+                  },
+                }),
+              ],
+            });
+
+          // 1. Summary import -> Turn 1 fails pre-start -> retry with older-client implicit whole still delivers Summary.
+          const retrySummaryId = ThreadId.make("thread:retry-summary");
+          yield* seedImported(retrySummaryId, "retry-summary", { mode: "summary" });
+          yield* Ref.set(failSessionOpen, true);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("retry-summary:fail-1"),
+            threadId: retrySummaryId,
+            messageId: MessageId.make("retry-summary:msg-1"),
+            text: "First attempt that fails",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(retrySummaryId);
+          yield* worker.drain();
+          const afterFailure = yield* orchestrator.getThreadProjection(retrySummaryId);
+          assert.deepEqual(afterFailure.thread.pendingContextCarry, { mode: "summary" });
+          const failedRunRow = afterFailure.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === latestRunOf(afterFailure).id,
+          );
+          assert.equal(failedRunRow?.status, "failed");
+
+          yield* Ref.set(failSessionOpen, false);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("retry-summary:retry-2"),
+            threadId: retrySummaryId,
+            messageId: MessageId.make("retry-summary:msg-2"),
+            text: "Retry after failure",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(retrySummaryId);
+          yield* worker.drain();
+          const afterRetry = yield* orchestrator.getThreadProjection(retrySummaryId);
+          assert.isUndefined(afterRetry.thread.pendingContextCarry);
+
+          // 2. Summary import -> Turn 1 fails -> retry with explicit whole override honors Whole.
+          const retryOverrideId = ThreadId.make("thread:retry-override");
+          yield* seedImported(retryOverrideId, "retry-override", { mode: "summary" });
+          yield* Ref.set(failSessionOpen, true);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("retry-override:fail-1"),
+            threadId: retryOverrideId,
+            messageId: MessageId.make("retry-override:msg-1"),
+            text: "First attempt fails",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(retryOverrideId);
+          yield* worker.drain();
+          yield* Ref.set(failSessionOpen, false);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("retry-override:retry-2"),
+            threadId: retryOverrideId,
+            messageId: MessageId.make("retry-override:msg-2"),
+            text: "Retry with explicit whole",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            contextCarryExplicit: true,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(retryOverrideId);
+          yield* worker.drain();
+
+          // 3. Summary import -> /clear starts fresh without carrying imported history.
+          const clearImportId = ThreadId.make("thread:clear-import");
+          yield* seedImported(clearImportId, "clear-import", { mode: "summary" });
+          yield* Ref.set(failSessionOpen, false);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("clear-import:fresh"),
+            threadId: clearImportId,
+            messageId: MessageId.make("clear-import:msg"),
+            text: "Start fresh",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            freshContext: true,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(clearImportId);
+          yield* worker.drain();
+          const afterClear = yield* orchestrator.getThreadProjection(clearImportId);
+          assert.isUndefined(afterClear.thread.pendingContextCarry);
+
+          // 4. Non-Summary (whole) import pre-start failure does NOT leave "Imported context" completed with carried coverage.
+          const nonSummaryFailId = ThreadId.make("thread:non-summary-prestart-fail");
+          yield* seedImported(nonSummaryFailId, "non-summary-fail", { mode: "whole" });
+          yield* Ref.set(failSessionOpen, true);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("non-summary-fail:turn-1"),
+            threadId: nonSummaryFailId,
+            messageId: MessageId.make("non-summary-fail:msg-1"),
+            text: "Will fail before start",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(nonSummaryFailId);
+          yield* worker.drain();
+          const afterNonSummaryFail = yield* orchestrator.getThreadProjection(nonSummaryFailId);
+          const nonSummaryRow = afterNonSummaryFail.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === latestRunOf(afterNonSummaryFail).id,
+          );
+          assert.equal(nonSummaryRow?.type, "handoff");
+          assert.equal(nonSummaryRow?.status, "failed");
+          assert.isUndefined(nonSummaryRow?.type === "handoff" ? nonSummaryRow.carry : undefined);
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 3);
+          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.notInclude(turns[0]!.text, "ORIGINAL_RETRY_USER_TEXT");
+          assert.notInclude(turns[1]!.text, summaryMarkdown);
+          assert.include(turns[1]!.text, "ORIGINAL_RETRY_USER_TEXT");
+          assert.notInclude(turns[2]!.text, summaryMarkdown);
+          assert.notInclude(turns[2]!.text, "ORIGINAL_RETRY_USER_TEXT");
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "imported-retry-failure" },
+              layerRegistry,
+            ).pipe(Layer.provide(textGenerationLayer)),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "preserves imported pendingContextCarry across unsuccessful /compact and deferred /goal on the first turn",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("imported-compact-goal");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryMarkdown = "## Deferred Summary\n\n- Kept across /compact and /goal.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateMessageSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const failCompactOnce = yield* Ref.make(true);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "First turn response.",
+              2: "Follow-up response.",
+            },
+            capturedTurns,
+            failStartOnce: failCompactOnce,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const at = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+          const seedImported = (id: ThreadId, prefix: string) =>
+            sink.write({
+              events: [
+                {
+                  id: EventId.make(`${prefix}:created`),
+                  type: "thread.created",
+                  threadId: id,
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  occurredAt: at,
+                  payload: {
+                    id,
+                    projectId,
+                    title: `Imported ${prefix}`,
+                    providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                    modelSelection: CLAUDE_MODEL_SELECTION,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: cwd,
+                    activeProviderThreadId: null,
+                    historyOrigin: "v1_import",
+                    pendingContextCarry: { mode: "summary" },
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: id,
+                    },
+                    forkedFrom: null,
+                    createdBy: "user",
+                    creationSource: "server",
+                    createdAt: at,
+                    updatedAt: at,
+                    archivedAt: null,
+                    settledOverride: null,
+                    settledAt: null,
+                    lastVisitedAt: null,
+                    deletedAt: null,
+                  },
+                },
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 0,
+                  message: {
+                    role: "user",
+                    text: "IMPORTED_BEFORE_COMPACT_OR_GOAL",
+                    createdAt: "2026-12-01T09:50:00Z",
+                  },
+                }),
+                ...importedMessageEvents({
+                  prefix,
+                  threadId: id,
+                  index: 1,
+                  message: {
+                    role: "assistant",
+                    text: "IMPORTED_REPLY_BEFORE_COMPACT_OR_GOAL",
+                    createdAt: "2026-12-01T09:51:00Z",
+                  },
+                }),
+              ],
+            });
+
+          // 1. Unsuccessful /compact (empty thread before local conversation) preserves Summary for follow-up.
+          const compactThreadId = ThreadId.make("thread:imported-compact");
+          yield* seedImported(compactThreadId, "imported-compact");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-compact:compact"),
+            threadId: compactThreadId,
+            messageId: MessageId.make("imported-compact:msg-1"),
+            text: "/compact",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(compactThreadId);
+          yield* worker.drain();
+          const afterCompact = yield* orchestrator.getThreadProjection(compactThreadId);
+          assert.equal(latestRunOf(afterCompact).status, "failed");
+          assert.deepEqual(afterCompact.thread.pendingContextCarry, { mode: "summary" });
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-compact:followup"),
+            threadId: compactThreadId,
+            messageId: MessageId.make("imported-compact:msg-2"),
+            text: "Normal follow-up after compact",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(compactThreadId);
+          yield* worker.drain();
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(compactThreadId)).thread.pendingContextCarry,
+          );
+
+          // 2. Deferred /goal on first turn preserves Summary for follow-up.
+          const goalThreadId = ThreadId.make("thread:imported-goal");
+          yield* seedImported(goalThreadId, "imported-goal");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal:goal"),
+            threadId: goalThreadId,
+            messageId: MessageId.make("imported-goal:msg-1"),
+            text: "/goal keep tests passing",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(goalThreadId);
+          yield* worker.drain();
+          const afterGoal = yield* orchestrator.getThreadProjection(goalThreadId);
+          assert.equal(latestRunOf(afterGoal).status, "completed");
+          assert.deepEqual(afterGoal.thread.pendingContextCarry, { mode: "summary" });
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-goal:followup"),
+            threadId: goalThreadId,
+            messageId: MessageId.make("imported-goal:msg-2"),
+            text: "Normal follow-up after goal",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "whole" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(goalThreadId);
+          yield* worker.drain();
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(goalThreadId)).thread.pendingContextCarry,
+          );
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 3);
+          // Turn 0: follow-up after failed /compact -> delivered Summary!
+          assert.include(turns[0]!.text, summaryMarkdown);
+          // Turn 1: /goal itself -> deferred inline context.
+          assert.equal(turns[1]!.text, "/goal keep tests passing");
+          // Turn 2: follow-up after /goal -> delivered Summary!
+          assert.include(turns[2]!.text, summaryMarkdown);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "imported-compact-goal" },
+              layerRegistry,
+            ).pipe(Layer.provide(textGenerationLayer)),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "triggers workspaceChanged when a restored native session's folder changes before its first local run",
+    () =>
+      Effect.gen(function* () {
+        const folderA = yield* checkpointWorkspace("restored-native-a");
+        const folderB = yield* checkpointWorkspace("restored-native-b");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryMarkdown = "## Restored Folder Move Summary\n\n- Fresh conversation in B.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateMessageSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Fresh reply in folder B." },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const restoredThreadId = ThreadId.make("thread:restored-native-folder-move");
+        const restoredProviderThreadId = ProviderThreadId.make("provider-thread:restored-in-a");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const at = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("restored-move:created"),
+                type: "thread.created",
+                threadId: restoredThreadId,
+                providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                occurredAt: at,
+                payload: {
+                  id: restoredThreadId,
+                  projectId,
+                  title: "Restored native session thread",
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  modelSelection: CLAUDE_MODEL_SELECTION,
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath: folderA,
+                  activeProviderThreadId: restoredProviderThreadId,
+                  historyOrigin: "v1_import",
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: restoredThreadId,
+                  },
+                  forkedFrom: null,
+                  createdBy: "user",
+                  creationSource: "server",
+                  createdAt: at,
+                  updatedAt: at,
+                  archivedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                  deletedAt: null,
+                },
+              },
+              {
+                id: EventId.make("restored-move:pt"),
+                type: "provider-thread.updated",
+                threadId: restoredThreadId,
+                driver: CLAUDE_DRIVER,
+                providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                occurredAt: at,
+                payload: {
+                  id: restoredProviderThreadId,
+                  driver: CLAUDE_DRIVER,
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  providerSessionId: null,
+                  appThreadId: restoredThreadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: {
+                    driver: CLAUDE_DRIVER,
+                    nativeId: "native-restored-in-a",
+                    strength: "strong",
+                  },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  nativeMetadata: { importedHistory: true as const, restoredCwd: folderA },
+                  createdAt: at,
+                  updatedAt: at,
+                },
+              },
+              ...importedMessageEvents({
+                prefix: "restored-move",
+                threadId: restoredThreadId,
+                index: 0,
+                message: {
+                  role: "user",
+                  text: "Work done before transfer",
+                  createdAt: "2026-12-01T09:50:00Z",
+                },
+              }),
+              ...importedMessageEvents({
+                prefix: "restored-move",
+                threadId: restoredThreadId,
+                index: 1,
+                message: {
+                  role: "assistant",
+                  text: "Result before transfer",
+                  createdAt: "2026-12-01T09:51:00Z",
+                },
+              }),
+            ],
+          });
+
+          // Change folder from A to B BEFORE the first local run.
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("restored-move:move"),
+            threadId: restoredThreadId,
+            branch: "feature/in-b",
+            worktreePath: folderB,
+            expectedWorktreePath: folderA,
+          });
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restored-move:first"),
+            threadId: restoredThreadId,
+            messageId: MessageId.make("restored-move:msg"),
+            text: "Start in folder B",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "summary" },
+            contextCarryExplicit: true,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(restoredThreadId);
+          yield* worker.drain();
+
+          const projection = yield* orchestrator.getThreadProjection(restoredThreadId);
+          const run = latestRunOf(projection);
+          assert.notEqual(run.providerThreadId, restoredProviderThreadId);
+          const scope = projection.checkpointScopes.find(
+            (candidate) => candidate.kind === "root_run" && candidate.nodeId === run.rootNodeId,
+          );
+          assert.equal(scope?.cwd, folderB);
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 1);
+          assert.include(turns[0]!.text, summaryMarkdown);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "restored-native-folder-move" },
+              layerRegistry,
+            ).pipe(Layer.provide(textGenerationLayer)),
           ),
         );
       }),

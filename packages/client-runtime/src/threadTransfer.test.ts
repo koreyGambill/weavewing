@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   conversationOnlyReason,
   handoffResultSummary,
+  linkContextCarryNote,
   linkConversationOnlyReason,
 } from "./threadTransfer.ts";
 
@@ -33,6 +34,39 @@ describe("linkConversationOnlyReason", () => {
     expect(
       linkConversationOnlyReason({ access: "auto", label: "Box" }, { carriesFiles: true }),
     ).toContain("full access");
+  });
+});
+
+describe("linkContextCarryNote", () => {
+  it("notes destination degradation for mixed-version peers before confirmation", () => {
+    expect(linkContextCarryNote({ label: "Box" }, { mode: "summary" })).toBeNull();
+    expect(
+      linkContextCarryNote(
+        {
+          label: "Box",
+          capabilities: { contextCarryMoves: true, contextCarrySummary: true } as never,
+        },
+        { mode: "summary" },
+      ),
+    ).toBeNull();
+    expect(
+      linkContextCarryNote({ label: "Box", capabilities: {} as never }, { mode: "whole" }),
+    ).toBeNull();
+    expect(
+      linkContextCarryNote(
+        { label: "Box", capabilities: {} as never },
+        { mode: "recent", tokens: 64_000 },
+      ),
+    ).toContain("older version");
+    expect(
+      linkContextCarryNote(
+        {
+          label: "Box",
+          capabilities: { contextCarryMoves: true } as never,
+        },
+        { mode: "summary" },
+      ),
+    ).toContain("whole saved conversation as text");
   });
 });
 
