@@ -259,7 +259,7 @@ function ContextDefaultSection({
                         current === row.ordinal ? null : row.ordinal,
                       )
                     }
-                    className="flex-row items-center gap-2 py-0.5 active:opacity-70"
+                    className="min-h-[44px] flex-row items-center gap-2 py-2 active:opacity-70"
                   >
                     <Text className="w-12 text-xs text-foreground-muted tabular-nums">
                       #{row.ordinal}

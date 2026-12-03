@@ -4,9 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   contextBreakdown,
   contextTurnHistory,
-  defaultContextRefreshSignal,
   formatContextTurnDelta,
   formatContextTurnSummary,
+  nextDefaultContextRefreshState,
 } from "./contextWindow.ts";
 
 const usage = (fields: {
@@ -233,7 +233,7 @@ describe("contextTurnHistory", () => {
   });
 });
 
-describe("defaultContextRefreshSignal", () => {
+describe("nextDefaultContextRefreshState", () => {
   const pt1 = ProviderThreadId.make("pt-1");
   const pt2 = ProviderThreadId.make("pt-2");
   const run = (
@@ -250,37 +250,103 @@ describe("defaultContextRefreshSignal", () => {
   });
 
   it("holds steady while a run starts and streams, and ticks on settlement or provider switch", () => {
-    const settled1 = defaultContextRefreshSignal({
+    const settled1 = nextDefaultContextRefreshState({
       activeProviderThreadId: pt1,
       latestRun: run("run-1", "completed", "2026-12-03T00:01:00.000Z"),
+      runtime: { activeRunId: null },
     });
-    expect(
-      defaultContextRefreshSignal(
-        { activeProviderThreadId: pt1, latestRun: run("run-2", "queued", null) },
-        settled1,
-      ),
-    ).toBe(settled1);
-    expect(
-      defaultContextRefreshSignal(
-        { activeProviderThreadId: pt1, latestRun: run("run-2", "running", null) },
-        settled1,
-      ),
-    ).toBe(settled1);
-
-    const settled2 = defaultContextRefreshSignal(
+    const queued2 = nextDefaultContextRefreshState(
       {
         activeProviderThreadId: pt1,
-        latestRun: run("run-2", "completed", "2026-12-03T00:02:00.000Z"),
+        latestRun: run("run-2", "queued", null),
+        runtime: { activeRunId: null },
       },
       settled1,
     );
-    expect(settled2).not.toBe(settled1);
+    expect(queued2.signal).toBe(settled1.signal);
 
-    const switched = defaultContextRefreshSignal(
-      { activeProviderThreadId: pt2, latestRun: run("run-3", "running", null) },
+    const running2 = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-2", "running", null),
+        runtime: { activeRunId: RunId.make("run-2") },
+      },
+      queued2,
+    );
+    expect(running2.signal).toBe(settled1.signal);
+
+    const settled2 = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-2", "completed", "2026-12-03T00:02:00.000Z"),
+        runtime: { activeRunId: null },
+      },
+      running2,
+    );
+    expect(settled2.signal).not.toBe(settled1.signal);
+
+    const switched = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt2,
+        latestRun: run("run-3", "running", null),
+        runtime: { activeRunId: RunId.make("run-3") },
+      },
       settled2,
     );
-    expect(switched).toBe("pt-2|");
-    expect(switched).not.toBe(settled2);
+    expect(switched.signal).toBe("pt-2|");
+    expect(switched.signal).not.toBe(settled2.signal);
+  });
+
+  it("ticks when an active run settles while a follow-up run is already queued or immediately starts", () => {
+    const runningAWithQueuedB = nextDefaultContextRefreshState({
+      activeProviderThreadId: pt1,
+      latestRun: run("run-b", "queued", null),
+      runtime: { activeRunId: RunId.make("run-a") },
+    });
+    // Staying active while B stays queued must not tick.
+    const stillRunningA = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-b", "queued", null),
+        runtime: { activeRunId: RunId.make("run-a") },
+      },
+      runningAWithQueuedB,
+    );
+    expect(stillRunningA.signal).toBe(runningAWithQueuedB.signal);
+
+    // Run A settles while Run B remains queued (activeRunId becomes null).
+    const settledAQueuedB = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-b", "queued", null),
+        runtime: { activeRunId: null },
+      },
+      stillRunningA,
+    );
+    expect(settledAQueuedB.signal).toBe("pt-1|settled:run-a");
+    expect(settledAQueuedB.signal).not.toBe(stillRunningA.signal);
+
+    // Run B starts from idle activeRunId without triggering another refresh.
+    const runningB = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-b", "running", null),
+        runtime: { activeRunId: RunId.make("run-b") },
+      },
+      settledAQueuedB,
+    );
+    expect(runningB.signal).toBe(settledAQueuedB.signal);
+
+    // Run B settles and Run C starts in the same transition (activeRunId run-b -> run-c).
+    const settledBRunningC = nextDefaultContextRefreshState(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-c", "running", null),
+        runtime: { activeRunId: RunId.make("run-c") },
+      },
+      runningB,
+    );
+    expect(settledBRunningC.signal).toBe("pt-1|settled:run-b");
+    expect(settledBRunningC.signal).not.toBe(runningB.signal);
   });
 });

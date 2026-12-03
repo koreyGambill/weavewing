@@ -14,7 +14,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
-type TestShell = Pick<EnvironmentThreadShell, "activeProviderThreadId" | "latestRun">;
+type TestShell = Pick<EnvironmentThreadShell, "activeProviderThreadId" | "latestRun"> & {
+  readonly runtime?: { readonly activeRunId: RunId | null } | null;
+};
 
 const state = vi.hoisted(() => ({
   canRead: true,
@@ -74,7 +76,7 @@ const retiredProviderThreadId = ProviderThreadId.make("provider-thread-old");
 
 function makeRun(
   id: string,
-  status: "running" | "completed",
+  status: "queued" | "running" | "completed",
   completedAt: string | null,
 ): NonNullable<TestShell["latestRun"]> {
   return {
@@ -309,6 +311,38 @@ it("refreshes settled turns while the popup stays open without refetching mid-tu
   await vi.waitFor(() => expect(list().querySelectorAll("li")).toHaveLength(2));
   expect(state.fetchCount).toBe(2);
   expect(list().querySelectorAll("li")[0]?.textContent).toBe("#2100k+24k96%");
+
+  // Turn 3 runs with turn 4 already queued behind it: shell.latestRun presents queued turn 4,
+  // while runtime.activeRunId tracks active turn 3. Settling turn 3 must still refresh while open.
+  await act(async () => {
+    registry.set(state.shellAtom!, {
+      activeProviderThreadId,
+      latestRun: makeRun("run-4", "queued", null),
+      runtime: { activeRunId: RunId.make("run-3") },
+    });
+  });
+  expect(state.fetchCount).toBe(2);
+
+  state.preview = makePreview({
+    turnContext: {
+      providerThreadId: activeProviderThreadId,
+      turns: [
+        { ordinal: 1, usedTokens: 76_140, inputTokens: 76_140, cachedInputTokens: 20_000 },
+        { ordinal: 2, usedTokens: 100_240, inputTokens: 100_240, cachedInputTokens: 96_120 },
+        { ordinal: 3, usedTokens: 112_240, inputTokens: 112_240, cachedInputTokens: 105_000 },
+      ],
+    },
+  });
+  await act(async () => {
+    registry.set(state.shellAtom!, {
+      activeProviderThreadId,
+      latestRun: makeRun("run-4", "running", null),
+      runtime: { activeRunId: RunId.make("run-4") },
+    });
+  });
+  await vi.waitFor(() => expect(list().querySelectorAll("li")).toHaveLength(3));
+  expect(state.fetchCount).toBe(3);
+  expect(list().querySelectorAll("li")[0]?.textContent).toBe("#3112k+12k94%");
 });
 
 it("windows a 250-turn list and updates mounted rows on scroll", async () => {

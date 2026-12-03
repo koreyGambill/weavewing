@@ -367,26 +367,66 @@ const SETTLED_RUN_STATUSES: ReadonlySet<string> = new Set([
   "cancelled",
 ]);
 
+export interface DefaultContextRefreshState {
+  readonly signal: string;
+  readonly providerThreadId: string;
+  readonly settledMarker: string;
+  readonly activeRunId: string | null;
+}
+
+export const INITIAL_DEFAULT_CONTEXT_REFRESH_STATE: DefaultContextRefreshState = {
+  signal: "",
+  providerThreadId: "",
+  settledMarker: "",
+  activeRunId: null,
+};
+
 /**
- * Signal for default-context queries that changes on provider-thread switch or run settlement,
- * holding steady across run start and streaming updates.
+ * Advances the default-context refresh state from a thread shell snapshot. Changes `signal` on
+ * provider-thread switch, settled `latestRun`, or when a previously active run leaves execution
+ * (such as settling while another run is already queued behind it), while holding steady across
+ * run start, queuing, and streaming updates.
  */
-export function defaultContextRefreshSignal(
-  shell: Pick<EnvironmentThreadShell, "activeProviderThreadId" | "latestRun"> | null | undefined,
-  previous = "",
-): string {
-  if (shell == null) return "";
+export function nextDefaultContextRefreshState(
+  shell:
+    | (Pick<EnvironmentThreadShell, "activeProviderThreadId" | "latestRun"> & {
+        readonly runtime?: Pick<
+          NonNullable<EnvironmentThreadShell["runtime"]>,
+          "activeRunId"
+        > | null;
+      })
+    | null
+    | undefined,
+  previous: DefaultContextRefreshState = INITIAL_DEFAULT_CONTEXT_REFRESH_STATE,
+): DefaultContextRefreshState {
+  if (shell == null) return INITIAL_DEFAULT_CONTEXT_REFRESH_STATE;
   const providerThreadId = shell.activeProviderThreadId ?? "";
-  const separator = previous.indexOf("|");
-  const previousProvider = separator < 0 ? "" : previous.slice(0, separator);
-  const previousSettled =
-    separator >= 0 && previousProvider === providerThreadId ? previous.slice(separator + 1) : "";
+  const sameProvider = providerThreadId === previous.providerThreadId;
   const run = shell.latestRun;
   const settledRun =
-    run === null
-      ? ""
-      : run.completedAt !== null || SETTLED_RUN_STATUSES.has(run.status)
-        ? `${run.runId}:${run.status}:${run.completedAt ?? ""}`
-        : previousSettled;
-  return `${providerThreadId}|${settledRun}`;
+    run !== null && (run.completedAt !== null || SETTLED_RUN_STATUSES.has(run.status))
+      ? `${run.runId}:${run.status}:${run.completedAt ?? ""}`
+      : null;
+  const currentActiveRunId =
+    shell.runtime !== undefined
+      ? (shell.runtime?.activeRunId ?? null)
+      : run !== null && settledRun === null && run.status !== "queued"
+        ? run.runId
+        : null;
+  const activeRunDeparted =
+    sameProvider && previous.activeRunId !== null && currentActiveRunId !== previous.activeRunId;
+  const settledMarker =
+    settledRun !== null
+      ? settledRun
+      : activeRunDeparted
+        ? `settled:${previous.activeRunId}`
+        : sameProvider
+          ? previous.settledMarker
+          : "";
+  return {
+    signal: `${providerThreadId}|${settledMarker}`,
+    providerThreadId,
+    settledMarker,
+    activeRunId: currentActiveRunId,
+  };
 }

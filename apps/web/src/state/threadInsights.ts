@@ -1,4 +1,8 @@
-import { defaultContextRefreshSignal } from "@t3tools/client-runtime/state/context-window";
+import {
+  INITIAL_DEFAULT_CONTEXT_REFRESH_STATE,
+  nextDefaultContextRefreshState,
+  type DefaultContextRefreshState,
+} from "@t3tools/client-runtime/state/context-window";
 import { WS_METHODS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
@@ -21,15 +25,25 @@ export const threadContextGet = createEnvironmentRpcQueryAtomFamily(connectionAt
   idleTtlMs: 0,
 });
 
-const defaultContextSignalAtom = Atom.family((key: string) => {
+const defaultContextRefreshStateAtom = Atom.family((key: string) => {
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
   return Atom.make((get) =>
-    defaultContextRefreshSignal(
+    nextDefaultContextRefreshState(
       get(environmentThreadShells.quietThreadShellAtom({ environmentId, threadId })),
-      Option.getOrElse(get.self<string>(), () => ""),
+      Option.getOrElse(
+        get.self<DefaultContextRefreshState>(),
+        () => INITIAL_DEFAULT_CONTEXT_REFRESH_STATE,
+      ),
     ),
-  ).pipe(Atom.withLabel(`threadInsights:default-context-signal:${key}`));
+  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`threadInsights:default-context-refresh-state:${key}`));
 });
+
+const defaultContextSignalAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(defaultContextRefreshStateAtom(key)).signal).pipe(
+    Atom.setIdleTTL(0),
+    Atom.withLabel(`threadInsights:default-context-signal:${key}`),
+  ),
+);
 
 export const threadDefaultContextGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "threadInsights:defaultContext",
