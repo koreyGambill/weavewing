@@ -13,6 +13,11 @@ export class ProviderEventLoggers extends Context.Service<
   {
     readonly native: EventNdjsonLogger | undefined;
     readonly canonical: EventNdjsonLogger | undefined;
+    readonly pruneExpired?: () => Effect.Effect<{
+      readonly files: number;
+      readonly bytes: number;
+      readonly error?: string | null;
+    }>;
   }
 >()("@t3tools/provider-core/server/ProviderEventLoggers") {}
 

@@ -286,8 +286,18 @@ const layerProviderEventLoggers = Layer.effect(
   Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig.ServerConfig;
     const attribution = yield* ResourceAttribution.ResourceAttribution;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(providerEventLogPath, {
       attribution,
+      getMaxAgeMs: () =>
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) =>
+            settings.storageCleanup.logsAfterDays === null
+              ? null
+              : settings.storageCleanup.logsAfterDays * 24 * 60 * 60 * 1_000,
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning(error.message, { error }).pipe(
@@ -298,7 +308,11 @@ const layerProviderEventLoggers = Layer.effect(
     );
     if (!store) return ProviderEventLoggers.NoOpProviderEventLoggers;
     yield* Effect.addFinalizer(() => store.close());
-    return { native: store.logger("native"), canonical: store.logger("canonical") };
+    return {
+      native: store.logger("native"),
+      canonical: store.logger("canonical"),
+      pruneExpired: store.pruneExpired,
+    };
   }),
 );
 
@@ -846,7 +860,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
     Layer.mergeAll(
-      layerProviderEventLoggers,
+      layerProviderEventLoggers.pipe(Layer.provide(layerServerSettings)),
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,

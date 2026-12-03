@@ -358,6 +358,21 @@ it.effect("keeps captures under the evidence root and refuses everything else", 
       const result = yield* evidence.record(
         captures(["~/evidence/t3code/work/after.png", `${root}/gone.png`, `${root}/REVIEW.md`]),
       );
+      const xwingEvidenceDir = path.join(home, ".xwing", "evidence", "env-123");
+      const xwingShot = path.join(xwingEvidenceDir, "panel.png");
+      yield* fs.makeDirectory(xwingEvidenceDir, { recursive: true });
+      yield* fs.writeFileString(xwingShot, "png");
+      const xwingResult = yield* evidence.record({
+        ...captures(["~/.xwing/evidence/env-123/panel.png"]),
+        id: "xwing-captures",
+      });
+      assert.deepStrictEqual(xwingResult.warnings, []);
+      assert.deepStrictEqual(
+        (yield* evidence.get({ landingId: "xwing-captures" })).changes[0]!.captures.map(
+          (capture) => capture.path,
+        ),
+        [xwingShot],
+      );
       assert.deepStrictEqual(result.warnings, [
         `capture missing: ${root}/gone.png`,
         `capture not previewable: ${root}/REVIEW.md`,

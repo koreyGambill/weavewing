@@ -608,4 +608,49 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         }
       }),
   );
+
+  it.effect("honors configured getMaxAgeMs and disables age pruning when null", () =>
+    Effect.gen(function* () {
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-age-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+      const oldLog = ownedLogPath(basePath, "thread-old");
+      const nowMs = Date.UTC(2026, 5, 20, 12, 0, 0);
+      const tenDaysMs = 10 * 24 * 60 * 60 * 1_000;
+      const oldSec = Math.floor((nowMs - tenDaysMs) / 1_000);
+      try {
+        yield* TestClock.setTime(nowMs);
+        NodeFS.writeFileSync(oldLog, "[2026-06-10T12:00:00.000Z] native: {}\n", "utf8");
+        NodeFS.utimesSync(oldLog, oldSec, oldSec);
+
+        const disabled = yield* makeEventNdjsonLogStore(basePath, {
+          batchWindowMs: 0,
+          getMaxAgeMs: () => Effect.succeed(null),
+        });
+        yield* disabled.close();
+        assert.equal(NodeFS.existsSync(oldLog), true);
+
+        const sevenDays = yield* makeEventNdjsonLogStore(basePath, {
+          batchWindowMs: 0,
+          getMaxAgeMs: () => Effect.succeed(7 * 24 * 60 * 60 * 1_000),
+        });
+        yield* sevenDays.close();
+        assert.equal(NodeFS.existsSync(oldLog), false);
+
+        const idleStore = yield* makeEventNdjsonLogStore(basePath, {
+          batchWindowMs: 0,
+          getMaxAgeMs: () => Effect.succeed(7 * 24 * 60 * 60 * 1_000),
+        });
+        const rotatedLog = `${ownedLogPath(basePath, "thread-idle")}.1`;
+        NodeFS.writeFileSync(rotatedLog, "[2026-06-10T12:00:00.000Z] native: {}\n", "utf8");
+        NodeFS.utimesSync(rotatedLog, oldSec, oldSec);
+        const pruned = yield* idleStore.pruneExpired();
+        assert.equal(pruned.files, 1);
+        assert.equal(pruned.bytes > 0, true);
+        assert.equal(NodeFS.existsSync(rotatedLog), false);
+        yield* idleStore.close();
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
 });

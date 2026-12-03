@@ -34,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import type { PlatformError } from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -54,6 +55,10 @@ import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
+import {
+  INSTRUCTION_FOOTPRINTS_DIR_NAME,
+  instructionFootprintThreadDirName,
+} from "./threadInsights/InstructionFootprints.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -65,6 +70,7 @@ import {
   WorktreeRemovalOwnership,
 } from "./vcs/worktreeRemoval.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -102,6 +108,7 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+const INSTRUCTION_FOOTPRINTS_RETENTION_DAYS = 30;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -335,6 +342,9 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const reconcileBranch = yield* WorktreeBranchSync.makeReconcile;
   const terminals = yield* TerminalManager.TerminalManager;
+  const providerEventLoggers = yield* Effect.serviceOption(
+    ProviderEventLoggers.ProviderEventLoggers,
+  );
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const liveTerminals = new Map<string, Map<string, TerminalSummary>>();
@@ -1624,6 +1634,13 @@ const make = Effect.gen(function* () {
     return { waiting, kept };
   });
 
+  const isPlainFolder = Effect.fn("StorageCleanup.isPlainFolder")(function* (root: string) {
+    if (!(yield* fs.exists(root))) return false;
+    const realRoot = yield* fs.realPath(root);
+    const realParent = yield* fs.realPath(path.dirname(root));
+    return realRoot === path.join(realParent, path.basename(root));
+  });
+
   const cleanFiles = Effect.fn("StorageCleanup.cleanFiles")(function* (
     root: string,
     days: number | null,
@@ -1631,17 +1648,17 @@ const make = Effect.gen(function* () {
     rotatedLogs: boolean,
     removed: { files: number; bytes: number },
   ) {
-    if (days === null || !(yield* fs.exists(root))) return removed;
     // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
+    if (days === null || !(yield* isPlainFolder(root))) return removed;
     const realRoot = yield* fs.realPath(root);
-    const realParent = yield* fs.realPath(path.dirname(root));
-    if (realRoot !== path.join(realParent, path.basename(root))) return removed;
     const visit = Effect.fn("StorageCleanup.visitFiles")(function* (
       directory: string,
     ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
       for (const name of yield* fs.readDirectory(directory)) {
         const target = path.join(directory, name);
         if ((yield* fs.realPath(target)) !== target || !inside(realRoot, target)) continue;
+        // EventNdjsonLogger owns provider log retention and rotation under its own lock.
+        if (rotatedLogs && pathKey(target) === pathKey(path.join(realRoot, "provider"))) continue;
         const stat = yield* fs.stat(target);
         if (stat.type === "Directory" && rotatedLogs) {
           yield* visit(target);
@@ -1661,6 +1678,59 @@ const make = Effect.gen(function* () {
     yield* visit(realRoot);
     return removed;
   });
+
+  const cleanInstructionFootprints = Effect.fn("StorageCleanup.cleanInstructionFootprints")(
+    function* (now: number) {
+      const root = path.join(config.stateDir, INSTRUCTION_FOOTPRINTS_DIR_NAME);
+      if (!(yield* fs.exists(root))) return;
+      const realRoot = yield* fs.realPath(root);
+      const realParent = yield* fs.realPath(path.dirname(root));
+      if (realRoot !== path.join(realParent, path.basename(root))) return;
+      const deletedRows = yield* sql<{ readonly threadId: string }>`
+        SELECT thread_id AS "threadId"
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly);
+      const deletedDirs = new Set(
+        deletedRows.map((row) => instructionFootprintThreadDirName(row.threadId)),
+      );
+      const cutoff = now - INSTRUCTION_FOOTPRINTS_RETENTION_DAYS * DAY_MS;
+      const inspectPlainEntry = (parentReal: string, entryPath: string) =>
+        fs.lstat(entryPath).pipe(
+          Effect.flatMap((stat) =>
+            stat.type === "SymbolicLink"
+              ? Effect.succeed(null)
+              : fs
+                  .realPath(entryPath)
+                  .pipe(
+                    Effect.map((real) =>
+                      real === entryPath && inside(parentReal, entryPath) ? stat : null,
+                    ),
+                  ),
+          ),
+          Effect.orElseSucceed(() => null),
+        );
+      for (const name of yield* fs.readDirectory(realRoot)) {
+        const dirPath = path.join(realRoot, name);
+        const dirStat = yield* inspectPlainEntry(realRoot, dirPath);
+        if (dirStat === null || dirStat.type !== "Directory") continue;
+        if (deletedDirs.has(name)) {
+          yield* fs.remove(dirPath, { recursive: true, force: true }).pipe(Effect.ignore);
+          continue;
+        }
+        const files = yield* fs.readDirectory(dirPath).pipe(Effect.orElseSucceed(() => []));
+        for (const fileName of files) {
+          const filePath = path.join(dirPath, fileName);
+          const stat = yield* inspectPlainEntry(dirPath, filePath);
+          if (stat === null) continue;
+          const modified = Option.getOrNull(stat.mtime);
+          if (stat.type === "File" && modified !== null && modified.getTime() < cutoff) {
+            yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+          }
+        }
+      }
+    },
+  );
 
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
@@ -1792,6 +1862,9 @@ const make = Effect.gen(function* () {
     yield* cleanCheckpointRefs().pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );
+    yield* cleanInstructionFootprints(now).pipe(
+      Effect.catch((cause) => Effect.logWarning("instruction footprint cleanup failed", { cause })),
+    );
     const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
@@ -1830,37 +1903,72 @@ const make = Effect.gen(function* () {
     ]) {
       if (category.days === null) continue;
       const removed = { files: 0, bytes: 0 };
-      yield* cleanFiles(category.root, category.days, now, category.kind === "logs", removed).pipe(
-        Effect.map(({ files, bytes }) =>
-          entries.push({
-            kind: category.kind,
-            outcome: files > 0 ? "removed" : "kept",
-            reason: files === 0 ? "No expired files" : `Removed ${files} ${category.label}`,
-            path: null,
-            projectPath: null,
-            threadId: null,
-            threadTitle: null,
-            bytes: files > 0 ? bytes : null,
-            files: files > 0 ? files : null,
-          }),
-        ),
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            entries.push({
-              kind: category.kind,
-              outcome: "failed",
-              reason: cleanupFailureReason(error),
-              path: null,
-              projectPath: null,
-              threadId: null,
-              threadTitle: null,
-              bytes: removed.files > 0 ? removed.bytes : null,
-              files: removed.files > 0 ? removed.files : null,
-            });
-            yield* Effect.logWarning("storage file cleanup failed", { kind: category.kind, error });
-          }),
-        ),
-      );
+      const fileResult = yield* cleanFiles(
+        category.root,
+        category.days,
+        now,
+        category.kind === "logs",
+        removed,
+      ).pipe(Effect.result);
+      let providerFailureReason: string | null = null;
+      if (
+        category.kind === "logs" &&
+        Option.isSome(providerEventLoggers) &&
+        providerEventLoggers.value.pruneExpired !== undefined
+      ) {
+        const providerDir = path.join(category.root, "provider");
+        const logsPlain = yield* isPlainFolder(category.root).pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        const providerPlain =
+          logsPlain && (yield* isPlainFolder(providerDir).pipe(Effect.orElseSucceed(() => false)));
+        if (providerPlain) {
+          const pruned = yield* providerEventLoggers.value.pruneExpired();
+          removed.files += pruned.files;
+          removed.bytes += pruned.bytes;
+          if (pruned.error !== undefined && pruned.error !== null) {
+            providerFailureReason = pruned.error;
+          }
+        }
+      }
+      const failureReasons: Array<string> = [];
+      if (Result.isFailure(fileResult)) {
+        failureReasons.push(cleanupFailureReason(fileResult.failure));
+      }
+      if (providerFailureReason !== null) {
+        failureReasons.push(providerFailureReason);
+      }
+      const failureReason = failureReasons.length > 0 ? failureReasons.join("; ") : null;
+      if (failureReason !== null) {
+        entries.push({
+          kind: category.kind,
+          outcome: "failed",
+          reason: failureReason,
+          path: null,
+          projectPath: null,
+          threadId: null,
+          threadTitle: null,
+          bytes: removed.files > 0 ? removed.bytes : null,
+          files: removed.files > 0 ? removed.files : null,
+        });
+        yield* Effect.logWarning("storage file cleanup failed", {
+          kind: category.kind,
+          error: Result.isFailure(fileResult) ? fileResult.failure : failureReason,
+        });
+      } else {
+        entries.push({
+          kind: category.kind,
+          outcome: removed.files > 0 ? "removed" : "kept",
+          reason:
+            removed.files === 0 ? "No expired files" : `Removed ${removed.files} ${category.label}`,
+          path: null,
+          projectPath: null,
+          threadId: null,
+          threadTitle: null,
+          bytes: removed.files > 0 ? removed.bytes : null,
+          files: removed.files > 0 ? removed.files : null,
+        });
+      }
     }
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed = 0;

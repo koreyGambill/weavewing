@@ -108,7 +108,7 @@ describe("worktree provider setting", () => {
 });
 
 describe("storage cleanup settings", () => {
-  it("keeps cleanup disabled for existing installations", () => {
+  it("keeps worktree cleanup disabled while bounding browser artifacts and logs to 14 days", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({
       worktreeAfterDays: null,
@@ -117,6 +117,14 @@ describe("storage cleanup settings", () => {
       worktreeOnDelete: false,
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
+      browserArtifactsAfterDays: 14,
+      logsAfterDays: 14,
+    });
+    expect(
+      decodeServerSettings({
+        storageCleanup: { browserArtifactsAfterDays: null, logsAfterDays: null },
+      }).storageCleanup,
+    ).toMatchObject({
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
     });

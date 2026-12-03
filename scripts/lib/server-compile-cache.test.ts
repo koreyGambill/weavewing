@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
-import { cacheKey, seedPreparedCache } from "./server-compile-cache.ts";
+import { cacheKey, pruneStaleCompileCacheDirs, seedPreparedCache } from "./server-compile-cache.ts";
 
 it.each([
   { platform: "freebsd", hostArch: "x64", arch: 1, reason: "unsupported target freebsd" },
@@ -331,3 +331,79 @@ it.each(["app", "server"])(
     }
   },
 );
+
+it("prunes only stale recognized non-active compile cache directories and rejects symlinked roots", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-prune-"));
+  try {
+    const stale = NodePath.join(root, "deadbeef");
+    const active = NodePath.join(root, "cafebabe");
+    const recent = NodePath.join(root, "feedface");
+    const appImage = NodePath.join(root, "appimage-12345");
+    const foreign = NodePath.join(root, "12345678");
+    for (const dir of [stale, active, recent, appImage]) {
+      const engine = NodePath.join(dir, "engine-v1");
+      NodeFS.mkdirSync(engine, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(engine, "a1b2c3d4"), "cache");
+    }
+    NodeFS.mkdirSync(foreign, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(foreign, "notes.txt"), "keep");
+    const nowMs = Date.UTC(2026, 5, 20, 12, 0, 0);
+    const recentSec = Math.floor((nowMs - 2 * 24 * 60 * 60 * 1_000) / 1_000);
+    const oldSec = Math.floor((nowMs - 20 * 24 * 60 * 60 * 1_000) / 1_000);
+    NodeFS.utimesSync(NodePath.join(recent, "engine-v1", "a1b2c3d4"), recentSec, recentSec);
+    NodeFS.utimesSync(NodePath.join(recent, "engine-v1"), recentSec, recentSec);
+    NodeFS.utimesSync(recent, recentSec, recentSec);
+    for (const dir of [stale, active, appImage]) {
+      NodeFS.utimesSync(NodePath.join(dir, "engine-v1", "a1b2c3d4"), oldSec, oldSec);
+      NodeFS.utimesSync(NodePath.join(dir, "engine-v1"), oldSec, oldSec);
+      NodeFS.utimesSync(dir, oldSec, oldSec);
+    }
+    NodeFS.utimesSync(NodePath.join(foreign, "notes.txt"), oldSec, oldSec);
+    NodeFS.utimesSync(foreign, oldSec, oldSec);
+
+    const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-outside-"));
+    try {
+      const outsideEntry = NodePath.join(outside, "deadbeef");
+      NodeFS.mkdirSync(NodePath.join(outsideEntry, "engine-v1"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(outsideEntry, "engine-v1", "a1b2c3d4"), "cache");
+      NodeFS.utimesSync(NodePath.join(outsideEntry, "engine-v1", "a1b2c3d4"), oldSec, oldSec);
+      NodeFS.utimesSync(NodePath.join(outsideEntry, "engine-v1"), oldSec, oldSec);
+      NodeFS.utimesSync(outsideEntry, oldSec, oldSec);
+      const linkedRoot = NodePath.join(root, "linked-cache");
+      NodeFS.symlinkSync(outside, linkedRoot);
+      expect(pruneStaleCompileCacheDirs(linkedRoot, new Set(), { nowMs })).toBe(0);
+      expect(NodeFS.existsSync(outsideEntry)).toBe(true);
+
+      const nestedServer = NodePath.join(outside, "server");
+      const nestedEntry = NodePath.join(nestedServer, "deadbeef");
+      NodeFS.mkdirSync(NodePath.join(nestedEntry, "engine-v1"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(nestedEntry, "engine-v1", "a1b2c3d4"), "cache");
+      NodeFS.utimesSync(NodePath.join(nestedEntry, "engine-v1", "a1b2c3d4"), oldSec, oldSec);
+      NodeFS.utimesSync(NodePath.join(nestedEntry, "engine-v1"), oldSec, oldSec);
+      NodeFS.utimesSync(nestedEntry, oldSec, oldSec);
+      expect(
+        pruneStaleCompileCacheDirs(NodePath.join(linkedRoot, "server"), new Set(), {
+          nowMs,
+          namePattern: /^[0-9a-f]{1,8}$/,
+          ownedAncestorDir: linkedRoot,
+        }),
+      ).toBe(0);
+      expect(NodeFS.existsSync(nestedEntry)).toBe(true);
+    } finally {
+      NodeFS.rmSync(outside, { recursive: true, force: true });
+    }
+
+    const removed = pruneStaleCompileCacheDirs(root, new Set(["cafebabe"]), {
+      nowMs,
+      namePattern: /^[0-9a-f]{1,8}$/,
+    });
+    expect(removed).toBe(1);
+    expect(NodeFS.existsSync(stale)).toBe(false);
+    expect(NodeFS.existsSync(active)).toBe(true);
+    expect(NodeFS.existsSync(recent)).toBe(true);
+    expect(NodeFS.existsSync(appImage)).toBe(true);
+    expect(NodeFS.existsSync(foreign)).toBe(true);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-global-process-runtime -- Runs in the packaged engine before an Effect runtime exists. */
 // @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics globalDate:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
@@ -66,6 +67,93 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
   }
 }
 
+const STALE_COMPILE_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1_000;
+const COMPILE_CACHE_FILE_PATTERN = /^[a-f0-9]{8}$/;
+
+function isRecognizedCompileCacheDir(dir: string, depth: number): boolean {
+  const entries = NodeFS.readdirSync(dir, { withFileTypes: true });
+  return entries.every((entry) => {
+    if (entry.isDirectory()) {
+      return depth < 2 && isRecognizedCompileCacheDir(NodePath.join(dir, entry.name), depth + 1);
+    }
+    return (
+      (entry.isFile() || entry.isSymbolicLink()) && COMPILE_CACHE_FILE_PATTERN.test(entry.name)
+    );
+  });
+}
+
+function newestCacheMtimeMs(dir: string, depth: number): number {
+  let newest = NodeFS.lstatSync(dir).mtimeMs;
+  for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+    const child = NodePath.join(dir, entry.name);
+    const stat = NodeFS.lstatSync(child);
+    if (stat.mtimeMs > newest) newest = stat.mtimeMs;
+    if (entry.isDirectory() && depth < 2) {
+      const nested = newestCacheMtimeMs(child, depth + 1);
+      if (nested > newest) newest = nested;
+    }
+  }
+  return newest;
+}
+
+function isPlainRealDirectory(dir: string): string | null {
+  const stat = NodeFS.lstatSync(dir);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+  const realDir = NodeFS.realpathSync(dir);
+  const expectedDir = NodePath.join(
+    NodeFS.realpathSync(NodePath.dirname(dir)),
+    NodePath.basename(dir),
+  );
+  return realDir === expectedDir ? realDir : null;
+}
+
+export function pruneStaleCompileCacheDirs(
+  parentDir: string,
+  keepNames: ReadonlySet<string>,
+  options?: {
+    readonly maxAgeMs?: number;
+    readonly nowMs?: number;
+    readonly namePattern?: RegExp;
+    readonly ownedAncestorDir?: string;
+  },
+): number {
+  let removed = 0;
+  const maxAgeMs = options?.maxAgeMs ?? STALE_COMPILE_CACHE_MAX_AGE_MS;
+  const nowMs = options?.nowMs ?? Date.now();
+  const cutoff = nowMs - maxAgeMs;
+  try {
+    if (options?.ownedAncestorDir !== undefined) {
+      const realAncestor = isPlainRealDirectory(options.ownedAncestorDir);
+      if (realAncestor === null) return 0;
+    }
+    const realParentDir = isPlainRealDirectory(parentDir);
+    if (realParentDir === null) return 0;
+    if (options?.ownedAncestorDir !== undefined) {
+      const realAncestor = NodeFS.realpathSync(options.ownedAncestorDir);
+      const rel = NodePath.relative(realAncestor, realParentDir);
+      if (rel === "" || rel.startsWith("..") || NodePath.isAbsolute(rel)) return 0;
+    }
+    for (const entry of NodeFS.readdirSync(realParentDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || keepNames.has(entry.name)) continue;
+      if (entry.name.startsWith("appimage-")) continue;
+      if (options?.namePattern && !options.namePattern.test(entry.name)) continue;
+      const candidate = NodePath.join(realParentDir, entry.name);
+      try {
+        if (!isRecognizedCompileCacheDir(candidate, 0)) continue;
+        if (newestCacheMtimeMs(candidate, 0) < cutoff) {
+          NodeFS.rmSync(candidate, { recursive: true, force: true });
+          removed++;
+        }
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    // Concurrent removal or restricted permissions must not prevent enabling this launch's cache.
+  }
+  return removed;
+}
+
 export function enablePreparedServerCache(entry: string, cacheRoot: string): boolean {
   try {
     const archive = entry.match(/^(.*[\\/](?:app|server)\.asar)[\\/]/)?.[1];
@@ -119,6 +207,11 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     const directory = process.env.APPIMAGE
       ? NodeFS.mkdtempSync(NodePath.join(cacheRoot, "server", "appimage-"))
       : NodePath.join(cacheRoot, "server", identity);
+    pruneStaleCompileCacheDirs(
+      NodePath.join(cacheRoot, "server"),
+      new Set([NodePath.basename(directory)]),
+      { namePattern: /^[0-9a-f]{1,8}$/, ownedAncestorDir: cacheRoot },
+    );
     if (process.env.APPIMAGE) {
       // Each mount has different module paths; discard its links rather than accumulating caches.
       process.once("exit", () => {

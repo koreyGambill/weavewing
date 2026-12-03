@@ -476,20 +476,34 @@ const make = Effect.gen(function* () {
   const realPath = (target: string) => fileSystem.realPath(target).pipe(Effect.option);
 
   // Checks run per capture inside the traced record call.
-  const checkCapture = Effect.fnUntraced(function* (raw: string, root: string, warnings: string[]) {
+  const checkCapture = Effect.fnUntraced(function* (
+    raw: string,
+    roots: ReadonlyArray<string>,
+    warnings: string[],
+  ) {
     const expanded = expandHomePath(raw, yield* HostProcess.HomeDirectory);
     if (!path.isAbsolute(expanded)) return yield* invalid(`Capture path must be absolute: ${raw}`);
     const resolved = path.resolve(expanded);
-    const canonicalRoot = Option.getOrElse(yield* realPath(root), () => root);
-    const outside = invalid(`Capture must be under ${root}: ${raw}`);
-    if (!isWithinRoot(path, resolved, root) && !isWithinRoot(path, resolved, canonicalRoot))
+    const canonicalRoots = yield* Effect.forEach(roots, (root) =>
+      realPath(root).pipe(
+        Effect.map((real) => ({ root, canonical: Option.getOrElse(real, () => root) })),
+      ),
+    );
+    const outside = invalid(`Capture must be under ${roots.join(" or ")}: ${raw}`);
+    if (
+      !canonicalRoots.some(
+        ({ root, canonical }) =>
+          isWithinRoot(path, resolved, root) || isWithinRoot(path, resolved, canonical),
+      )
+    )
       return yield* outside;
     const canonical = yield* realPath(resolved);
     if (Option.isNone(canonical)) {
       warnings.push(`capture missing: ${resolved}`);
       return resolved;
     }
-    if (!isWithinRoot(path, canonical.value, canonicalRoot)) return yield* outside;
+    if (!canonicalRoots.some(({ canonical: root }) => isWithinRoot(path, canonical.value, root)))
+      return yield* outside;
     if (hostPreviewMimeTypeFromExtension(path.extname(canonical.value)) === null)
       warnings.push(`capture not previewable: ${canonical.value}`);
     return canonical.value;
@@ -603,14 +617,18 @@ const make = Effect.gen(function* () {
       if (Option.isNone(parsed)) return yield* invalid(`Invalid landedAt: ${input.landedAt}`);
       landedAt = DateTime.formatIso(parsed.value);
     }
-    const root = path.join(yield* HostProcess.HomeDirectory, EVIDENCE_ROOT_NAME);
+    const home = yield* HostProcess.HomeDirectory;
+    const roots = [
+      path.join(home, EVIDENCE_ROOT_NAME),
+      path.join(home, ".xwing", EVIDENCE_ROOT_NAME),
+    ];
     const warnings: string[] = [];
     const childRoles = yield* readChildRoles(input.threadId);
     const changes: EvidenceChange[] = [];
     for (const change of inputChanges) {
       const captures = [];
       for (const capture of change.captures)
-        captures.push({ ...capture, path: yield* checkCapture(capture.path, root, warnings) });
+        captures.push({ ...capture, path: yield* checkCapture(capture.path, roots, warnings) });
       changes.push({ ...change, captures, review: storedReview(change, childRoles, warnings) });
     }
     const recordJson = yield* encodeRecord({

@@ -2,7 +2,10 @@
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-cache.ts";
+import {
+  enablePreparedServerCache,
+  pruneStaleCompileCacheDirs,
+} from "../../../scripts/lib/server-compile-cache.ts";
 
 // Linux /tmp is shared; macOS and Windows temp dirs are per user.
 // AppImage mounts change paths each launch, so Node's path-keyed cache would miss and accumulate copies.
@@ -18,7 +21,12 @@ try {
       process.env.ELECTRON_RUN_AS_NODE === "1" &&
       enablePreparedServerCache(process.argv[1] ?? "", directory);
     if (!prepared && !process.env.APPIMAGE) {
-      NodeModule.enableCompileCache(directory);
+      const result = NodeModule.enableCompileCache(directory);
+      const active = NodeModule.getCompileCacheDir();
+      if (result.status === NodeModule.constants.compileCacheStatus.ENABLED && active) {
+        const keep = new Set(["server", NodePath.basename(active)]);
+        pruneStaleCompileCacheDirs(directory, keep);
+      }
     }
   }
 } catch {}

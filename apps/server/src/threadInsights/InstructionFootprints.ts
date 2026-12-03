@@ -226,13 +226,19 @@ const Persisted = Schema.Struct({
 });
 const decode = Schema.decodeEffect(Schema.fromJsonString(Persisted));
 const encode = Schema.encodeEffect(Schema.fromJsonString(Persisted));
+export const INSTRUCTION_FOOTPRINTS_DIR_NAME = "instruction-footprints";
 const digest = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+export const instructionFootprintThreadDirName = (threadId: string) => digest(threadId);
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const directory = (threadId: ThreadId) =>
-    path.join(config.stateDir, "instruction-footprints", digest(threadId));
+    path.join(
+      config.stateDir,
+      INSTRUCTION_FOOTPRINTS_DIR_NAME,
+      instructionFootprintThreadDirName(threadId),
+    );
   return InstructionFootprints.of({
     record: Effect.fn("InstructionFootprints.record")(function* (input) {
       const footprint: InstructionFootprint = {

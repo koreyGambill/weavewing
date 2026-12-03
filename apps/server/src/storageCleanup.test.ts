@@ -26,6 +26,7 @@ import {
   type TerminalSummary,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -334,6 +335,8 @@ const cleanupFixture = (
     ...DEFAULT_SERVER_SETTINGS.storageCleanup,
     worktreeAfterDays: 8,
     worktreeOnDelete: true,
+    browserArtifactsAfterDays: null,
+    logsAfterDays: null,
   },
   sqlOverride?: SqlClient.SqlClient,
 ) =>
@@ -512,6 +515,7 @@ const cleanupFixture = (
                       ? [{ status: outboxStatus }]
                       : strings.join("").includes("deleted_at IS NOT NULL")
                         ? deletedThreads.map((thread) => ({
+                            threadId: thread.id,
                             payload_json: JSON.stringify(thread),
                             workspaceRoot: repo,
                           }))
@@ -1526,6 +1530,8 @@ describe("subagent worktree ownership", () => {
       const fixture = yield* cleanupFixture({
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
         worktreeSettledAfterDays: 8,
+        browserArtifactsAfterDays: null,
+        logsAfterDays: null,
       });
       const linkedParent = `${yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-link-" })}/worktrees`;
       yield* fixture.fs.symlink(fixture.config.worktreesDir, linkedParent);
@@ -1548,6 +1554,8 @@ describe("subagent worktree ownership", () => {
       const fixture = yield* cleanupFixture({
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
         worktreeSettledAfterDays: 8,
+        browserArtifactsAfterDays: null,
+        logsAfterDays: null,
       }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
       const settled = { branch: "feature", settledAt: at(-20 * DAY_MS) };
       fixture.setThreads([
@@ -3676,6 +3684,155 @@ describe("storage cleanup reports and local file policies", () => {
         expect(yield* fs.exists(config.logsDir + "/server.log")).toBe(true);
         expect(yield* fs.exists(config.logsDir + "/server.log.1")).toBe(false);
         expect(yield* fs.exists(config.logsDir + "/server.log.2")).toBe(false);
+      }),
+    ),
+  );
+  it.live(
+    "prunes 30-day and deleted-thread instruction footprints while skipping dangling symlinks",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, fs, config, enableFiles, disable, setDeletedThreads } =
+            yield* cleanupFixture();
+          disable();
+          enableFiles();
+
+          const footprintsRoot = config.stateDir + "/instruction-footprints";
+          const expiredDir = footprintsRoot + "/active-expired-hash";
+          const freshDir = footprintsRoot + "/active-fresh-hash";
+          const { createHash } = yield* Effect.promise(() => import("node:crypto"));
+          const deletedThreadId = ThreadId.make("thread-deleted-fp");
+          const deletedDir =
+            footprintsRoot + "/" + createHash("sha256").update(deletedThreadId).digest("hex");
+          yield* fs.makeDirectory(expiredDir, { recursive: true });
+          yield* fs.makeDirectory(freshDir, { recursive: true });
+          yield* fs.makeDirectory(deletedDir, { recursive: true });
+          yield* fs.symlink(footprintsRoot + "/missing-target", footprintsRoot + "/dangling-link");
+          yield* fs.writeFileString(expiredDir + "/old.json", "{}");
+          yield* fs.utimes(expiredDir + "/old.json", 1, 1);
+          yield* fs.writeFileString(freshDir + "/fresh.json", "{}");
+          yield* fs.writeFileString(deletedDir + "/fresh.json", "{}");
+          setDeletedThreads([shell({ id: deletedThreadId, deletedAt: at(-1 * DAY_MS) })]);
+
+          yield* service.runNow;
+          expect(yield* fs.exists(expiredDir + "/old.json")).toBe(false);
+          expect(yield* fs.exists(expiredDir)).toBe(true);
+          expect(yield* fs.exists(deletedDir)).toBe(false);
+          expect(yield* fs.exists(freshDir + "/fresh.json")).toBe(true);
+        }),
+      ),
+  );
+  it.live("delegates provider log pruning to ProviderEventLoggers during log cleanup", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        let pruneCalls = 0;
+        const { service, fs, config, enableFiles, disable } = yield* cleanupFixture().pipe(
+          Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: undefined,
+            pruneExpired: () =>
+              Effect.sync(() => {
+                pruneCalls++;
+                return { files: 2, bytes: 120 };
+              }),
+          }),
+        );
+        disable();
+        enableFiles();
+        yield* fs.makeDirectory(config.logsDir + "/provider", { recursive: true });
+        const providerRotated = config.logsDir + "/provider/events.thread-1.log.1";
+        yield* fs.writeFileString(providerRotated, "provider-log");
+        yield* fs.utimes(providerRotated, 1, 1);
+
+        const report = yield* service.runNow;
+        expect(pruneCalls).toBe(1);
+        expect(report.entries.filter((entry) => entry.kind === "logs")).toMatchObject([
+          { outcome: "removed", files: 2, bytes: 120 },
+        ]);
+        expect(yield* fs.exists(providerRotated)).toBe(true);
+      }),
+    ),
+  );
+  it.live("runs provider log pruning even when generic log scan fails on a dangling symlink", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        let pruneCalls = 0;
+        const { service, fs, config, enableFiles, disable } = yield* cleanupFixture().pipe(
+          Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: undefined,
+            pruneExpired: () =>
+              Effect.sync(() => {
+                pruneCalls++;
+                return {
+                  files: 1,
+                  bytes: 64,
+                  error: "Provider log retention failed (EACCES)",
+                };
+              }),
+          }),
+        );
+        disable();
+        enableFiles();
+        yield* fs.makeDirectory(config.logsDir + "/provider", { recursive: true });
+        yield* fs.symlink(config.logsDir + "/missing-target", config.logsDir + "/dangling.log");
+
+        const report = yield* service.runNow;
+        expect(pruneCalls).toBe(1);
+        const logEntry = report.entries.find((entry) => entry.kind === "logs");
+        expect(logEntry).toMatchObject({ outcome: "failed", files: 1, bytes: 64 });
+        expect(logEntry?.reason).toContain("Provider log retention failed (EACCES)");
+        expect(logEntry?.reason).toContain(";");
+      }),
+    ),
+  );
+  it.live("surfaces provider log pruning errors and skips symlinked logs or provider folders", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        let pruneCalls = 0;
+        const { service, fs, config, enableFiles, disable } = yield* cleanupFixture().pipe(
+          Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: undefined,
+            pruneExpired: () =>
+              Effect.sync(() => {
+                pruneCalls++;
+                return { files: 1, bytes: 42, error: "Provider log retention failed (EACCES)" };
+              }),
+          }),
+        );
+        disable();
+        enableFiles();
+        yield* fs.makeDirectory(config.logsDir + "/provider", { recursive: true });
+
+        const failedReport = yield* service.runNow;
+        expect(pruneCalls).toBe(1);
+        expect(failedReport.entries.filter((entry) => entry.kind === "logs")).toMatchObject([
+          {
+            outcome: "failed",
+            reason: "Provider log retention failed (EACCES)",
+            files: 1,
+            bytes: 42,
+          },
+        ]);
+
+        const external = yield* fs.makeTempDirectoryScoped({ prefix: "linked-provider-logs-" });
+        yield* fs.remove(config.logsDir + "/provider", { recursive: true, force: true });
+        yield* fs.symlink(external, config.logsDir + "/provider");
+        const skippedProviderReport = yield* service.runNow;
+        expect(pruneCalls).toBe(1);
+        expect(
+          skippedProviderReport.entries.filter((entry) => entry.kind === "logs"),
+        ).toMatchObject([{ outcome: "kept" }]);
+
+        yield* fs.makeDirectory(external + "/provider", { recursive: true });
+        yield* fs.remove(config.logsDir, { recursive: true, force: true });
+        yield* fs.symlink(external, config.logsDir);
+        const skippedLogsReport = yield* service.runNow;
+        expect(pruneCalls).toBe(1);
+        expect(skippedLogsReport.entries.filter((entry) => entry.kind === "logs")).toMatchObject([
+          { outcome: "kept" },
+        ]);
       }),
     ),
   );
