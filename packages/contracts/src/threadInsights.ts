@@ -176,7 +176,6 @@ export const DefaultContextTurnUsage = Schema.Struct({
   usedTokens: NonNegativeInt,
   inputTokens: Schema.NullOr(NonNegativeInt),
   cachedInputTokens: Schema.NullOr(NonNegativeInt),
-  firstInputTokens: Schema.NullOr(PositiveInt),
 });
 export type DefaultContextTurnUsage = typeof DefaultContextTurnUsage.Type;
 export const DefaultContextPreview = Schema.Struct({

@@ -38,6 +38,7 @@ const reactTests = [
   "src/features/settings/components/BranchNamingSettings.test.tsx",
   "src/features/settings/components/SettingsDragHandle.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",
+  "src/features/threads/ComposerContextMeter.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
   "src/features/threads/ThreadNoteSheet.test.tsx",
   "src/features/threads/checklist/ThreadChecklistSheet.test.tsx",

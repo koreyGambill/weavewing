@@ -7,7 +7,7 @@ import {
 import { formatContextWindowTokens, formatCount } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 
-import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
+import type { EnvironmentThreadShell, ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -277,6 +277,8 @@ export interface ContextTurnHistoryRow {
   readonly ordinal: number;
   readonly usedTokens: number;
   readonly deltaTokens: number | null;
+  /** Set when `deltaTokens` spans a gap of omitted turns without usage. */
+  readonly previousOrdinal: number | null;
   readonly inputTokens: number | null;
   readonly cachedInputTokens: number | null;
   readonly cacheHitPercent: number | null;
@@ -293,6 +295,7 @@ export function contextTurnHistory(
   const sorted = [...turns].sort((a, b) => a.ordinal - b.ordinal);
   const rows: ContextTurnHistoryRow[] = [];
   let previousUsed: number | null = null;
+  let lastOrdinal: number | null = null;
   for (let index = 0; index < sorted.length; index += 1) {
     const turn = sorted[index]!;
     const usedTokens = Math.max(0, turn.usedTokens);
@@ -306,6 +309,8 @@ export function contextTurnHistory(
         : previousUsed !== null
           ? usedTokens - previousUsed
           : null;
+    const previousOrdinal =
+      lastOrdinal !== null && turn.ordinal > lastOrdinal + 1 ? lastOrdinal : null;
     const cacheHitPercent =
       inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
         ? Math.min(100, Math.max(0, Math.round((cachedInputTokens / inputTokens) * 100)))
@@ -314,11 +319,13 @@ export function contextTurnHistory(
       ordinal: turn.ordinal,
       usedTokens,
       deltaTokens,
+      previousOrdinal,
       inputTokens,
       cachedInputTokens,
       cacheHitPercent,
     });
     previousUsed = usedTokens;
+    lastOrdinal = turn.ordinal;
   }
   return rows.reverse();
 }
@@ -332,17 +339,54 @@ export function formatContextTurnDelta(deltaTokens: number | null): string {
 }
 
 export function formatContextTurnSummary(row: ContextTurnHistoryRow): string {
-  const delta =
+  const signedDelta =
     row.deltaTokens === null
-      ? ""
+      ? null
       : row.deltaTokens > 0
-        ? ` (+${formatCount(row.deltaTokens)})`
+        ? `+${formatCount(row.deltaTokens)}`
         : row.deltaTokens < 0
-          ? ` (-${formatCount(Math.abs(row.deltaTokens))})`
-          : " (0)";
+          ? `-${formatCount(Math.abs(row.deltaTokens))}`
+          : "0";
+  const delta =
+    signedDelta === null
+      ? ""
+      : row.previousOrdinal !== null
+        ? ` (${signedDelta} since turn #${row.previousOrdinal})`
+        : ` (${signedDelta})`;
   const cache =
     row.cacheHitPercent !== null && row.inputTokens !== null && row.cachedInputTokens !== null
       ? `, ${formatCount(row.cachedInputTokens)} of ${formatCount(row.inputTokens)} input cached (${row.cacheHitPercent}%)`
       : "";
   return `Turn ${row.ordinal}: ${formatCount(row.usedTokens)} context${delta}${cache}`;
+}
+
+const SETTLED_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+
+/**
+ * Signal for default-context queries that changes on provider-thread switch or run settlement,
+ * holding steady across run start and streaming updates.
+ */
+export function defaultContextRefreshSignal(
+  shell: Pick<EnvironmentThreadShell, "activeProviderThreadId" | "latestRun"> | null | undefined,
+  previous = "",
+): string {
+  if (shell == null) return "";
+  const providerThreadId = shell.activeProviderThreadId ?? "";
+  const separator = previous.indexOf("|");
+  const previousProvider = separator < 0 ? "" : previous.slice(0, separator);
+  const previousSettled =
+    separator >= 0 && previousProvider === providerThreadId ? previous.slice(separator + 1) : "";
+  const run = shell.latestRun;
+  const settledRun =
+    run === null
+      ? ""
+      : run.completedAt !== null || SETTLED_RUN_STATUSES.has(run.status)
+        ? `${run.runId}:${run.status}:${run.completedAt ?? ""}`
+        : previousSettled;
+  return `${providerThreadId}|${settledRun}`;
 }

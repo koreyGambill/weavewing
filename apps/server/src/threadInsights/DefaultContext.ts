@@ -154,14 +154,14 @@ export function startingPrompt(input: {
 }
 
 /**
- * Per-turn context usage on `providerThreadId`, sorted oldest first. Turns without recorded usage
- * are omitted.
+ * Settled per-turn context usage on `providerThreadId`, sorted oldest first. Pending, running, and
+ * usage-less turns are omitted so mid-turn samples never appear as turn-end totals.
  */
 export function providerTurnContext(input: {
   readonly providerThreadId: ProviderThreadId | null;
   readonly turns:
     | ReadonlyArray<
-        Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "tokenUsage">
+        Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "status" | "tokenUsage">
       >
     | undefined;
 }): Exclude<DefaultContextPreview["turnContext"], undefined> {
@@ -173,9 +173,13 @@ export function providerTurnContext(input: {
       .filter(
         (
           turn,
-        ): turn is Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal"> & {
+        ): turn is Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "status"> & {
           readonly tokenUsage: NonNullable<OrchestrationV2ProviderTurn["tokenUsage"]>;
-        } => turn.providerThreadId === providerThreadId && turn.tokenUsage !== undefined,
+        } =>
+          turn.providerThreadId === providerThreadId &&
+          turn.status !== "pending" &&
+          turn.status !== "running" &&
+          turn.tokenUsage !== undefined,
       )
       .toSorted((a, b) => a.ordinal - b.ordinal)
       .map((turn) => ({
@@ -183,7 +187,6 @@ export function providerTurnContext(input: {
         usedTokens: turn.tokenUsage.usedTokens,
         inputTokens: turn.tokenUsage.inputTokens ?? null,
         cachedInputTokens: turn.tokenUsage.cachedInputTokens ?? null,
-        firstInputTokens: turn.tokenUsage.firstInputTokens ?? null,
       })),
   };
 }

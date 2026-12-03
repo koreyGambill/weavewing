@@ -1,8 +1,10 @@
+import { ProviderThreadId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   contextBreakdown,
   contextTurnHistory,
+  defaultContextRefreshSignal,
   formatContextTurnDelta,
   formatContextTurnSummary,
 } from "./contextWindow.ts";
@@ -109,6 +111,7 @@ describe("contextTurnHistory", () => {
         ordinal: 4,
         usedTokens: 42_000,
         deltaTokens: 0,
+        previousOrdinal: null,
         inputTokens: 42_000,
         cachedInputTokens: 42_000,
         cacheHitPercent: 100,
@@ -117,6 +120,7 @@ describe("contextTurnHistory", () => {
         ordinal: 3,
         usedTokens: 42_000,
         deltaTokens: -58_240,
+        previousOrdinal: null,
         inputTokens: 42_000,
         cachedInputTokens: 10_500,
         cacheHitPercent: 25,
@@ -125,6 +129,7 @@ describe("contextTurnHistory", () => {
         ordinal: 2,
         usedTokens: 100_240,
         deltaTokens: 55_240,
+        previousOrdinal: null,
         inputTokens: 100_240,
         cachedInputTokens: 96_120,
         cacheHitPercent: 96,
@@ -133,6 +138,7 @@ describe("contextTurnHistory", () => {
         ordinal: 1,
         usedTokens: 45_000,
         deltaTokens: 16_000,
+        previousOrdinal: null,
         inputTokens: 45_000,
         cachedInputTokens: 0,
         cacheHitPercent: 0,
@@ -184,6 +190,7 @@ describe("contextTurnHistory", () => {
         ordinal: 2,
         usedTokens: 100_240,
         deltaTokens: 24_100,
+        previousOrdinal: null,
         inputTokens: 100_240,
         cachedInputTokens: 96_120,
         cacheHitPercent: 96,
@@ -195,10 +202,85 @@ describe("contextTurnHistory", () => {
         ordinal: 1,
         usedTokens: 32_000,
         deltaTokens: null,
+        previousOrdinal: null,
         inputTokens: null,
         cachedInputTokens: null,
         cacheHitPercent: null,
       }),
     ).toBe("Turn 1: 32,000 context");
+  });
+
+  it("tracks previousOrdinal when a delta spans skipped turns without usage", () => {
+    const rows = contextTurnHistory(
+      [
+        { ordinal: 1, usedTokens: 36_000, inputTokens: 36_000, cachedInputTokens: 12_000 },
+        { ordinal: 3, usedTokens: 48_000, inputTokens: 48_000, cachedInputTokens: 36_000 },
+        { ordinal: 4, usedTokens: 50_000, inputTokens: 50_000, cachedInputTokens: 40_000 },
+      ],
+      29_000,
+    );
+    expect(rows.map((row) => [row.ordinal, row.deltaTokens, row.previousOrdinal])).toEqual([
+      [4, 2_000, null],
+      [3, 12_000, 1],
+      [1, 7_000, null],
+    ]);
+    expect(formatContextTurnSummary(rows[1]!)).toBe(
+      "Turn 3: 48,000 context (+12,000 since turn #1), 36,000 of 48,000 input cached (75%)",
+    );
+    expect(formatContextTurnSummary(rows[0]!)).toBe(
+      "Turn 4: 50,000 context (+2,000), 40,000 of 50,000 input cached (80%)",
+    );
+  });
+});
+
+describe("defaultContextRefreshSignal", () => {
+  const pt1 = ProviderThreadId.make("pt-1");
+  const pt2 = ProviderThreadId.make("pt-2");
+  const run = (
+    id: string,
+    status: "queued" | "running" | "completed" | "interrupted" | "failed" | "cancelled",
+    completedAt: string | null,
+  ) => ({
+    runId: RunId.make(id),
+    status,
+    requestedAt: null,
+    startedAt: null,
+    completedAt,
+    assistantMessageId: null,
+  });
+
+  it("holds steady while a run starts and streams, and ticks on settlement or provider switch", () => {
+    const settled1 = defaultContextRefreshSignal({
+      activeProviderThreadId: pt1,
+      latestRun: run("run-1", "completed", "2026-12-03T00:01:00.000Z"),
+    });
+    expect(
+      defaultContextRefreshSignal(
+        { activeProviderThreadId: pt1, latestRun: run("run-2", "queued", null) },
+        settled1,
+      ),
+    ).toBe(settled1);
+    expect(
+      defaultContextRefreshSignal(
+        { activeProviderThreadId: pt1, latestRun: run("run-2", "running", null) },
+        settled1,
+      ),
+    ).toBe(settled1);
+
+    const settled2 = defaultContextRefreshSignal(
+      {
+        activeProviderThreadId: pt1,
+        latestRun: run("run-2", "completed", "2026-12-03T00:02:00.000Z"),
+      },
+      settled1,
+    );
+    expect(settled2).not.toBe(settled1);
+
+    const switched = defaultContextRefreshSignal(
+      { activeProviderThreadId: pt2, latestRun: run("run-3", "running", null) },
+      settled2,
+    );
+    expect(switched).toBe("pt-2|");
+    expect(switched).not.toBe(settled2);
   });
 });

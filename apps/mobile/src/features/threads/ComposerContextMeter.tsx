@@ -35,6 +35,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { useThreadDefaultContext } from "../../state/thread-insights";
 import { environmentThreadDetails } from "../../state/threads";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 
@@ -148,8 +149,9 @@ export function ComposerContextMeter({
                 </View>
               ))}
             </View>
-            <ContextTurnHistorySection
-              providerTurns={projection?.providerTurns}
+            <ContextDefaultSection
+              key={activeProviderThread?.id ?? ""}
+              threadRef={threadRef}
               activeProviderThreadId={activeProviderThread?.id}
             />
             <ThreadApiCostSection
@@ -179,82 +181,119 @@ export function ComposerContextMeter({
   );
 }
 
-/** Mounted only while the sheet is open, so long turn lists stay out of closed renders. */
-function ContextTurnHistorySection({
-  providerTurns,
+/**
+ * Mounted only while the sheet is open, so default-context preview is fetched on demand and
+ * covers settled turns beyond the loaded chat history window.
+ */
+function ContextDefaultSection({
+  threadRef,
   activeProviderThreadId,
 }: {
-  readonly providerTurns: OrchestrationV2ThreadProjection["providerTurns"] | undefined;
+  readonly threadRef: ScopedThreadRef;
   readonly activeProviderThreadId: ProviderThreadId | undefined;
 }) {
+  const query = useThreadDefaultContext(threadRef);
   const [limit, setLimit] = useState(MOBILE_TURN_PAGE_SIZE);
+  const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
+  const preview = query.data;
+  const startingTokens =
+    preview != null &&
+    activeProviderThreadId !== undefined &&
+    preview.startingContext != null &&
+    preview.startingContext.providerThreadId === activeProviderThreadId
+      ? preview.startingContext.promptTokens
+      : null;
   const rows = useMemo(() => {
-    if (activeProviderThreadId === undefined || providerTurns === undefined) return [];
-    const matching = providerTurns.flatMap((turn) =>
-      turn.providerThreadId === activeProviderThreadId && turn.tokenUsage !== undefined
-        ? [
-            {
-              ordinal: turn.ordinal,
-              usedTokens: turn.tokenUsage.usedTokens,
-              inputTokens: turn.tokenUsage.inputTokens ?? null,
-              cachedInputTokens: turn.tokenUsage.cachedInputTokens ?? null,
-            },
-          ]
-        : [],
-    );
-    return contextTurnHistory(matching, null);
-  }, [activeProviderThreadId, providerTurns]);
-  if (rows.length === 0) return null;
+    if (
+      preview == null ||
+      activeProviderThreadId === undefined ||
+      preview.turnContext == null ||
+      preview.turnContext.providerThreadId !== activeProviderThreadId
+    ) {
+      return [];
+    }
+    return contextTurnHistory(preview.turnContext.turns, startingTokens);
+  }, [activeProviderThreadId, preview, startingTokens]);
+  if (startingTokens === null && rows.length === 0) return null;
   const visible = rows.slice(0, limit);
   const remaining = rows.length - visible.length;
+  const selectedRow =
+    selectedOrdinal === null ? null : (rows.find((row) => row.ordinal === selectedOrdinal) ?? null);
   return (
-    <View className="gap-1.5 border-t border-border pt-3">
-      <View className="flex-row items-baseline justify-between gap-2">
-        <Text className="font-t3-medium text-sm">By turn</Text>
-        {rows.length > 1 ? (
-          <Text className="text-xs text-foreground-muted tabular-nums">{rows.length} turns</Text>
-        ) : null}
-      </View>
-      <View className="flex-row items-center gap-2">
-        <Text className="w-12 text-xs text-foreground-muted">Turn</Text>
-        <Text className="flex-1 text-right text-xs text-foreground-muted">Context</Text>
-        <Text className="flex-1 text-right text-xs text-foreground-muted">Change</Text>
-        <Text className="w-12 text-right text-xs text-foreground-muted">Cache</Text>
-      </View>
-      <ScrollView nestedScrollEnabled className="max-h-48">
-        <View className="gap-1">
-          {visible.map((row) => (
-            <View
-              key={row.ordinal}
-              accessible
-              accessibilityLabel={formatContextTurnSummary(row)}
-              className="flex-row items-center gap-2"
-            >
-              <Text className="w-12 text-xs text-foreground-muted tabular-nums">
-                #{row.ordinal}
-              </Text>
-              <Text className="flex-1 text-right text-xs tabular-nums">
-                {formatContextWindowTokens(row.usedTokens)}
-              </Text>
-              <Text className="flex-1 text-right text-xs text-foreground-secondary tabular-nums">
-                {formatContextTurnDelta(row.deltaTokens)}
-              </Text>
-              <Text className="w-12 text-right text-xs text-foreground-secondary tabular-nums">
-                {row.cacheHitPercent === null ? "-" : `${row.cacheHitPercent}%`}
-              </Text>
-            </View>
-          ))}
+    <>
+      {startingTokens !== null ? (
+        <View className="flex-row flex-wrap justify-between gap-x-4 gap-y-1 border-t border-border pt-3">
+          <Text className="text-sm text-foreground-secondary">Started at</Text>
+          <Text className="text-sm tabular-nums">{formatCount(startingTokens)}</Text>
         </View>
-      </ScrollView>
-      {remaining > 0 ? (
-        <Button
-          tone="text"
-          size="compact"
-          label={`Show older turns (${remaining} more)`}
-          onPress={() => setLimit((current) => current + MOBILE_TURN_PAGE_SIZE)}
-        />
       ) : null}
-    </View>
+      {rows.length > 0 ? (
+        <View className="gap-1.5 border-t border-border pt-3">
+          <View className="flex-row items-baseline justify-between gap-2">
+            <Text className="font-t3-medium text-sm">By turn</Text>
+            {rows.length > 1 ? (
+              <Text className="text-xs text-foreground-muted tabular-nums">
+                {rows.length} turns
+              </Text>
+            ) : null}
+          </View>
+          <View className="flex-row items-center gap-2">
+            <Text className="w-12 text-xs text-foreground-muted">Turn</Text>
+            <Text className="flex-1 text-right text-xs text-foreground-muted">Context</Text>
+            <Text className="flex-1 text-right text-xs text-foreground-muted">Change</Text>
+            <Text className="w-12 text-right text-xs text-foreground-muted">Cache</Text>
+          </View>
+          <ScrollView nestedScrollEnabled className="max-h-48">
+            <View className="gap-1">
+              {visible.map((row) => {
+                const summary = formatContextTurnSummary(row);
+                const selected = selectedOrdinal === row.ordinal;
+                return (
+                  <Pressable
+                    key={row.ordinal}
+                    accessibilityRole="button"
+                    accessibilityLabel={summary}
+                    accessibilityState={{ selected }}
+                    onPress={() =>
+                      setSelectedOrdinal((current) =>
+                        current === row.ordinal ? null : row.ordinal,
+                      )
+                    }
+                    className="flex-row items-center gap-2 py-0.5 active:opacity-70"
+                  >
+                    <Text className="w-12 text-xs text-foreground-muted tabular-nums">
+                      #{row.ordinal}
+                    </Text>
+                    <Text className="flex-1 text-right text-xs tabular-nums">
+                      {formatContextWindowTokens(row.usedTokens)}
+                    </Text>
+                    <Text className="flex-1 text-right text-xs text-foreground-secondary tabular-nums">
+                      {formatContextTurnDelta(row.deltaTokens)}
+                    </Text>
+                    <Text className="w-12 text-right text-xs text-foreground-secondary tabular-nums">
+                      {row.cacheHitPercent === null ? "-" : `${row.cacheHitPercent}%`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+          {selectedRow ? (
+            <Text className="text-xs text-foreground-muted">
+              {formatContextTurnSummary(selectedRow)}
+            </Text>
+          ) : null}
+          {remaining > 0 ? (
+            <Button
+              tone="text"
+              size="compact"
+              label={`Show older turns (${remaining} more)`}
+              onPress={() => setLimit((current) => current + MOBILE_TURN_PAGE_SIZE)}
+            />
+          ) : null}
+        </View>
+      ) : null}
+    </>
   );
 }
 

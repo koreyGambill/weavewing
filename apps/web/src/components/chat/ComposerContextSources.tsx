@@ -70,16 +70,23 @@ export function ComposerContextSources({
     preview.turnContext != null && preview.turnContext.providerThreadId === activeProviderThreadId
       ? contextTurnHistory(preview.turnContext.turns, startingPromptTokens)
       : [];
-  if (breakdown === null && turnRows.length === 0) return null;
+  if (breakdown === null && startingPromptTokens === null && turnRows.length === 0) return null;
   const home = homeOf([
     ...(preview.cwd ? [preview.cwd] : []),
     ...preview.items.map((item) => item.label),
   ]);
   const notVisible = preview.notVisible.map((entry) => entry.label);
+  const breakdownMargin = startingPromptTokens !== null ? "mt-2" : "mt-3";
   return (
     <>
+      {startingPromptTokens !== null ? (
+        <StartedAtSummary
+          key={`started-${activeProviderThreadId ?? ""}`}
+          startingTokens={startingPromptTokens}
+        />
+      ) : null}
       {breakdown !== null && !breakdown.reconciles ? (
-        <p className="mt-3 text-muted-foreground text-xs">
+        <p className={cn(breakdownMargin, "text-muted-foreground text-xs")}>
           T3's byte-based estimates of what it adds ({approx(breakdown.knownTokens)}) exceed the
           provider's count ({formatContextWindowTokens(breakdown.usedTokens)}), so they can't break
           it down. Default context in the Inspect panel lists them.
@@ -87,28 +94,7 @@ export function ComposerContextSources({
       ) : null}
       {breakdown !== null && breakdown.reconciles ? (
         <>
-          {breakdown.startingTokens !== null ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={<div className="mt-3 flex items-baseline justify-between gap-3 text-xs" />}
-              >
-                <span>Started at</span>
-                <span className="text-muted-foreground tabular-nums">
-                  {formatContextWindowTokens(breakdown.startingTokens)}
-                </span>
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                Started at {formatCount(breakdown.startingTokens)} tokens: the first model request's
-                prompt total before subtracting itemized items.
-              </TooltipPopup>
-            </Tooltip>
-          ) : null}
-          <p
-            className={cn(
-              breakdown.startingTokens !== null ? "mt-2" : "mt-3",
-              "text-muted-foreground text-xs",
-            )}
-          >
+          <p className={cn(breakdownMargin, "text-muted-foreground text-xs")}>
             What's using it, estimated
           </p>
           <ul className="mt-1 flex flex-col text-xs" aria-label="What's using the context">
@@ -155,14 +141,49 @@ export function ComposerContextSources({
         </>
       ) : null}
       {turnRows.length > 0 ? (
-        <TurnContextList key={activeProviderThreadId ?? ""} rows={turnRows} />
+        <TurnContextList key={`turns-${activeProviderThreadId ?? ""}`} rows={turnRows} />
       ) : null}
     </>
   );
 }
 
+function StartedAtSummary({ startingTokens }: { readonly startingTokens: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const explanation = `Started at ${formatCount(startingTokens)} tokens: the first model request's prompt total before subtracting itemized items.`;
+  const detailsId = "composer-context-started-at-details";
+  return (
+    <div className="mt-3 text-xs">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={detailsId}
+              onClick={() => setExpanded((value) => !value)}
+              className="-mx-1 flex w-[calc(100%+--spacing(2))] items-baseline justify-between gap-3 rounded-sm px-1 py-0.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            />
+          }
+        >
+          <span>Started at</span>
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {formatContextWindowTokens(startingTokens)}
+          </span>
+        </TooltipTrigger>
+        <TooltipPopup side="top">{explanation}</TooltipPopup>
+      </Tooltip>
+      {expanded ? (
+        <p id={detailsId} className="mt-1 text-muted-foreground">
+          {explanation}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function TurnContextList({ rows }: { readonly rows: ReadonlyArray<ContextTurnHistoryRow> }) {
   const [scrollTop, setScrollTop] = useState(0);
+  const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
   const window = turnListWindow(
     rows.length,
     scrollTop,
@@ -172,6 +193,8 @@ function TurnContextList({ rows }: { readonly rows: ReadonlyArray<ContextTurnHis
     TURN_WINDOW_THRESHOLD,
   );
   const visibleRows = rows.slice(window.start, window.end);
+  const selectedRow =
+    selectedOrdinal === null ? null : (rows.find((row) => row.ordinal === selectedOrdinal) ?? null);
   return (
     <div className="mt-3">
       <div className="flex items-baseline justify-between gap-2 text-muted-foreground text-xs">
@@ -187,51 +210,77 @@ function TurnContextList({ rows }: { readonly rows: ReadonlyArray<ContextTurnHis
         <span className="text-right">Change</span>
         <span className="text-right">Cache</span>
       </div>
-      <TooltipScrollDismissArea
-        className="mt-0.5 max-h-40 overflow-y-auto"
-        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-        data-turn-context-scroll=""
-      >
+      <TooltipScrollDismissArea>
         <div
-          style={
-            window.topSpacerPx > 0 || window.bottomSpacerPx > 0
-              ? { paddingTop: window.topSpacerPx, paddingBottom: window.bottomSpacerPx }
-              : undefined
-          }
+          role="region"
+          aria-label="Context by turn"
+          tabIndex={0}
+          className="mt-0.5 max-h-40 overflow-y-auto rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          data-turn-context-scroll=""
         >
-          <ul className="text-xs tabular-nums" aria-label="Context by turn">
-            {visibleRows.map((row, index) => {
-              const summary = formatContextTurnSummary(row);
-              return (
-                <Tooltip key={row.ordinal}>
-                  <TooltipTrigger
-                    render={
-                      <li
-                        aria-label={summary}
-                        aria-posinset={window.start + index + 1}
-                        aria-setsize={rows.length}
-                        className="grid h-5 grid-cols-[minmax(2.5rem,auto)_1fr_1fr_minmax(2.75rem,auto)] items-center gap-x-2"
-                      />
-                    }
+          <div
+            style={
+              window.topSpacerPx > 0 || window.bottomSpacerPx > 0
+                ? { paddingTop: window.topSpacerPx, paddingBottom: window.bottomSpacerPx }
+                : undefined
+            }
+          >
+            <ul className="text-xs tabular-nums" aria-label="Context by turn">
+              {visibleRows.map((row, index) => {
+                const summary = formatContextTurnSummary(row);
+                const selected = selectedOrdinal === row.ordinal;
+                return (
+                  <li
+                    key={row.ordinal}
+                    aria-posinset={window.start + index + 1}
+                    aria-setsize={rows.length}
+                    className="h-5"
                   >
-                    <span className="truncate text-muted-foreground">#{row.ordinal}</span>
-                    <span className="truncate text-right">
-                      {formatContextWindowTokens(row.usedTokens)}
-                    </span>
-                    <span className="truncate text-right text-muted-foreground">
-                      {formatContextTurnDelta(row.deltaTokens)}
-                    </span>
-                    <span className="truncate text-right text-muted-foreground">
-                      {row.cacheHitPercent === null ? "-" : `${row.cacheHitPercent}%`}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipPopup side="top">{summary}</TooltipPopup>
-                </Tooltip>
-              );
-            })}
-          </ul>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            aria-label={summary}
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setSelectedOrdinal((current) =>
+                                current === row.ordinal ? null : row.ordinal,
+                              )
+                            }
+                            className={cn(
+                              "grid h-5 w-full grid-cols-[minmax(2.5rem,auto)_1fr_1fr_minmax(2.75rem,auto)] items-center gap-x-2 rounded-sm text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                              selected && "bg-accent",
+                            )}
+                          />
+                        }
+                      >
+                        <span className="truncate text-muted-foreground">#{row.ordinal}</span>
+                        <span className="truncate text-right">
+                          {formatContextWindowTokens(row.usedTokens)}
+                        </span>
+                        <span className="truncate text-right text-muted-foreground">
+                          {formatContextTurnDelta(row.deltaTokens)}
+                        </span>
+                        <span className="truncate text-right text-muted-foreground">
+                          {row.cacheHitPercent === null ? "-" : `${row.cacheHitPercent}%`}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{summary}</TooltipPopup>
+                    </Tooltip>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         </div>
       </TooltipScrollDismissArea>
+      {selectedRow ? (
+        <p className="mt-1 text-muted-foreground text-xs" data-turn-context-detail="">
+          {formatContextTurnSummary(selectedRow)}
+        </p>
+      ) : null}
     </div>
   );
 }

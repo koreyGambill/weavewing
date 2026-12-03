@@ -718,7 +718,7 @@ it("takes the starting size only from the first turn of a conversation that bega
   ).toBeNull();
 });
 
-it("projects per-turn context usage only for the active provider thread in ordinal order", () => {
+it("projects settled per-turn context usage only for the active provider thread in ordinal order", () => {
   const active = "active-provider-thread" as never;
   const retired = "retired-provider-thread" as never;
   expect(providerTurnContext({ providerThreadId: null, turns: [] })).toBeNull();
@@ -730,6 +730,7 @@ it("projects per-turn context usage only for the active provider thread in ordin
         {
           providerThreadId: active,
           ordinal: 3,
+          status: "interrupted",
           tokenUsage: {
             usedTokens: 54_000,
             inputTokens: 54_000,
@@ -737,8 +738,30 @@ it("projects per-turn context usage only for the active provider thread in ordin
           },
         },
         {
+          providerThreadId: active,
+          ordinal: 4,
+          status: "running",
+          tokenUsage: {
+            usedTokens: 61_000,
+            inputTokens: 61_000,
+            cachedInputTokens: 50_000,
+            updatedAt: "t4-live",
+          },
+        },
+        {
+          providerThreadId: active,
+          ordinal: 5,
+          status: "pending",
+          tokenUsage: {
+            usedTokens: 62_000,
+            inputTokens: 62_000,
+            updatedAt: "t5-pending",
+          },
+        },
+        {
           providerThreadId: retired,
           ordinal: 1,
+          status: "completed",
           tokenUsage: {
             usedTokens: 99_000,
             inputTokens: 99_000,
@@ -750,11 +773,13 @@ it("projects per-turn context usage only for the active provider thread in ordin
         {
           providerThreadId: active,
           ordinal: 2,
+          status: "completed",
           tokenUsage: undefined,
         },
         {
           providerThreadId: active,
           ordinal: 1,
+          status: "completed",
           tokenUsage: {
             usedTokens: 36_000,
             inputTokens: 36_000,
@@ -773,14 +798,12 @@ it("projects per-turn context usage only for the active provider thread in ordin
         usedTokens: 36_000,
         inputTokens: 36_000,
         cachedInputTokens: 12_000,
-        firstInputTokens: 29_000,
       },
       {
         ordinal: 3,
         usedTokens: 54_000,
         inputTokens: 54_000,
         cachedInputTokens: null,
-        firstInputTokens: null,
       },
     ],
   });
@@ -811,6 +834,7 @@ it.effect("reports the first request's prompt as the starting size, not the turn
                 id: "turn-1",
                 providerThreadId: "provider-thread",
                 ordinal: 1,
+                status: "completed",
                 startedAt,
                 tokenUsage: {
                   usedTokens: 76_000,
@@ -847,7 +871,6 @@ it.effect("reports the first request's prompt as the starting size, not the turn
             usedTokens: 76_000,
             inputTokens: 76_000,
             cachedInputTokens: null,
-            firstInputTokens: 32_700,
           },
         ],
       },
@@ -863,7 +886,6 @@ it.effect("reports the first request's prompt as the starting size, not the turn
             usedTokens: 76_000,
             inputTokens: 76_000,
             cachedInputTokens: null,
-            firstInputTokens: null,
           },
         ],
       },
