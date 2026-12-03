@@ -894,3 +894,143 @@ it.live(
       assert.equal(respondFailure._tag, "OrchestratorDispatchError");
     }),
 );
+
+it.live(
+  "stop-and-queue runtime-mode downgrade cancels pending runtime requests in the same commit",
+  () =>
+    Effect.gen(function* () {
+      const stopAndQueueCapabilities: OrchestrationV2ProviderCapabilities = {
+        ...fixedModeCapabilities,
+        turns: {
+          ...fixedModeCapabilities.turns,
+          supportsActiveSteering: false,
+          supportsSteeringByInterruptRestart: false,
+          supportsInterrupt: true,
+          supportsQueuedMessages: true,
+        },
+      };
+      const scenario = yield* runtimeModeScenario(
+        "stop-queue-cancel-pending-req",
+        stopAndQueueCapabilities,
+      );
+      const [beforeDrain, respondFailure] = yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        const running = yield* scenario.projection;
+        const run = running.runs[0]!;
+        const providerTurn = running.providerTurns[0]!;
+        const requestId = RuntimeRequestId.make("request:stop-queue-cancel-pending-req:1");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:stop-queue-cancel-pending-req:request"),
+              type: "runtime-request.updated",
+              threadId: running.thread.id,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: run.rootNodeId!,
+                providerTurnId: providerTurn.id,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: running.providerSessions[0]!.id,
+                },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        // Apply commits the downgrade and queues the interrupt; do not drain the provider interrupt yet.
+        yield* scenario.applyMode("approval-required");
+        const immediatelyAfter = yield* scenario.projection;
+        const respondError = yield* Effect.flip(
+          orchestrator.dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("command:stop-queue-cancel-pending-req:respond"),
+            threadId: running.thread.id,
+            requestId,
+            decision: "accept",
+          }),
+        );
+        return [immediatelyAfter, respondError] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(beforeDrain.runtimeRequests[0]?.status, "cancelled");
+      assert.equal(respondFailure._tag, "OrchestratorDispatchError");
+    }),
+);
+
+it.live(
+  "a read-only /goal command carrying a downgraded access level stops the running wider turn",
+  () =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario("goal-readonly-downgrade", pooledCapabilities);
+      yield* Effect.gen(function* () {
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        yield* scenario.untilTurnRuns(
+          scenario.send("second", {
+            text: "/goal status",
+            runtimeMode: "approval-required",
+            deliveryIntent: "auto",
+          }),
+        );
+      }).pipe(Effect.provide(scenario.layer));
+
+      const captured = yield* Ref.get(scenario.state);
+      assert.equal(captured.interruptedTurnIds?.length, 1);
+      assert.deepEqual(
+        captured.started.map((turn) => [turn.text, turn.runtimeMode]),
+        [
+          ["first", "full-access"],
+          ["/goal status", "approval-required"],
+        ],
+      );
+    }),
+);
+
+it.live(
+  "a /goal command carrying a downgraded access level fails if the running turn cannot be interrupted",
+  () =>
+    Effect.gen(function* () {
+      const nonInterruptibleCapabilities: OrchestrationV2ProviderCapabilities = {
+        ...pooledCapabilities,
+        turns: {
+          ...pooledCapabilities.turns,
+          supportsInterrupt: false,
+          supportsSteeringByInterruptRestart: false,
+          supportsQueuedMessages: true,
+        },
+      };
+      const scenario = yield* runtimeModeScenario(
+        "goal-uninterruptible-downgrade",
+        nonInterruptibleCapabilities,
+      );
+      const [failure, after] = yield* Effect.gen(function* () {
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        const err = yield* Effect.flip(
+          scenario.send("second", {
+            text: "/goal finish the task",
+            runtimeMode: "approval-required",
+            deliveryIntent: "auto",
+          }),
+        );
+        return [err, yield* scenario.projection] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.notEqual(failure, undefined);
+      assert.equal(after.thread.runtimeMode, "full-access");
+      assert.lengthOf(after.runs, 1);
+    }),
+);

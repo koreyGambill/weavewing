@@ -9044,13 +9044,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const targetMessage = projection.messages.find(
           (message) => message.id === target.userMessageId,
         );
+        const requiresRuntimeModeStop =
+          runtimeModeRestartRequired || queuedRunStop?.failOnInterruptError === true;
         if (
           isLiveRun(target) &&
-          goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
-          (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+          (requiresRuntimeModeStop ||
+            (goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
+              (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)))) &&
           !(yield* stopReachedRun(command, command.threadId, target.id))
         ) {
-          queuedRunStop = { runId: target.id, reason: "Stopped to apply /goal" };
+          queuedRunStop = {
+            runId: target.id,
+            reason: requiresRuntimeModeStop
+              ? "Stopped to send a new message"
+              : "Stopped to apply /goal",
+            ...(requiresRuntimeModeStop
+              ? { skipsHeldQueue: true as const, failOnInterruptError: true as const }
+              : {}),
+          };
         }
         dispatchMode = { type: "queue_after_active" };
       }
@@ -9174,6 +9185,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         active !== undefined &&
         activeTurn !== undefined &&
+        (active.runtimeMode === undefined ||
+          active.runtimeMode === projection.thread.runtimeMode) &&
         providerThread?.providerSessionId != null &&
         (!commandNotice || providerThread.goal?.status === "active") &&
         (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage))
@@ -15409,6 +15422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    options?: { readonly cancelPendingRuntimeRequests?: true },
   ) {
     const projection = yield* loadProjectionForCommand(
       command,
@@ -15593,6 +15607,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    const cancelPendingRuntimeRequests = Effect.gen(function* () {
+      if (options?.cancelPendingRuntimeRequests !== true) return;
+      const runAttemptIds = new Set(
+        projection.attempts
+          .filter((attempt) => attempt.runId === run.id)
+          .map((attempt) => attempt.id),
+      );
+      const runProviderTurnIds = new Set(
+        projection.providerTurns
+          .filter((turn) => turn.runAttemptId !== null && runAttemptIds.has(turn.runAttemptId))
+          .map((turn) => turn.id),
+      );
+      // Close pending approvals in the same commit so they cannot be accepted while the
+      // superseded wider turn finishes interrupting on the provider.
+      for (const request of projection.runtimeRequests) {
+        if (
+          request.status !== "pending" ||
+          (!projection.nodes.some((node) => node.id === request.nodeId && node.runId === run.id) &&
+            (request.providerTurnId === null || !runProviderTurnIds.has(request.providerTurnId)))
+        ) {
+          continue;
+        }
+        yield* emitEvent({
+          type: "runtime-request.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          nodeId: request.nodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...request,
+            status: "cancelled",
+            resolvedAt: now,
+            responseCapability: { type: "not_resumable", reason: "The run was interrupted." },
+          },
+        });
+      }
+    });
+
     if (
       providerTurn === undefined &&
       (run.status === "preparing" || run.status === "starting" || run.status === "running")
@@ -15746,6 +15799,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       yield* stopRemainingWork();
+      yield* cancelPendingRuntimeRequests;
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
       return {
         effectTypes: ["provider-turn.start", "provider-turn.restart"],
@@ -15826,6 +15880,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: interruptRequestItem,
     });
     yield* stopRemainingWork();
+    yield* cancelPendingRuntimeRequests;
     yield* Ref.update(effects, (existing) => [
       ...existing,
       {
@@ -16102,6 +16157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           interruptEvents,
           interruptEffects,
+          input.failOnInterruptError === true ? { cancelPendingRuntimeRequests: true } : undefined,
         ),
       );
       // A failed interrupt may have written part of its events, so they are kept apart.
