@@ -1,3 +1,15 @@
+diff --git a/android/build.gradle b/android/build.gradle
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -40,7 +40,7 @@ repositories {
+ }
+ 
+ dependencies {
+-  implementation project(':expo-app-metrics')
++  implementation expoModule.getExpoDependency("expo-app-metrics")
+   implementation project(':expo-eas-client')
+   implementation project(':expo-updates-interface')
+   implementation "com.facebook.react:react-android"
 diff --git a/android/src/main/java/expo/modules/observe/ObserveModule.kt b/android/src/main/java/expo/modules/observe/ObserveModule.kt
 --- a/android/src/main/java/expo/modules/observe/ObserveModule.kt
 +++ b/android/src/main/java/expo/modules/observe/ObserveModule.kt

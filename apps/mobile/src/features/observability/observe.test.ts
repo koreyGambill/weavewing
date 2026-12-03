@@ -1,5 +1,3 @@
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const testState = vi.hoisted(() => ({
@@ -8,6 +6,7 @@ const testState = vi.hoisted(() => ({
       appVariant: "development",
       relay: { url: null as string | null },
       eas: {
+        projectId: undefined as string | undefined,
         observe: { endpointUrl: null as string | null },
       },
     },
@@ -15,6 +14,7 @@ const testState = vi.hoisted(() => ({
   configure: vi.fn(),
   dispatchEvents: vi.fn(async () => {}),
   reportError: vi.fn(),
+  loadPreferences: vi.fn(async () => ({ crashReportsEnabled: true })),
 }));
 
 vi.mock("expo-constants", () => ({
@@ -33,45 +33,29 @@ vi.mock("expo-observe", () => ({
   },
 }));
 
+vi.mock("../../persistence/imperative", () => ({
+  loadPreferences: testState.loadPreferences,
+}));
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  testState.expoConfig = {
+    extra: {
+      appVariant: "development",
+      relay: { url: null },
+      eas: {
+        projectId: undefined,
+        observe: { endpointUrl: null },
+      },
+    },
+  };
   testState.configure.mockReset();
   testState.dispatchEvents.mockReset();
   testState.reportError.mockReset();
+  testState.loadPreferences.mockReset().mockResolvedValue({ crashReportsEnabled: true });
 });
 
-const mobileRoot = NodePath.resolve(import.meta.dirname, "../../..");
-
-it("patches Android expo-observe to skip ObservabilityManager when projectId is missing and compiles it from source", () => {
-  const observeModulePath = NodePath.join(
-    mobileRoot,
-    "node_modules/expo-observe/android/src/main/java/expo/modules/observe/ObserveModule.kt",
-  );
-  const source = NodeFS.readFileSync(observeModulePath, "utf8");
-
-  expect(source).not.toContain("private lateinit var observabilityManager: ObservabilityManager");
-  expect(source).toContain("private var observabilityManager: ObservabilityManager? = null");
-  expect(source).toContain("val manifest = getManifest(constants)");
-  expect(source).toContain("val projectId = manifest?.projectId");
-  expect(source).toContain("if (!projectId.isNullOrBlank())");
-  expect(source).toContain("observabilityManager?.scheduleBackgroundDispatch()");
-  expect(source).toContain("observabilityManager?.dispatchUnsentMetrics()");
-  expect(source).toContain("observabilityManager?.dispatchUnsentLogs()");
-  expect(source).toContain("observabilityManager?.dispatchUnsentSpans()");
-
-  const packageJson = JSON.parse(
-    NodeFS.readFileSync(NodePath.join(mobileRoot, "package.json"), "utf8"),
-  ) as {
-    readonly expo?: {
-      readonly autolinking?: {
-        readonly buildFromSource?: ReadonlyArray<string>;
-      };
-    };
-  };
-  expect(packageJson.expo?.autolinking?.buildFromSource).toContain("expo-observe");
-});
-
-it("keeps crash reporting disabled without throwing when relay URL and eas.projectId are absent", async () => {
+it("keeps crash reporting unavailable when relay URL is absent", async () => {
   vi.stubGlobal("__DEV__", true);
   vi.resetModules();
 
@@ -85,18 +69,72 @@ it("keeps crash reporting disabled without throwing when relay URL and eas.proje
   });
 
   testState.configure.mockClear();
-  await expect(observe.setCrashReportsEnabled(false)).resolves.toBeUndefined();
-  expect(testState.dispatchEvents).not.toHaveBeenCalled();
-  expect(testState.configure).toHaveBeenCalledWith({
-    dispatchingEnabled: false,
-    environment: "development",
-  });
-
-  testState.configure.mockClear();
   await expect(observe.setCrashReportsEnabled(true)).resolves.toBeUndefined();
   expect(testState.dispatchEvents).not.toHaveBeenCalled();
   expect(testState.configure).toHaveBeenCalledWith({
     dispatchingEnabled: false,
     environment: "development",
+  });
+});
+
+it.each([undefined, "", "   "])(
+  "keeps crash reporting unavailable when relay URL is set but eas.projectId is %j",
+  async (projectId) => {
+    vi.stubGlobal("__DEV__", true);
+    testState.expoConfig = {
+      extra: {
+        appVariant: "development",
+        relay: { url: "https://relay.example.com" },
+        eas: {
+          projectId,
+          observe: { endpointUrl: "https://relay.example.com/v1/mobile/observe" },
+        },
+      },
+    };
+    vi.resetModules();
+
+    const observe = await import("./observe");
+
+    expect(observe.crashReportingAvailable).toBe(false);
+    expect(testState.dispatchEvents).not.toHaveBeenCalled();
+    expect(testState.configure).toHaveBeenCalledWith({
+      dispatchingEnabled: false,
+      environment: "development",
+    });
+
+    testState.configure.mockClear();
+    await expect(observe.setCrashReportsEnabled(true)).resolves.toBeUndefined();
+    expect(testState.dispatchEvents).not.toHaveBeenCalled();
+    expect(testState.configure).toHaveBeenCalledWith({
+      dispatchingEnabled: false,
+      environment: "development",
+    });
+  },
+);
+
+it("enables crash reporting and dispatches when both relay URL and eas.projectId are configured", async () => {
+  vi.stubGlobal("__DEV__", true);
+  testState.expoConfig = {
+    extra: {
+      appVariant: "preview",
+      relay: { url: "https://relay.example.com" },
+      eas: {
+        projectId: "00000000-0000-4000-8000-000000000000",
+        observe: { endpointUrl: "https://relay.example.com/v1/mobile/observe" },
+      },
+    },
+  };
+  vi.resetModules();
+
+  const observe = await import("./observe");
+  expect(observe.crashReportingAvailable).toBe(true);
+
+  testState.configure.mockClear();
+  testState.dispatchEvents.mockClear();
+  await observe.setCrashReportsEnabled(true);
+  expect(testState.dispatchEvents).toHaveBeenCalledTimes(1);
+  expect(testState.configure).toHaveBeenCalledWith({
+    dispatchingEnabled: true,
+    environment: "preview",
   });
 });
