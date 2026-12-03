@@ -1825,7 +1825,8 @@ describe("context carry on a provider switch", () => {
           );
           assert.isUndefined(switchRecord?.delivery);
 
-          // Next normal send on Codex picks up the deferred switch record and delivers its summary.
+          // Next normal send on Codex (web/mobile clears the composer choice and sends default whole)
+          // preserves the deferred summary carry stored on the pending switch record.
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("compact-declined:followup"),
@@ -1838,7 +1839,7 @@ describe("context carry on a provider switch", () => {
             createdBy: "user",
             creationSource: "web",
             dispatchMode: { type: "start_immediately" },
-            contextCarry: { mode: "summary" },
+            contextCarry: { mode: "whole" },
           });
           yield* waitForIdle(carryThreadId);
           yield* worker.drain();
@@ -1975,7 +1976,7 @@ describe("context carry on a provider switch", () => {
           );
           assert.isUndefined(switchRecord?.delivery);
 
-          // Next normal send on Claude generates and delivers the deferred summary.
+          // Next normal send on Claude omits contextCarry and still delivers the deferred summary.
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("goal-deferred:followup"),
@@ -1988,7 +1989,6 @@ describe("context carry on a provider switch", () => {
             createdBy: "user",
             creationSource: "web",
             dispatchMode: { type: "start_immediately" },
-            contextCarry: { mode: "summary" },
           });
           yield* waitForIdle(carryThreadId);
           yield* worker.drain();

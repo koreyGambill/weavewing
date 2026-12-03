@@ -82,9 +82,11 @@ stores no carry, so a machine move carries messages first whatever the send name
 outgrow the stretch. The `contextCarry` capability covers `whole`, `messages` and `recent`;
 `contextCarrySummary` advertises `summary` so older servers never receive a mode they reject.
 
-Delivery applies the delivering run's `run.contextCarry` when any pending record stores a carry,
-and keeps messages first otherwise, so fork, merge-back, rewind-summary, side-chat and imported
-records deliver as they did before carries existed:
+Delivery applies the delivering run's `run.contextCarry` when that run created a pending switch
+record; on follow-up runs that deliver an earlier deferred switch record (such as after `/compact`
+or `/goal`), it preserves the newest pending switch record's stored `history.carry`. Without any
+switch record, delivery keeps messages first so fork, merge-back, rewind-summary, side-chat and
+imported records deliver as they did before carries existed:
 
 - `messages` uses `selectHistory`: the latest request, the latest answer and the first request,
   then conversation newest first, then tool output newest first. It omits items rather than
@@ -108,12 +110,11 @@ records deliver as they did before carries existed:
   the next normal turn, and a late summary checks the attempt is still running before injecting or
   updating state. If summary generation fails, returns empty text, or the generated summary does not
   fit the turn's budget, delivery falls back to `selectHistory` (Messages first) and reports
-  `fellBack: true` with its omission counts. Whenever a switch delivery carries zero verbatim items
-  (a delivered summary or a coverage-only fallback), the canonical switch record stores the
-  delivered envelope in `summaryText` (stripped on the wire), any folded companion switch records
-  clear `summaryText`, and all summarized records mark their source items omitted from verbatim
-  replay so native occupancy counts the combined envelope once rather than double-counting,
-  under-counting coverage-only fallbacks, or charging raw items.
+  `fellBack: true` with its omission counts. On every switch delivery, the canonical switch record
+  stores the delivered envelope (`selected.context`, stripped on the wire) in `summaryText`, any
+  folded companion switch records clear `summaryText`, and zero-item deliveries (summaries and
+  coverage-only fallbacks) mark all source items omitted from verbatim replay so native occupancy
+  counts the combined envelope once across summaries, fallbacks, and mixed batches.
 - `whole` uses `selectHistory`, so when the switch's records would not deliver everything they
   cover, it delivers what Messages first would and the run's row records `fellBack: true`.
   Anything the switch covers counts: items left out for size, items no longer readable, omissions a

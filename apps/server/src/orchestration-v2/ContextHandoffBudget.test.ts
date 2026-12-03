@@ -1397,7 +1397,7 @@ describe("handoff delivery", () => {
             text: `HUGE_ASK ${"u".repeat(12_000)}`,
           } as OrchestrationV2TurnItem,
           {
-            ...longThread[1]!,
+            ...longThread[2]!,
             id: TurnItemId.make("item:huge-assistant"),
             text: `HUGE_ANSWER ${"a".repeat(12_000)}`,
           } as OrchestrationV2TurnItem,
@@ -1472,6 +1472,164 @@ describe("handoff delivery", () => {
         });
         assert.isAbove(occupancy, 0);
         assert.equal(occupancy, historyCost([], settledSecond.summaryText));
+        assert.equal(occupancy, reported[0]!.estimatedTokens);
+      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect.each([
+    { label: "non-switch + disjoint switch record", firstIsSwitch: false },
+    { label: "two disjoint switch records", firstIsSwitch: true },
+  ])(
+    "accounts for both coverage envelopes in a mixed batch ($label) when the second record delivers zero items",
+    ({ firstIsSwitch }) =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const shortItem = {
+          ...longThread[0]!,
+          id: TurnItemId.make("item:mixed-short"),
+          text: "Short item that fits",
+        } as OrchestrationV2TurnItem;
+        const hugeItem = {
+          ...longThread[2]!,
+          id: TurnItemId.make("item:mixed-huge"),
+          text: `HUGE_MIXED ${"m".repeat(12_000)}`,
+        } as OrchestrationV2TurnItem;
+        const first = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:mixed-1"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items: [shortItem],
+          ...(firstIsSwitch ? { carry: { mode: "summary" } } : {}),
+          createdAt: now,
+        });
+        const second = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:mixed-2"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 2, to: 2 },
+          strategy: "delta_since_target_last_seen",
+          items: [hugeItem],
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const settledById = new Map<string, OrchestrationV2ContextHandoff>();
+        const reported: Array<OrchestrationV2HandoffCarry> = [];
+        const delivery = yield* deliverContextHandoffs({
+          handoffs: [first, second],
+          providerThread,
+          budget: 2_000,
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf([shortItem, hugeItem]), null, sources),
+          alreadyDeliveredItemIds: new Set(),
+          carry: { mode: "summary" },
+          summarize: () => Effect.succeed(null),
+          persist: (value) =>
+            Effect.sync(() => {
+              settledById.set(value.id, value);
+            }),
+          reportCarry: (_handoff, carry) =>
+            Effect.sync(() => {
+              reported.push(carry);
+            }),
+        });
+        yield* delivery.delivered;
+        assert.include(delivery.context, first.history!.coverage);
+        assert.include(delivery.context, second.history!.coverage);
+        const settledFirst = settledById.get(first.id)!;
+        const settledSecond = settledById.get(second.id)!;
+        assert.deepEqual(deliveredItemIds(settledFirst), [shortItem.id]);
+        assert.deepEqual(deliveredItemIds(settledSecond), []);
+        const occupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [settledFirst, settledSecond],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf([shortItem, hugeItem]), null, sources),
+        });
+        assert.equal(occupancy, reported[0]!.estimatedTokens);
+        const firstOnlyOccupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [
+            {
+              ...settledFirst,
+              history: {
+                ...settledFirst.history!,
+                carry: undefined,
+              },
+            },
+          ],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf([shortItem, hugeItem]), null, sources),
+        });
+        assert.isAbove(occupancy, firstOnlyOccupancy);
+      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect(
+    "accounts for the coverage envelope when a zero-item fallback references an already-delivered item",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const priorItem = {
+          ...longThread[0]!,
+          id: TurnItemId.make("item:prior-delivered"),
+          text: "Already delivered earlier",
+        } as OrchestrationV2TurnItem;
+        const hugeItem = {
+          ...longThread[2]!,
+          id: TurnItemId.make("item:oversized-new"),
+          text: `HUGE_NEW ${"n".repeat(12_000)}`,
+        } as OrchestrationV2TurnItem;
+        const prepared = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:zero-with-prior"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 2 },
+          strategy: "full_thread_summary",
+          items: [priorItem, hugeItem],
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        let settled: OrchestrationV2ContextHandoff = prepared;
+        const reported: Array<OrchestrationV2HandoffCarry> = [];
+        const delivery = yield* deliverContextHandoffs({
+          handoffs: [prepared],
+          providerThread,
+          budget: 600,
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf([priorItem, hugeItem]), null, sources),
+          alreadyDeliveredItemIds: new Set([priorItem.id]),
+          carry: { mode: "summary" },
+          summarize: () => Effect.succeed(null),
+          persist: (value) =>
+            Effect.sync(() => {
+              settled = value;
+            }),
+          reportCarry: (_handoff, carry) =>
+            Effect.sync(() => {
+              reported.push(carry);
+            }),
+        });
+        yield* delivery.delivered;
+        assert.deepEqual(deliveredItemIds(settled), []);
+        const occupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [settled],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf([priorItem, hugeItem]), null, sources),
+        });
+        assert.isAbove(occupancy, 0);
+        assert.equal(occupancy, historyCost([], settled.summaryText));
         assert.equal(occupancy, reported[0]!.estimatedTokens);
       }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );

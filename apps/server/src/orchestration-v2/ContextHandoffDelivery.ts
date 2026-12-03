@@ -34,19 +34,6 @@ export const deliveredItemIds = (
   return history.sources.flatMap((source) => source.itemIds).filter((id) => !omitted.has(id));
 };
 
-/** The delivered envelope a settled zero-item switch record occupies, else undefined. */
-const deliveredEnvelopeText = (handoff: OrchestrationV2ContextHandoff): string | undefined => {
-  if (
-    handoff.delivery === undefined ||
-    handoff.delivery.status === "pending" ||
-    handoff.history?.carry === undefined ||
-    deliveredItemIds(handoff).length > 0
-  ) {
-    return undefined;
-  }
-  return handoff.summaryText.trim().length === 0 ? undefined : handoff.summaryText;
-};
-
 /** Estimated tokens occupied by settled handoffs in a native session (envelopes + verbatim items). */
 export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHandoffOccupancy")(
   function* <ReadError>(input: {
@@ -56,27 +43,36 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
     ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
   }) {
     const delivered = new Map<string, OrchestrationV2HistoricalMessage>();
-    const coverage: Array<string> = [];
-    let envelopeTokens = 0;
+    const switchEnvelopes: Array<string> = [];
+    const nonSwitchCoverages: Array<string> = [];
     for (const handoff of input.settledHandoffs) {
-      const envelope = deliveredEnvelopeText(handoff);
-      if (envelope !== undefined) {
-        envelopeTokens += historyCost([], envelope);
-        continue;
-      }
+      if (handoff.delivery === undefined || handoff.delivery.status === "pending") continue;
       const itemIds = new Set<string>(deliveredItemIds(handoff));
+      if (handoff.history?.carry !== undefined) {
+        // The canonical switch record stores the delivered envelope once; folded companions clear summaryText.
+        if (handoff.summaryText.trim().length > 0) {
+          switchEnvelopes.push(handoff.summaryText);
+        }
+      } else if (itemIds.size > 0) {
+        nonSwitchCoverages.push(handoff.history?.coverage ?? "");
+      }
       if (itemIds.size === 0) continue;
-      coverage.push(handoff.history?.coverage ?? "");
       const messages =
         handoff.history?.messages ?? (yield* input.readSources(handoff.history?.sources ?? []));
       for (const message of messages) {
         if (itemIds.has(message.itemId)) delivered.set(message.itemId, message);
       }
     }
-    return (
-      envelopeTokens +
-      (coverage.length === 0 ? 0 : historyCost([...delivered.values()], coverage.join("\n")))
-    );
+    const envelopes = [
+      ...switchEnvelopes,
+      ...nonSwitchCoverages.filter(
+        (coverage) =>
+          coverage.length > 0 && !switchEnvelopes.some((envelope) => envelope.includes(coverage)),
+      ),
+    ];
+    return envelopes.length === 0 && delivered.size === 0
+      ? 0
+      : historyCost([...delivered.values()], envelopes.join("\n"));
   },
 );
 
@@ -104,9 +100,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     ) => Effect.Effect<boolean, InjectError>;
     readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
     /**
-     * The delivering run's carry. It applies when a pending record is a provider switch's, one
-     * that stores `history.carry`, even when an earlier run created it; otherwise delivery keeps
-     * messages first, as it does for absent choices.
+     * The delivering run's carry when that run created a pending switch record; omit it on
+     * follow-ups so an earlier deferred switch record keeps its stored `history.carry`. Without any
+     * switch record, delivery keeps messages first.
      */
     readonly carry?: OrchestrationV2ContextCarry | undefined;
     /**
@@ -218,14 +214,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
         : coverage;
-    const carry: OrchestrationV2ContextCarry =
-      input.carry !== undefined && pending.some((handoff) => handoff.history?.carry !== undefined)
-        ? input.carry
-        : { mode: "messages" };
     // The carry answers a provider switch's records; other records ride along as before.
     const switchIndexes = pending.flatMap((handoff, index) =>
       handoff.history?.carry === undefined ? [] : [index],
     );
+    const canonicalSwitchIndex = switchIndexes.at(-1);
+    const carry: OrchestrationV2ContextCarry =
+      canonicalSwitchIndex === undefined
+        ? { mode: "messages" }
+        : (input.carry ?? pending[canonicalSwitchIndex]!.history!.carry!);
     // Older records count omissions they could not list; listed IDs are counted once.
     const unlistedOmissions = (index: number) =>
       Math.max(
@@ -321,7 +318,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       (carry.mode === "whole" &&
         (switchCarry(selected).omittedItems > 0 ||
           (oldContext !== "" && fullCoverage === coverage)));
-    const canonicalSwitchIndex = switchIndexes.at(-1);
     const report = (reported: OrchestrationV2HandoffCarry): Effect.Effect<void, PersistError> =>
       input.reportCarry === undefined || canonicalSwitchIndex === undefined
         ? Effect.void
@@ -349,7 +345,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             },
       );
     const persistedOmittedItemIds = (selected: Selected, index: number) =>
-      selected.summarized
+      selected.summarized || selected.messages.length === 0
         ? [
             ...new Set([
               ...histories[index]!.priorOmittedIds,
@@ -368,17 +364,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           );
           return input.persist({
             ...handoff,
-            ...(handoff.history?.carry !== undefined && recordDeliveredItems.length === 0
-              ? {
-                  summaryText:
-                    selected.messages.length === 0 && index === canonicalSwitchIndex
-                      ? selected.context
-                      : "",
-                }
-              : {}),
             ...(handoff.history?.carry === undefined
               ? {}
-              : { history: { ...handoff.history, carry } }),
+              : {
+                  summaryText: index === canonicalSwitchIndex ? selected.context : "",
+                  history: { ...handoff.history, carry },
+                }),
             ...(nativeThreadId === undefined
               ? {}
               : {

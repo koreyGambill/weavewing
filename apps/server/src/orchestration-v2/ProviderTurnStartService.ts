@@ -2510,6 +2510,9 @@ export const layer: Layer.Layer<
             session.promptCharsLeft === undefined
               ? undefined
               : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
+          const hasOwnSwitchHandoff = allHandoffs.some(
+            (handoff) => handoff.targetRunId === run.id && handoff.history?.carry !== undefined,
+          );
           const deliver = Effect.gen(function* () {
             const delivery = yield* deliverContextHandoffs({
               handoffs: allHandoffs,
@@ -2522,7 +2525,8 @@ export const layer: Layer.Layer<
                 : // History replaces the one-character stand-in.
                   { maxInlineChars: promptCharsLeft + 1 }),
               alreadyDeliveredItemIds: deliveredItemIds,
-              carry: run.contextCarry,
+              // Only a run that created a pending switch record overrides carry; follow-ups preserve a deferred switch's stored choice.
+              carry: hasOwnSwitchHandoff ? run.contextCarry : undefined,
               reportCarry: reportHandoffCarry,
               summarize: summarizeHandoff,
               isActive: () => isCurrentAttemptInStatus("running"),
