@@ -69,38 +69,48 @@ summary twice, and a fork made before delivery starts without it.
 
 ## Carry
 
-A provider switch's or folder move's record (`create_with_handoff`) stores the send's
-`contextCarry` as `history.carry`, and an imported thread's first send (`prepareLegacyImport`)
-stores `command.contextCarry ?? thread.pendingContextCarry ?? { mode: "messages" }` as
-`history.carry` (and clears `thread.pendingContextCarry`). The orchestrator copies it from the
-`message.dispatch` command, or from `run.contextCarry` when a queued run starts, so a queued send
-keeps its choice even across a folder move. A send without one, such as one from an older client,
-`t3_thread_send`, `t3_worktree_handoff`'s `continuationPrompt`, a scheduled task or a delegated
-task, stores `messages` (or `thread.pendingContextCarry` on a machine-moved thread's first turn),
-because nobody is there to choose again. Web and mobile name a carry on every send
-(`startThreadTurn` and guest approval send the chosen one, else `thread.pendingContextCarry`,
-else `whole`), so provider switches, folder moves and machine moves without a native session share
-the same 4 carry choices. `message.dispatch` and `thread.transfer` reject `recent` below 4,000
-tokens, where the record's coverage text could outgrow the stretch. The `contextCarry` capability
-covers `whole`, `messages` and `recent` on provider switches; `contextCarrySummary` advertises
-`summary` so older servers never receive a mode they reject; `contextCarryMoves` advertises unified
-context carry on folder and machine moves.
+A provider switch's or folder move's record (`create_with_handoff`) and an imported thread's first
+record (`prepareLegacyImport`) store the resolved carry as `history.carry`. The orchestrator reads
+`command.contextCarry` and `command.contextCarryExplicit` from `message.dispatch` (or `run.contextCarry`
+and `run.contextCarryExplicit` when a queued run starts, validating queued provider-thread and
+checkpoint-scope reservations against the current folder independently of the active conversation).
+While `thread.pendingContextCarry` (or an earlier undelivered `manual_context` record's carry) is
+pending, an older client's implicit `{ mode: "whole" }` without `contextCarryExplicit: true` yields
+to that pending choice; only an explicit choice (`contextCarryExplicit: true`, emitted by move-aware
+clients when a handoff is pending, or any non-`whole` mode) overrides it. Otherwise, a send with no
+carry — such as one from an older client without `contextCarry`, `t3_thread_send`,
+`t3_worktree_handoff`'s `continuationPrompt`, a scheduled task or a delegated task — stores
+`messages`, because nobody is there to choose again. `thread.pendingContextCarry` is kept across
+dispatch (including deferred `/compact` and `/goal` turns, pre-acceptance failures, and subsequent
+folder changes) and is cleared only on `/clear` (`freshContext`), on non-deferred provider acceptance
+in `ProviderTurnStartService`, or when native session restore binds `activeProviderThreadId`. Web and
+mobile name a carry on every send (`startThreadTurn` and guest approval send the chosen one, else
+`thread.pendingContextCarry`, else `whole`, adding `contextCarryExplicit: true` only when the server
+advertises `contextCarryMoves` and a pending handoff has a resolved carry), so provider switches,
+folder moves and machine moves without a native session share the same 4 carry choices.
+`message.dispatch` and `thread.transfer` reject `recent` below 4,000 tokens, where the record's
+coverage text could outgrow the stretch. The `contextCarry` capability covers `whole`, `messages` and
+`recent` on provider switches; `contextCarrySummary` advertises `summary` so older servers never
+receive a mode they reject; `contextCarryMoves` advertises unified context carry on folder and
+machine moves.
 
 On a machine move (`thread.transfer` / `t3_thread_transfer`), `contextCarry` `{ mode: "whole" }`
 (or omitted, when `nativeSession !== "skip"`) carries the native Claude or Codex session when
 supported and files travel, and falls back to `pendingContextCarry: { mode: "whole" }` on the
 destination thread when the native session stays behind or fails to restore (clearing
-`pendingContextCarry` once native restore succeeds and binds `activeProviderThreadId`). Non-whole
-modes (`messages`, `summary`, `recent`) skip native session transfer and store `pendingContextCarry`
-on the destination thread when the peer advertises `contextCarryMoves` (degrading `summary` to
-`whole` if the peer lacks `contextCarrySummary`, or omitting `contextCarry` for older peers while
-still skipping the native session).
+`pendingContextCarry` once native restore succeeds and binds `activeProviderThreadId` with
+`nativeMetadata.restoredCwd`, which preserves folder-change detection before the first local run).
+Non-whole modes (`messages`, `summary`, `recent`) skip native session transfer and store
+`pendingContextCarry` on the destination thread when the peer advertises `contextCarryMoves`
+(degrading `summary` to `whole` if the peer lacks `contextCarrySummary`, or omitting `contextCarry`
+for older peers while still skipping the native session).
 
-Delivery applies the delivering run's `run.contextCarry` when that run created a pending carry
-record (`history.carry !== undefined`); on follow-up runs that deliver an earlier deferred record
-(such as after `/compact` or `/goal`), it preserves the newest pending record's stored
-`history.carry`. Without any carry record, delivery keeps messages first so fork, merge-back,
-rewind-summary and side-chat records deliver as they did before carries existed:
+Delivery applies the delivering run's own record's resolved `history.carry` when that run created a
+pending carry record; on follow-up runs that deliver an earlier deferred record (such as after
+`/compact` or `/goal`, including retries after `delivery.status === "pending"`), it honors an
+explicit override (`contextCarryExplicit: true` or non-`whole`) and otherwise preserves the newest
+pending record's stored `history.carry`. Without any carry record, delivery keeps messages first so
+fork, merge-back, rewind-summary and side-chat records deliver as they did before carries existed:
 
 - `messages` uses `selectHistory`: the latest request, the latest answer and the first request,
   then conversation newest first, then tool output newest first. It omits items rather than
