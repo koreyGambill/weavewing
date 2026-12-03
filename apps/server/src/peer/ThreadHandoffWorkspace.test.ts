@@ -1781,6 +1781,45 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect(
+    "skips an evidence folder with a backslash so valid folders travel and the destination accepts the archive",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const path = yield* Path.Path;
+        yield* write(
+          path.join(machines.laptopHome, "evidence", "weavewing", "back\\slash", "notes.md"),
+          "invalid folder\n",
+        );
+        const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+          xwing: {
+            catalog: [],
+            commands: ["mkdir -p '$HOME/evidence/weavewing/back\\slash'"],
+          },
+        });
+
+        const moved = yield* laptopSide.move();
+
+        const continuation = moved.continuation!;
+        assert.isTrue(continuation.sourceArchived);
+        assert.strictEqual(continuation.evidence?.merged, 1);
+        assert.include(continuation.notice ?? "", "weavewing/back\\slash/");
+
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        const notice = target.visibleTurnItems
+          .map(({ item }) => item)
+          .find((item) => item.type === "system_notice");
+        assert.strictEqual(notice?.type, "system_notice");
+        if (notice?.type === "system_notice") {
+          assert.strictEqual(notice.level, "warning");
+          assert.include(notice.message, "1 evidence folder");
+          assert.include(notice.message, "weavewing/back\\slash/ (path contains backslash)");
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("carries question cards, checklist, artifacts, notes and pull request links", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;

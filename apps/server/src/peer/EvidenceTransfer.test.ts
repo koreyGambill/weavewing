@@ -517,6 +517,54 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
     );
 
     it.effect(
+      "skips folders and file entries with names the receiver rejects so valid folders travel and stage cleanly",
+      () =>
+        withHome(({ home, evidence, write }) =>
+          Effect.gen(function* () {
+            const validFolders = [
+              "weavewing/pc (copy)",
+              "weavewing/release.",
+              "weavewing/two  spaces",
+              "weavewing/v1.2. notes",
+            ];
+            for (const folder of validFolders) {
+              yield* write(`evidence/${folder}/notes.md`, `${folder}\n`);
+            }
+            yield* write("evidence/weavewing/back\\slash/notes.md", "invalid folder\n");
+            yield* write("evidence/weavewing/pc (copy)/bad\\file.txt", "invalid file\n");
+
+            const detected = EvidenceTransfer.threadOutsideWrites({
+              home,
+              ownEnvironments: [],
+              items: itemsOf(
+                ...validFolders.map((folder) => ({
+                  type: "file_change" as const,
+                  fileName: `${home}/evidence/${folder}/notes.md`,
+                })),
+                {
+                  type: "file_change",
+                  fileName: `${home}/evidence/weavewing/back\\slash/notes.md`,
+                },
+              ),
+            });
+
+            const packed = yield* evidence.pack(detected.evidenceFolders);
+
+            assert.isNotNull(packed.path);
+            assert.strictEqual(packed.files, validFolders.length);
+            assert.deepStrictEqual(packed.skipped, [
+              "weavewing/back\\slash/ (path contains backslash)",
+              "weavewing/pc (copy)/bad\\file.txt (path contains backslash)",
+            ]);
+
+            // The receiver accepts the packed archive without rejecting it as unsafe.
+            const staged = yield* evidence.stage(packed.path);
+            assert.strictEqual(staged.entries.length + staged.skipped.length, validFolders.length);
+          }),
+        ),
+    );
+
+    it.effect(
       "carries files up to the file limit, stops walking early, and reports what stayed behind",
       () => {
         const readDirectories: Array<string> = [];

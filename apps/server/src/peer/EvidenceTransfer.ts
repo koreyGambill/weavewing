@@ -119,6 +119,35 @@ const excludedFileReason = (name: string) =>
       ? "secret-like file"
       : null;
 
+type SafeEvidencePathResult =
+  | { readonly ok: true; readonly segments: ReadonlyArray<string> }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Validates an evidence-relative path against the archive rules shared by sender and receiver:
+ * relative, no backslashes or NULs, at least `minSegments` non-dot segments, no repository
+ * internals, and every segment within `NAME_MAX_BYTES` UTF-8 bytes.
+ */
+const safeEvidencePath = (raw: string, minSegments = 3): SafeEvidencePathResult => {
+  if (raw.startsWith("/") || raw.includes("\0")) {
+    return { ok: false, reason: "unsafe path" };
+  }
+  if (raw.includes("\\")) {
+    return { ok: false, reason: "path contains backslash" };
+  }
+  const segments = raw.split("/");
+  if (segments.length < minSegments || !segments.every(validSegment)) {
+    return { ok: false, reason: "unsafe path" };
+  }
+  if (segments.some(neverCarried)) {
+    return { ok: false, reason: "repository internals" };
+  }
+  if (segments.some((segment) => UTF8_ENCODER.encode(segment).byteLength > NAME_MAX_BYTES)) {
+    return { ok: false, reason: "path too long" };
+  }
+  return { ok: true, segments };
+};
+
 const neverCarried = (segment: string) => NEVER_CARRIED_SEGMENTS.has(segment.toLowerCase());
 
 type ShellToken =
@@ -504,6 +533,7 @@ const make = Effect.gen(function* () {
         path: Uint8Array;
       }>;
       readonly filtered: Array<string>;
+      readonly skipped: Array<string>;
       totalBytes: number;
     },
   ) {
@@ -517,6 +547,15 @@ const make = Effect.gen(function* () {
           if (truncated) return;
           if (neverCarried(name)) continue;
           const child = `${current}/${name}`;
+          const checked = safeEvidencePath(child);
+          if (!checked.ok) {
+            const info = yield* lstatOption(path.join(root, child)).pipe(
+              Effect.orElseSucceed(() => Option.none()),
+            );
+            const suffix = Option.isSome(info) && info.value.type === "Directory" ? "/" : "";
+            state.skipped.push(`${child}${suffix} (${checked.reason})`);
+            continue;
+          }
           const info = yield* lstatOption(path.join(root, child));
           if (Option.isNone(info)) continue;
           if (info.value.type === "Directory") {
@@ -613,32 +652,37 @@ const make = Effect.gen(function* () {
           path: Uint8Array;
         }>,
         filtered: [] as Array<string>,
+        skipped: [] as Array<string>,
         totalBytes: ARCHIVE_MAGIC.byteLength,
       };
-      const skipped: Array<string> = [];
       for (const folder of folders) {
         const segments = folder.split("/");
         if (segments.length !== 2 || !segments.every(validSegment) || segments.some(neverCarried)) {
           continue;
         }
-        const [project, work] = segments as [string, string];
+        const checked = safeEvidencePath(folder, 2);
+        if (!checked.ok) {
+          state.skipped.push(`${folder}/ (${checked.reason})`);
+          continue;
+        }
+        const [project, work] = checked.segments as [string, string];
         // Each folder must be a directory of its own, so the walk never leaves `~/evidence`.
         const inspected = yield* inspectCandidate(root, project, work);
         if (inspected === "missing") continue;
         if (inspected !== "ready") {
-          skipped.push(`${folder}/ (${inspected.skipped})`);
+          state.skipped.push(`${folder}/ (${inspected.skipped})`);
           continue;
         }
         const walked = yield* walk(root, folder, state);
         if (walked.truncated) {
-          skipped.push(
+          state.skipped.push(
             walked.added > 0
               ? `${folder}/ (remainder over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`
               : `${folder}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
           );
         }
       }
-      const { archived, filtered } = state;
+      const { archived, filtered, skipped } = state;
       if (archived.length === 0) {
         return { path: null, files: 0, filtered, skipped } satisfies PackedEvidence;
       }
@@ -677,21 +721,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  /** The segments an entry names, or null when it would leave the evidence folder. */
-  const safeSegments = (raw: string) => {
-    if (raw.startsWith("/") || raw.includes("\\") || raw.includes("\0")) return null;
-    const segments = raw.split("/");
-    if (
-      segments.length < 3 ||
-      !segments.every(validSegment) ||
-      segments.some(neverCarried) ||
-      segments.some((segment) => UTF8_ENCODER.encode(segment).byteLength > NAME_MAX_BYTES)
-    ) {
-      return null;
-    }
-    return segments;
-  };
-
   /** Reads exactly `size` bytes at `position`, or fails as a damaged archive. */
   // Called per header field and per copied chunk, inside stage's or publish's span.
   const readExact = Effect.fnUntraced(function* (
@@ -727,7 +756,11 @@ const make = Effect.gen(function* () {
           if (!magic.every((byte, index) => byte === ARCHIVE_MAGIC[index])) {
             return yield* malformed();
           }
-          const entries: Array<{ segments: Array<string>; offset: number; sizeBytes: number }> = [];
+          const entries: Array<{
+            segments: ReadonlyArray<string>;
+            offset: number;
+            sizeBytes: number;
+          }> = [];
           let position = ARCHIVE_MAGIC.byteLength;
           while (position < length) {
             if (entries.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
@@ -742,14 +775,14 @@ const make = Effect.gen(function* () {
               try: () => new TextDecoder("utf-8", { fatal: true }).decode(rawBytes),
               catch: malformed,
             });
-            const segments = safeSegments(raw);
-            if (segments === null) return yield* unsafe();
+            const checked = safeEvidencePath(raw);
+            if (!checked.ok) return yield* unsafe();
             const size = new DataView(
               (yield* readExact(archive, length, 8, position + 4 + pathLength)).buffer,
             ).getBigUint64(0);
             if (size > BigInt(EVIDENCE_FILE_MAX_BYTES)) return yield* malformed();
             const offset = position + 4 + pathLength + 8;
-            entries.push({ segments, offset, sizeBytes: Number(size) });
+            entries.push({ segments: checked.segments, offset, sizeBytes: Number(size) });
             position = offset + Number(size);
           }
           if (position !== length) return yield* malformed();
