@@ -38,10 +38,13 @@ A delivery records the IDs it omitted. A record that names `sources` derives the
 its sources less those omissions, so the covered IDs are stored once; older records keep
 `delivery.itemIds`.
 
-A provider handoff's `summaryText`, and the `summary` of its handoff turn item, is the coverage text
-only. A merge-back's is a digest with one line per eligible delta item, each whitespace-collapsed and
-cut at 240 characters; file changes carry their paths and checkpoints only a file count. Neither path
-reconstructs provider-native session state, tool state, or approvals.
+A provider handoff's `summaryText` starts as the coverage text only, and the `summary` of its
+handoff turn item stays coverage text only. When a `summary` carry succeeds, the canonical switch
+record's `summaryText` is replaced with the delivered summary envelope (which is stripped on the
+wire), and any folded companion switch records clear `summaryText` so native occupancy counts the
+summary once. A merge-back's is a digest with one line per eligible delta item, each
+whitespace-collapsed and cut at 240 characters; file changes carry their paths and checkpoints only
+a file count. Neither path reconstructs provider-native session state, tool state, or approvals.
 
 Provider handoffs cover either the full eligible app history or the delta since that provider last
 participated. Fork merge-back handoffs cover eligible delta items from the child.
@@ -103,10 +106,11 @@ records deliver as they did before carries existed:
   before delivery settles it to `status: "failed"`, and a late summary checks the attempt is still
   running before injecting or updating state. If summary generation fails, returns empty text, or
   the generated summary does not fit the turn's budget, delivery falls back to `selectHistory`
-  (Messages first) and reports `fellBack: true` with its omission counts. On success, the
-  persisted handoff record stores the delivered summary in `summaryText` (stripped on the wire) and
-  marks its raw source items omitted from verbatim replay so native occupancy counts the summary
-  rather than the full source history.
+  (Messages first) and reports `fellBack: true` with its omission counts. On success, the canonical
+  switch record stores the delivered summary in `summaryText` (stripped on the wire), any folded
+  companion switch records clear `summaryText`, and all summarized records mark their source items
+  omitted from verbatim replay so native occupancy counts the combined summary once rather than
+  double-counting or charging raw items.
 - `whole` uses `selectHistory`, so when the switch's records would not deliver everything they
   cover, it delivers what Messages first would and the run's row records `fellBack: true`.
   Anything the switch covers counts: items left out for size, items no longer readable, omissions a
