@@ -9,7 +9,9 @@ import {
   clearComposerDraft,
   composerDraftsAtom,
   questionAttachmentDraftsAtom,
+  removeComposerDraftAttachment,
 } from "./use-composer-drafts";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import {
   composerAttachmentUploadsAtom,
   composerAttachmentUploadBlockReason,
@@ -213,6 +215,22 @@ export function useThreadRequests(threadRef: ScopedThreadRef | null) {
           ] ?? {},
         )
       : {};
+  const activePendingUserInputAttachments: Record<
+    string,
+    ReadonlyArray<DraftComposerAttachment>
+  > = activePendingUserInput && threadRef
+    ? Object.fromEntries(
+        activePendingUserInput.questions.map((question) => {
+          const key = questionAttachmentDraftKey(
+            threadRef.environmentId,
+            threadRef.threadId,
+            activePendingUserInput.requestId,
+            question.id,
+          );
+          return [question.id, attachmentDrafts[key]?.attachments ?? []];
+        }),
+      )
+    : {};
   const activePendingUserInputDrafts =
     activePendingUserInput && threadRef
       ? Object.fromEntries(
@@ -312,6 +330,28 @@ export function useThreadRequests(threadRef: ScopedThreadRef | null) {
     });
     setRespondingApprovalId((current) => (current === requestId ? null : current));
     return result;
+  };
+
+  const onRemoveUserInputAttachment = (
+    requestId: RuntimeRequestId,
+    questionId: string,
+    attachmentId: string,
+  ) => {
+    if (
+      !threadRef ||
+      !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
+    removeComposerDraftAttachment(
+      questionAttachmentDraftKey(
+        threadRef.environmentId,
+        threadRef.threadId,
+        requestId,
+        questionId,
+      ),
+      attachmentId,
+    );
   };
 
   const onSubmitUserInput = async () => {
@@ -431,6 +471,7 @@ export function useThreadRequests(threadRef: ScopedThreadRef | null) {
     activePendingApproval,
     activePendingApprovals,
     activePendingUserInput,
+    activePendingUserInputAttachments,
     activePendingUserInputDrafts,
     activePendingUserInputAnswers,
     respondingApprovalId,
@@ -438,6 +479,7 @@ export function useThreadRequests(threadRef: ScopedThreadRef | null) {
     onRespondToApproval,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,
+    onRemoveUserInputAttachment,
     onSubmitUserInput,
     onDismissUserInput,
   };

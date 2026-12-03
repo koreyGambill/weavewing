@@ -71,6 +71,8 @@ const harness = vi.hoisted(() => ({
       readonly name: string;
       readonly mimeType: string;
       readonly sizeBytes: number;
+      readonly uploadedAttachmentId?: string;
+      readonly uploadEnvironmentId?: EnvironmentId;
     }>
   >(),
   draftContextByKey: new Map<
@@ -82,6 +84,8 @@ const harness = vi.hoisted(() => ({
   scheduleUnusedAttachmentCleanup: vi.fn(),
   mergeComposerDraftContent: vi.fn(async (_key: string, _patch: unknown) => {}),
   appendComposerDraftAttachments: vi.fn(),
+  removeComposerDraftAttachment: vi.fn(),
+  retryComposerAttachmentUpload: vi.fn(),
   enqueueThreadOutboxMessage: vi.fn(
     async (_input: { readonly messageId: MessageId; readonly text: string }) => {},
   ),
@@ -194,6 +198,7 @@ vi.mock("../../state/composer-attachment-uploads", () => ({
   composerAttachmentUploadsAtom: { kind: "uploads" },
   composerAttachmentUploadBlockReason: () => null,
   composerAttachmentsStillUploading: () => false,
+  retryComposerAttachmentUpload: harness.retryComposerAttachmentUpload,
 }));
 vi.mock("../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: null, selectedThreadDetailRef: null }),
@@ -212,6 +217,22 @@ vi.mock("../../state/atom-registry", () => ({
         }
         if (atom.kind === "threadShell") {
           return harness.liveThreadShellById.get(atom.threadId ?? "") ?? null;
+        }
+        if (atom.kind === "composerDrafts") {
+          return Object.fromEntries(
+            [...harness.draftAttachmentsByKey.entries()].map(([key, attachments]) => [
+              key,
+              { text: harness.draftTextByKey.get(key) ?? "", attachments },
+            ]),
+          );
+        }
+        if (atom.kind === "questionAttachments") {
+          const prefix = atom.threadId ?? "";
+          return Object.fromEntries(
+            [...harness.draftAttachmentsByKey.entries()]
+              .filter(([key]) => key.startsWith(prefix))
+              .map(([key, attachments]) => [key, { text: "", attachments }]),
+          );
         }
         return {};
       }
@@ -282,8 +303,16 @@ vi.mock("@effect/atom-react", () => ({
       if (atom.kind === "preferences") {
         return AsyncResult.success({ followUpBehavior: harness.followUpBehavior });
       }
-      if (atom.kind === "uploads" || atom.kind === "questionAttachments") {
+      if (atom.kind === "uploads") {
         return {};
+      }
+      if (atom.kind === "questionAttachments") {
+        const prefix = atom.threadId ?? "";
+        return Object.fromEntries(
+          [...harness.draftAttachmentsByKey.entries()]
+            .filter(([key]) => key.startsWith(prefix))
+            .map(([key, attachments]) => [key, { text: "", attachments }]),
+        );
       }
       return null;
     }
@@ -369,8 +398,18 @@ vi.mock("../../state/use-composer-drafts", () => {
   return {
     composerContextImportsAtom: { kind: "contextImports" },
     composerDraftsAtom: { kind: "composerDrafts" },
-    questionAttachmentDraftsAtom: () => ({ kind: "questionAttachments" }),
-    clearComposerDraft: vi.fn(),
+    questionAttachmentDraftsAtom: (prefix: string) => ({
+      kind: "questionAttachments",
+      threadId: prefix,
+    }),
+    clearComposerDraft: (key: string) => {
+      harness.draftTextByKey.delete(key);
+      harness.draftAttachmentsByKey.delete(key);
+      harness.draftContextByKey.delete(key);
+      notify();
+      harness.atomVersion += 1;
+      for (const listener of harness.atomListeners) listener();
+    },
     getComposerDraftSnapshot: (key: string) => readDraft(key),
     useComposerDraft: (key: string) => {
       useSyncExternalStore(subscribe, () => version);
@@ -421,6 +460,17 @@ vi.mock("../../state/use-composer-drafts", () => {
       harness.draftAttachmentsByKey.set(key, [...current, ...attachments]);
       notify();
     },
+    removeComposerDraftAttachment: (key: string, attachmentId: string) => {
+      harness.removeComposerDraftAttachment(key, attachmentId);
+      const current = harness.draftAttachmentsByKey.get(key) ?? [];
+      harness.draftAttachmentsByKey.set(
+        key,
+        current.filter((entry) => entry.id !== attachmentId),
+      );
+      notify();
+      harness.atomVersion += 1;
+      for (const listener of harness.atomListeners) listener();
+    },
     scheduleUnusedComposerAttachmentCleanup: harness.scheduleUnusedAttachmentCleanup,
     stageThreadContextInDraft: harness.stageThreadContextInDraft,
   };
@@ -429,6 +479,7 @@ vi.mock("../../state/use-composer-drafts", () => {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import {
   setThreadComposerError,
   threadComposerErrorsAtom,
@@ -649,6 +700,8 @@ beforeEach(() => {
   harness.scheduleUnusedAttachmentCleanup.mockReset();
   harness.mergeComposerDraftContent.mockReset();
   harness.appendComposerDraftAttachments.mockReset();
+  harness.removeComposerDraftAttachment.mockReset();
+  harness.retryComposerAttachmentUpload.mockReset();
   harness.enqueueThreadOutboxMessage.mockReset().mockResolvedValue(undefined);
   harness.serverConfig = {
     environment: { capabilities: { sideChatContextRefresh: true } },
@@ -1323,5 +1376,141 @@ describe("InlineSideChat", () => {
         interactionMode: "plan",
       }),
     );
+  });
+
+  it("shows staged question attachments inline and lets users remove them before submitting", async () => {
+    const child = makeShell("side-1", { title: "Question attachments branch", userInput: true });
+    const requestId = RuntimeRequestId.make("req-attach");
+    const attachmentKey = questionAttachmentDraftKey(ENV_ID, child.id, requestId, "q-1");
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    harness.pendingRequestsById.set("side-1", {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-01-01T00:00:02.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [
+            {
+              id: "q-1",
+              header: "Reference",
+              question: "Share any reference files.",
+              multiSelect: false,
+              options: [],
+            },
+          ],
+        },
+      ],
+    });
+    harness.draftAttachmentsByKey.set(attachmentKey, [
+      {
+        id: "att-q1",
+        type: "image",
+        name: "spec-wireframe.png",
+        mimeType: "image/png",
+        sizeBytes: 2048,
+        uploadedAttachmentId: "uploaded-q1",
+        uploadEnvironmentId: ENV_ID,
+      },
+      {
+        id: "att-q2",
+        type: "file",
+        name: "notes.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4096,
+        uploadedAttachmentId: "uploaded-q2",
+        uploadEnvironmentId: ENV_ID,
+      },
+    ]);
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Question attachments branch"));
+
+    // Both staged question attachments are visible inline before submission.
+    expect(view.text()).toContain("spec-wireframe.png");
+    expect(view.text()).toContain("notes.pdf");
+
+    // Removing one file updates the inline card and drops it from submission.
+    await view.click(view.byAriaLabel("Remove spec-wireframe.png"));
+    expect(harness.removeComposerDraftAttachment).toHaveBeenCalledWith(attachmentKey, "att-q1");
+    expect(view.text()).not.toContain("spec-wireframe.png");
+    expect(view.text()).toContain("notes.pdf");
+
+    await view.click(view.byAriaLabel("Submit answers"));
+    expect(harness.respondToUserInput).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: {
+        threadId: child.id,
+        requestId,
+        answers: { "q-1": "" },
+        attachmentsByQuestionId: {
+          "q-1": [
+            {
+              type: "file",
+              id: "uploaded-q2",
+              name: "notes.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 4096,
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("shows staged question attachments as read-only without remove controls when operate scope is absent", async () => {
+    harness.canOperate = false;
+    const child = makeShell("side-1", { title: "Readonly question branch", userInput: true });
+    const requestId = RuntimeRequestId.make("req-ro-attach");
+    const attachmentKey = questionAttachmentDraftKey(ENV_ID, child.id, requestId, "q-1");
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    harness.pendingRequestsById.set("side-1", {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-01-01T00:00:02.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [
+            {
+              id: "q-1",
+              header: "Reference",
+              question: "Share any reference files.",
+              multiSelect: false,
+              options: [],
+            },
+          ],
+        },
+      ],
+    });
+    harness.draftAttachmentsByKey.set(attachmentKey, [
+      {
+        id: "att-ro",
+        type: "file",
+        name: "readonly-spec.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1024,
+        uploadedAttachmentId: "uploaded-ro",
+        uploadEnvironmentId: ENV_ID,
+      },
+    ]);
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Readonly question branch"));
+
+    expect(view.text()).toContain("readonly-spec.pdf");
+    expect(view.byAriaLabel("Remove readonly-spec.pdf")).toBeNull();
   });
 });

@@ -36,7 +36,9 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
+import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../../lib/followUpBehavior";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -50,6 +52,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
+  retryComposerAttachmentUpload,
 } from "../../state/composer-attachment-uploads";
 import { useEnvironmentServerConfig, useSideChats } from "../../state/entities";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -761,13 +764,16 @@ function InlineSideChatConversation(props: {
       {activePendingUserInput !== null ? (
         <InlinePendingUserInputCard
           key={activePendingUserInput.requestId}
+          environmentId={environmentId}
           canOperateThread={canOperate}
           pendingUserInput={activePendingUserInput}
+          attachmentsByQuestionId={requests.activePendingUserInputAttachments}
           drafts={requests.activePendingUserInputDrafts}
           answers={requests.activePendingUserInputAnswers}
           respondingUserInputId={requests.respondingUserInputId}
           onSelectOption={requests.onSelectUserInputOption}
           onChangeCustomAnswer={requests.onChangeUserInputCustomAnswer}
+          onRemoveAttachment={requests.onRemoveUserInputAttachment}
           onSubmit={requests.onSubmitUserInput}
           onDismiss={requests.onDismissUserInput}
         />
@@ -892,8 +898,10 @@ function InlineSideChatConversation(props: {
 }
 
 function InlinePendingUserInputCard(props: {
+  readonly environmentId: EnvironmentId;
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
+  readonly attachmentsByQuestionId: Record<string, ReadonlyArray<DraftComposerAttachment>>;
   readonly drafts: Record<string, PendingUserInputDraftAnswer>;
   readonly answers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
@@ -907,10 +915,16 @@ function InlinePendingUserInputCard(props: {
     questionId: string,
     customAnswer: string,
   ) => void;
+  readonly onRemoveAttachment: (
+    requestId: RuntimeRequestId,
+    questionId: string,
+    attachmentId: string,
+  ) => void;
   readonly onSubmit: () => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
 }) {
   const { pendingUserInput, canOperateThread } = props;
+  const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
   const canRespond = pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === pendingUserInput.requestId;
   const interactionDisabled = !canOperateThread || !canRespond || isResponding;
@@ -936,6 +950,7 @@ function InlinePendingUserInputCard(props: {
 
       {pendingUserInput.questions.map((question) => {
         const draft = props.drafts[question.id];
+        const stagedAttachments = props.attachmentsByQuestionId[question.id] ?? [];
         return (
           <View key={question.id} className="gap-2">
             <Text className="font-t3-bold text-xs uppercase tracking-[0.8px] text-foreground-muted">
@@ -982,6 +997,82 @@ function InlinePendingUserInputCard(props: {
                 );
               })}
             </View>
+            {stagedAttachments.length > 0 ? (
+              <View className="gap-1.5">
+                <Text className="font-t3-medium text-xs text-foreground-muted">
+                  Staged attachments
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {stagedAttachments.map((attachment) => {
+                    const uploadState =
+                      uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)];
+                    const uploadFailed = uploadState?.status === "failed";
+                    const uploading =
+                      uploadState !== undefined &&
+                      uploadState.status !== "ready" &&
+                      uploadState.status !== "failed";
+                    return (
+                      <View
+                        key={attachment.id}
+                        className="max-w-full flex-row items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-1"
+                      >
+                        <Text
+                          className="shrink font-sans text-xs text-foreground"
+                          numberOfLines={1}
+                        >
+                          {attachment.name}
+                        </Text>
+                        {uploading ? (
+                          <Text className="shrink-0 font-sans text-3xs text-foreground-muted">
+                            Uploading…
+                          </Text>
+                        ) : uploadFailed ? (
+                          !interactionDisabled ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Retry uploading ${attachment.name}`}
+                              onPress={() =>
+                                retryComposerAttachmentUpload(props.environmentId, attachment.id)
+                              }
+                              className="shrink-0 rounded-full px-1 py-0.5 active:opacity-70"
+                            >
+                              <Text className="font-t3-medium text-3xs text-danger-foreground">
+                                Retry
+                              </Text>
+                            </Pressable>
+                          ) : (
+                            <Text className="shrink-0 font-sans text-3xs text-danger-foreground">
+                              Upload failed
+                            </Text>
+                          )
+                        ) : null}
+                        {!interactionDisabled ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${attachment.name}`}
+                            onPress={() =>
+                              props.onRemoveAttachment(
+                                pendingUserInput.requestId,
+                                question.id,
+                                attachment.id,
+                              )
+                            }
+                            className="min-h-6 min-w-6 shrink-0 items-center justify-center rounded-full active:opacity-70"
+                          >
+                            <SymbolView
+                              name="xmark"
+                              size={11}
+                              tintColorClassName="accent-icon-muted"
+                              type="monochrome"
+                            />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
             {question.allowCustomAnswer !== false ? (
               <TextInput
                 accessibilityLabel={`Custom answer for ${question.header}`}
