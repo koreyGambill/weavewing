@@ -2354,21 +2354,24 @@ export const layer: Layer.Layer<
                   completedAt: settledAt,
                   updatedAt: settledAt,
                 };
-          yield* eventSink
-            .write({
-              events: [
-                {
-                  id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-                  type: "turn-item.updated",
-                  threadId: projection.thread.id,
-                  runId: run.id,
-                  providerInstanceId: run.providerInstanceId,
-                  occurredAt: settledAt,
-                  payload,
-                },
-              ],
-            })
-            .pipe(Effect.catchCause(() => Effect.void));
+          yield* idAllocator.allocate.event({ threadId: projection.thread.id }).pipe(
+            Effect.flatMap((id) =>
+              eventSink.write({
+                events: [
+                  {
+                    id,
+                    type: "turn-item.updated",
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: settledAt,
+                    payload,
+                  },
+                ],
+              }),
+            ),
+            Effect.ignoreCause,
+          );
         }
       });
       const summarizeHandoff = Effect.fn("ProviderTurnStartService.summarizeHandoff")(
@@ -2387,7 +2390,7 @@ export const layer: Layer.Layer<
               latestSwitch,
               { mode: "summary", coveredItems: summaryInput.coveredItems },
               "running",
-            ).pipe(Effect.catchCause(() => Effect.void));
+            ).pipe(Effect.ignoreCause);
           }
           if (Option.isNone(textGeneration)) return null;
           const generator = textGeneration.value;
@@ -2398,7 +2401,7 @@ export const layer: Layer.Layer<
             summaryInput.switchHandoffs[0]!.strategy === "full_thread_summary" &&
             summaryInput.switchHandoffs[0]!.fromProviderThreadIds.length === 1 &&
             generator.generateNativeHandoffSummary !== undefined &&
-            resolvedRuntimePolicy.cwd !== undefined
+            resolvedRuntimePolicy.cwd != null
           ) {
             const switchHandoff = summaryInput.switchHandoffs[0]!;
             const boundary = projection.runs.findLast(
@@ -2529,7 +2532,8 @@ export const layer: Layer.Layer<
               carry: hasOwnSwitchHandoff ? run.contextCarry : undefined,
               reportCarry: reportHandoffCarry,
               summarize: summarizeHandoff,
-              isActive: () => isCurrentAttemptInStatus("running"),
+              isActive: () =>
+                isCurrentAttemptInStatus("running").pipe(Effect.orElseSucceed(() => false)),
               ...(session.injectHistory === undefined
                 ? {}
                 : {

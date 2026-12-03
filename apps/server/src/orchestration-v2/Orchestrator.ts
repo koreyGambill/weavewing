@@ -10851,8 +10851,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const summarizingHandoff =
       activeHandoff !== null &&
       activeHandoff.history?.carry?.mode === "summary" &&
-      !isCompactionCommandMessage(command) &&
-      parseGoalCommand(command) === null;
+      !isCompactionCommandMessage(message) &&
+      parseGoalCommand(message) === null;
     const handoffTurnItem: OrchestrationV2TurnItem | null =
       activeHandoff === null
         ? null

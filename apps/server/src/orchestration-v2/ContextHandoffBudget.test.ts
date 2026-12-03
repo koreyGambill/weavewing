@@ -1732,7 +1732,7 @@ describe("handoff delivery", () => {
           ...prepared,
           summaryText: legacySummaryEnvelope,
           delivery: {
-            nativeThreadId: providerThread.nativeThreadRef!.nativeId,
+            nativeThreadId: providerThread.nativeThreadRef!.nativeId!,
             status: "inline",
             itemIds: [],
             omittedItemIds: sample.map((item) => item.id),
@@ -1742,7 +1742,7 @@ describe("handoff delivery", () => {
           ...prepared,
           id: ContextHandoffId.make("handoff:legacy-coverage-only"),
           delivery: {
-            nativeThreadId: providerThread.nativeThreadRef!.nativeId,
+            nativeThreadId: providerThread.nativeThreadRef!.nativeId!,
             status: "inline",
             itemIds: [],
             omittedItemIds: sample.map((item) => item.id),
