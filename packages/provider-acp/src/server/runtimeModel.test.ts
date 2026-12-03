@@ -1649,6 +1649,7 @@ describe("extractMcpToolCallIdentity", () => {
       "Run tests",
       "Run question_ask",
       "Run t3-code question_ask",
+      "Run mcp__t3code__question_ask",
       "Run mcp_other_question_ask",
     ]) {
       const toolCall = toolCallFromUpdate({
@@ -1664,6 +1665,7 @@ describe("extractMcpToolCallIdentity", () => {
     for (const [title, command] of [
       ["Run t3-code question_ask", "t3-code question_ask"],
       ["Run mcp_t3-code_question_ask", "mcp_t3-code_question_ask"],
+      ["Running question_ask", "question_ask"],
     ] as const) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",

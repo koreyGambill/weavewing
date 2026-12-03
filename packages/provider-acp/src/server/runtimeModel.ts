@@ -1086,7 +1086,7 @@ const T3_MCP_TITLE_CALL =
 
 // Antigravity ACP prefixes native MCP tool titles with "Run " or "Running " before "mcp_t3-code_<tool>" / "mcp__t3-code__<tool>".
 const ANTIGRAVITY_MCP_TITLE_CALL =
-  /^(?:Run|Running)\s+mcp[-_]{1,2}t3[-_]?code(?:[-_]direct)?(?:__|[-_])(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
+  /^(?:Run|Running)\s+mcp[-_]{1,2}t3-code(?:[-_]direct)?(?:__|[-_])(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
 const T3_MCP_TITLE_SUFFIX_CALL =
   /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
@@ -1197,7 +1197,7 @@ export function extractMcpToolCallIdentity(
       T3_MCP_TITLE_CALL.exec(trimmed) ??
       (isExplicitCommand ? null : ANTIGRAVITY_MCP_TITLE_CALL.exec(trimmed)) ??
       T3_MCP_TITLE_SUFFIX_CALL.exec(trimmed) ??
-      T3_MCP_BARE_TITLE_CALL.exec(trimmed);
+      (isExplicitCommand ? null : T3_MCP_BARE_TITLE_CALL.exec(trimmed));
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "t3-code", tool: candidateTool };
