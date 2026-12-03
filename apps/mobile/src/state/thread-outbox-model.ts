@@ -48,6 +48,11 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
 });
 
+const QueuedRuntimeModeChangeSchema = Schema.Struct({
+  from: RuntimeMode,
+  to: RuntimeMode,
+});
+
 export const QueuedThreadMessageSchema = Schema.Struct({
   schemaVersion: Schema.Literals([1, 2, THREAD_OUTBOX_SCHEMA_VERSION, 4]),
   environmentId: EnvironmentId,
@@ -64,6 +69,8 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   contextCarry: Schema.optional(OrchestrationV2ContextCarry),
   refreshSideChatContext: Schema.optional(Schema.Boolean),
   runtimeMode: Schema.optional(RuntimeMode),
+  /** Explicit access-level change picked on an existing thread, paired with the mode the user saw. */
+  runtimeModeChange: Schema.optional(QueuedRuntimeModeChangeSchema),
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
   createdAt: IsoDateTime,
@@ -83,6 +90,11 @@ export interface QueuedThreadCreation {
   readonly pullRequestReference?: string;
 }
 
+export interface QueuedRuntimeModeChange {
+  readonly from: RuntimeModeType;
+  readonly to: RuntimeModeType;
+}
+
 export interface QueuedThreadMessage {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -92,7 +104,10 @@ export interface QueuedThreadMessage {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
+  /** Initial mode for thread creation; legacy snapshots on existing threads are ignored. */
   readonly runtimeMode?: RuntimeModeType;
+  /** Explicit access-level change picked on an existing thread, paired with the mode the user saw. */
+  readonly runtimeModeChange?: QueuedRuntimeModeChange;
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
   readonly dispatchMode?: ComposerDispatchMode;
@@ -142,7 +157,10 @@ export function resolveQueuedThreadSettings(
   );
   return {
     modelSelection,
-    runtimeMode: message.runtimeMode ?? thread.runtimeMode,
+    runtimeMode:
+      message.creation !== undefined
+        ? (message.runtimeMode ?? thread.runtimeMode)
+        : (message.runtimeModeChange?.to ?? thread.runtimeMode),
     interactionMode: resolveProviderInteractionMode(
       provider,
       message.interactionMode ?? thread.interactionMode,

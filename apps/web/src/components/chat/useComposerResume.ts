@@ -20,7 +20,11 @@ import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { makeThreadErrorSetter } from "../ChatView.logic";
-import { readRuntimeModeChange, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
+import {
+  awaitPendingRuntimeModeApply,
+  readRuntimeModeChange,
+  releaseRuntimeModeChange,
+} from "./ComposerRuntimeModeChange";
 import { draftSendState } from "./chatViewSend";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
@@ -130,7 +134,11 @@ export function useComposerResume(input: ComposerResumeInput) {
       });
       if (settingsResult._tag === "Failure") return settingsResult;
       const threadRef = scopeThreadRef(environmentId, threadId);
-      const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
+      const appliedRuntimeMode = await awaitPendingRuntimeModeApply(threadRef);
+      const runtimeModeChange = readRuntimeModeChange(
+        threadRef,
+        appliedRuntimeMode ?? activeThread.runtimeMode,
+      );
       const turnResult = await startThreadTurn({
         environmentId,
         input: {

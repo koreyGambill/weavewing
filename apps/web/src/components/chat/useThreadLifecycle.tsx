@@ -13,7 +13,11 @@ import {
 } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
-import { readRuntimeModeChange, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
+import {
+  awaitPendingRuntimeModeApply,
+  readRuntimeModeChange,
+  releaseRuntimeModeChange,
+} from "./ComposerRuntimeModeChange";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   isIndefiniteThreadSnooze,
@@ -576,7 +580,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       interactionMode: DEFAULT_INTERACTION_MODE,
     });
     const threadRef = scopeThreadRef(environmentId, threadId);
-    const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
+    const appliedRuntimeMode = await awaitPendingRuntimeModeApply(threadRef);
+    const runtimeModeChange = readRuntimeModeChange(
+      threadRef,
+      appliedRuntimeMode ?? activeThread.runtimeMode,
+    );
     const result =
       settingsResult._tag === "Failure"
         ? settingsResult

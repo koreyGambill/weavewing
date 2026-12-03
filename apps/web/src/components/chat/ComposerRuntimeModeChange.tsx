@@ -14,8 +14,8 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 
-// Threads whose Apply is saving their pending access level, so a send does not save it again.
-const applyingByThreadKey = new Map<string, number>();
+// Threads whose Apply is saving their pending access level; sends wait for it to settle first.
+const applyingByThreadKey = new Map<string, Set<Promise<RuntimeMode | undefined>>>();
 const applyingListeners = new Set<() => void>();
 
 function subscribeApplying(listener: () => void) {
@@ -30,18 +30,40 @@ function notifyApplying() {
 }
 
 function isApplyingRuntimeMode(target: ComposerThreadTarget): boolean {
-  return typeof target !== "string" && applyingByThreadKey.has(scopedThreadKey(target));
+  if (typeof target === "string") return false;
+  const pending = applyingByThreadKey.get(scopedThreadKey(target));
+  return pending !== undefined && pending.size > 0;
 }
 
 /**
- * The access level a send on a started thread applies: the user's pending pick, unless an Apply
- * is already saving it. Read at send time, so neither an older render nor a finished Apply leaks in.
+ * Waits for any in-flight Apply on `target` to settle, returning the mode it saved (if any).
+ * Sends call this before reading the draft pick so a newer pick or a failed Apply is never dropped.
+ */
+export async function awaitPendingRuntimeModeApply(
+  target: ComposerThreadTarget,
+): Promise<RuntimeMode | undefined> {
+  if (typeof target === "string") return undefined;
+  const key = scopedThreadKey(target);
+  let lastApplied: RuntimeMode | undefined;
+  while (true) {
+    const pending = applyingByThreadKey.get(key);
+    if (!pending || pending.size === 0) return lastApplied;
+    const settled = await Promise.all(pending);
+    for (const mode of settled) {
+      if (mode !== undefined) lastApplied = mode;
+    }
+  }
+}
+
+/**
+ * The access level a send on a started thread applies: the user's pending pick, if it still
+ * differs from the thread's committed mode. Call `awaitPendingRuntimeModeApply` first.
  */
 export function readRuntimeModeChange(
   target: ComposerThreadTarget,
   threadRuntimeMode: RuntimeMode,
 ): RuntimeMode | undefined {
-  if (typeof target === "string" || applyingByThreadKey.has(scopedThreadKey(target))) {
+  if (typeof target === "string") {
     return undefined;
   }
   const pick = useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode ?? null;
@@ -66,31 +88,37 @@ export function useApplyThreadRuntimeMode(target: ComposerThreadTarget) {
   const applyRuntimeMode = useOrchestrationCommand(threadEnvironment.applyRuntimeMode, {
     reportFailure: false,
   });
-  const apply = async (ref: ScopedThreadRef, runtimeMode: RuntimeMode) => {
+  const apply = (ref: ScopedThreadRef, runtimeMode: RuntimeMode): Promise<void> => {
     const key = scopedThreadKey(ref);
-    applyingByThreadKey.set(key, (applyingByThreadKey.get(key) ?? 0) + 1);
-    notifyApplying();
-    const result = await applyRuntimeMode({
+    const pending = applyingByThreadKey.get(key) ?? new Set<Promise<RuntimeMode | undefined>>();
+    applyingByThreadKey.set(key, pending);
+    const run = applyRuntimeMode({
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, runtimeMode, createdAt: new Date().toISOString() },
+    }).then((result): RuntimeMode | undefined => {
+      if (result._tag === "Success") {
+        releaseRuntimeModeChange(ref, runtimeMode);
+        return runtimeMode;
+      }
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Could not apply the access level",
+            description: `The change is still pending. ${error instanceof Error ? error.message : "Try again."}`,
+          }),
+        );
+      }
+      return undefined;
     });
-    // Commands settle into a result rather than throwing, so this always runs.
-    const remaining = (applyingByThreadKey.get(key) ?? 1) - 1;
-    if (remaining === 0) applyingByThreadKey.delete(key);
-    else applyingByThreadKey.set(key, remaining);
+    pending.add(run);
     notifyApplying();
-    if (result._tag === "Success") {
-      releaseRuntimeModeChange(ref, runtimeMode);
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Could not apply the access level",
-          description: `The change is still pending. ${error instanceof Error ? error.message : "Try again."}`,
-        }),
-      );
-    }
+    return run.then(() => {
+      pending.delete(run);
+      if (pending.size === 0) applyingByThreadKey.delete(key);
+      notifyApplying();
+    });
   };
   return { apply, applying };
 }

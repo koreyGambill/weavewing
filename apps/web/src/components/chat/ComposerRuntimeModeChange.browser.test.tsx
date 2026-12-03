@@ -19,6 +19,7 @@ import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerBannerStack } from "./ComposerBannerStack";
 import {
+  awaitPendingRuntimeModeApply,
   pendingRuntimeModeBannerItem,
   readRuntimeModeChange,
   useApplyThreadRuntimeMode,
@@ -82,23 +83,45 @@ it("offers to restart a running turn when applying", async () => {
   await expect.element(page.getByRole("button", { name: "Apply and restart" })).toBeInTheDocument();
 });
 
-it("keeps a send from writing the access level while Apply saves it, and after a failed Apply", async () => {
+it("waits for an in-flight Apply before resolving Send, preserving newer picks and failed Applies", async () => {
   let finish = (_result: AtomCommandResult<void, unknown>) => {};
   mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
   const target = pick("thread-in-flight");
   await using _screen = await render(<PendingAccess threadId="thread-in-flight" />);
   expect(readRuntimeModeChange(target, threadMode)).toBe("approval-required");
 
+  // 1. Apply fails: a concurrent Send waits for Apply and still carries the pending pick.
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await vi.waitFor(() => expect(mocks.applyRuntimeMode).toHaveBeenCalledOnce());
-  expect(readRuntimeModeChange(target, threadMode)).toBeUndefined();
-
+  const failedWait = awaitPendingRuntimeModeApply(target);
   finish(AsyncResult.failure(Cause.fail(new Error("offline"))));
-  // The change stays pending, so the next send applies it.
-  await vi.waitFor(() =>
-    expect(readRuntimeModeChange(target, threadMode)).toBe("approval-required"),
-  );
+  const failedApplied = await failedWait;
+  expect(failedApplied).toBeUndefined();
+  expect(readRuntimeModeChange(target, failedApplied ?? threadMode)).toBe("approval-required");
   await expect.element(page.getByText("Access level pending: Supervised")).toBeInTheDocument();
+
+  // 2. While Apply for "auto-accept-edits" is in flight, user picks narrower "approval-required":
+  // Send waits for Apply to settle, then carries the newer "approval-required" pick.
+  useComposerDraftStore.getState().setRuntimeMode(target, "auto-accept-edits");
+  mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await vi.waitFor(() => expect(mocks.applyRuntimeMode).toHaveBeenCalledOnce());
+  useComposerDraftStore.getState().setRuntimeMode(target, "approval-required");
+  const newerPickWait = awaitPendingRuntimeModeApply(target);
+  finish(AsyncResult.success(undefined));
+  const applied = await newerPickWait;
+  expect(applied).toBe("auto-accept-edits");
+  expect(readRuntimeModeChange(target, applied ?? threadMode)).toBe("approval-required");
+
+  // 3. Apply succeeds with no newer pick: Send waits for Apply, then carries no duplicate change.
+  mocks.applyRuntimeMode.mockReset().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await vi.waitFor(() => expect(mocks.applyRuntimeMode).toHaveBeenCalledOnce());
+  const settledWait = awaitPendingRuntimeModeApply(target);
+  finish(AsyncResult.success(undefined));
+  const settledApplied = await settledWait;
+  expect(settledApplied).toBe("approval-required");
+  expect(readRuntimeModeChange(target, settledApplied ?? threadMode)).toBeUndefined();
 });
 
 it("discards a pending access level", async () => {

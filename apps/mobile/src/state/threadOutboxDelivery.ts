@@ -20,6 +20,7 @@ import {
   managedRuntimeModeDenial,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -459,9 +460,12 @@ export async function restoreRejectedQueuedMessage(
       await undoComposerDraftMerge(draftKey, originalDraft, mergedDraft);
       return "deferred";
     }
+    const restoredRuntimeMode = queuedMessage.creation
+      ? queuedMessage.runtimeMode
+      : queuedMessage.runtimeModeChange?.to;
     updateComposerDraftSettings(draftKey, {
       ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
-      ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
+      ...(restoredRuntimeMode ? { runtimeMode: restoredRuntimeMode } : {}),
       ...(queuedMessage.interactionMode ? { interactionMode: queuedMessage.interactionMode } : {}),
       ...(queuedMessage.freshContext ? { freshContext: true } : {}),
       ...(queuedMessage.contextCarry ? { contextCarry: queuedMessage.contextCarry } : {}),
@@ -817,10 +821,27 @@ export function createThreadOutboxDelivery(): {
       return restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
 
-    // Only a pick the user made rides on the message; the server applies it, restarting a
-    // running turn with this message.
-    const runtimeModeChange =
-      settings.runtimeMode === thread.runtimeMode ? undefined : settings.runtimeMode;
+    // Only an explicit change recorded by this client rides on the message; legacy `runtimeMode`
+    // snapshots from older app builds are ignored on existing threads so they cannot revert changes.
+    let runtimeModeChange: RuntimeMode | undefined;
+    if (queuedMessage.runtimeModeChange !== undefined) {
+      const { from, to } = queuedMessage.runtimeModeChange;
+      if (to !== thread.runtimeMode) {
+        if (from !== thread.runtimeMode) {
+          return restoreQueuedMessage(
+            queuedMessage,
+            "Another device changed this thread's access level while this message was queued. Review the access level and send again.",
+          );
+        }
+        if (serverConfig.environment.capabilities.runtimeModeApply !== true) {
+          return restoreQueuedMessage(
+            queuedMessage,
+            "This server does not support changing the access level with a message. Update the server or keep the current access level.",
+          );
+        }
+        runtimeModeChange = to;
+      }
+    }
 
     if (settings.interactionMode !== thread.interactionMode) {
       if (!hasAccess()) return true;

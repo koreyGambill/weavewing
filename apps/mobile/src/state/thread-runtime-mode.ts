@@ -14,8 +14,8 @@ import { readEnvironmentScope } from "./session";
 import { threadEnvironment } from "./threads";
 import { releaseComposerDraftRuntimeMode } from "./use-composer-drafts";
 
-// Threads whose Apply is saving their pending access level, so a send does not save it again.
-const applyingByThreadKey = new Map<string, number>();
+// Threads whose Apply is saving their pending access level; sends wait for it to settle first.
+const applyingByThreadKey = new Map<string, Promise<RuntimeMode | undefined>>();
 const applyingListeners = new Set<() => void>();
 
 function subscribeApplying(listener: () => void) {
@@ -43,17 +43,30 @@ export function useApplyingThreadRuntimeMode(threadKey: string): boolean {
 }
 
 /**
- * The access level a message on a started thread carries: the user's pending pick, unless an
- * Apply is already saving it. Messages without one leave the thread's committed level alone.
+ * Waits for any in-flight Apply on `threadKey` to settle, returning the mode it saved (if any).
+ * Sends call this before reading the pending pick so a newer pick or a failed Apply is never dropped.
+ */
+export async function awaitPendingThreadRuntimeModeApply(
+  threadKey: string,
+): Promise<RuntimeMode | undefined> {
+  let lastApplied: RuntimeMode | undefined;
+  while (true) {
+    const pending = applyingByThreadKey.get(threadKey);
+    if (!pending) return lastApplied;
+    const applied = await pending;
+    if (applied !== undefined) lastApplied = applied;
+  }
+}
+
+/**
+ * The access level a message on a started thread carries: the user's pending pick, if it still
+ * differs from the thread's committed level. Call `awaitPendingThreadRuntimeModeApply` first.
  */
 export function pendingThreadRuntimeMode(
-  threadKey: string,
   pick: RuntimeMode | undefined,
   threadRuntimeMode: RuntimeMode,
 ): RuntimeMode | undefined {
-  return pick !== undefined && pick !== threadRuntimeMode && !applyingByThreadKey.has(threadKey)
-    ? pick
-    : undefined;
+  return pick !== undefined && pick !== threadRuntimeMode ? pick : undefined;
 }
 
 /** Saves a started thread's pending access level; the server restarts a running turn under it. */
@@ -68,9 +81,7 @@ export function applyThreadRuntimeMode(
   if (applyingByThreadKey.has(threadKey)) {
     return Promise.resolve();
   }
-  applyingByThreadKey.set(threadKey, 1);
-  notifyApplying();
-  return runAtomCommand(
+  const run = runAtomCommand(
     appAtomRegistry,
     threadEnvironment.applyRuntimeMode,
     {
@@ -78,17 +89,24 @@ export function applyThreadRuntimeMode(
       input: { threadId: ref.threadId, runtimeMode, createdAt: new Date().toISOString() },
     },
     { label: "apply access level", reportFailure: true, reportDefect: true },
-  ).then((result) => {
-    applyingByThreadKey.delete(threadKey);
-    notifyApplying();
+  ).then((result): RuntimeMode | undefined => {
     if (result._tag === "Success") {
       releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
-      return;
+      return runtimeMode;
     }
     const error = squashAtomCommandFailure(result);
     Dialog.alert(
       "Could not apply the access level",
       `The change is still pending. ${error instanceof Error ? error.message : "Try again."}`,
     );
+    return undefined;
+  });
+  applyingByThreadKey.set(threadKey, run);
+  notifyApplying();
+  return run.then(() => {
+    if (applyingByThreadKey.get(threadKey) === run) {
+      applyingByThreadKey.delete(threadKey);
+      notifyApplying();
+    }
   });
 }

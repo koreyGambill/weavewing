@@ -251,6 +251,7 @@ export const make = Effect.gen(function* () {
       linkedThreadRefreshes: true,
       sideChats: true,
       sideChatContextRefresh: true,
+      runtimeModeApply: true,
       sideChatAutoContext: true,
       anchoredSideChats: true,
       reviewArtifacts: true,

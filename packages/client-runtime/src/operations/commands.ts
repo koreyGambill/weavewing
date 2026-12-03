@@ -805,6 +805,14 @@ export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRunt
 /** Sets the runtime mode, restarting a running turn under it. */
 export const applyThreadRuntimeMode = Effect.fn("EnvironmentCommands.applyThreadRuntimeMode")(
   function* (input: SetThreadRuntimeModeInput) {
+    const config = yield* getInitialServerConfig();
+    if (config.environment.capabilities.runtimeModeApply !== true) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        detail:
+          "This server does not support applying access-level changes yet. Update the server or keep the current access level.",
+      });
+    }
     return yield* dispatch({
       type: "thread.runtime-mode.apply",
       commandId: yield* allocateCommandId(input),
@@ -851,6 +859,16 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     return yield* new ConnectionBlockedError({
       reason: "configuration",
       detail: "This server does not support refreshing side-chat context.",
+    });
+  }
+  if (
+    input.runtimeModeChange !== undefined &&
+    config.environment.capabilities.runtimeModeApply !== true
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      detail:
+        "This server does not support changing the access level with a message. Update the server or keep the current access level.",
     });
   }
   const contextCarry = sentContextCarry(config, input.contextCarry);

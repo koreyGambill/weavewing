@@ -399,17 +399,29 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage()).toBe("message");
     // The thread's committed level must not ride along; another device may change it first.
     expect(state.enqueue).toHaveBeenLastCalledWith(
-      expect.not.objectContaining({ runtimeMode: expect.anything() }),
+      expect.not.objectContaining({
+        runtimeMode: expect.anything(),
+        runtimeModeChange: expect.anything(),
+      }),
     );
   });
 
-  it("queues a pending access level with the message, then releases the pick", async () => {
+  it("queues an explicit runtimeModeChange with the message on a capable server, then releases the pick", async () => {
     state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: { runtimeModeApply: true } },
+    } as ServerConfig;
     state.draft = { ...state.draft, runtimeMode: "approval-required" };
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     expect(await composer.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ runtimeMode: "approval-required" }),
+      expect.objectContaining({
+        runtimeModeChange: { from: "full-access", to: "approval-required" },
+      }),
+    );
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ runtimeMode: expect.anything() }),
     );
     await vi.waitFor(() =>
       expect(state.releaseRuntimeMode).toHaveBeenCalledWith(
@@ -417,6 +429,19 @@ describe("mobile task permissions", () => {
         "approval-required",
       ),
     );
+  });
+
+  it("blocks sending a pending access level when the host lacks runtimeModeApply support", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: {} },
+    } as ServerConfig;
+    state.draft = { ...state.draft, runtimeMode: "approval-required" };
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBeNull();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.releaseRuntimeMode).not.toHaveBeenCalled();
   });
 
   it("keeps an armed fresh session for the message after an approval redirect", async () => {

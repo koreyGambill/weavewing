@@ -46,6 +46,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
+  applyThreadRuntimeMode,
   archiveThread,
   interruptThreadTurn,
   resolveGuestMessage,
@@ -81,6 +82,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly advertiseThreadStop?: boolean;
   readonly advertiseContextCarry?: boolean;
   readonly advertiseContextCarrySummary?: boolean;
+  readonly advertiseRuntimeModeApply?: boolean;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -133,6 +135,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
           ...(input.advertiseContextCarry === true ? { contextCarry: true } : {}),
           ...(input.advertiseContextCarrySummary === true ? { contextCarrySummary: true } : {}),
+          ...(input.advertiseRuntimeModeApply === false ? {} : { runtimeModeApply: true }),
         },
       },
     } as never),
@@ -968,5 +971,76 @@ describe("V2 environment commands", () => {
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "refuses applyThreadRuntimeMode and startThreadTurn with runtimeModeChange when the host lacks runtimeModeApply",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const olderHost = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseRuntimeModeApply: false,
+        });
+
+        const applyError = yield* applyThreadRuntimeMode({
+          commandId: CommandId.make("apply-old-host"),
+          threadId: v2ThreadId,
+          runtimeMode: "approval-required",
+          createdAt: "2026-06-06T00:00:00.000Z",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, olderHost),
+          Effect.flip,
+        );
+        expect(applyError._tag).toBe("ConnectionBlockedError");
+
+        const sendError = yield* startThreadTurn({
+          commandId: CommandId.make("send-old-host"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("message-old-host"),
+            origin: { kind: "user" },
+            role: "user",
+            text: "Run with narrowed mode",
+            attachments: [],
+          },
+          runtimeMode: "approval-required",
+          runtimeModeChange: "approval-required",
+          interactionMode: "default",
+          createdAt: "2026-06-06T00:00:00.000Z",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, olderHost),
+          Effect.flip,
+        );
+        expect(sendError._tag).toBe("ConnectionBlockedError");
+        expect(commands).toEqual([]);
+
+        const capableHost = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseRuntimeModeApply: true,
+        });
+        yield* startThreadTurn({
+          commandId: CommandId.make("send-capable-host"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("message-capable-host"),
+            origin: { kind: "user" },
+            role: "user",
+            text: "Run with narrowed mode",
+            attachments: [],
+          },
+          runtimeMode: "approval-required",
+          runtimeModeChange: "approval-required",
+          interactionMode: "default",
+          createdAt: "2026-06-06T00:00:00.000Z",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, capableHost));
+        expect(commands).toHaveLength(1);
+        expect(commands[0]).toMatchObject({
+          type: "message.dispatch",
+          runtimeMode: "approval-required",
+        });
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 });

@@ -1,5 +1,9 @@
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
-import { readRuntimeModeChange, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
+import {
+  awaitPendingRuntimeModeApply,
+  readRuntimeModeChange,
+  releaseRuntimeModeChange,
+} from "./ComposerRuntimeModeChange";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import { consumeSideChatRefresh, readSideChatRefreshArm } from "./sideChatContextRefresh";
 import {
@@ -1544,8 +1548,11 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
+      const appliedRuntimeMode = isServerThread
+        ? await awaitPendingRuntimeModeApply(composerDraftTarget)
+        : undefined;
       const runtimeModeChange = isServerThread
-        ? readRuntimeModeChange(composerDraftTarget, activeThread.runtimeMode)
+        ? readRuntimeModeChange(composerDraftTarget, appliedRuntimeMode ?? activeThread.runtimeMode)
         : undefined;
       const startPromise = startThreadTurn({
         environmentId,

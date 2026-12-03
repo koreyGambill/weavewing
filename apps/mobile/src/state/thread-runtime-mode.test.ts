@@ -17,6 +17,7 @@ vi.mock("../components/ui/Dialog", () => ({ alert: state.alert }));
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   applyThreadRuntimeMode,
+  awaitPendingThreadRuntimeModeApply,
   isApplyingThreadRuntimeMode,
   pendingThreadRuntimeMode,
 } from "./thread-runtime-mode";
@@ -27,11 +28,9 @@ const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
 const draftMode = () => getComposerDraftSnapshot(threadKey).runtimeMode;
 
 it("treats only a pick that differs from the thread's access level as pending", () => {
-  expect(pendingThreadRuntimeMode(threadKey, undefined, "full-access")).toBeUndefined();
-  expect(pendingThreadRuntimeMode(threadKey, "full-access", "full-access")).toBeUndefined();
-  expect(pendingThreadRuntimeMode(threadKey, "approval-required", "full-access")).toBe(
-    "approval-required",
-  );
+  expect(pendingThreadRuntimeMode(undefined, "full-access")).toBeUndefined();
+  expect(pendingThreadRuntimeMode("full-access", "full-access")).toBeUndefined();
+  expect(pendingThreadRuntimeMode("approval-required", "full-access")).toBe("approval-required");
 });
 
 it("applies a pending access level to the thread and then clears it", async () => {
@@ -49,23 +48,39 @@ it("applies a pending access level to the thread and then clears it", async () =
   expect(draftMode()).toBeUndefined();
 });
 
-it("keeps a send from carrying the access level while Apply saves it, and after a failed Apply", async () => {
+it("waits for an in-flight Apply before resolving Send, preserving newer picks and failed Applies", async () => {
   let finish = (_result: unknown) => {};
   state.applyRuntimeMode.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
   updateComposerDraftSettings(threadKey, { runtimeMode: "auto-accept-edits" });
 
   const applying = applyThreadRuntimeMode(ref, "auto-accept-edits");
   expect(isApplyingThreadRuntimeMode(threadKey)).toBe(true);
-  expect(pendingThreadRuntimeMode(threadKey, draftMode(), "full-access")).toBeUndefined();
 
   // A duplicate tap while Apply is in flight does not dispatch a second command.
   state.applyRuntimeMode.mockClear();
   await applyThreadRuntimeMode(ref, "auto-accept-edits");
   expect(state.applyRuntimeMode).not.toHaveBeenCalled();
 
+  // Failure leaves the pick pending so a waiting Send still carries it.
+  const failedWait = awaitPendingThreadRuntimeModeApply(threadKey);
   finish(AsyncResult.failure(Cause.fail(new Error("offline"))));
+  const failedApplied = await failedWait;
   await applying;
   expect(isApplyingThreadRuntimeMode(threadKey)).toBe(false);
+  expect(failedApplied).toBeUndefined();
   expect(state.alert.mock.calls[0]?.[0]).toBe("Could not apply the access level");
-  expect(pendingThreadRuntimeMode(threadKey, draftMode(), "full-access")).toBe("auto-accept-edits");
+  expect(pendingThreadRuntimeMode(draftMode(), failedApplied ?? "full-access")).toBe(
+    "auto-accept-edits",
+  );
+
+  // A newer narrower pick made while Apply is in flight survives settlement.
+  state.applyRuntimeMode.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  const applyingBroader = applyThreadRuntimeMode(ref, "auto-accept-edits");
+  updateComposerDraftSettings(threadKey, { runtimeMode: "approval-required" });
+  const newerPickWait = awaitPendingThreadRuntimeModeApply(threadKey);
+  finish(AsyncResult.success(undefined));
+  const applied = await newerPickWait;
+  await applyingBroader;
+  expect(applied).toBe("auto-accept-edits");
+  expect(pendingThreadRuntimeMode(draftMode(), applied ?? "full-access")).toBe("approval-required");
 });

@@ -96,7 +96,10 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { pendingThreadRuntimeMode } from "./thread-runtime-mode";
+import {
+  awaitPendingThreadRuntimeModeApply,
+  pendingThreadRuntimeMode,
+} from "./thread-runtime-mode";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -839,6 +842,24 @@ export function useThreadComposerState(input: {
       );
       return null;
     }
+    const appliedRuntimeMode = await awaitPendingThreadRuntimeModeApply(threadKey);
+    const effectiveThreadRuntimeMode = appliedRuntimeMode ?? thread.runtimeMode;
+    const settledDraftRuntimeMode = getComposerDraftSnapshot(threadKey).runtimeMode;
+    const pendingRuntimeMode = pendingThreadRuntimeMode(
+      settledDraftRuntimeMode,
+      effectiveThreadRuntimeMode,
+    );
+    if (
+      pendingRuntimeMode !== undefined &&
+      serverConfig &&
+      serverConfig.environment.capabilities.runtimeModeApply !== true
+    ) {
+      Dialog.alert(
+        "Access level change unavailable",
+        "This server does not support changing the access level with a message. Update the server or keep the current access level.",
+      );
+      return null;
+    }
     const followUpDispatchMode =
       setupRunning || (refreshSideChatContext && activeThreadBusy)
         ? "queue"
@@ -852,11 +873,6 @@ export function useThreadComposerState(input: {
     if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
     onWillEnqueue?.();
     clearRenderedThreadComposerError(threadKey, renderedComposerError);
-    const runtimeModeChange = pendingThreadRuntimeMode(
-      threadKey,
-      draft.runtimeMode,
-      thread.runtimeMode,
-    );
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
@@ -866,7 +882,14 @@ export function useThreadComposerState(input: {
       attachments,
       context: contextForSend(draft.context, savedNotes),
       modelSelection,
-      ...(runtimeModeChange === undefined ? {} : { runtimeMode: runtimeModeChange }),
+      ...(pendingRuntimeMode === undefined
+        ? {}
+        : {
+            runtimeModeChange: {
+              from: effectiveThreadRuntimeMode,
+              to: pendingRuntimeMode,
+            },
+          }),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(followUpDispatchMode === null ? {} : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
@@ -880,8 +903,8 @@ export function useThreadComposerState(input: {
     if (refreshSideChatContext) setSideChatRefreshArmed(threadKey, false);
     enqueuePromise.then(
       () => {
-        if (runtimeModeChange !== undefined) {
-          releaseComposerDraftRuntimeMode(threadKey, runtimeModeChange);
+        if (pendingRuntimeMode !== undefined) {
+          releaseComposerDraftRuntimeMode(threadKey, pendingRuntimeMode);
         }
         scheduleUnusedComposerAttachmentCleanup(attachments);
       },

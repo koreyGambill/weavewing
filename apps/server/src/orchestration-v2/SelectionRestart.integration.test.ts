@@ -20,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -88,6 +89,16 @@ interface RestartAdapterState {
   readonly failedReplacementOpen: boolean;
   /** Reported by the session as background work it would lose on release. */
   readonly backgroundWork?: boolean;
+  /** Records active steer attempts when testing restart-precedence over deliveryIntent. */
+  readonly steered?: ReadonlyArray<string>;
+  /** Records providerTurnIds sent to interruptTurn. */
+  readonly interruptedTurnIds?: ReadonlyArray<string>;
+  /** Holds the first startTurn's provider_turn.updated event asynchronously to test the startup gap. */
+  readonly holdFirstTurnEvent?: {
+    readonly entered: Deferred.Deferred<void>;
+    readonly release: Deferred.Deferred<void>;
+  };
+  readonly onInterruptTurn?: Deferred.Deferred<ProviderTurnId>;
 }
 
 function makeRestartAdapter(
@@ -246,34 +257,64 @@ function makeRestartAdapter(
                 providerTurnId: ProviderTurnId.make(`provider-turn:${input.attemptId}`),
               } satisfies ActiveTurn;
               if (input.modelSelection.model === initialSelection.model) {
-                const occurredAt = yield* DateTime.now;
-                yield* Ref.update(state, (current) => ({ ...current, activeTurn: active }));
-                yield* Queue.offer(events, {
-                  type: "provider_turn.updated",
-                  driver,
-                  providerTurn: {
-                    id: active.providerTurnId,
-                    providerThreadId: input.providerThread.id,
-                    nodeId: input.rootNodeId,
-                    runAttemptId: input.attemptId,
-                    nativeTurnRef: {
-                      driver,
-                      nativeId: `native:${active.providerTurnId}`,
-                      strength: "strong",
+                const hold = (yield* Ref.get(state)).holdFirstTurnEvent;
+                const emitRunningTurn = Effect.gen(function* () {
+                  const occurredAt = yield* DateTime.now;
+                  yield* Ref.update(state, (current) => ({ ...current, activeTurn: active }));
+                  yield* Queue.offer(events, {
+                    type: "provider_turn.updated",
+                    driver,
+                    providerTurn: {
+                      id: active.providerTurnId,
+                      providerThreadId: input.providerThread.id,
+                      nodeId: input.rootNodeId,
+                      runAttemptId: input.attemptId,
+                      nativeTurnRef: {
+                        driver,
+                        nativeId: `native:${active.providerTurnId}`,
+                        strength: "strong",
+                      },
+                      ordinal: input.providerTurnOrdinal,
+                      status: "running",
+                      startedAt: occurredAt,
+                      completedAt: null,
                     },
-                    ordinal: input.providerTurnOrdinal,
-                    status: "running",
-                    startedAt: occurredAt,
-                    completedAt: null,
-                  },
+                  });
                 });
+                if (hold !== undefined) {
+                  yield* Ref.update(state, (current) => {
+                    const { holdFirstTurnEvent: _hold, ...rest } = current;
+                    return rest;
+                  });
+                  yield* Deferred.succeed(hold.entered, undefined);
+                  yield* Effect.forkDetach(
+                    Deferred.await(hold.release).pipe(Effect.andThen(emitRunningTurn)),
+                  );
+                  return;
+                }
+                yield* emitRunningTurn;
                 return;
               }
               yield* publishTerminal(active, "completed");
             }),
-          steerTurn: () => Effect.void,
-          interruptTurn: () =>
+          steerTurn: (input) =>
+            Ref.update(state, (current) => ({
+              ...current,
+              steered: [...(current.steered ?? []), input.message.text],
+            })),
+          interruptTurn: (interruptInput) =>
             Effect.gen(function* () {
+              yield* Ref.update(state, (current) => ({
+                ...current,
+                interruptedTurnIds: [
+                  ...(current.interruptedTurnIds ?? []),
+                  interruptInput.providerTurnId,
+                ],
+              }));
+              const onInterruptTurn = (yield* Ref.get(state)).onInterruptTurn;
+              if (onInterruptTurn !== undefined) {
+                yield* Deferred.succeed(onInterruptTurn, interruptInput.providerTurnId);
+              }
               const active = (yield* Ref.get(state)).activeTurn;
               if (active !== null) {
                 const updatedAt = yield* DateTime.now;
@@ -1131,6 +1172,7 @@ interface SendFields {
   readonly model?: string;
   readonly text?: string;
   readonly runtimeMode?: RuntimeMode;
+  readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly dispatchMode?: { readonly type: "start_immediately" | "queue_after_active" };
 }
 
@@ -1188,6 +1230,7 @@ const runtimeModeScenario = Effect.fn("SelectionRestartTest.runtimeModeScenario"
           model: fields.model ?? initialSelection.model,
         },
         ...(fields.runtimeMode === undefined ? {} : { runtimeMode: fields.runtimeMode }),
+        ...(fields.deliveryIntent === undefined ? {} : { deliveryIntent: fields.deliveryIntent }),
         dispatchMode: fields.dispatchMode ?? { type: "start_immediately" },
       });
       yield* worker.drain();
@@ -1350,4 +1393,111 @@ it.live("refuses to start a turn on a session opened at another access level", (
       after.turnItems.some((item) => JSON.stringify(item).includes("previous access level")),
     );
   }),
+);
+
+it.live.each([
+  {
+    name: "active-steering provider (Codex-like)",
+    capabilities: {
+      ...pooledCapabilities,
+      turns: { ...pooledCapabilities.turns, supportsActiveSteering: true },
+    },
+  },
+  {
+    name: "stop-and-queue provider (Claude-like)",
+    capabilities: {
+      ...fixedModeCapabilities,
+      turns: {
+        ...fixedModeCapabilities.turns,
+        supportsActiveSteering: false,
+        supportsSteeringByInterruptRestart: false,
+        supportsQueuedMessages: true,
+      },
+    },
+  },
+] as const)(
+  "a message with deliveryIntent auto and a downgraded access level restarts instead of steering or queuing on a $name",
+  ({ name, capabilities }) =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario(`auto-downgrade-${name}`, capabilities);
+      const [after, captured] = yield* Effect.gen(function* () {
+        yield* scenario.create;
+        yield* scenario.untilTurnRuns(scenario.send("first"));
+        yield* scenario.untilTurnRuns(
+          scenario.send("downgrade", {
+            text: "Now ask before running commands.",
+            runtimeMode: "approval-required",
+            deliveryIntent: "auto",
+          }),
+        );
+        return [yield* scenario.projection, yield* Ref.get(scenario.state)] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(after.thread.runtimeMode, "approval-required", name);
+      assert.deepEqual(captured.steered ?? [], []);
+      assert.deepEqual(
+        captured.started.map((turn) => [turn.runtimeMode, turn.text]),
+        [
+          ["full-access", "first"],
+          ["approval-required", "Now ask before running commands."],
+        ],
+      );
+    }),
+);
+
+it.live(
+  "applying a narrower access level during startup after the running write interrupts the old start and restarts under the new mode",
+  () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<ProviderTurnId>();
+      const scenario = yield* runtimeModeScenario("startup-gap", pooledCapabilities);
+      yield* Ref.update(scenario.state, (current) => ({
+        ...current,
+        holdFirstTurnEvent: { entered, release },
+        onInterruptTurn: interrupted,
+      }));
+      const [after, captured, interruptedTurnId] = yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* scenario.create;
+        // Start turn 1 so startup commits runningWrite and calls startTurn, before provider_turn.updated arrives.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:runtime-mode-startup-gap:first"),
+          threadId: ThreadId.make("thread:runtime-mode-startup-gap"),
+          messageId: MessageId.make("message:runtime-mode-startup-gap:first"),
+          text: "first",
+          attachments: [],
+          modelSelection: initialSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* Deferred.await(entered);
+        const midProjection = yield* scenario.projection;
+        assert.equal(midProjection.runs[0]?.status, "running");
+        assert.lengthOf(midProjection.providerTurns, 0);
+
+        // Apply while run 1 is running with no providerTurn recorded yet.
+        yield* scenario.untilTurnRuns(scenario.applyMode("approval-required"));
+
+        // Release run 1's delayed provider_turn.updated; RunExecutionService must interrupt it immediately.
+        yield* Deferred.succeed(release, undefined);
+        const turnId = yield* Deferred.await(interrupted);
+        yield* worker.drain();
+        return [yield* scenario.projection, yield* Ref.get(scenario.state), turnId] as const;
+      }).pipe(Effect.provide(scenario.layer));
+
+      assert.equal(after.thread.runtimeMode, "approval-required");
+      assert.equal(after.runs[0]?.status, "interrupted");
+      assert.equal(after.runs[1]?.runtimeMode, "approval-required");
+      assert.deepEqual(
+        captured.started.map((turn) => turn.runtimeMode),
+        ["full-access", "approval-required"],
+      );
+      assert.include(interruptedTurnId, after.runs[0]!.activeAttemptId!);
+    }),
 );

@@ -8359,13 +8359,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
-  /** The run a runtime mode change restarts: one whose provider turn is still running. */
+  /** The run a runtime mode change restarts: any run already committed to running, even before its first provider-turn event. */
   const activeRunForRuntimeModeChange = Effect.fn("Orchestrator.activeRunForRuntimeModeChange")(
     function* (command: Extract<OrchestrationV2Command, { readonly threadId: ThreadId }>) {
-      const { run, providerTurn } = yield* projectionStore
+      const { run } = yield* projectionStore
         .getRunningTurnContext(command.threadId)
         .pipe(mapDispatchError(command));
-      return providerTurn === undefined ? undefined : run;
+      return run;
     },
   );
 
@@ -8394,9 +8394,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effects,
     );
     const running = yield* activeRunForRuntimeModeChange(command);
-    return running === undefined
-      ? command
-      : { ...command, dispatchMode: { type: "restart_active" as const, targetRunId: running.id } };
+    if (running === undefined) return command;
+    // Drop deliveryIntent so `auto` cannot resolve back to steering or queueing under the old mode.
+    const { deliveryIntent: _deliveryIntent, ...withoutDeliveryIntent } = command;
+    return {
+      ...withoutDeliveryIntent,
+      dispatchMode: { type: "restart_active" as const, targetRunId: running.id },
+    };
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -9028,12 +9032,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const targetMessage = projection.messages.find(
         (message) => message.id === target?.userMessageId,
       );
+      const activeTurn = latestProviderTurnForAttempt(
+        projection.providerTurns.filter((candidate) => candidate.nodeId === target?.rootNodeId),
+        target?.activeAttemptId,
+      );
       if (
         target?.status === "running" &&
-        turns !== undefined &&
-        turns.supportsInterrupt &&
-        turns.supportsQueuedMessages &&
-        !turns.supportsSteeringByInterruptRestart &&
+        (activeTurn === undefined ||
+          (turns !== undefined &&
+            turns.supportsInterrupt &&
+            turns.supportsQueuedMessages &&
+            !turns.supportsSteeringByInterruptRestart)) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id))
       ) {
@@ -18411,9 +18420,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     if (
-      command.type === "message.dispatch" &&
+      (command.type === "message.dispatch" || command.type === "thread.runtime-mode.apply") &&
       committed.storedEvents.some(
-        ({ event }) => event.type === "run.updated" && event.payload.queueHeld === false,
+        ({ event }) =>
+          event.type === "run.updated" &&
+          (event.payload.queueHeld === false || event.payload.status === "interrupted"),
       )
     ) {
       yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));

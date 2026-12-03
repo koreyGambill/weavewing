@@ -214,6 +214,7 @@ beforeEach(() => {
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
   state.config.settings.worktreeProvider = "t3";
+  state.config.environment = { capabilities: { runtimeModeApply: true } };
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
@@ -433,9 +434,24 @@ describe("queued task operation access", () => {
     expect(state.start.mock.calls[0]?.[0]).not.toHaveProperty("input.runtimeModeChange");
   });
 
-  it("carries a queued message's pending access level on its turn start", async () => {
+  it("ignores a legacy persisted runtimeMode snapshot on an existing thread", async () => {
     setOperateGrant("secondary", true);
-    await state.manager.enqueue(message({ runtimeMode: "approval-required" }));
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, runtimeMode: "approval-required" },
+    ]);
+    // Pre-upgrade outbox messages stored the thread's mode in `runtimeMode` without `runtimeModeChange`.
+    await state.manager.enqueue(message({ runtimeMode: "full-access" }));
+    await runDrain();
+    expect(state.runtime).not.toHaveBeenCalled();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.start.mock.calls[0]?.[0]).not.toHaveProperty("input.runtimeModeChange");
+  });
+
+  it("carries a queued message's explicit runtimeModeChange on its turn start", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(
+      message({ runtimeModeChange: { from: "full-access", to: "approval-required" } }),
+    );
     await runDrain();
     expect(state.runtime).not.toHaveBeenCalled();
     expect(state.start).toHaveBeenCalledWith(
@@ -443,6 +459,28 @@ describe("queued task operation access", () => {
         input: expect.objectContaining({ runtimeModeChange: "approval-required" }),
       }),
     );
+  });
+
+  it("restores a delayed runtimeModeChange when another device already changed the thread's mode", async () => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [{ ...state.thread, runtimeMode: "auto" }]);
+    await state.manager.enqueue(
+      message({ runtimeModeChange: { from: "full-access", to: "approval-required" } }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+  });
+
+  it("restores a queued runtimeModeChange when the host lacks runtimeModeApply support", async () => {
+    setOperateGrant("secondary", true);
+    state.config.environment = { capabilities: {} };
+    await state.manager.enqueue(
+      message({ runtimeModeChange: { from: "full-access", to: "approval-required" } }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
   });
 
   it.each([
