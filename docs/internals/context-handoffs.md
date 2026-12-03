@@ -75,9 +75,9 @@ such as one from an older client, `t3_thread_send`, a scheduled task or a delega
 record takes it: a folder move on the same provider stores none and carries messages first. A
 peer import's `v1_import` history reaches its first send through `prepareLegacyImport`, which
 stores no carry, so a machine move carries messages first whatever the send names.
-`message.dispatch` rejects `summary` until the server can write one, and `recent` below 4,000
-tokens, where the record's coverage text could outgrow the stretch. The `contextCarry` capability
-covers only `whole`, `messages` and `recent`.
+`message.dispatch` rejects `recent` below 4,000 tokens, where the record's coverage text could
+outgrow the stretch. The `contextCarry` capability covers `whole`, `messages` and `recent`;
+`contextCarrySummary` advertises `summary` so older servers never receive a mode they reject.
 
 Delivery applies the delivering run's `run.contextCarry` when any pending record stores a carry,
 and keeps messages first otherwise, so fork, merge-back, rewind-summary, side-chat and imported
@@ -89,6 +89,24 @@ records deliver as they did before carries existed:
   when the coverage envelope alone exceeds the budget.
 - `recent` uses `selectRecentHistory` within the smaller of the budget and its `tokens`: the newest
   unbroken stretch of items, so nothing inside it is missing, and every older item is omitted.
+- `summary` writes a Markdown summary at turn start and delivers it with the coverage header so the
+  receiving model can still recover verbatim items with `t3_thread_read`. When the switch is a
+  single `full_thread_summary` from one outgoing provider thread that has a strong native session
+  and completed turn at `coveredRunOrdinals.to`, turn start tries
+  `TextGeneration.generateNativeHandoffSummary` first (a tool-free native fork on the outgoing
+  run's model). Otherwise (delta switches, multi-provider switches, unsupported outgoing providers,
+  or a failed/empty native summary), it builds a bounded transcript with `selectHistory` (up to
+  55,000 tokens, below the 180,000-character handoff prompt limit) and calls
+  `TextGeneration.generateMessageSummary({ purpose: "handoff" })` on the thread's
+  `textGenerationModelSelection` (falling back to the run's model selection). While summarizing,
+  the run's `handoff` turn item stays in `status: "running"`; interrupting or failing the run
+  before delivery settles it to `status: "failed"`, and a late summary checks the attempt is still
+  running before injecting or updating state. If summary generation fails, returns empty text, or
+  the generated summary does not fit the turn's budget, delivery falls back to `selectHistory`
+  (Messages first) and reports `fellBack: true` with its omission counts. On success, the
+  persisted handoff record stores the delivered summary in `summaryText` (stripped on the wire) and
+  marks its raw source items omitted from verbatim replay so native occupancy counts the summary
+  rather than the full source history.
 - `whole` uses `selectHistory`, so when the switch's records would not deliver everything they
   cover, it delivers what Messages first would and the run's row records `fellBack: true`.
   Anything the switch covers counts: items left out for size, items no longer readable, omissions a
@@ -115,8 +133,9 @@ provider switch, and derives the queued source from actual delivery order
 because queued runs execute in `queuePosition` order before the next send.
 
 The `handoff` turn item is what clients read, because the wire drops a record's `history` and
-`delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems`. When the run
-delivers, the item gains `omittedItems`, `omittedToolItems` (the omitted items that are not
-requests, answers, plans or handoff summaries; unreadable items are not classified),
-`estimatedTokens`, and `fellBack` when `whole` carried messages first; the record's
+`delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems` (with
+`status: "running"` for a non-deferred `summary` carry). When the run delivers, the item settles to
+`status: "completed"` and gains `estimatedTokens`, plus `omittedItems`, `omittedToolItems` (the
+omitted items that are not requests, answers, plans or handoff summaries; unreadable items are not
+classified) and `fellBack` when `whole` or `summary` carried messages first; the record's
 `history.carry` becomes the carry that applied.

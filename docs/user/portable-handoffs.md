@@ -56,6 +56,14 @@ how much of the conversation goes with your next message:
   requests, answers and plans, and only then activity, as much as fits. It leaves items out rather
   than failing; a turn fails only when even the handoff's description of what it carries does not
   fit, which can happen with any choice.
+- **Summary** writes a concise Markdown summary of the conversation so far when the turn starts
+  (showing "Summarizing N items…" while it runs) and hands that summary to the receiving provider
+  along with references to read back any original item verbatim. For a full-thread switch from a
+  provider that supports tool-free native summary forks, Weavewing asks the outgoing provider to
+  summarize its native conversation first; for delta switches or other providers, it summarizes the
+  saved conversation transcript with your configured text-generation model. If the summary cannot
+  be generated or does not fit, the message still goes using **Messages first**, and the handoff
+  row says "Couldn't summarize · carried messages first" in red.
 - **Recent** sends the newest part of the conversation up to the size you pick, with nothing missing
   inside it, and leaves out everything older.
 
@@ -71,7 +79,8 @@ When a handoff leaves items out, it says how many and, when space allows, lists 
 IDs, so the agent can read them back with Weavewing's thread-reading tool, including the remainder
 of a long item. An item left out of a merge back lives in the child thread, so reading it back may
 need the child thread's ID. For an important constraint, you can still repeat it in your next
-message. A handoff copies saved messages; it is not an agent-written summary.
+message. Unless you choose **Summary**, a handoff copies saved messages rather than writing a
+summary.
 
 Codex receives historical messages directly when its installed version supports that operation.
 Other providers receive the same messages as attributed conversation context. A handoff does not
