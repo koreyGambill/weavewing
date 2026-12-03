@@ -32,6 +32,7 @@ const harness = vi.hoisted(() => ({
   atomVersion: 0,
   canOperate: true,
   sideChatsByParent: new Map<string, ReadonlyArray<EnvironmentThreadShell>>(),
+  liveThreadShellById: new Map<string, EnvironmentThreadShell>(),
   threadStateById: new Map<
     string,
     {
@@ -209,6 +210,9 @@ vi.mock("../../state/atom-registry", () => ({
             }
           );
         }
+        if (atom.kind === "threadShell") {
+          return harness.liveThreadShellById.get(atom.threadId ?? "") ?? null;
+        }
         return {};
       }
       return harness.atomRegistry?.get(atom as never);
@@ -294,6 +298,12 @@ vi.mock("../../state/threads", () => ({
       error: Option.none(),
       history: { hasMoreHistory: false, loading: false, error: null },
     },
+  environmentThreadShells: {
+    threadShellAtom: (ref: { threadId: ThreadId }) => ({
+      kind: "threadShell",
+      threadId: ref.threadId,
+    }),
+  },
   environmentThreadDetails: {
     pendingRequestsAtom: (ref: { threadId: ThreadId }) => ({
       kind: "pendingRequests",
@@ -354,6 +364,7 @@ vi.mock("../../state/use-composer-drafts", () => {
     context: harness.draftContextByKey.get(key),
     modelSelection: undefined,
     runtimeMode: undefined,
+    interactionMode: undefined,
   });
   return {
     composerContextImportsAtom: { kind: "contextImports" },
@@ -371,6 +382,7 @@ vi.mock("../../state/use-composer-drafts", () => {
         sideChatRefresh: harness.refreshArmedByKey.get(key) ? true : undefined,
         modelSelection: undefined,
         runtimeMode: undefined,
+        interactionMode: undefined,
       };
     },
     setComposerDraftText: (key: string, value: string) => {
@@ -622,6 +634,7 @@ beforeEach(() => {
   harness.atomVersion = 0;
   harness.canOperate = true;
   harness.sideChatsByParent.clear();
+  harness.liveThreadShellById.clear();
   harness.threadStateById.clear();
   harness.pendingRequestsById.clear();
   harness.approvalCardsById.clear();
@@ -1272,5 +1285,43 @@ describe("InlineSideChat", () => {
 
     expect(harness.atomRegistry?.get(threadComposerErrorsAtom)[childThreadKey]).toBeUndefined();
     expect(view.text()).not.toContain("Rate limit exceeded.");
+  });
+
+  it("reads the live child model, runtime, and interaction settings on inline Send after a remote settings-only update", async () => {
+    const staleChild = makeShell("side-1", { title: "Settings branch" });
+    const updatedChild: EnvironmentThreadShell = {
+      ...staleChild,
+      modelSelection: {
+        instanceId: "codex" as EnvironmentThreadShell["modelSelection"]["instanceId"],
+        model: "gpt-5.4",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+    };
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(makeProjection("side-1", [])),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+
+    using view = renderHarness([staleChild]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Settings branch"));
+
+    // Another client updates model/runtime/interaction settings while sideChatsAtom keeps staleChild.
+    harness.liveThreadShellById.set("side-1", updatedChild);
+
+    view.type("Reply in side chat Settings branch", "Keep the newer remote settings");
+    await view.click(view.byAriaLabel("Send reply in Settings branch"));
+
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledTimes(1);
+    expect(harness.enqueueThreadOutboxMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Keep the newer remote settings",
+        modelSelection: updatedChild.modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      }),
+    );
   });
 });

@@ -15,7 +15,6 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 import {
   AuthOrchestrationOperateScope,
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
@@ -64,6 +63,7 @@ import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thr
 import { threadSubmissionAtom } from "../../state/thread-submission";
 import {
   environmentThreadDetails,
+  environmentThreadShells,
   threadEnvironment,
   useEnvironmentThread,
 } from "../../state/threads";
@@ -476,6 +476,8 @@ function InlineSideChatConversation(props: {
             ? "queue"
             : "auto";
 
+    const liveChild =
+      appAtomRegistry.get(environmentThreadShells.threadShellAtom(childRef)) ?? child;
     const metadata = makeQueuedMessageMetadata();
     setSending(true);
     clearRenderedThreadComposerError(childThreadKey, composerErrorEntry);
@@ -488,9 +490,10 @@ function InlineSideChatConversation(props: {
       attachments,
       ...(context === undefined ? {} : { context }),
       modelSelection:
-        snapshot.modelSelection ?? draftSettings.modelSelection ?? child.modelSelection,
-      runtimeMode: snapshot.runtimeMode ?? draftSettings.runtimeMode ?? child.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        snapshot.modelSelection ?? draftSettings.modelSelection ?? liveChild.modelSelection,
+      runtimeMode: snapshot.runtimeMode ?? draftSettings.runtimeMode ?? liveChild.runtimeMode,
+      interactionMode:
+        snapshot.interactionMode ?? draftSettings.interactionMode ?? liveChild.interactionMode,
       ...(followUpDispatchMode === null ? {} : { dispatchMode: followUpDispatchMode }),
       ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
       createdAt: metadata.createdAt,
