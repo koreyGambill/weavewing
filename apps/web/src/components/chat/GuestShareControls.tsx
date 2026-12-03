@@ -7,6 +7,7 @@ import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type GuestMessageId,
+  type OrchestrationV2ContextCarry,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
@@ -220,10 +221,12 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
  */
 export function GuestPendingMessages({
   threadRef,
+  pendingContextCarry,
   onImageExpand,
   onFileOpen,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly pendingContextCarry?: OrchestrationV2ContextCarry | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
 }) {
@@ -258,7 +261,9 @@ export function GuestPendingMessages({
 
   const resolve = async (guestMessageId: GuestMessageId, decision: "send" | "dismiss") => {
     setBusyIds((ids) => new Set(ids).add(guestMessageId));
-    const contextCarry = useComposerDraftStore.getState().getComposerDraft(threadRef)?.contextCarry;
+    const contextCarry =
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.contextCarry ??
+      pendingContextCarry;
     await resolveGuestMessage({
       environmentId: threadRef.environmentId,
       input: {

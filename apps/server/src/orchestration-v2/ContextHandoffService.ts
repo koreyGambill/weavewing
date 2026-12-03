@@ -55,6 +55,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderThreadId: ProviderThreadId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly carry?: OrchestrationV2ContextCarry;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   readonly prepareForkDelta: (input: {
@@ -566,6 +567,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         readonly toProviderThreadId: ProviderThreadId;
         readonly toProviderInstanceId: ProviderInstanceId;
         readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+        readonly carry?: OrchestrationV2ContextCarry;
         readonly createdAt: DateTime.Utc;
       }) {
         const handoffId = yield* idAllocator.allocate
@@ -599,7 +601,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           status: "ready",
           summaryMessageId: null,
           summaryText: makeLegacyImportSummary(input.items),
-          history: { sources: historySources(input.items), coverage, omittedItems: 0 },
+          history: {
+            sources: historySources(input.items),
+            coverage,
+            omittedItems: 0,
+            ...(input.carry === undefined ? {} : { carry: input.carry }),
+          },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
           updatedAt: input.createdAt,

@@ -69,24 +69,38 @@ summary twice, and a fork made before delivery starts without it.
 
 ## Carry
 
-A provider switch's record (`create_with_handoff`) stores the send's `contextCarry` as
-`history.carry`. The orchestrator copies it from the `message.dispatch` command, or from
-`run.contextCarry` when a queued run starts, so a queued send keeps its choice. A send without one,
-such as one from an older client, `t3_thread_send`, a scheduled task or a delegated task, stores
-`messages`, because nobody is there to choose again. Web and mobile name a carry on every send
-(`startThreadTurn` and guest approval send the chosen one, else `whole`), so only a switch's
-record takes it: a folder move on the same provider stores none and carries messages first. A
-peer import's `v1_import` history reaches its first send through `prepareLegacyImport`, which
-stores no carry, so a machine move carries messages first whatever the send names.
-`message.dispatch` rejects `recent` below 4,000 tokens, where the record's coverage text could
-outgrow the stretch. The `contextCarry` capability covers `whole`, `messages` and `recent`;
-`contextCarrySummary` advertises `summary` so older servers never receive a mode they reject.
+A provider switch's or folder move's record (`create_with_handoff`) stores the send's
+`contextCarry` as `history.carry`, and an imported thread's first send (`prepareLegacyImport`)
+stores `command.contextCarry ?? thread.pendingContextCarry ?? { mode: "messages" }` as
+`history.carry` (and clears `thread.pendingContextCarry`). The orchestrator copies it from the
+`message.dispatch` command, or from `run.contextCarry` when a queued run starts, so a queued send
+keeps its choice even across a folder move. A send without one, such as one from an older client,
+`t3_thread_send`, `t3_worktree_handoff`'s `continuationPrompt`, a scheduled task or a delegated
+task, stores `messages` (or `thread.pendingContextCarry` on a machine-moved thread's first turn),
+because nobody is there to choose again. Web and mobile name a carry on every send
+(`startThreadTurn` and guest approval send the chosen one, else `thread.pendingContextCarry`,
+else `whole`), so provider switches, folder moves and machine moves without a native session share
+the same 4 carry choices. `message.dispatch` and `thread.transfer` reject `recent` below 4,000
+tokens, where the record's coverage text could outgrow the stretch. The `contextCarry` capability
+covers `whole`, `messages` and `recent` on provider switches; `contextCarrySummary` advertises
+`summary` so older servers never receive a mode they reject; `contextCarryMoves` advertises unified
+context carry on folder and machine moves.
 
-Delivery applies the delivering run's `run.contextCarry` when that run created a pending switch
-record; on follow-up runs that deliver an earlier deferred switch record (such as after `/compact`
-or `/goal`), it preserves the newest pending switch record's stored `history.carry`. Without any
-switch record, delivery keeps messages first so fork, merge-back, rewind-summary, side-chat and
-imported records deliver as they did before carries existed:
+On a machine move (`thread.transfer` / `t3_thread_transfer`), `contextCarry` `{ mode: "whole" }`
+(or omitted, when `nativeSession !== "skip"`) carries the native Claude or Codex session when
+supported and files travel, and falls back to `pendingContextCarry: { mode: "whole" }` on the
+destination thread when the native session stays behind or fails to restore (clearing
+`pendingContextCarry` once native restore succeeds and binds `activeProviderThreadId`). Non-whole
+modes (`messages`, `summary`, `recent`) skip native session transfer and store `pendingContextCarry`
+on the destination thread when the peer advertises `contextCarryMoves` (degrading `summary` to
+`whole` if the peer lacks `contextCarrySummary`, or omitting `contextCarry` for older peers while
+still skipping the native session).
+
+Delivery applies the delivering run's `run.contextCarry` when that run created a pending carry
+record (`history.carry !== undefined`); on follow-up runs that deliver an earlier deferred record
+(such as after `/compact` or `/goal`), it preserves the newest pending record's stored
+`history.carry`. Without any carry record, delivery keeps messages first so fork, merge-back,
+rewind-summary and side-chat records deliver as they did before carries existed:
 
 - `messages` uses `selectHistory`: the latest request, the latest answer and the first request,
   then conversation newest first, then tool output newest first. It omits items rather than
@@ -99,7 +113,8 @@ imported records deliver as they did before carries existed:
   single `full_thread_summary` from one outgoing provider thread that has a strong native session
   and completed turn at `coveredRunOrdinals.to`, turn start tries
   `TextGeneration.generateNativeHandoffSummary` first (a tool-free native fork on the outgoing
-  run's model). Otherwise (delta switches, multi-provider switches, unsupported outgoing providers,
+  run's model, resolved in the outgoing conversation's original cwd from its `checkpointScopes` /
+  `providerSessions` so folder moves find the session in its original folder). Otherwise (delta switches, multi-provider switches, unsupported outgoing providers,
   or a failed/empty native summary), it builds a bounded transcript with `selectHistory` (up to
   55,000 tokens, below the 180,000-character handoff prompt limit) and calls
   `TextGeneration.generateMessageSummary({ purpose: "handoff" })` on the thread's
@@ -139,9 +154,12 @@ Resume of an unsent run sends that run's whole input, every message it batched i
 leaves that run out of retry and recovery history.
 
 `resolvePendingHandoff` in `packages/client-runtime/src/handoff.ts` shows the pending row for a
-provider switch, and derives the queued source from actual delivery order
-(`queuedRunsInDeliveryOrder`) and the server's inheritance predicate (`followsCurrentConversation`)
-because queued runs execute in `queuePosition` order before the next send.
+provider switch, and when `contextCarryMoves` is advertised, for a folder move (comparing the
+active provider thread's latest root-run checkpoint scope or session cwd against the thread's
+target folder) and an imported thread whose first turn will replay saved history without a native
+session. It derives the queued source from actual delivery order (`queuedRunsInDeliveryOrder`) and
+the server's inheritance predicate (`followsCurrentConversation`) because queued runs execute in
+`queuePosition` order before the next send.
 
 The `handoff` turn item is what clients read, because the wire drops a record's `history` and
 `delivery`. At creation its `carry` holds `mode`, `recentTokens` and `coveredItems` (with

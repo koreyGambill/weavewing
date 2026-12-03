@@ -308,6 +308,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       contextCarry: true,
       contextCarrySummary: true,
+      contextCarryMoves: true,
       scheduledTaskThreadModes: true,
       idleWorkCheckins: true,
       eventTriggers: true,

@@ -3133,29 +3133,73 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const freshContext = queuedRun.freshContext === true;
       const activeProviderThread = dispatchProviderThread(projection, queuedMessage, freshContext);
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
+      const activeProviderSession =
+        projection.providerSessions.find(
+          (session) => session.id === activeProviderThread?.providerSessionId,
+        ) ??
+        (activeProviderThread === undefined
+          ? undefined
+          : yield* projectionStore.getProviderThreadSession(threadId, activeProviderThread.id).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorDispatchError({
+                    commandId,
+                    commandType: "message.dispatch",
+                    cause,
+                  }),
+              ),
+            ));
+      const activeConversationCwd =
+        projection.checkpointScopes.findLast(
+          (scope) =>
+            scope.kind === "root_run" && scope.providerThreadId === activeProviderThread?.id,
+        )?.cwd ?? activeProviderSession?.cwd;
+      const queuedWorkspaceCwd =
+        projection.thread.worktreePath ??
+        (yield* runtimePolicy
+          .resolve({ thread: projection.thread, modelSelection: queuedRun.modelSelection })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorDispatchError({
+                  commandId,
+                  commandType: "message.dispatch",
+                  cause,
+                }),
+            ),
+          )).cwd ??
+        process.cwd();
+      const workspaceChanged =
+        !freshContext &&
+        activeConversationCwd !== undefined &&
+        activeConversationCwd !== queuedWorkspaceCwd;
       // A run queued before a fresh run started is bound to the conversation that run left behind.
       const followsLatestContext =
         !freshContext &&
         (followsCurrent || providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
-      const targetProviderThread = followsLatestContext
-        ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
-          !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
-          ? activeProviderThread
-          : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
-        : freshContext &&
-            // The reserved row belongs to the instance the run queued on, which may have changed.
-            (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
-              storedProviderThread.firstRunOrdinal !== null ||
-              storedProviderThread.nativeThreadRef !== null)
-          ? undefined
-          : storedProviderThread;
+      const targetProviderThread = workspaceChanged
+        ? undefined
+        : followsLatestContext
+          ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
+            !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
+            ? activeProviderThread
+            : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
+          : freshContext &&
+              // The reserved row belongs to the instance the run queued on, which may have changed.
+              (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+                storedProviderThread.firstRunOrdinal !== null ||
+                storedProviderThread.nativeThreadRef !== null)
+            ? undefined
+            : storedProviderThread;
       const queuedProviderThread: OrchestrationV2ProviderThread = targetProviderThread ?? {
         id: idAllocator.derive.providerThread({
           driver: targetAdapter.driver,
           // The queue reserved `pending:<run>` for this run; another run may have taken it.
           nativeThreadId: freshContext
             ? `pending:${queuedRun.id}:fresh`
-            : `pending:${queuedRun.id}`,
+            : workspaceChanged
+              ? `pending:${queuedRun.id}:workspace`
+              : `pending:${queuedRun.id}`,
         }),
         driver: targetAdapter.driver,
         providerInstanceId: queuedRun.providerInstanceId,
@@ -3256,6 +3300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const canResumeAcrossInstances =
         !freshContext &&
+        !workspaceChanged &&
         switchPlan?.instanceChanged === true &&
         switchPlan.transition.type === "restart_and_resume" &&
         activeProviderThread !== undefined &&
@@ -3288,7 +3333,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
-        latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId
+        (!workspaceChanged && latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId)
           ? []
           : projection.runs.filter(
               (run) =>
@@ -3381,6 +3426,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     }),
                 ),
               );
+      const pendingContextCarry = projection.thread.pendingContextCarry;
       const legacyImportRecoveryHandoff =
         latestCompletedRun === undefined &&
         needsFullContext &&
@@ -3393,6 +3439,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 toProviderThreadId: queuedProviderThread.id,
                 toProviderInstanceId: queuedRun.providerInstanceId,
                 items: legacyImportItems,
+                carry: queuedRun.contextCarry ?? pendingContextCarry ?? { mode: "messages" },
                 createdAt: now,
               })
               .pipe(
@@ -3433,30 +3480,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       const mergeBackHandoff = queuedMergeBack?.handoff ?? null;
       const checkpointScope =
-        storedCheckpointScope ??
-        (yield* runtimePolicy
-          .resolve({ thread: projection.thread, modelSelection: queuedRun.modelSelection })
-          .pipe(
-            Effect.flatMap((resolvedRuntimePolicy) =>
-              checkpointService.prepareRootRunScope({
+        !workspaceChanged && storedCheckpointScope !== undefined
+          ? storedCheckpointScope
+          : yield* checkpointService
+              .prepareRootRunScope({
                 threadId,
                 runId: queuedRun.id,
                 runOrdinal: queuedRun.ordinal,
                 rootNodeId: rootNode.id,
                 providerThreadId: queuedProviderThread.id,
-                cwd: resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
+                cwd: queuedWorkspaceCwd,
                 createdAt: now,
-              }),
-            ),
-            Effect.mapError(
-              (cause) =>
-                new OrchestratorDispatchError({
-                  commandId,
-                  commandType: "message.dispatch",
-                  cause,
-                }),
-            ),
-          ));
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestratorDispatchError({
+                      commandId,
+                      commandType: "message.dispatch",
+                      cause,
+                    }),
+                ),
+              );
       const providerSessionId =
         (!canResumeAcrossInstances &&
         queuedProviderThread.providerSessionId !== null &&
@@ -3747,20 +3792,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
+      const { pendingContextCarry: _clearedPendingCarry, ...queuedThreadWithoutPendingCarry } =
+        projection.thread;
       yield* writeSystemEvents(
         [
-          ...(selectionChanged
+          ...(selectionChanged || pendingContextCarry !== undefined
             ? [
                 {
-                  type:
-                    queuedRun.providerInstanceId === projection.thread.providerInstanceId
+                  type: !selectionChanged
+                    ? ("thread.metadata-updated" as const)
+                    : queuedRun.providerInstanceId === projection.thread.providerInstanceId
                       ? ("thread.model-selection-updated" as const)
                       : ("thread.provider-switched" as const),
                   threadId,
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
                   payload: {
-                    ...projection.thread,
+                    ...queuedThreadWithoutPendingCarry,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -9831,28 +9879,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : [];
     const now = yield* DateTime.now;
-    if (
+    const pendingContextCarry = projection.thread.pendingContextCarry;
+    const selectionChanged =
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
-    ) {
-      yield* emit(
+      projection.thread.providerInstanceId !== modelSelection.instanceId;
+    if (selectionChanged || pendingContextCarry !== undefined) {
+      const { pendingContextCarry: _clearedPendingCarry, ...threadWithoutPendingCarry } =
+        projection.thread;
+      const event = yield* emit(
         events,
         command,
       )({
-        type:
-          projection.thread.providerInstanceId === modelSelection.instanceId
+        type: !selectionChanged
+          ? "thread.metadata-updated"
+          : projection.thread.providerInstanceId === modelSelection.instanceId
             ? "thread.model-selection-updated"
             : "thread.provider-switched",
         threadId: command.threadId,
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...projection.thread,
+          ...threadWithoutPendingCarry,
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           updatedAt: now,
         },
       });
+      projection = applyToProjection(projection, event);
     }
     if (
       freshContext &&
@@ -9993,6 +10046,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: providerThreadId,
               toProviderInstanceId: modelSelection.instanceId,
               items: legacyImportItems,
+              carry: command.contextCarry ?? pendingContextCarry ?? { mode: "messages" },
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
@@ -10144,6 +10198,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(notification === undefined ? {} : { notification }),
       };
+      const baseTurnItemOrdinal = yield* nextTurnItemOrdinal(projection);
+      const summarizingLegacyImport =
+        legacyImportHandoff !== null &&
+        legacyImportHandoff.history?.carry?.mode === "summary" &&
+        !isCompactionCommandMessage(message) &&
+        parseGoalCommand(command) === null;
+      const legacyImportTurnItem: OrchestrationV2TurnItem | null =
+        legacyImportHandoff === null
+          ? null
+          : {
+              id: idAllocator.derive.runSignalTurnItem({
+                runId,
+                signal: `context-handoff:${legacyImportHandoff.id}`,
+              }),
+              threadId: command.threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: baseTurnItemOrdinal,
+              status: summarizingLegacyImport ? "running" : "completed",
+              title: "Imported context",
+              startedAt: now,
+              completedAt: summarizingLegacyImport ? null : now,
+              updatedAt: now,
+              type: "handoff",
+              contextHandoffId: legacyImportHandoff.id,
+              fromProviderThreadIds: legacyImportHandoff.fromProviderThreadIds,
+              toProviderThreadId: legacyImportHandoff.toProviderThreadId,
+              fromProviderInstanceIds: [],
+              toProviderInstanceId: modelSelection.instanceId,
+              fromModelSelections: [],
+              toModel: modelSelection.model,
+              strategy: legacyImportHandoff.strategy,
+              summary: legacyImportHandoff.summaryText,
+              ...handoffItemCarry(legacyImportHandoff),
+            };
       const turnItem: OrchestrationV2TurnItem = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
@@ -10162,7 +10255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerTurnId: null,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: yield* nextTurnItemOrdinal(projection),
+        ordinal: legacyImportTurnItem === null ? baseTurnItemOrdinal : baseTurnItemOrdinal + 1,
         status: "completed",
         title: null,
         startedAt: now,
@@ -10249,6 +10342,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
           payload: checkpointScope,
+        });
+      }
+      if (legacyImportTurnItem !== null) {
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: legacyImportTurnItem,
         });
       }
       yield* emitEvent({
@@ -10744,9 +10848,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? "full_thread_summary"
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
-              // Callers that send no choice cannot be asked again, so they carry messages first. A
-              // folder move on the same provider offers no choice, so it carries none.
-              ...(isProviderSwitch ? { carry: command.contextCarry ?? { mode: "messages" } } : {}),
+              // Callers that send no choice cannot be asked again, so they carry messages first.
+              ...(isProviderSwitch || workspaceChanged
+                ? { carry: command.contextCarry ?? { mode: "messages" } }
+                : {}),
               createdAt: now,
             })
             .pipe(
@@ -10773,6 +10878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: ensuredProviderThread.id,
               toProviderInstanceId: modelSelection.instanceId,
               items: legacyImportItems,
+              carry: command.contextCarry ?? pendingContextCarry ?? { mode: "messages" },
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
@@ -10989,7 +11095,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const activeHandoff =
       (sideChatFork && contextArchive === undefined ? null : portableForkHandoff) ??
       mergeBackHandoff ??
-      providerSwitchHandoff;
+      providerSwitchHandoff ??
+      legacyImportRecoveryHandoff;
     const handoffSourceRuns =
       portableForkHandoff !== null
         ? sourceRun === null
@@ -11033,9 +11140,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             title:
               portableForkHandoff !== null
                 ? "Fork context"
-                : providerSwitchHandoff !== null
-                  ? "Provider handoff"
-                  : "Merge-back context",
+                : mergeBackHandoff !== null
+                  ? "Merge-back context"
+                  : providerSwitchHandoff !== null
+                    ? "Provider handoff"
+                    : "Imported context",
             startedAt: now,
             completedAt: summarizingHandoff ? null : now,
             updatedAt: now,

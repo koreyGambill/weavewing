@@ -36,10 +36,15 @@ function CarryOption(props: { readonly label: string; readonly detail: string })
   );
 }
 
-/** Chooses what a pending provider switch hands the new provider on the next send. */
+/** Chooses what a pending handoff or machine move carries to the destination. */
 export function ContextCarryMenu(props: {
   readonly carry: OrchestrationV2ContextCarry | undefined;
   readonly summaryAvailable?: boolean;
+  readonly disabled?: boolean;
+  readonly side?: "top" | "bottom";
+  readonly align?: "start" | "end";
+  readonly tooltip?: string;
+  readonly wholeDetail?: string;
   readonly onCarryChange: (carry: OrchestrationV2ContextCarry) => void;
 }) {
   const summaryAvailable = props.summaryAvailable === true;
@@ -54,10 +59,12 @@ export function ContextCarryMenu(props: {
         <TooltipTrigger
           render={
             <MenuTrigger
+              disabled={props.disabled === true}
               render={
                 <Button
                   variant="outline"
                   size="micro-touch"
+                  disabled={props.disabled === true}
                   aria-label={`Context to hand off: ${label}`}
                   className="min-w-32 justify-between"
                 />
@@ -68,13 +75,22 @@ export function ContextCarryMenu(props: {
           <span className="truncate">{label}</span>
           <ChevronDownIcon aria-hidden="true" />
         </TooltipTrigger>
-        <TooltipPopup side="top">Choose what the new provider receives</TooltipPopup>
+        <TooltipPopup side="top">
+          {props.tooltip ?? "Choose what the new provider receives"}
+        </TooltipPopup>
       </Tooltip>
-      <MenuPopup side="top" align="end" className="w-80">
+      <MenuPopup side={props.side ?? "top"} align={props.align ?? "end"} className="w-80">
         <MenuRadioGroup value={value} onValueChange={onValueChange}>
           {fixedContextCarryChoices(summaryAvailable).map((choice) => (
             <MenuRadioItem key={choice.mode} value={choice.mode} closeOnClick>
-              <CarryOption label={choice.label} detail={choice.detail} />
+              <CarryOption
+                label={choice.label}
+                detail={
+                  choice.mode === "whole" && props.wholeDetail !== undefined
+                    ? props.wholeDetail
+                    : choice.detail
+                }
+              />
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>

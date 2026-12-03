@@ -61,6 +61,7 @@ import {
 } from "../Adapters/CodexAdapterV2.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
 import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
+import { importedMessageEvents } from "../importedHistory.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "../legacy/LegacyV1ThreadImporter.ts";
@@ -1459,6 +1460,273 @@ describe("context carry on a provider switch", () => {
       assert.include(record.summaryText, summaryMarkdown);
       assert.deepEqual(deliveredItemIds(record), []);
     }),
+  );
+
+  it.live(
+    "carries contextCarry on same-provider folder moves and runs native summary in the source folder cwd",
+    () =>
+      Effect.gen(function* () {
+        const originalCwd = yield* checkpointWorkspace("folder-move-carry-src");
+        const movedCwd = yield* checkpointWorkspace("folder-move-carry-dst");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const nativeSummaryCwds = yield* Ref.make<ReadonlyArray<string>>([]);
+        const summaryMarkdown = "## Folder Move Summary\n\n- Work continues in new worktree.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateNativeHandoffSummary: (input) =>
+            Ref.update(nativeSummaryCwds, (cwds) => [...cwds, input.cwd]).pipe(
+              Effect.as({ summary: summaryMarkdown }),
+            ),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "Finished initial work in folder A.",
+              2: "Continued in folder B with summary.",
+            },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const folderThreadId = ThreadId.make("thread:folder-move-carry");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("folder-move-carry:create"),
+            threadId: folderThreadId,
+            projectId,
+            title: "Folder move carry",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: originalCwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("folder-move-carry:turn-1"),
+            threadId: folderThreadId,
+            messageId: MessageId.make("folder-move-carry:msg-1"),
+            text: "Work in original folder",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(folderThreadId);
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("folder-move-carry:move"),
+            threadId: folderThreadId,
+            branch: "feature/folder-move",
+            worktreePath: movedCwd,
+            expectedWorktreePath: originalCwd,
+          });
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("folder-move-carry:turn-2"),
+            threadId: folderThreadId,
+            messageId: MessageId.make("folder-move-carry:msg-2"),
+            text: "Continue in moved folder",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            contextCarry: { mode: "summary" },
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(folderThreadId);
+          yield* worker.drain();
+
+          const projection = yield* orchestrator.getThreadProjection(folderThreadId);
+          const cwds = yield* Ref.get(nativeSummaryCwds);
+          assert.deepEqual(cwds, [originalCwd]);
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 2);
+          assert.include(turns[1]!.text, summaryMarkdown);
+          const handoffRow = projection.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === latestRunOf(projection).id,
+          );
+          assert.equal(handoffRow?.type, "handoff");
+          assert.equal(handoffRow?.status, "completed");
+          assert.equal(
+            handoffRow?.type === "handoff" ? handoffRow.carry?.mode : undefined,
+            "summary",
+          );
+          assert.isUndefined(
+            handoffRow?.type === "handoff" ? handoffRow.carry?.fellBack : undefined,
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "folder-move-carry" },
+              layerRegistry,
+            ).pipe(Layer.provide(textGenerationLayer)),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "applies pendingContextCarry on an imported thread's first turn, emits its handoff row, and clears pendingContextCarry",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("imported-carry");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryMarkdown = "## Imported Summary\n\n- Continued from laptop.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateMessageSummary: () => Effect.succeed({ summary: summaryMarkdown }),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Resumed imported thread." },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const importedThreadId = ThreadId.make("thread:imported-pending-carry");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const at = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("imported-carry:created"),
+                type: "thread.created",
+                threadId: importedThreadId,
+                providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                occurredAt: at,
+                payload: {
+                  id: importedThreadId,
+                  projectId,
+                  title: "Imported carry thread",
+                  providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  modelSelection: CLAUDE_MODEL_SELECTION,
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath: cwd,
+                  activeProviderThreadId: null,
+                  historyOrigin: "v1_import",
+                  pendingContextCarry: { mode: "summary" },
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: importedThreadId,
+                  },
+                  forkedFrom: null,
+                  createdBy: "user",
+                  creationSource: "server",
+                  createdAt: at,
+                  updatedAt: at,
+                  archivedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                  deletedAt: null,
+                },
+              },
+              ...importedMessageEvents({
+                prefix: "imported-carry",
+                threadId: importedThreadId,
+                index: 0,
+                message: {
+                  role: "user",
+                  text: "Original task from laptop",
+                  createdAt: "2026-12-01T09:50:00Z",
+                },
+              }),
+              ...importedMessageEvents({
+                prefix: "imported-carry",
+                threadId: importedThreadId,
+                index: 1,
+                message: {
+                  role: "assistant",
+                  text: "Original answer from laptop",
+                  createdAt: "2026-12-01T09:51:00Z",
+                },
+              }),
+            ],
+          });
+
+          // Dispatch without command.contextCarry: should honor pendingContextCarry: { mode: "summary" }.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("imported-carry:first"),
+            threadId: importedThreadId,
+            messageId: MessageId.make("imported-carry:first-msg"),
+            text: "Continue here",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(importedThreadId);
+          yield* worker.drain();
+
+          const projection = yield* orchestrator.getThreadProjection(importedThreadId);
+          assert.isUndefined(projection.thread.pendingContextCarry);
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 1);
+          assert.include(turns[0]!.text, summaryMarkdown);
+          const handoffRow = projection.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === latestRunOf(projection).id,
+          );
+          assert.equal(handoffRow?.type, "handoff");
+          assert.equal(handoffRow?.title, "Imported context");
+          assert.equal(handoffRow?.status, "completed");
+          assert.equal(
+            handoffRow?.type === "handoff" ? handoffRow.carry?.mode : undefined,
+            "summary",
+          );
+          assert.equal(
+            handoffRow?.type === "handoff" ? handoffRow.carry?.coveredItems : undefined,
+            2,
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "imported-carry" }, layerRegistry).pipe(
+              Layer.provide(textGenerationLayer),
+            ),
+          ),
+        );
+      }),
   );
 
   it.live(
@@ -5373,7 +5641,7 @@ describe("orchestration v2 provider switching", () => {
               messageId: MessageId.make("message:checkout-change-background-work:next"),
               text: "What did we do before changing folder?",
               attachments: [],
-              // Clients name a carry on every send; only a provider switch takes it.
+              // Clients name a carry on every send; folder moves honor it too.
               contextCarry: { mode: "whole" },
               dispatchMode: { type: "start_immediately" },
             });
@@ -5386,7 +5654,7 @@ describe("orchestration v2 provider switching", () => {
             if (variant !== "rewind") {
               assert.lengthOf(continued.messages, 2);
               assert.equal(continued.contextHandoffs[0]?.strategy, "full_thread_summary");
-              assert.isUndefined(continued.contextHandoffs[0]?.history?.carry);
+              assert.deepEqual(continued.contextHandoffs[0]?.history?.carry, { mode: "whole" });
               assert.include(turns.at(-1)?.text, "Start background agents");
               assert.include(turns.at(-1)?.text, "Background agents started");
             }

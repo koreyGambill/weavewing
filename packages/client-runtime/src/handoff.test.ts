@@ -1,7 +1,10 @@
 import {
+  CheckpointScopeId,
   ContextHandoffId,
   MessageId,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
   RunId,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
@@ -14,6 +17,7 @@ import {
   describeHandoffCarry,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
+  resolvePendingContextCarry,
   resolvePendingHandoff,
   shouldRevealPendingHandoff,
   type HandoffTimelineRun,
@@ -365,6 +369,226 @@ describe("pending context handoff", () => {
     expect(
       shouldRevealPendingHandoff(readyIdle, { threadKey: "thread-a", ready: false, pending: true }),
     ).toBe(false);
+  });
+
+  it("shows a pending handoff for folder moves on the same provider when contextCarryMoves is advertised", () => {
+    const providerThreadId = ProviderThreadId.make("pt-1");
+    const providerSessionId = ProviderSessionId.make("ps-1");
+    const sourceSelection = { instanceId: from, model: "source" };
+    const folderProjection = {
+      ...projection,
+      thread: {
+        worktreePath: "/repo/worktree-b",
+        activeProviderThreadId: providerThreadId,
+      },
+      runs: [
+        {
+          ...projection.runs[0]!,
+          providerThreadId,
+        },
+      ],
+      providerThreads: [
+        {
+          id: providerThreadId,
+          driver: "codex",
+          providerInstanceId: from,
+          providerSessionId,
+          nativeThreadRef: { driver: "codex", nativeId: "native-1", strength: "strong" },
+        },
+      ],
+      providerSessions: [{ id: providerSessionId, cwd: "/repo/session-a" }],
+      checkpointScopes: [
+        {
+          id: CheckpointScopeId.make("scope-1"),
+          kind: "root_run",
+          providerThreadId,
+          cwd: "/repo/worktree-a",
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    // Older servers without contextCarryMoves keep folder moves silent.
+    expect(resolvePendingHandoff(folderProjection, sourceSelection, [])).toBeNull();
+    expect(
+      resolvePendingHandoff(folderProjection, sourceSelection, [], {
+        contextCarryMoves: false,
+        projectWorkspaceRoot: "/repo",
+      }),
+    ).toBeNull();
+
+    // Folder changed on the same provider -> pending handoff.
+    expect(
+      resolvePendingHandoff(folderProjection, sourceSelection, [], {
+        contextCarryMoves: true,
+        projectWorkspaceRoot: "/repo",
+      }),
+    ).toEqual({
+      from: [sourceSelection],
+      to: sourceSelection,
+    });
+
+    // Falls back to provider session cwd when no root_run checkpoint scope exists.
+    const withoutScope = {
+      ...folderProjection,
+      checkpointScopes: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(withoutScope, sourceSelection, [], {
+        contextCarryMoves: true,
+        projectWorkspaceRoot: "/repo",
+      }),
+    ).toEqual({
+      from: [sourceSelection],
+      to: sourceSelection,
+    });
+
+    // Switching back to the original folder clears the pending handoff.
+    const backInOriginal = {
+      ...folderProjection,
+      thread: { ...folderProjection.thread, worktreePath: "/repo/worktree-a" },
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(backInOriginal, sourceSelection, [], {
+        contextCarryMoves: true,
+        projectWorkspaceRoot: "/repo",
+      }),
+    ).toBeNull();
+
+    // A queued run already targets the new folder before the next send.
+    const withQueued = {
+      ...folderProjection,
+      runs: [
+        ...folderProjection.runs,
+        {
+          ...folderProjection.runs[0]!,
+          ...run("queued-folder", 2, from, "source"),
+          status: "queued" as const,
+          startedAt: null,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(withQueued, sourceSelection, [], {
+        contextCarryMoves: true,
+        projectWorkspaceRoot: "/repo",
+      }),
+    ).toBeNull();
+  });
+
+  it("shows a pending handoff for imported threads without a native session when contextCarryMoves is advertised", () => {
+    const selection = { instanceId: from, model: "source" };
+    const importedBase = {
+      thread: {
+        worktreePath: null,
+        activeProviderThreadId: null,
+        historyOrigin: "v1_import" as const,
+      },
+      messages: [],
+      runs: [],
+      providerThreads: [],
+      providerSessions: [],
+      checkpointScopes: [],
+      visibleTurnItems: [{ item: { type: "user_message" } }],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    // Older servers without contextCarryMoves stay hidden.
+    expect(resolvePendingHandoff(importedBase, selection, [])).toBeNull();
+    expect(
+      resolvePendingHandoff(importedBase, selection, [], { contextCarryMoves: false }),
+    ).toBeNull();
+
+    // Imported thread without native session shows pending handoff with empty source.
+    expect(resolvePendingHandoff(importedBase, selection, [], { contextCarryMoves: true })).toEqual(
+      {
+        from: [],
+        to: selection,
+      },
+    );
+
+    // Imported thread WITH a restored native session resumes natively -> hidden on same provider.
+    const nativeThreadId = ProviderThreadId.make("pt-imported");
+    const withNativeSession = {
+      ...importedBase,
+      thread: {
+        ...importedBase.thread,
+        activeProviderThreadId: nativeThreadId,
+      },
+      providerThreads: [
+        {
+          id: nativeThreadId,
+          driver: "claudeAgent",
+          providerInstanceId: from,
+          providerSessionId: null,
+          nativeThreadRef: { driver: "claudeAgent", nativeId: "native-1", strength: "strong" },
+          nativeMetadata: { importedHistory: true },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(withNativeSession, selection, [], { contextCarryMoves: true }),
+    ).toBeNull();
+    // Switching away from the imported native session before the first run falls back to text.
+    expect(
+      resolvePendingHandoff(withNativeSession, { instanceId: to, model: "dest" }, [], {
+        contextCarryMoves: true,
+      }),
+    ).toEqual({
+      from: [],
+      to: { instanceId: to, model: "dest" },
+    });
+
+    // Once the first run has started/completed/queued, no import handoff is pending.
+    const afterFirstRun = {
+      ...importedBase,
+      runs: [projection.runs[0]!],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(
+      resolvePendingHandoff(afterFirstRun, selection, [], { contextCarryMoves: true }),
+    ).toBeNull();
+  });
+
+  it("resolves pending context carry defaults and clamps summary when unsupported", () => {
+    const endpoints = { from: [], to: { instanceId: from, model: "source" } };
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff: null,
+        draftCarry: { mode: "messages" },
+        threadPendingCarry: { mode: "summary" },
+        summaryAvailable: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff: endpoints,
+        draftCarry: undefined,
+        threadPendingCarry: { mode: "messages" },
+        summaryAvailable: true,
+      }),
+    ).toEqual({ mode: "messages" });
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff: endpoints,
+        draftCarry: { mode: "whole" },
+        threadPendingCarry: { mode: "messages" },
+        summaryAvailable: true,
+      }),
+    ).toEqual({ mode: "whole" });
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff: endpoints,
+        draftCarry: undefined,
+        threadPendingCarry: { mode: "summary" },
+        summaryAvailable: false,
+      }),
+    ).toEqual({ mode: "whole" });
+    expect(
+      resolvePendingContextCarry({
+        pendingHandoff: endpoints,
+        draftCarry: undefined,
+        threadPendingCarry: { mode: "summary" },
+        summaryAvailable: true,
+      }),
+    ).toEqual({ mode: "summary" });
   });
 });
 

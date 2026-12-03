@@ -124,6 +124,7 @@ import {
 import { providerSwitchWaitPlaceholder } from "@t3tools/client-runtime/state/thread-requests";
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
+  resolvePendingContextCarry,
   resolvePendingHandoff,
   shouldRevealPendingHandoff,
   type PendingHandoffRevealState,
@@ -2562,6 +2563,34 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     onDiffPanelOpen,
   });
+  const pendingHandoffSelection =
+    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+    activeThread?.modelSelection;
+  const pendingHandoffSelectionUsable = providerInstanceEntries.some(
+    (entry) =>
+      entry.instanceId === pendingHandoffSelection?.instanceId &&
+      entry.enabled &&
+      entry.isAvailable,
+  );
+  const pendingHandoff = resolvePendingHandoff(
+    serverProjection,
+    pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
+    providerStatuses,
+    {
+      contextCarryMoves: serverConfig?.environment.capabilities.contextCarryMoves === true,
+      projectWorkspaceRoot: activeProjectCwd ?? null,
+    },
+  );
+  const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
+  const contextCarrySummaryAvailable =
+    serverConfig?.environment.capabilities.contextCarrySummary === true;
+  // A send with no choice carries the whole conversation; startThreadTurn names it.
+  const pendingContextCarry = resolvePendingContextCarry({
+    pendingHandoff,
+    draftCarry: composerContextCarry,
+    threadPendingCarry: serverProjection?.thread.pendingContextCarry,
+    summaryAvailable: contextCarrySummaryAvailable,
+  });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,
@@ -2581,7 +2610,7 @@ export default function ChatView(props: ChatViewProps) {
     shortcuts: threadLifecycleShortcuts,
   } = useThreadLifecycle({
     environmentId,
-    contextCarry: composerContextCarry,
+    contextCarry: pendingContextCarry,
     routeThreadKey,
     workspaceThreadRef,
     currentRouteThreadKeyRef,
@@ -2625,30 +2654,11 @@ export default function ChatView(props: ChatViewProps) {
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
     latestUserMessageAt: serverThread?.latestUserMessageAt ?? null,
   });
-  const pendingHandoffSelection =
-    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
-    activeThread?.modelSelection;
-  const pendingHandoffSelectionUsable = providerInstanceEntries.some(
-    (entry) =>
-      entry.instanceId === pendingHandoffSelection?.instanceId &&
-      entry.enabled &&
-      entry.isAvailable,
-  );
-  const pendingHandoff = resolvePendingHandoff(
-    serverProjection,
-    pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
-    providerStatuses,
-  );
   const sendWaitPlaceholder = providerSwitchWaitPlaceholder({
     activeRun: serverProjection === null ? null : resolveActiveThreadRun(serverProjection),
     selection: pendingHandoffSelection,
     providers: providerStatuses,
   });
-  const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
-  const contextCarrySummaryAvailable =
-    serverConfig?.environment.capabilities.contextCarrySummary === true;
-  // A send with no choice carries the whole conversation; startThreadTurn names it.
-  const pendingContextCarry = pendingHandoff === null ? undefined : composerContextCarry;
   const onContextCarryChange = (carry: OrchestrationV2ContextCarry) =>
     setComposerContextCarry(composerDraftTarget, carry);
   const onContextCarryChangeStable = useStableCallback(onContextCarryChange);
@@ -3366,7 +3376,7 @@ export default function ChatView(props: ChatViewProps) {
                 // A queued message's edit keeps the carry it was queued with.
                 contextCarryAvailable && !queuedRunEdit.isEditing ? (
                   <ContextCarryMenu
-                    carry={composerContextCarry}
+                    carry={pendingContextCarry}
                     summaryAvailable={contextCarrySummaryAvailable}
                     onCarryChange={onContextCarryChangeStable}
                   />
@@ -3386,6 +3396,7 @@ export default function ChatView(props: ChatViewProps) {
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
+            pendingContextCarry={pendingContextCarry}
             onImageExpand={onExpandTimelineImageStable}
             onFileOpen={openFileAttachmentStable}
           />

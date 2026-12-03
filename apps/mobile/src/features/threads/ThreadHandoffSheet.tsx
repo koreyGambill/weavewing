@@ -1,6 +1,7 @@
 import { uuidv4 } from "../../lib/uuid";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
+import { contextCarryLabel } from "@t3tools/client-runtime/handoff";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -11,17 +12,21 @@ import {
 import {
   CommandId,
   type EnvironmentId,
+  type OrchestrationV2ContextCarry,
   type ScopedThreadRef,
   type ThreadHandoffResult,
 } from "@t3tools/contracts";
+import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import { Menu } from "../../components/ui/Menu";
 import { Sheet } from "../../components/ui/Sheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
@@ -30,6 +35,7 @@ import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
+import { contextCarryFromMenuAction, contextCarryMenuActions } from "./context-carry";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const handoffThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(Atom.keepAlive);
@@ -86,7 +92,21 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
   const capabilities = useEnvironmentServerConfig(thread.environmentId)?.environment.capabilities;
   const carriesFiles = capabilities?.threadHandoffWorkspace === true;
   const carriesSessions = carriesFiles && capabilities?.threadHandoffNativeSessions !== undefined;
+  const carriesMoves = capabilities?.contextCarryMoves === true;
+  const summaryAvailable = capabilities?.contextCarrySummary === true;
   const [carrySession, setCarrySession] = useState(true);
+  const [contextCarry, setContextCarry] = useState<OrchestrationV2ContextCarry>({ mode: "whole" });
+  const effectiveContextCarry: OrchestrationV2ContextCarry =
+    contextCarry.mode === "summary" && !summaryAvailable ? { mode: "whole" } : contextCarry;
+  const carryLabel = contextCarryLabel(effectiveContextCarry);
+  const carryDescription =
+    effectiveContextCarry.mode === "whole"
+      ? "When a Claude or Codex session can travel with the files, it resumes there with its tool calls (its transcript can hold secrets the agent read, and goes only to your linked machine). Otherwise the destination carries the full saved conversation as text."
+      : effectiveContextCarry.mode === "messages"
+        ? "The provider session stays on this machine. The destination carries messages first on its first turn there."
+        : effectiveContextCarry.mode === "summary"
+          ? "The provider session stays on this machine. The destination writes and carries a summary on its first turn there."
+          : `The provider session stays on this machine. The destination carries the last ${formatContextWindowTokens(effectiveContextCarry.tokens)} tokens on its first turn there.`;
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
   const stopFirst = !queued && shell?.workInFlight === true;
@@ -117,7 +137,11 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
         destination,
         ...(stopFirst && { stopFirst }),
         ...(withoutFiles && { workspace: "skip" as const }),
-        ...(carriesSessions && !carrySession && { nativeSession: "skip" as const }),
+        ...(carriesMoves
+          ? { contextCarry: effectiveContextCarry }
+          : carriesSessions && !carrySession
+            ? { nativeSession: "skip" as const }
+            : {}),
       },
     });
     if (outcome._tag === "Success") {
@@ -172,15 +196,49 @@ function ThreadHandoffSheet({ thread }: { readonly thread: ScopedThreadRef }) {
               {links.data !== null && targets.length === 0 && (
                 <Text>Add a reachable link with write access in Settings → Environments.</Text>
               )}
-              {carriesSessions && conversationOnly === null && targets.length > 0 && (
-                <ListToggleRow
-                  label="Carry provider session"
-                  description="A Claude or Codex session resumes there with its tool calls. Its transcript can hold secrets the agent read, and goes only to your linked machine."
-                  value={carrySession}
-                  disabled={pending !== null}
-                  onValueChange={setCarrySession}
-                />
+              {carriesMoves && conversationOnly === null && targets.length > 0 && (
+                <View className="gap-1.5">
+                  <View className="flex-row items-center justify-between gap-3">
+                    <Text className="text-sm font-medium text-foreground">Context carry</Text>
+                    <Menu
+                      title="Context carry"
+                      actions={contextCarryMenuActions(effectiveContextCarry, { summaryAvailable })}
+                      onPressAction={({ nativeEvent }) => {
+                        if (pending !== null) return;
+                        const picked = contextCarryFromMenuAction(nativeEvent.event, {
+                          summaryAvailable,
+                        });
+                        if (picked !== null) {
+                          setContextCarry(picked.carry ?? { mode: "whole" });
+                        }
+                      }}
+                    >
+                      <Pressable
+                        disabled={pending !== null}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Context carry, ${carryLabel}`}
+                        accessibilityHint="Chooses how much conversation context moves to the other machine"
+                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                      >
+                        <Chip label={carryLabel} trailingIcon="chevron.down" size="small" />
+                      </Pressable>
+                    </Menu>
+                  </View>
+                  <Text className="text-xs text-foreground-muted">{carryDescription}</Text>
+                </View>
               )}
+              {!carriesMoves &&
+                carriesSessions &&
+                conversationOnly === null &&
+                targets.length > 0 && (
+                  <ListToggleRow
+                    label="Carry provider session"
+                    description="A Claude or Codex session resumes there with its tool calls. Its transcript can hold secrets the agent read, and goes only to your linked machine."
+                    value={carrySession}
+                    disabled={pending !== null}
+                    onValueChange={setCarrySession}
+                  />
+                )}
               {conversationOnly === null ? (
                 targets.map((link) => {
                   const reason = linkConversationOnlyReason(link, { carriesFiles });

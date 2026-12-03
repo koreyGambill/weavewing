@@ -9,9 +9,11 @@ import {
 import {
   CommandId,
   type EnvironmentId,
+  type OrchestrationV2ContextCarry,
   type ScopedThreadRef,
   type ThreadHandoffResult,
 } from "@t3tools/contracts";
+import { formatContextWindowTokens } from "@t3tools/shared/usageFormat";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -35,6 +37,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { ContextCarryMenu } from "./ContextCarryMenu";
 
 export function ThreadHandoffDialogHost() {
   const thread = useAtomValue(handoffThreadDialogAtom);
@@ -97,7 +100,22 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   )?.environment.capabilities;
   const carriesFiles = capabilities?.threadHandoffWorkspace === true;
   const carriesSessions = carriesFiles && capabilities?.threadHandoffNativeSessions !== undefined;
+  const carriesMoves = capabilities?.contextCarryMoves === true;
+  const summaryAvailable = capabilities?.contextCarrySummary === true;
   const [carrySession, setCarrySession] = useState(true);
+  const [contextCarry, setContextCarry] = useState<OrchestrationV2ContextCarry>({ mode: "whole" });
+  const effectiveContextCarry =
+    contextCarry.mode === "summary" && !summaryAvailable
+      ? ({ mode: "whole" } as const)
+      : contextCarry;
+  const carryDescription =
+    effectiveContextCarry.mode === "whole"
+      ? "When a Claude or Codex session can travel with the files, it resumes there with its tool calls (its transcript can hold secrets the agent read, and goes only to your linked machine). Otherwise the destination carries the full saved conversation as text."
+      : effectiveContextCarry.mode === "messages"
+        ? "The provider session stays on this machine. The destination carries messages first on its first turn there."
+        : effectiveContextCarry.mode === "summary"
+          ? "The provider session stays on this machine. The destination writes and carries a summary on its first turn there."
+          : `The provider session stays on this machine. The destination carries the last ${formatContextWindowTokens(effectiveContextCarry.tokens)} tokens on its first turn there.`;
   // Both handoffs refuse a queued message, so it is named instead of offering a stop.
   const queued = shell?.hasQueuedRun === true;
   const stopFirst = !queued && shell?.workInFlight === true;
@@ -123,7 +141,11 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
         destination,
         ...(stopFirst && { stopFirst }),
         ...(withoutFiles && { workspace: "skip" as const }),
-        ...(carriesSessions && !carrySession && { nativeSession: "skip" as const }),
+        ...(carriesMoves
+          ? { contextCarry: effectiveContextCarry }
+          : carriesSessions && !carrySession
+            ? { nativeSession: "skip" as const }
+            : {}),
       },
     });
     if (outcome._tag === "Success") {
@@ -211,25 +233,46 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                   Add a reachable link with write access in Settings → Environments.
                 </p>
               )}
-              {carriesSessions && conversationOnly === null && targets.length > 0 && (
-                <label className="flex cursor-pointer items-start gap-3 pb-1">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={carrySession}
-                    disabled={pending !== null}
-                    onCheckedChange={(checked) => setCarrySession(checked === true)}
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-foreground">
-                      Carry provider session
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      A Claude or Codex session resumes there with its tool calls. Its transcript
-                      can hold secrets the agent read, and goes only to your linked machine.
-                    </span>
-                  </span>
-                </label>
+              {carriesMoves && conversationOnly === null && targets.length > 0 && (
+                <div className="grid gap-1.5 pb-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-medium text-foreground">Context carry</span>
+                    <ContextCarryMenu
+                      carry={effectiveContextCarry}
+                      summaryAvailable={summaryAvailable}
+                      disabled={pending !== null}
+                      side="bottom"
+                      align="end"
+                      tooltip="Choose how much conversation context moves to the other machine"
+                      wholeDetail="Resumes a Claude or Codex session when files travel; otherwise carries the full saved conversation as text."
+                      onCarryChange={setContextCarry}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">{carryDescription}</p>
+                </div>
               )}
+              {!carriesMoves &&
+                carriesSessions &&
+                conversationOnly === null &&
+                targets.length > 0 && (
+                  <label className="flex cursor-pointer items-start gap-3 pb-1">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={carrySession}
+                      disabled={pending !== null}
+                      onCheckedChange={(checked) => setCarrySession(checked === true)}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-foreground">
+                        Carry provider session
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        A Claude or Codex session resumes there with its tool calls. Its transcript
+                        can hold secrets the agent read, and goes only to your linked machine.
+                      </span>
+                    </span>
+                  </label>
+                )}
               {conversationOnly === null ? (
                 targets.map((link) => {
                   const reason = linkConversationOnlyReason(link, { carriesFiles });

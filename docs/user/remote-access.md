@@ -511,37 +511,37 @@ Over a link paired with full access, the thread's work goes with it:
   are never followed, and a file with more than one name (a hard link) stays
   behind.
 
-- **The Claude or Codex session.** With **Carry provider session** ticked, which
-  it is by default, the thread's native session goes too, so its next turn
-  resumes with the earlier tool calls and reasoning instead of starting fresh
-  from the message text. The destination writes it into its own Claude or Codex
-  home under the new checkout, and runs it on the same provider instance when it
-  has a usable one, otherwise the project's default or the first usable
-  instance of that provider. Only the conversation goes: the session runs under
-  the destination's own model, permissions and instructions, in the new
-  checkout, and the source's settings, modes, tool lists and workspace folders
-  are left out.
+- **Context carry and the Claude or Codex session.** **Context carry** in the dialog uses the same
+  four choices as provider and folder moves: **Whole conversation** (the default), **Messages
+  first**, **Summary**, and **Recent**. With **Whole conversation**, the thread's native Claude or
+  Codex session goes too when files travel, so its next turn resumes with the earlier tool calls
+  and reasoning instead of starting fresh from the message text. The destination writes it into its
+  own Claude or Codex home under the new checkout, and runs it on the same provider instance when
+  it has a usable one, otherwise the project's default or the first usable instance of that
+  provider. Only the conversation goes: the session runs under the destination's own model,
+  permissions and instructions, in the new checkout, and the source's settings, modes, tool lists
+  and workspace folders are left out.
 
-  The session goes only while its provider process is not running on the
-  source. When no turn is running, the handoff closes the process the provider
-  keeps open between turns, as Claude Code does, then carries the session. A
-  session over 100 MiB, or with a file over 64 MiB, stays behind, as do one
-  whose provider process another thread is using, one with a rollback or rewind
-  it has not taken yet, one that changes while its files are sent, and a forked
-  Codex session. A rewind's summary of the turns it removed always goes with the
-  message text. When the session
-  stays behind or cannot be restored, for example because the destination
-  already has a session with that id, its files did not arrive, or it has no
-  usable instance of that provider, the thread continues from the message text
-  and says why. If the restored session is gone when the next turn starts, that
-  turn gets the message text instead. Other providers always continue from the
-  message text.
+  The session goes only while its provider process is not running on the source. When no turn is
+  running, the handoff closes the process the provider keeps open between turns, as Claude Code
+  does, then carries the session. A session over 100 MiB, or with a file over 64 MiB, stays behind,
+  as do one whose provider process another thread is using, one with a rollback or rewind it has
+  not taken yet, one that changes while its files are sent, and a forked Codex session. A rewind's
+  summary of the turns it removed always goes with the message text. When the session stays behind
+  or cannot be restored, for example because the destination already has a session with that id,
+  its files did not arrive, or it has no usable instance of that provider, the destination thread
+  continues from the saved conversation text (carrying **Whole conversation** by default, which you
+  can still adjust before sending) and says why. If the restored session is gone when the next turn
+  starts, that turn gets the message text instead. Other providers always continue from the message
+  text.
 
-A session transcript holds what the agent read, which can include secrets such
-as `.env` files or tokens in command output. It travels only over the link to
-your own linked machine and lands in that machine's provider folder. Untick
-**Carry provider session** to keep it on the source machine; an agent's
-`t3_thread_transfer` handoff does the same with `nativeSession: "skip"`.
+A session transcript holds what the agent read, which can include secrets such as `.env` files or
+tokens in command output. It travels only over the link to your own linked machine and lands in
+that machine's provider folder. Choose **Messages first**, **Summary**, or **Recent** in **Context
+carry** to keep the native session on the source machine and carry that choice on the destination's
+first turn (you can also adjust it from the pending handoff row on the destination before sending);
+an agent's `t3_thread_transfer` handoff accepts `contextCarry` for the same choices or
+`nativeSession: "skip"` to leave the session behind while keeping **Whole conversation** text.
 
 - **Other Xwing environments.** An environment the thread worked in besides its
   own, named by a path in its file changes or commands (including `cd <path>`,

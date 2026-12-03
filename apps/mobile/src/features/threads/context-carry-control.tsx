@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { contextCarryLabel } from "@t3tools/client-runtime/handoff";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Pressable, View } from "react-native";
@@ -7,6 +8,7 @@ import { Chip } from "../../components/ui/Chip";
 import { Menu } from "../../components/ui/Menu";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadDetails } from "../../state/threads";
 import {
   updateComposerDraftSettings,
   useComposerDraftSettings,
@@ -20,24 +22,35 @@ export function ContextCarryControl(props: {
   readonly threadId: ThreadId;
 }) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const threadPendingCarry = useAtomValue(
+    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  )?.projection.thread.pendingContextCarry;
   const draftKey = scopedThreadKey(props.environmentId, props.threadId);
   const { contextCarry } = useComposerDraftSettings(draftKey);
   // A queued message's edit keeps the carry it was queued with.
   const editingQueued = useQueuedRunEdit(draftKey) !== null;
   if (config?.environment.capabilities.contextCarry !== true || editingQueued) return null;
   const summaryAvailable = config.environment.capabilities.contextCarrySummary === true;
+  const activeCarry = contextCarry ?? threadPendingCarry;
   const effectiveCarry =
-    contextCarry?.mode === "summary" && !summaryAvailable ? undefined : contextCarry;
+    activeCarry?.mode === "summary" && !summaryAvailable ? undefined : activeCarry;
   const label = contextCarryLabel(effectiveCarry);
   return (
     <View className="items-center pt-1.5">
       <Menu
         title="Context to carry"
-        actions={contextCarryMenuActions(contextCarry, { summaryAvailable })}
+        actions={contextCarryMenuActions(activeCarry, { summaryAvailable })}
         onPressAction={({ nativeEvent }) => {
           const picked = contextCarryFromMenuAction(nativeEvent.event, { summaryAvailable });
-          if (picked !== null)
-            updateComposerDraftSettings(draftKey, { contextCarry: picked.carry });
+          if (picked !== null) {
+            const nextCarry =
+              picked.carry === undefined &&
+              threadPendingCarry !== undefined &&
+              threadPendingCarry.mode !== "whole"
+                ? ({ mode: "whole" } as const)
+                : picked.carry;
+            updateComposerDraftSettings(draftKey, { contextCarry: nextCarry });
+          }
         }}
       >
         <Pressable

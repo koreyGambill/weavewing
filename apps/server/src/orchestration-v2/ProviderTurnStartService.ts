@@ -2412,8 +2412,7 @@ export const layer: Layer.Layer<
             summaryInput.switchHandoffs.length === 1 &&
             summaryInput.switchHandoffs[0]!.strategy === "full_thread_summary" &&
             summaryInput.switchHandoffs[0]!.fromProviderThreadIds.length === 1 &&
-            generator.generateNativeHandoffSummary !== undefined &&
-            resolvedRuntimePolicy.cwd != null
+            generator.generateNativeHandoffSummary !== undefined
           ) {
             const switchHandoff = summaryInput.switchHandoffs[0]!;
             const boundary = projection.runs.findLast(
@@ -2433,10 +2432,47 @@ export const layer: Layer.Layer<
                     providerTurns: projection.providerTurns,
                   })
                 : null;
-            if (nativeBoundary !== null) {
+            const sourceProviderThread =
+              boundary?.providerThreadId == null
+                ? undefined
+                : projection.providerThreads.find(
+                    (candidate) => candidate.id === boundary.providerThreadId,
+                  );
+            // `getTurnStartContext` loads only the current run's checkpoint scope; read all scopes
+            // on demand so a folder move resolves the outgoing conversation's original folder cwd.
+            const sourceCheckpointScopeCwd =
+              nativeBoundary === null || boundary?.providerThreadId == null
+                ? undefined
+                : (projection.checkpointScopes.findLast(
+                    (scope) =>
+                      scope.kind === "root_run" &&
+                      scope.providerThreadId === boundary.providerThreadId,
+                  )?.cwd ??
+                  (yield* projectionStore
+                    .getThreadRecords(projection.thread.id, ["checkpointScopes"])
+                    .pipe(
+                      Effect.map(
+                        ({ checkpointScopes }) =>
+                          checkpointScopes.findLast(
+                            (scope) =>
+                              scope.kind === "root_run" &&
+                              scope.providerThreadId === boundary.providerThreadId,
+                          )?.cwd,
+                      ),
+                      Effect.orElseSucceed(() => undefined),
+                    )));
+            const nativeSummaryCwd =
+              boundary === undefined
+                ? resolvedRuntimePolicy.cwd
+                : (sourceCheckpointScopeCwd ??
+                  projection.providerSessions.find(
+                    (session) => session.id === sourceProviderThread?.providerSessionId,
+                  )?.cwd ??
+                  resolvedRuntimePolicy.cwd);
+            if (nativeBoundary !== null && nativeSummaryCwd != null) {
               const nativeSummary = yield* generator
                 .generateNativeHandoffSummary({
-                  cwd: resolvedRuntimePolicy.cwd,
+                  cwd: nativeSummaryCwd,
                   sourceDriver: nativeBoundary.sourceDriver,
                   nativeSessionId: nativeBoundary.nativeSessionId,
                   nativeTurnId: nativeBoundary.nativeTurnId,

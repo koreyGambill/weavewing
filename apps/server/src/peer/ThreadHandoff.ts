@@ -6,6 +6,7 @@ import {
   OrchestratorMcpFailure,
   ProviderDriverKind,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ContextCarry,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThread,
@@ -206,7 +207,13 @@ export class ThreadHandoffConversationOnly extends Schema.TaggedError<ThreadHand
 
 type TransferDestination = Pick<
   OrchestrationV2ThreadTransferCommand,
-  "threadId" | "destination" | "projectId" | "stopFirst" | "workspace" | "nativeSession"
+  | "threadId"
+  | "destination"
+  | "projectId"
+  | "stopFirst"
+  | "workspace"
+  | "nativeSession"
+  | "contextCarry"
 >;
 type HandoffMessages = ReadonlyArray<ThreadHandoffMessage>;
 /** A conversation that lands in a project here, before its messages are read. */
@@ -909,6 +916,7 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     history: ThreadHandoffHistory,
     here: EnvironmentId,
+    contextCarry?: OrchestrationV2ContextCarry,
   ) {
     if (input.projectId !== undefined) return input.projectId;
     yield* links.resolve(input.destination).pipe(
@@ -943,6 +951,7 @@ const make = Effect.gen(function* () {
       projectId: thread.projectId,
       thread,
       history,
+      ...(contextCarry !== undefined && { contextCarry }),
     });
     const prepared = yield* peer.call({
       ...receiver,
@@ -1041,6 +1050,7 @@ const make = Effect.gen(function* () {
     readonly projectId: ProjectId;
     readonly thread: OrchestrationV2AppThread;
     readonly history: ThreadHandoffHistory;
+    readonly contextCarry?: OrchestrationV2ContextCarry;
   }) =>
     ({
       environmentId: input.destination,
@@ -1060,6 +1070,7 @@ const make = Effect.gen(function* () {
             model: input.thread.modelSelection.model,
           },
           runtimeMode: input.thread.runtimeMode,
+          ...(input.contextCarry !== undefined && { contextCarry: input.contextCarry }),
         },
       },
     }) as const;
@@ -1598,6 +1609,9 @@ const make = Effect.gen(function* () {
   });
 
   const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
+    if (input.contextCarry?.mode === "recent" && input.contextCarry.tokens < 4_000) {
+      return yield* refused("Carry at least 4,000 recent tokens.");
+    }
     return yield* locks.withLock(
       input.threadId,
       Effect.scoped(
@@ -1619,6 +1633,19 @@ const make = Effect.gen(function* () {
           const resolved = yield* links
             .resolve(input.destination)
             .pipe(Effect.mapError((error) => refused(error.message)));
+          // Non-whole carries leave the native session on the source so the destination uses the chosen mode.
+          const skipNativeSession =
+            input.nativeSession === "skip" ||
+            (input.contextCarry !== undefined && input.contextCarry.mode !== "whole");
+          const forwardedContextCarry: OrchestrationV2ContextCarry | undefined =
+            resolved.capabilities.contextCarryMoves !== true
+              ? undefined
+              : input.contextCarry === undefined
+                ? { mode: "whole" }
+                : input.contextCarry.mode === "summary" &&
+                    resolved.capabilities.contextCarrySummary !== true
+                  ? { mode: "whole" }
+                  : input.contextCarry;
           // A destination without handoff blobs takes the conversation inline, under smaller caps.
           const inline = resolved.capabilities.threadHandoffWorkspace !== true;
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
@@ -1643,13 +1670,20 @@ const make = Effect.gen(function* () {
           if (stoppable || workspacePlan !== null) {
             // Confirm the destination would take it first, so a refused handoff stops nothing.
             const { history } = yield* describeHistory(historyMessages(projection), inline);
-            projectId = yield* destinationProject(input, projection.thread, history, here);
+            projectId = yield* destinationProject(
+              input,
+              projection.thread,
+              history,
+              here,
+              forwardedContextCarry,
+            );
             const { conversation, ...receiver } = receiverCall({
               destination: input.destination,
               here,
               projectId,
               thread: projection.thread,
               history,
+              ...(forwardedContextCarry !== undefined && { contextCarry: forwardedContextCarry }),
             });
             const acceptance = yield* peer
               .call({
@@ -1695,7 +1729,7 @@ const make = Effect.gen(function* () {
           // Chosen from the snapshot the archive is guarded by. A live process may still write
           // to the session, so the session goes only when none is running.
           let candidate =
-            workspacePlan === null || input.nativeSession === "skip" || !active
+            workspacePlan === null || skipNativeSession || !active
               ? null
               : nativeCandidate(projection, workspacePlan.nativeDrivers);
           let nativeSkipped: { readonly driver: string; readonly problem: string } | null = null;
@@ -1736,13 +1770,20 @@ const make = Effect.gen(function* () {
           const { json, history } = yield* describeHistory(messages, inline).pipe(
             Effect.mapError((error) => (stopped ? afterStop(error) : error)),
           );
-          projectId ??= yield* destinationProject(input, thread, history, here);
+          projectId ??= yield* destinationProject(
+            input,
+            thread,
+            history,
+            here,
+            forwardedContextCarry,
+          );
           const { conversation, ...receiver } = receiverCall({
             destination: input.destination,
             here,
             projectId,
             thread,
             history,
+            ...(forwardedContextCarry !== undefined && { contextCarry: forwardedContextCarry }),
           });
           // The messages and records travel as blobs, so their size never rides in a tool call.
           const packedRecords = inline
@@ -1940,6 +1981,9 @@ const make = Effect.gen(function* () {
     if (source.environmentId === (yield* environment.getEnvironmentId)) {
       return yield* refused("The source must be another environment.");
     }
+    if (input.contextCarry?.mode === "recent" && input.contextCarry.tokens < 4_000) {
+      return yield* refused("Carry at least 4,000 recent tokens.");
+    }
     if (input.history.messageCount > HISTORY_MAX_MESSAGES) return yield* refused(TOO_LARGE);
     const hash = yield* digest
       .digest(Digest.sha256, importIdentity(input, source))
@@ -1953,11 +1997,13 @@ const make = Effect.gen(function* () {
   ) {
     const { projectId, title, modelSelection } = input;
     const runtimeMode = "runtimeMode" in input ? input.runtimeMode : undefined;
+    const contextCarry = "contextCarry" in input ? input.contextCarry : undefined;
     const named = {
       projectId,
       title,
       ...(modelSelection !== undefined && { modelSelection }),
       ...(runtimeMode !== undefined && { runtimeMode }),
+      ...(contextCarry !== undefined && { contextCarry }),
     };
     if (!("messages" in input)) return { ...named, history: input.history };
     if (!hasValidTimestamps(input.messages)) {
@@ -2641,7 +2687,8 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const { projection } = yield* snapshotOf(threadId);
             if (projection.runs.length > 0) return "started" as const;
-            const thread = projection.thread;
+            const { pendingContextCarry: _clearedCarry, ...threadWithoutPendingCarry } =
+              projection.thread;
             const committed = yield* sink
               .write({
                 unlessNativeThreadOwned: providerThread,
@@ -2662,7 +2709,7 @@ const make = Effect.gen(function* () {
                     providerInstanceId: instance.instanceId,
                     occurredAt: now,
                     payload: {
-                      ...thread,
+                      ...threadWithoutPendingCarry,
                       providerInstanceId: instance.instanceId,
                       modelSelection: {
                         instanceId: instance.instanceId,
@@ -2718,6 +2765,9 @@ const make = Effect.gen(function* () {
       branchPullRequest: null,
       activeProviderThreadId: null,
       historyOrigin: "v1_import",
+      ...(conversation.contextCarry === undefined
+        ? {}
+        : { pendingContextCarry: conversation.contextCarry }),
       linkOrigin: origin,
       continuedFrom: { ...input.source, title: conversation.title, environmentLabel: origin.label },
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },

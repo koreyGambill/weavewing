@@ -380,6 +380,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                       ...(input.stopFirst === true ? { stopFirst: true } : {}),
                       ...(input.workspace === "skip" ? { workspace: "skip" as const } : {}),
                       ...(input.nativeSession === "skip" ? { nativeSession: "skip" as const } : {}),
+                      ...(input.contextCarry === undefined
+                        ? {}
+                        : { contextCarry: input.contextCarry }),
                     })
                     .pipe(
                       Effect.catchTags({

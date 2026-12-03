@@ -645,6 +645,20 @@ export function isIndefiniteThreadSnooze(until: string | DateTime.Utc | null | u
   );
 }
 
+/**
+ * What a provider switch, folder move, or machine move carries. `whole` resumes a native session
+ * when supported or sends every item (falling back to `messages` at turn start if anything cannot
+ * fit); `messages` keeps messages before tool output (the default when omitted on sends); `summary`
+ * and `recent` carry those forms.
+ */
+export const OrchestrationV2ContextCarry = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal("whole") }),
+  Schema.Struct({ mode: Schema.Literal("messages") }),
+  Schema.Struct({ mode: Schema.Literal("summary") }),
+  Schema.Struct({ mode: Schema.Literal("recent"), tokens: PositiveInt }),
+]);
+export type OrchestrationV2ContextCarry = typeof OrchestrationV2ContextCarry.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -670,6 +684,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
+  /** Carry choice from a machine move waiting for the first turn on this thread. */
+  pendingContextCarry: Schema.optionalKey(OrchestrationV2ContextCarry),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
@@ -953,19 +969,6 @@ export type OrchestrationV2ThreadLaunchRequestWorkspaceStrategy =
   typeof OrchestrationV2ThreadLaunchRequestWorkspaceStrategy.Type;
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
-
-/**
- * What a provider switch hands the new provider. `whole` sends every item and falls back to
- * `messages` at turn start if anything cannot fit; `messages` keeps messages before tool output
- * (the default when omitted); `summary` and `recent` carry those forms.
- */
-export const OrchestrationV2ContextCarry = Schema.Union([
-  Schema.Struct({ mode: Schema.Literal("whole") }),
-  Schema.Struct({ mode: Schema.Literal("messages") }),
-  Schema.Struct({ mode: Schema.Literal("summary") }),
-  Schema.Struct({ mode: Schema.Literal("recent"), tokens: PositiveInt }),
-]);
-export type OrchestrationV2ContextCarry = typeof OrchestrationV2ContextCarry.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
@@ -4575,6 +4578,12 @@ export const OrchestrationV2ThreadTransferCommand = Schema.Struct({
    * conversation text. Older servers ignore it.
    */
   nativeSession: Schema.optionalKey(Schema.Literal("skip")),
+  /**
+   * How much conversation context the destination carries. `whole` carries the native session when
+   * supported and files travel, else the full saved conversation as text. Other modes leave the
+   * native session on the source and apply on the destination's first turn. Older servers ignore it.
+   */
+  contextCarry: Schema.optionalKey(OrchestrationV2ContextCarry),
 });
 export type OrchestrationV2ThreadTransferCommand = typeof OrchestrationV2ThreadTransferCommand.Type;
 
@@ -4618,6 +4627,11 @@ export const ThreadHandoffLinkedConversation = Schema.Struct({
    * default and the link allow; without it the thread asks for approval.
    */
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  /**
+   * Carry choice for the destination's first turn when it does not resume a native session.
+   * Sent only when the destination advertises `contextCarryMoves`.
+   */
+  contextCarry: Schema.optionalKey(OrchestrationV2ContextCarry),
 });
 export type ThreadHandoffLinkedConversation = typeof ThreadHandoffLinkedConversation.Type;
 

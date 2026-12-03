@@ -19,6 +19,7 @@ import { Button } from "../../components/ui/Button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -142,9 +143,11 @@ export function ThreadGuestPendingMessage(props: {
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
-    const { contextCarry } = getComposerDraftSnapshot(
-      scopedThreadKey(threadRef.environmentId, threadRef.threadId),
-    );
+    const contextCarry =
+      getComposerDraftSnapshot(scopedThreadKey(threadRef.environmentId, threadRef.threadId))
+        .contextCarry ??
+      appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection.thread
+        .pendingContextCarry;
     const result = await resolveGuestMessage({
       environmentId: threadRef.environmentId,
       input: {

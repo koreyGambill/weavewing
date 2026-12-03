@@ -29,39 +29,141 @@ export type HandoffTimelineRun = Pick<
 
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
+export interface PendingHandoffOptions {
+  readonly contextCarryMoves?: boolean;
+  readonly projectWorkspaceRoot?: string | null;
+}
+
 export function resolvePendingHandoff(
-  projection: Pick<ThreadStructure, "runs" | "messages" | "visibleTurnItems"> | null | undefined,
+  projection:
+    | (Pick<ThreadStructure, "runs" | "messages" | "visibleTurnItems"> &
+        Partial<
+          Pick<
+            ThreadStructure,
+            "thread" | "providerThreads" | "providerSessions" | "checkpointScopes"
+          >
+        >)
+    | null
+    | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
+  options?: PendingHandoffOptions,
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
-  if (!projection?.visibleTurnItems.length) return null;
+  if (!projection?.visibleTurnItems.length || selection == null) return null;
   // Queued runs execute in delivery order before the next send, so the last queued run that picks
   // a model is the source; runs that follow the current conversation inherit whatever ran before
   // them. Otherwise the latest started run (or starting handoff run) is the source.
-  const lastQueued = queuedRunsInDeliveryOrder(projection).findLast(
+  const queuedRuns = queuedRunsInDeliveryOrder(projection);
+  const lastQueued = queuedRuns.findLast(
     (run) =>
       !followsCurrentConversation(
         projection.messages.find((candidate) => candidate.id === run.userMessageId),
       ),
   );
-  const from =
-    lastQueued?.modelSelection ??
-    projection.runs.findLast(
+  const lastStartedRun = projection.runs.findLast(
+    (run) =>
+      run.status !== "rolled_back" &&
+      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+  );
+  const from = lastQueued?.modelSelection ?? lastStartedRun?.modelSelection;
+  if (from !== undefined) {
+    const source = providers.find((provider) => provider.instanceId === from.instanceId);
+    const target = providers.find((provider) => provider.instanceId === selection.instanceId);
+    const needsHandoff =
+      from.instanceId !== selection.instanceId &&
+      (source?.continuation?.groupKey === undefined ||
+        source.driver !== target?.driver ||
+        source.continuation.groupKey !== target.continuation?.groupKey);
+    if (needsHandoff) return { from: [from], to: selection };
+  }
+  if (options?.contextCarryMoves !== true) return null;
+  const targetCwd = projection.thread?.worktreePath ?? options.projectWorkspaceRoot ?? null;
+  if (from !== undefined && targetCwd !== null && queuedRuns.length === 0) {
+    const activeProviderThreadId =
+      lastStartedRun?.providerThreadId ?? projection.thread?.activeProviderThreadId ?? null;
+    const activeProviderThread =
+      activeProviderThreadId === null
+        ? undefined
+        : projection.providerThreads?.find((candidate) => candidate.id === activeProviderThreadId);
+    const activeConversationCwd =
+      activeProviderThreadId === null
+        ? undefined
+        : (projection.checkpointScopes?.findLast(
+            (scope) =>
+              scope.kind === "root_run" && scope.providerThreadId === activeProviderThreadId,
+          )?.cwd ??
+          projection.providerSessions?.find(
+            (session) => session.id === activeProviderThread?.providerSessionId,
+          )?.cwd);
+    if (activeConversationCwd !== undefined && activeConversationCwd !== targetCwd) {
+      return { from: [from], to: selection };
+    }
+  }
+  if (projection.thread?.historyOrigin === "v1_import") {
+    const hasRun = projection.runs.some(
       (run) =>
         run.status !== "rolled_back" &&
-        (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-    )?.modelSelection;
-  if (from === undefined || selection == null) return null;
-  const source = providers.find((provider) => provider.instanceId === from.instanceId);
-  const target = providers.find((provider) => provider.instanceId === selection.instanceId);
-  const needsHandoff =
-    from.instanceId !== selection.instanceId &&
-    (source?.continuation?.groupKey === undefined ||
-      source.driver !== target?.driver ||
-      source.continuation.groupKey !== target.continuation?.groupKey);
-  return needsHandoff ? { from: [from], to: selection } : null;
+        (run.status === "completed" ||
+          run.status === "running" ||
+          run.status === "queued" ||
+          run.startedAt !== null ||
+          (run.status === "starting" && run.contextHandoffId !== null)),
+    );
+    if (!hasRun) {
+      const activeProviderThread =
+        projection.thread.activeProviderThreadId === null
+          ? undefined
+          : projection.providerThreads?.find(
+              (candidate) => candidate.id === projection.thread!.activeProviderThreadId,
+            );
+      const sourceProvider =
+        activeProviderThread === undefined
+          ? undefined
+          : providers.find(
+              (provider) => provider.instanceId === activeProviderThread.providerInstanceId,
+            );
+      const targetProvider = providers.find(
+        (provider) => provider.instanceId === selection.instanceId,
+      );
+      const reusesImportedSession =
+        activeProviderThread !== undefined &&
+        (activeProviderThread.providerInstanceId === selection.instanceId ||
+          (sourceProvider?.continuation?.groupKey !== undefined &&
+            sourceProvider.driver === targetProvider?.driver &&
+            sourceProvider.continuation.groupKey === targetProvider?.continuation?.groupKey));
+      const holdsImportedHistory =
+        reusesImportedSession &&
+        activeProviderThread.nativeThreadRef != null &&
+        (activeProviderThread.driver === "acpRegistry" ||
+          activeProviderThread.nativeMetadata?.importedHistory === true);
+      if (!holdsImportedHistory) {
+        return { from: [], to: selection };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The carry shown and sent for a pending handoff: the draft's explicit choice, else the thread's
+ * pending carry from a machine move, degrading `summary` to `whole` when the server does not
+ * advertise `contextCarrySummary`. Returns undefined when nothing is pending.
+ */
+export function resolvePendingContextCarry(input: {
+  readonly pendingHandoff: HandoffEndpoints | null;
+  readonly draftCarry: OrchestrationV2ContextCarry | undefined;
+  readonly threadPendingCarry: OrchestrationV2ContextCarry | undefined;
+  readonly summaryAvailable: boolean;
+}): OrchestrationV2ContextCarry | undefined {
+  if (input.pendingHandoff === null) return undefined;
+  const chosen = input.draftCarry ?? input.threadPendingCarry;
+  if (chosen === undefined) return undefined;
+  if (chosen.mode === "summary" && !input.summaryAvailable) {
+    return { mode: "whole" };
+  }
+  return chosen;
 }
 
 export interface PendingHandoffRevealState {

@@ -15,6 +15,7 @@ import {
   OrchestratorMcpFailure,
   RunId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ContextCarry,
   type OrchestrationV2ServerCommand,
   ProjectId,
   ProviderDriverKind,
@@ -1134,6 +1135,7 @@ const laptopHandoff = (
           readonly workspace?: "skip";
           readonly stopFirst?: true;
           readonly nativeSession?: "skip";
+          readonly contextCarry?: OrchestrationV2ContextCarry;
         } = {},
       ) =>
         Context.get(context, ThreadHandoff.ThreadHandoff).move({
@@ -3224,6 +3226,146 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       assert.isTrue(moved.continuation!.sourceArchived);
       assert.isFalse(yield* fileSystem.exists(path.join(machines.boxProviders.claude, "projects")));
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "carries contextCarry across machine moves, skipping native session on non-whole and clearing pendingContextCarry on native restore",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+
+        const runCase = (input: {
+          readonly capabilities: Partial<ExecutionEnvironmentDescriptor["capabilities"]>;
+          readonly request: {
+            readonly nativeSession?: "skip";
+            readonly contextCarry?: OrchestrationV2ContextCarry;
+          };
+        }) =>
+          Effect.gen(function* () {
+            const machines = yield* makeMachines;
+            const launches: Array<{ branch: string; worktreePath: string }> = [];
+            const destination = descriptorOf("box", "Box", input.capabilities);
+            const { peer, box } = yield* serveBox(machines, destination, launches);
+            yield* write(
+              path.join(
+                machines.laptopProviders.claude,
+                "projects",
+                claudeFolder(machines.laptopRepo),
+                `${claudeSessionId}.jsonl`,
+              ),
+              claudeTranscript(claudeSessionId, machines.laptopRepo),
+            );
+            const dispatched: Array<OrchestrationV2ServerCommand> = [];
+            const laptopSide = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+              session: {
+                instanceId: claudeInstance,
+                nativeId: claudeSessionId,
+                model: "claude-opus-5-5",
+              },
+            });
+            const moved = yield* laptopSide.move(input.request);
+            const projection = yield* Context.get(
+              box,
+              ProjectionStore.ProjectionStoreV2,
+            ).getThreadProjection(moved.targetThreadId);
+            const nativeInstalled = yield* fileSystem.exists(
+              path.join(machines.boxProviders.claude, "projects"),
+            );
+            return { moved, projection, nativeInstalled };
+          }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+
+        const fullCaps = {
+          threadHandoffWorkspace: true,
+          threadHandoffNativeSessions: nativeDrivers,
+          contextCarryMoves: true,
+          contextCarrySummary: true,
+        };
+
+        // Non-whole mode skips native session transfer and persists pendingContextCarry.
+        const messagesMove = yield* runCase({
+          capabilities: fullCaps,
+          request: { contextCarry: { mode: "messages" } },
+        });
+        assert.notProperty(messagesMove.moved.continuation!, "nativeSession");
+        assert.isFalse(messagesMove.nativeInstalled);
+        assert.deepStrictEqual(messagesMove.projection.thread.pendingContextCarry, {
+          mode: "messages",
+        });
+
+        // Summary mode persists pendingContextCarry when peer advertises contextCarrySummary.
+        const summaryMove = yield* runCase({
+          capabilities: fullCaps,
+          request: { contextCarry: { mode: "summary" } },
+        });
+        assert.notProperty(summaryMove.moved.continuation!, "nativeSession");
+        assert.isFalse(summaryMove.nativeInstalled);
+        assert.deepStrictEqual(summaryMove.projection.thread.pendingContextCarry, {
+          mode: "summary",
+        });
+
+        // Whole mode restores native session and clears pendingContextCarry once bound.
+        const wholeNative = yield* runCase({
+          capabilities: fullCaps,
+          request: { contextCarry: { mode: "whole" } },
+        });
+        assert.deepStrictEqual(wholeNative.moved.continuation!.nativeSession, {
+          driver: "claudeAgent",
+        });
+        assert.isTrue(wholeNative.nativeInstalled);
+        assert.isUndefined(wholeNative.projection.thread.pendingContextCarry);
+
+        // Whole mode with nativeSession: "skip" keeps pendingContextCarry: { mode: "whole" }.
+        const wholeTextOnly = yield* runCase({
+          capabilities: fullCaps,
+          request: { contextCarry: { mode: "whole" }, nativeSession: "skip" },
+        });
+        assert.notProperty(wholeTextOnly.moved.continuation!, "nativeSession");
+        assert.isFalse(wholeTextOnly.nativeInstalled);
+        assert.deepStrictEqual(wholeTextOnly.projection.thread.pendingContextCarry, {
+          mode: "whole",
+        });
+
+        // Peer with contextCarryMoves but without contextCarrySummary degrades summary to whole
+        // while still skipping native session transfer.
+        const noSummaryPeer = yield* runCase({
+          capabilities: {
+            threadHandoffWorkspace: true,
+            threadHandoffNativeSessions: nativeDrivers,
+            contextCarryMoves: true,
+          },
+          request: { contextCarry: { mode: "summary" } },
+        });
+        assert.isFalse(noSummaryPeer.nativeInstalled);
+        assert.deepStrictEqual(noSummaryPeer.projection.thread.pendingContextCarry, {
+          mode: "whole",
+        });
+
+        // Older peer without contextCarryMoves omits contextCarry on the wire while still skipping
+        // native session transfer.
+        const olderPeer = yield* runCase({
+          capabilities: {
+            threadHandoffWorkspace: true,
+            threadHandoffNativeSessions: nativeDrivers,
+          },
+          request: { contextCarry: { mode: "recent", tokens: 64_000 } },
+        });
+        assert.isFalse(olderPeer.nativeInstalled);
+        assert.isUndefined(olderPeer.projection.thread.pendingContextCarry);
+
+        // Rejects recent below 4,000 tokens before talking to the peer.
+        yield* Effect.gen(function* () {
+          const machines = yield* makeMachines;
+          const launches: Array<{ branch: string; worktreePath: string }> = [];
+          const { peer } = yield* serveBox(machines, workspaceCapable, launches);
+          const laptopSide = yield* laptopHandoff(machines, peer, "full-access", []);
+          const rejected = yield* laptopSide
+            .move({ contextCarry: { mode: "recent", tokens: 1_000 } })
+            .pipe(Effect.flip);
+          assert.strictEqual(rejected._tag, "OrchestratorMcpFailure");
+          assert.include(rejected.message, "4,000");
+        }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+      }),
   );
 
   it.effect("refuses records whose question ids the next question asked here would repeat", () =>
