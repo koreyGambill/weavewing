@@ -46,6 +46,7 @@ import {
   awaitPendingRuntimeModeApply,
   pendingRuntimeModeBannerItem,
   readRuntimeModeChange,
+  releaseRuntimeModeChange,
   useApplyThreadRuntimeMode,
 } from "./ComposerRuntimeModeChange";
 
@@ -186,6 +187,14 @@ it("keeps a newer pick when Apply finishes before Send checks in-flight Applies,
   mocks.liveRuntimeMode = "approval-required";
   mocks.liveSequence = 12;
   expect(readRuntimeModeChange(target, "full-access")).toBeUndefined();
+
+  // Replaying an older receipt (sequence 13) must not overwrite a newer committed receipt (14).
+  mocks.liveRuntimeMode = "approval-required";
+  mocks.liveSequence = 13;
+  releaseRuntimeModeChange(target, "full-access", 14);
+  releaseRuntimeModeChange(target, "approval-required", 13);
+  useComposerDraftStore.getState().setRuntimeMode(target, "approval-required");
+  expect(readRuntimeModeChange(target, "approval-required")).toBe("approval-required");
 
   mocks.liveRuntimeMode = null;
   mocks.liveSequence = null;

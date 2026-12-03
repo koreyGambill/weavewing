@@ -129,10 +129,17 @@ export function releaseRuntimeModeChange(
 ) {
   if (typeof target !== "string") {
     const key = scopedThreadKey(target);
-    lastCommittedByThreadKey.set(key, {
-      mode: runtimeMode,
-      sequence,
-    });
+    const existing = lastCommittedByThreadKey.get(key);
+    // Keep the higher-sequence receipt so a replayed older reply cannot overwrite a newer commit.
+    if (
+      existing?.sequence === undefined ||
+      (sequence !== undefined && sequence > existing.sequence)
+    ) {
+      lastCommittedByThreadKey.set(key, {
+        mode: runtimeMode,
+        sequence,
+      });
+    }
   }
   const store = useComposerDraftStore.getState();
   if (store.getComposerDraft(target)?.runtimeMode === runtimeMode) {

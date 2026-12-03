@@ -56,6 +56,7 @@ import {
   awaitPendingThreadRuntimeModeApply,
   isApplyingThreadRuntimeMode,
   pendingThreadRuntimeMode,
+  recordCommittedThreadRuntimeMode,
   resolveCommittedThreadRuntimeMode,
 } from "./thread-runtime-mode";
 import { getComposerDraftSnapshot, updateComposerDraftSettings } from "./use-composer-drafts";
@@ -141,6 +142,20 @@ it("waits for an in-flight Apply before resolving Send, preserving newer picks a
   state.liveRuntimeMode = "approval-required";
   state.liveSequence = 11;
   expect(resolveCommittedThreadRuntimeMode(ref, "full-access")).toBe("approval-required");
+
+  // Replaying an older receipt (sequence 10) must not overwrite a newer committed receipt (11).
+  state.liveRuntimeMode = "approval-required";
+  state.liveSequence = 10;
+  recordCommittedThreadRuntimeMode(ref, "full-access", 11);
+  recordCommittedThreadRuntimeMode(ref, "approval-required", 10);
+  expect(resolveCommittedThreadRuntimeMode(ref, "approval-required")).toBe("full-access");
+  expect(
+    pendingThreadRuntimeMode(
+      "approval-required",
+      resolveCommittedThreadRuntimeMode(ref, "approval-required"),
+    ),
+  ).toBe("approval-required");
+
   state.liveRuntimeMode = null;
   state.liveSequence = null;
 });

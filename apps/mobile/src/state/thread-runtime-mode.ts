@@ -83,6 +83,14 @@ export function recordCommittedThreadRuntimeMode(
   sequence?: number,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  const existing = lastCommittedByThreadKey.get(threadKey);
+  // Keep the higher-sequence receipt so a replayed older reply cannot overwrite a newer commit.
+  if (
+    existing?.sequence !== undefined &&
+    (sequence === undefined || sequence <= existing.sequence)
+  ) {
+    return;
+  }
   lastCommittedByThreadKey.set(threadKey, {
     mode: runtimeMode,
     sequence,
