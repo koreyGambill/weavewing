@@ -11,7 +11,6 @@ import {
   type ScopedThreadRef,
   NodeId,
   ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
