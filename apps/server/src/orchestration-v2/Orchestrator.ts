@@ -3540,6 +3540,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
       }));
+      const summarizingHandoff =
+        activeHandoff !== null &&
+        activeHandoff.history?.carry?.mode === "summary" &&
+        !isCompactionCommandMessage(queuedMessage) &&
+        parseGoalCommand(queuedMessage) === null;
       const handoffTurnItem: OrchestrationV2TurnItem | null =
         activeHandoff === null
           ? null
@@ -3556,10 +3561,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               nativeItemRef: null,
               parentItemId: null,
               ordinal: ordinal * 100 - 1,
-              status: "completed",
+              status: summarizingHandoff ? "running" : "completed",
               title: handoff === null ? "Imported context" : "Provider handoff",
               startedAt: now,
-              completedAt: now,
+              completedAt: summarizingHandoff ? null : now,
               updatedAt: now,
               type: "handoff",
               contextHandoffId: activeHandoff.id,
@@ -8317,14 +8322,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    if (command.contextCarry?.mode === "summary") {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause:
-          "This server can't carry a summary to another provider yet. Choose another way to carry the conversation.",
-      });
-    }
     // Below this, the handoff's own description of what it left out can outgrow the stretch.
     if (command.contextCarry?.mode === "recent" && command.contextCarry.tokens < 4_000) {
       return yield* new OrchestratorDispatchError({
@@ -10809,6 +10806,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ]),
       ).values(),
     );
+    const summarizingHandoff =
+      activeHandoff !== null &&
+      activeHandoff.history?.carry?.mode === "summary" &&
+      !isCompactionCommandMessage(command) &&
+      parseGoalCommand(command) === null;
     const handoffTurnItem: OrchestrationV2TurnItem | null =
       activeHandoff === null
         ? null
@@ -10825,7 +10827,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             nativeItemRef: null,
             parentItemId: null,
             ordinal: ordinal * 100 - 1,
-            status: "completed",
+            status: summarizingHandoff ? "running" : "completed",
             title:
               portableForkHandoff !== null
                 ? "Fork context"
@@ -10833,7 +10835,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ? "Provider handoff"
                   : "Merge-back context",
             startedAt: now,
-            completedAt: now,
+            completedAt: summarizingHandoff ? null : now,
             updatedAt: now,
             type: "handoff",
             contextHandoffId: activeHandoff.id,
@@ -15238,6 +15240,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "subagent",
           "assistant_message",
           "reasoning",
+          "handoff",
         ],
         turnItemStatuses: ["pending", "running", "waiting"],
         // Stop reads root nodes and ends open ones; a settled leaf has nothing left to end.
@@ -15471,6 +15474,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             status: "interrupted",
             title: "Workspace preparation interrupted",
             output: command.reason ?? "Interrupted before provider start",
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      for (const handoffItem of projection.turnItems) {
+        if (
+          handoffItem.runId !== run.id ||
+          handoffItem.type !== "handoff" ||
+          handoffItem.status !== "running"
+        ) {
+          continue;
+        }
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          nodeId: rootNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...handoffItem,
+            status: "failed",
             completedAt: now,
             updatedAt: now,
           },

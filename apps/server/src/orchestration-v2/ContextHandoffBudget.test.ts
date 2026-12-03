@@ -35,7 +35,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
-import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
+import { deliverContextHandoffs, deliveredItemIds } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -1137,6 +1137,139 @@ describe("handoff delivery", () => {
       assert.equal(result._tag, "Failure");
       assert.equal(calls, 0);
     }),
+  );
+
+  it.effect.each([
+    { native: true, label: "injected" },
+    { native: false, label: "inline" },
+  ])("delivers a generated summary $label and reports concise carry metrics", ({ native }) =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const sample = longThread.slice(0, 6);
+      const prepared = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId: RunId.make("run:target"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 2 },
+        strategy: "full_thread_summary",
+        items: sample,
+        carry: { mode: "summary" },
+        createdAt: now,
+      });
+      const persisted: Array<OrchestrationV2ContextHandoff> = [];
+      const reported: Array<OrchestrationV2HandoffCarry> = [];
+      const injected: Array<ProviderAdapter.ProviderAdapterV2HistoricalContext> = [];
+      const summaryMarkdown = "## Summary\n\n- Keep retry logic in the controller.";
+      const delivery = yield* deliverContextHandoffs({
+        handoffs: [prepared],
+        providerThread,
+        budget: 64_000,
+        readSources: (sources) =>
+          ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
+        alreadyDeliveredItemIds: new Set(),
+        carry: { mode: "summary" },
+        summarize: () => Effect.succeed(summaryMarkdown),
+        ...(native
+          ? {
+              inject: (history) =>
+                Effect.sync(() => {
+                  injected.push(history);
+                  return true;
+                }),
+            }
+          : {}),
+        persist: (value) =>
+          Effect.sync(() => {
+            persisted.push(value);
+          }),
+        reportCarry: (_handoff, carry) =>
+          Effect.sync(() => {
+            reported.push(carry);
+          }),
+      });
+      yield* delivery.delivered;
+      if (native) {
+        assert.equal(delivery.context, "");
+        assert.lengthOf(injected, 1);
+        assert.deepEqual(injected[0]!.messages, []);
+        assert.include(injected[0]!.context, summaryMarkdown);
+        assert.include(injected[0]!.context, "t3_thread_read");
+      } else {
+        assert.include(delivery.context, summaryMarkdown);
+        assert.include(delivery.context, "t3_thread_read");
+        assert.notInclude(delivery.context, "ASK-0 ");
+      }
+      assert.lengthOf(reported, 1);
+      assert.deepEqual(reported[0], {
+        mode: "summary",
+        coveredItems: 6,
+        estimatedTokens: reported[0]!.estimatedTokens,
+      });
+      assert.isAbove(reported[0]!.estimatedTokens ?? 0, 0);
+      assert.isUndefined(reported[0]!.fellBack);
+      const settled = persisted.at(-1)!;
+      assert.equal(settled.delivery?.status, native ? "injected" : "inline");
+      assert.include(settled.summaryText, summaryMarkdown);
+      assert.deepEqual(deliveredItemIds(settled), []);
+      assert.lengthOf(settled.delivery?.omittedItemIds ?? [], 6);
+    }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect.each([
+    { label: "summarizer returns null", summary: null, budget: 64_000 },
+    { label: "summarizer returns empty text", summary: "   ", budget: 64_000 },
+    { label: "summary exceeds the budget", summary: "s".repeat(40_000), budget: 4_000 },
+  ])("falls back to messages first when $label", ({ summary, budget }) =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const sample = longThread.slice(0, 12);
+      const prepared = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId: RunId.make("run:target"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 4 },
+        strategy: "full_thread_summary",
+        items: sample,
+        carry: { mode: "summary" },
+        createdAt: now,
+      });
+      const reported: Array<OrchestrationV2HandoffCarry> = [];
+      const delivery = yield* deliverContextHandoffs({
+        handoffs: [prepared],
+        providerThread: { ...providerThread, nativeThreadRef: null },
+        budget,
+        readSources: (sources) =>
+          ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
+        alreadyDeliveredItemIds: new Set(),
+        carry: { mode: "summary" },
+        summarize: () => Effect.succeed(summary),
+        persist: () => Effect.void,
+        reportCarry: (_handoff, carry) =>
+          Effect.sync(() => {
+            reported.push(carry);
+          }),
+      });
+      yield* delivery.delivered;
+      assert.include(delivery.context, "ASK-0 ");
+      assert.include(delivery.context, "ANSWER-3 ");
+      assert.lengthOf(reported, 1);
+      assert.deepInclude(reported[0], {
+        mode: "summary",
+        coveredItems: 12,
+        fellBack: true,
+      });
+      assert.isDefined(reported[0]!.omittedItems);
+      assert.isDefined(reported[0]!.omittedToolItems);
+      assert.isAbove(reported[0]!.estimatedTokens ?? 0, 0);
+    }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );
 });
 

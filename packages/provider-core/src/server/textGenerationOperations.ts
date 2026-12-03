@@ -211,7 +211,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         operation: "generateMessageSummary",
         cwd: input.cwd,
         modelSelection: input.modelSelection,
-        maxOutputTokens: 1000,
+        maxOutputTokens: input.purpose === "handoff" ? 4_000 : 1_000,
         ...(input.onCost === undefined ? {} : { onCost: input.onCost }),
         ...buildMessageSummaryPrompt(input),
       });

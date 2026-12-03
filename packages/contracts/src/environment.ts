@@ -252,9 +252,11 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   freshContext: Schema.optionalKey(Schema.Boolean),
   /**
    * Server honors `contextCarry` whole, messages and recent on sends; older servers ignore it and
-   * carry messages first. Summary needs its own capability.
+   * carry messages first.
    */
   contextCarry: Schema.optionalKey(Schema.Boolean),
+  /** Server honors `contextCarry` `{ mode: "summary" }` on provider-switch sends. */
+  contextCarrySummary: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
   /** Server answers notifications.* and agents can call `t3_notify`. */

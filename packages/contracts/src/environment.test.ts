@@ -50,4 +50,14 @@ describe("ExecutionEnvironmentDescriptor", () => {
       ).toBeUndefined();
     }
   });
+
+  it("decodes contextCarrySummary when present and omits it for older servers", () => {
+    expect(decodeDescriptor(descriptor).capabilities.contextCarrySummary).toBeUndefined();
+    expect(
+      decodeDescriptor({
+        ...descriptor,
+        capabilities: { ...descriptor.capabilities, contextCarry: true, contextCarrySummary: true },
+      }).capabilities.contextCarrySummary,
+    ).toBe(true);
+  });
 });

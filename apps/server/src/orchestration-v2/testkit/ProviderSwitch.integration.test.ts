@@ -27,6 +27,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ScheduledTaskId,
+  TextGenerationError,
   ThreadId,
   type ThreadToolOverrides,
   TurnItemId,
@@ -67,6 +68,7 @@ import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
 import { projectThreadProjectionForWire } from "../WireProjection.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
 import * as ProjectionReplay from "./ProjectionReplay.ts";
@@ -1042,6 +1044,12 @@ describe("context carry on a provider switch", () => {
     readonly queueFirstSwitch?: boolean;
     /** The provider the sends after the first one pick; the new one by default. */
     readonly laterSendsTo?: ModelSelection;
+    readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
+    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly interruptWhileSummarizing?: {
+      readonly started: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    };
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -1136,12 +1144,29 @@ describe("context carry on a provider switch", () => {
         yield* settle;
         yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
       }
+      if (input.interruptWhileSummarizing !== undefined) {
+        yield* Deferred.await(input.interruptWhileSummarizing.started);
+        const duringSummary = yield* orchestrator.getThreadProjection(carryThreadId);
+        const switchRun = latestRunOf(duringSummary);
+        const runningHandoff = duringSummary.turnItems.find(
+          (item) => item.type === "handoff" && item.runId === switchRun.id,
+        );
+        assert.equal(runningHandoff?.status, "running");
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("context-carry:interrupt-summary"),
+          threadId: carryThreadId,
+          runId: switchRun.id,
+        });
+        yield* Deferred.succeed(input.interruptWhileSummarizing.release, undefined);
+      }
       yield* settle;
       for (const [index, carry] of laterSwitches.entries()) {
         yield* dispatch(`Switch ${index + 2}`, input.laterSendsTo ?? CODEX_MODEL_SELECTION, carry);
         yield* settle;
       }
       return {
+        cwd,
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1160,6 +1185,12 @@ describe("context carry on a provider switch", () => {
             },
           },
           layerRegistry,
+          {
+            ...(input.textGenerationLayer === undefined
+              ? {}
+              : { textGenerationLayer: input.textGenerationLayer }),
+            ...(input.serverSettings === undefined ? {} : { serverSettings: input.serverSettings }),
+          },
         ),
       ),
     );
@@ -1339,23 +1370,237 @@ describe("context carry on a provider switch", () => {
     }),
   );
 
-  it.live.each([
-    { label: "a summary", carry: { mode: "summary" }, reason: "summary" },
-    {
-      label: "a recent stretch under 4k tokens",
-      carry: { mode: "recent", tokens: 1_000 },
-      reason: "4,000",
-    },
-  ] as const)("rejects $label at the command", ({ label, carry, reason }) =>
+  it.live("rejects a recent stretch under 4k tokens at the command", () =>
     Effect.gen(function* () {
       const error = yield* runCarry({
-        name: `rejected-${label}`,
+        name: "rejected-recent-under-4k",
         codexWindow: 1_000_000,
-        sends: [carry],
+        sends: [{ mode: "recent", tokens: 1_000 }],
       }).pipe(Effect.flip);
       assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
       assert.equal(error.commandId, CommandId.make("context-carry:Switch 1"));
-      assert.include(String(error.cause), reason);
+      assert.include(String(error.cause), "4,000");
+    }),
+  );
+
+  it.live.each([
+    { label: "sent directly", queued: false },
+    { label: "queued behind a run", queued: true },
+  ])("summarizes a full-thread switch natively when available ($label)", ({ queued }) =>
+    Effect.gen(function* () {
+      const nativeCalls = yield* Ref.make<
+        ReadonlyArray<{
+          readonly cwd: string;
+          readonly sourceDriver: ProviderDriverKind;
+          readonly nativeSessionId: string;
+          readonly nativeTurnId: string;
+          readonly modelSelection: ModelSelection;
+        }>
+      >([]);
+      const portableCalls = yield* Ref.make(0);
+      const summaryMarkdown =
+        "## Handoff Summary\n\n- Goal: preserve carry semantics across switches.";
+      const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+        generateNativeHandoffSummary: (input) =>
+          Ref.update(nativeCalls, (calls) => [...calls, input]).pipe(
+            Effect.as({ summary: summaryMarkdown }),
+          ),
+        generateMessageSummary: () =>
+          Ref.update(portableCalls, (count) => count + 1).pipe(
+            Effect.as({ summary: "portable should not run" }),
+          ),
+      });
+      const result = yield* runCarry({
+        name: `summary-native${queued ? "-queued" : ""}`,
+        codexWindow: 128_000,
+        sends: [{ mode: "summary" }],
+        queueFirstSwitch: queued,
+        textGenerationLayer,
+      });
+      const switched = latestRunOf(result.projection);
+      assert.equal(switched.status, "completed");
+      assert.lengthOf(result.codexTurns, 1);
+      const text = result.codexTurns[0]!.text;
+      assert.include(text, summaryMarkdown);
+      assert.include(text, "t3_thread_read");
+      assert.include(text, "Switch 1");
+      assert.notInclude(text, "ANSWER-1 ");
+
+      const calls = yield* Ref.get(nativeCalls);
+      assert.lengthOf(calls, 1);
+      assert.equal(calls[0]!.cwd, result.cwd);
+      assert.equal(calls[0]!.sourceDriver, CLAUDE_DRIVER);
+      assert.deepEqual(calls[0]!.modelSelection, CLAUDE_MODEL_SELECTION);
+      assert.equal(yield* Ref.get(portableCalls), 0);
+
+      const { record, carry } = handoffOf(result.projection);
+      const row = result.projection.turnItems.find(
+        (item) =>
+          item.type === "handoff" &&
+          item.contextHandoffId === record.id &&
+          item.runId === switched.id,
+      );
+      assert.equal(row?.status, "completed");
+      assert.deepEqual(carry, {
+        mode: "summary",
+        coveredItems: 12,
+        estimatedTokens: carry!.estimatedTokens,
+      });
+      assert.isAbove(carry!.estimatedTokens ?? 0, 0);
+      assert.isUndefined(carry!.fellBack);
+      assert.include(record.summaryText, summaryMarkdown);
+      assert.deepEqual(deliveredItemIds(record), []);
+    }),
+  );
+
+  it.live(
+    "uses portable transcript summary with >12k input when native summary fails and on delta switches",
+    () =>
+      Effect.gen(function* () {
+        const writerSelection: ModelSelection = {
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          model: "claude-haiku-4-5",
+        };
+        const nativeAttempts = yield* Ref.make(0);
+        const portableInputs = yield* Ref.make<
+          ReadonlyArray<{
+            readonly message: string;
+            readonly purpose?: "handoff";
+            readonly modelSelection: ModelSelection;
+          }>
+        >([]);
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateNativeHandoffSummary: () =>
+            Ref.update(nativeAttempts, (count) => count + 1).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateNativeHandoffSummary",
+                    detail: "native fork unsupported",
+                  }),
+                ),
+              ),
+            ),
+          generateMessageSummary: (input) =>
+            Ref.update(portableInputs, (inputs) => [
+              ...inputs,
+              {
+                message: input.message,
+                ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+                modelSelection: input.modelSelection,
+              },
+            ]).pipe(Effect.as({ summary: `## Portable Summary (${input.message.length} chars)` })),
+        });
+        const result = yield* runCarry({
+          name: "summary-portable-and-delta",
+          codexWindow: 128_000,
+          // First switch: full-thread to Codex (native fails -> portable). Second: delta back to Claude.
+          sends: [{ mode: "summary" }, { mode: "summary" }],
+          laterSendsTo: CLAUDE_MODEL_SELECTION,
+          textGenerationLayer,
+          serverSettings: { textGenerationModelSelection: writerSelection },
+        });
+        assert.equal(latestRunOf(result.projection).status, "completed");
+        // Native is attempted only for the first (full-thread) switch, never for the delta switch.
+        assert.equal(yield* Ref.get(nativeAttempts), 1);
+        const inputs = yield* Ref.get(portableInputs);
+        assert.lengthOf(inputs, 2);
+        // Full-thread portable input must not be truncated to 12,000 chars (~54k chars of history).
+        assert.isAbove(inputs[0]!.message.length, 40_000);
+        assert.include(inputs[0]!.message, "Request 1");
+        assert.include(inputs[0]!.message, "ANSWER-6 ");
+        assert.equal(inputs[0]!.purpose, "handoff");
+        assert.deepInclude(inputs[0]!.modelSelection, writerSelection);
+        // Delta switch summarizes only the delta since Claude last participated.
+        assert.equal(inputs[1]!.purpose, "handoff");
+        assert.include(inputs[1]!.message, "Switch 1");
+        assert.deepInclude(inputs[1]!.modelSelection, writerSelection);
+
+        assert.include(result.codexTurns[0]!.text, "## Portable Summary (");
+        assert.include(result.claudeTurnsAfterFirst[0]!.text, "## Portable Summary (");
+      }),
+  );
+
+  it.live.each([
+    { label: "summary generation fails", summary: null },
+    { label: "summary returns empty text", summary: "   " },
+  ])("falls back to messages first and marks fellBack when $label", ({ label, summary }) =>
+    Effect.gen(function* () {
+      const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+        generateNativeHandoffSummary: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateNativeHandoffSummary",
+              detail: "native fork unsupported",
+            }),
+          ),
+        generateMessageSummary: () =>
+          summary === null
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation: "generateMessageSummary",
+                  detail: "summarizer offline",
+                }),
+              )
+            : Effect.succeed({ summary }),
+      });
+      const result = yield* runCarry({
+        name: `summary-fallback-${label.replaceAll(" ", "-")}`,
+        codexWindow: 32_000,
+        sends: [{ mode: "summary" }],
+        textGenerationLayer,
+      });
+      const switched = latestRunOf(result.projection);
+      assert.equal(switched.status, "completed");
+      assert.lengthOf(result.codexTurns, 1);
+      const text = result.codexTurns[0]!.text;
+      for (const kept of ["Context handoff", "Request 1\n", "ANSWER-6 ", "Switch 1"]) {
+        assert.include(text, kept);
+      }
+      const { record, carry } = handoffOf(result.projection);
+      const row = result.projection.turnItems.find(
+        (item) =>
+          item.type === "handoff" &&
+          item.contextHandoffId === record.id &&
+          item.runId === switched.id,
+      );
+      assert.equal(row?.status, "completed");
+      assert.deepInclude(carry, { mode: "summary", coveredItems: 12, fellBack: true });
+      assert.isAbove(carry?.omittedItems ?? 0, 0);
+      assert.isAbove(carry?.estimatedTokens ?? 0, 0);
+      assert.isFalse(
+        result.projection.turnItems.some(
+          (item) => item.runId === switched.id && item.type === "error",
+        ),
+      );
+    }),
+  );
+
+  it.live("settles a running summary handoff row to failed when interrupted mid-summary", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+        generateNativeHandoffSummary: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ summary: "Late summary after interrupt" }),
+          ),
+      });
+      const result = yield* runCarry({
+        name: "summary-interrupted",
+        codexWindow: 128_000,
+        sends: [{ mode: "summary" }],
+        textGenerationLayer,
+        interruptWhileSummarizing: { started, release },
+      });
+      const switched = latestRunOf(result.projection);
+      assert.equal(switched.status, "interrupted");
+      assert.lengthOf(result.codexTurns, 0);
+      const handoffRow = result.projection.turnItems.find(
+        (item) => item.type === "handoff" && item.runId === switched.id,
+      );
+      assert.equal(handoffRow?.status, "failed");
     }),
   );
 });

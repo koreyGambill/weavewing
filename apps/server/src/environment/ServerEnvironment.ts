@@ -306,6 +306,7 @@ export const make = Effect.gen(function* () {
       oneTimeSchedules: true,
       freshContext: true,
       contextCarry: true,
+      contextCarrySummary: true,
       scheduledTaskThreadModes: true,
       idleWorkCheckins: true,
       eventTriggers: true,

@@ -47,4 +47,16 @@ describe("buildMessageSummaryPrompt", () => {
     expect(prompt).toContain("[truncated]\n</message>");
     expect(prompt.length).toBeLessThan(5_000);
   });
+
+  it("keeps large transcripts beyond 12k chars intact for handoff summaries", () => {
+    const marker = "TAIL_DECISION_KEEP_INTACT";
+    const transcript = `${"a".repeat(30_000)}\n${marker}`;
+    const { prompt } = buildMessageSummaryPrompt({
+      source: "Provider handoff",
+      message: transcript,
+      purpose: "handoff",
+    });
+    expect(prompt).toContain(marker);
+    expect(prompt).not.toContain("[truncated]");
+  });
 });

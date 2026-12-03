@@ -64,6 +64,7 @@ import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
 import * as RunFinalizationService from "../RunFinalizationService.ts";
 import * as ThreadTitleRegenerationService from "../ThreadTitleRegenerationService.ts";
+import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as MessageSummaryService from "../MessageSummaryService.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as TurnItemPositionStore from "../TurnItemPositionStore.ts";
@@ -211,6 +212,8 @@ export function runOrchestratorV2ProviderReplayScenario<
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
     readonly managedPolicy?: ManagedPolicyDocument;
+    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
   } = {},
 ): Effect.Effect<
   OrchestratorV2ScenarioResult,
@@ -292,6 +295,8 @@ export function layerWithRegistry<Error>(
       store: ProjectionStore.ProjectionStoreV2Shape,
     ) => ProjectionStore.ProjectionStoreV2Shape;
     readonly managedPolicy?: ManagedPolicyDocument;
+    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -329,6 +334,7 @@ export function layerWithRegistry<Error>(
           ...(options.continueThreadsAfterServerUpdate === undefined
             ? {}
             : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
+          ...options.serverSettings,
         },
         policy.summary,
       ),
@@ -465,6 +471,7 @@ export function layerWithRegistry<Error>(
         layerWorkspace,
         // The same store the session manager fills, so turn start sees each session's capabilities.
         McpProviderSessions.layer,
+        ...(options.textGenerationLayer === undefined ? [] : [options.textGenerationLayer]),
       ),
     ),
   );

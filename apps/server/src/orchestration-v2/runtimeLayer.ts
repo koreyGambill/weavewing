@@ -341,6 +341,9 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
     ),
   ),
 );
+const layerTextGenerationProvided = TextGeneration.layer.pipe(
+  Layer.provide(ProviderInstallationGate.layer),
+);
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -356,6 +359,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       TurnItemPositionStore.layer,
       // Read for the lines naming what waits on the user ahead of a turn.
       layerThreadWorkspaceProvided,
+      layerTextGenerationProvided,
     ),
   ),
 );
@@ -409,9 +413,6 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
       IdAllocator.layer,
     ),
   ),
-);
-const layerTextGenerationProvided = TextGeneration.layer.pipe(
-  Layer.provide(ProviderInstallationGate.layer),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(
