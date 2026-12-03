@@ -164,7 +164,9 @@ it.each([false, true])(
       { router: "/environment:test/parent" },
     );
     await screen.getByRole("button", { name: fullTitle, exact: true }).hover();
-    await expect.element(page.getByRole("tooltip")).toHaveTextContent(fullTitle);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(fullTitle),
+    );
   },
 );
 
