@@ -2598,6 +2598,7 @@ export default function ChatView(props: ChatViewProps) {
     attentionNow,
     workNow,
     childInputNow,
+    childApprovalTitles,
     goalNow,
     handleSwitchCheckoutToThread,
     handleSwitchCheckoutToThreadStable,
@@ -4053,7 +4054,7 @@ export default function ChatView(props: ChatViewProps) {
                       : undefined
                   }
                 >
-                  <ChildThreadApprovals threadRef={activeThreadRef} />
+                  <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                       <ComposerSurface.Host

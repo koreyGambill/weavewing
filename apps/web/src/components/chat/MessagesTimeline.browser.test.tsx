@@ -3117,13 +3117,11 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await click(screen.button("Why am I being asked this?"));
   await expect.element(page.getByText(/an ask rule in the agent's own settings/)).toBeVisible();
   await click(screen.button("Why am I being asked this?"));
-  await click(screen.buttons("More approval options")[1]!);
-  await expect.element(page.getByRole("menuitem", { name: "Always allow Safari" })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Always allow Safari" }).click();
+  await click(screen.button("Always allow Safari"));
   expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "acceptAlways");
-  await click(screen.buttons("More approval options")[0]!);
-  await expect.element(page.getByRole("menuitem", { name: "Cancel", exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Always allow this session" }).click();
+  await click(screen.button("Cancel"));
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "cancel");
+  await click(screen.button("Always allow this session"));
   expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "acceptForSession");
   await click(screen.button("Decline"));
   expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "decline");
@@ -3162,13 +3160,12 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toHaveTextContent("Command approval");
   await screen.rerender(ui({ canOperateThread: false }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await vi.waitFor(() =>
-    expect(
-      screen.buttons("More approval options").every((button) => button.hasAttribute("disabled")),
-    ).toBe(true),
-  );
+  await expect.element(screen.getByRole("button", { name: "Always allow Safari" })).toBeDisabled();
   await screen.rerender(ui({ respondingRequestIds: [commandRequest] }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("button", { name: "Always allow this session" }))
+    .toBeDisabled();
   await expect
     .element(screen.getByRole("button", { name: "Allow once", exact: true }))
     .toBeEnabled();

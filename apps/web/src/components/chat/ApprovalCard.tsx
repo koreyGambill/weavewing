@@ -12,7 +12,6 @@ import {
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
 import {
-  EllipsisIcon,
   EyeIcon,
   HammerIcon,
   SquarePenIcon,
@@ -26,11 +25,8 @@ import { useRef, useState } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { CardStatusBadge, type CardBadgeVariant } from "../questions/QuestionStatusBadge";
 import { CardReasonForm, HelpButton, ThreadCard } from "../questions/ThreadCardShell";
-import { Button, InlineButton } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { composerFloatingLayerProps } from "./composerEventScope";
 
 const APPROVAL_ICONS = {
   command: TerminalIcon,
@@ -57,7 +53,7 @@ export function ApprovalStatusBadge({ status }: { readonly status: ThreadApprova
 
 /**
  * One approval request: what it is, the agent's purpose, the full command, the provider's safety
- * note, and Approve, Discuss and Decline while it waits. Rarer answers sit in the overflow menu.
+ * note, and the available response buttons while it waits.
  */
 export function ApprovalCard({
   approval,
@@ -109,12 +105,14 @@ export function ApprovalCard({
     <HelpButton
       key={option.decision}
       help={option.warning ?? APPROVAL_ANSWER_HELP[option.decision] ?? option.label}
+      aria-description={option.warning}
+      size="sm-multiline"
       variant={primary && !blocked ? "default" : "contrast-outline"}
       disabled={blocked}
       onClick={() => respond(option.decision)}
     >
-      {option.warning ? <TriangleAlertIcon aria-hidden /> : null}
-      {option.label}
+      {option.warning ? <TriangleAlertIcon aria-hidden className="size-3 text-warning" /> : null}
+      <span className="min-w-0 wrap-anywhere">{option.label}</span>
     </HelpButton>
   );
 
@@ -124,9 +122,9 @@ export function ApprovalCard({
       label={source ? `${presentation.label} from ${source}` : presentation.label}
       waiting={status === "waiting" || isOpenDiscussion(status)}
       heading={
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <KindIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
-          <h3 className="min-w-0 font-medium leading-snug break-words">
+        <div className="flex min-w-0 flex-1 items-start gap-2 text-sm">
+          <KindIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
+          <h3 className="min-w-0 font-medium leading-snug wrap-anywhere" title={source}>
             {presentation.label}
             {source ? <span className="font-normal text-muted-foreground"> · {source}</span> : null}
           </h3>
@@ -196,6 +194,7 @@ export function ApprovalCard({
           {approval.supportsDiscuss ? (
             <HelpButton
               help={APPROVAL_DISCUSS_HELP}
+              size="sm-multiline"
               ref={discussButton}
               disabled={blocked}
               onClick={() => setDiscussNote("")}
@@ -204,46 +203,7 @@ export function ApprovalCard({
             </HelpButton>
           ) : null}
           {decline ? optionButton(decline) : null}
-          {prominent.map((option) => optionButton(option))}
-          {menuOptions.length > 0 ? (
-            <Menu>
-              <MenuTrigger
-                disabled={blocked}
-                render={
-                  <Button size="icon-xs" variant="ghost" aria-label="More approval options" />
-                }
-              >
-                <EllipsisIcon />
-              </MenuTrigger>
-              <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-                {menuOptions.map((option) => {
-                  const item = (
-                    <MenuItem
-                      key={option.decision}
-                      disabled={blocked}
-                      aria-description={option.warning}
-                      onClick={() => respond(option.decision)}
-                    >
-                      {option.warning ? (
-                        <TriangleAlertIcon className="size-3 text-warning" />
-                      ) : null}
-                      <span className="min-w-0 whitespace-normal wrap-break-word">
-                        {option.label}
-                      </span>
-                    </MenuItem>
-                  );
-                  return option.warning ? (
-                    <Tooltip key={option.decision}>
-                      <TooltipTrigger render={item} />
-                      <TooltipPopup side="top">{option.warning}</TooltipPopup>
-                    </Tooltip>
-                  ) : (
-                    item
-                  );
-                })}
-              </MenuPopup>
-            </Menu>
-          ) : null}
+          {[...prominent, ...menuOptions].map((option) => optionButton(option))}
         </div>
       ) : null}
     </ThreadCard>

@@ -20,19 +20,27 @@ export function HelpButton({
   help,
   children,
   variant = "contrast-outline",
+  size = "xs",
   ...props
 }: {
   readonly help: string;
   readonly children: ReactNode;
 } & Pick<
   Parameters<typeof Button>[0],
-  "disabled" | "onClick" | "variant" | "aria-pressed" | "aria-label" | "ref"
+  | "disabled"
+  | "onClick"
+  | "variant"
+  | "size"
+  | "aria-pressed"
+  | "aria-label"
+  | "aria-description"
+  | "ref"
 >) {
   return (
     <Tooltip>
       {/* A span keeps the hint reachable while the button is disabled. */}
-      <TooltipTrigger render={<span className="inline-flex" />}>
-        <Button size="xs" variant={variant} {...props}>
+      <TooltipTrigger render={<span className="inline-flex max-w-full [&>button]:max-w-full" />}>
+        <Button size={size} variant={variant} {...props}>
           {children}
         </Button>
       </TooltipTrigger>

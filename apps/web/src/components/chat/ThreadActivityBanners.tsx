@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   derivePendingDelegatedTaskGroups,
   presentPendingBackgroundWork,
@@ -50,6 +51,7 @@ export function extensionStatusBannerItem(
 /** Subagents and side chats waiting on the user, unless the parent is itself waiting on them. */
 export function childInputNowItem(input: {
   readonly childThreadInputs: ReadonlyArray<EnvironmentThreadShell>;
+  readonly childApprovalTitles: ReadonlyMap<string, string>;
   readonly parentAwaitingUser: boolean;
   // A task delegated to a linked environment lives there, not where the parent runs.
   readonly onOpenThread: (threadId: ThreadId, environmentId: EnvironmentId) => void;
@@ -69,17 +71,25 @@ export function childInputNowItem(input: {
     waitingLabel: childThreadInputs.every((child) => child.lineage.sideChat === true)
       ? "Side chat waiting"
       : "Subagent waiting",
-    description: childThreadInputs.map((child, index) => (
-      <Fragment key={child.id}>
-        {index > 0 ? " " : null}
-        <span className="whitespace-nowrap">
-          <InlineButton tone="muted" onClick={() => onOpenThread(child.id, child.environmentId)}>
-            {child.title}
-          </InlineButton>
-          {index < childThreadInputs.length - 1 ? "," : null}
-        </span>
-      </Fragment>
-    )),
+    description: childThreadInputs.map((child, index) => {
+      const key = scopedThreadKey(scopeThreadRef(child.environmentId, child.id));
+      const title = input.childApprovalTitles.get(key) ?? child.title;
+      return (
+        <Fragment key={key}>
+          {index > 0 ? " " : null}
+          <span className="whitespace-nowrap">
+            <InlineButton
+              tone="muted"
+              title={child.hasPendingApprovals ? title : undefined}
+              onClick={() => onOpenThread(child.id, child.environmentId)}
+            >
+              {title}
+            </InlineButton>
+            {index < childThreadInputs.length - 1 ? "," : null}
+          </span>
+        </Fragment>
+      );
+    }),
     actions: (
       <InlineButton onClick={() => onOpenThread(first.id, first.environmentId)}>
         {first.hasPendingApprovals ? "Open approval" : "Open question"}

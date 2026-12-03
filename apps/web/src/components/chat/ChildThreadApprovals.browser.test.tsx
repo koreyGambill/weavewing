@@ -1,4 +1,5 @@
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -45,7 +46,14 @@ function setup() {
 
 it("shows a failed decision and clears the error when the user retries", async () => {
   const thread = setup();
-  await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
+  const title = "Compile task and verify that the report includes all generated files";
+  await using screen = await render(
+    <ChildThreadApprovals
+      threadRef={thread}
+      titles={new Map([[scopedThreadKey(thread), title]])}
+    />,
+  );
+  await expect.element(screen.getByRole("heading")).toHaveTextContent(`Command approval · ${title}`);
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();

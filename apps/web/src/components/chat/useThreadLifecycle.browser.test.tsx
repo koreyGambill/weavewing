@@ -98,11 +98,59 @@ it.each([
   );
 });
 
+it.each([false, true])(
+  "recovers the full approval title from the parent task (remote: %s)",
+  async (remote) => {
+    setup();
+    const parent = threadInput("parent", "main");
+    const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
+    const childId = ThreadId.make("child");
+    const fullTitle =
+      "Check whether concurrent archive readers get every entry, including the last file in each manifest";
+    state.childThreadInputs = [
+      {
+        id: childId,
+        environmentId: childEnvironmentId,
+        title: fullTitle.slice(0, 69) + "...",
+        hasPendingApprovals: true,
+        lineage: { sideChat: false },
+      } as EnvironmentThreadShell,
+    ];
+    const projection = {
+      thread: { archivedAt: null, deletedAt: null },
+      runs: [],
+      subagents: [
+        {
+          title: fullTitle,
+          childThreadId: remote ? null : childId,
+          remoteChild: remote
+            ? { threadId: childId, environmentId: childEnvironmentId }
+            : undefined,
+        },
+      ],
+    } as NonNullable<Parameters<typeof useThreadLifecycle>[0]["projection"]>;
+    await using screen = await render(
+      <RestoreBranchHarness
+        thread={parent}
+        currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        projection={projection}
+      />,
+      { router: "/environment:test/parent" },
+    );
+    await expect
+      .element(screen.getByRole("button", { name: fullTitle, exact: true }))
+      .toHaveAttribute("title", fullTitle);
+  },
+);
+
 function RestoreBranchHarness(props: {
   readonly thread: ThreadInput;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
+  readonly projection?: Parameters<typeof useThreadLifecycle>[0]["projection"];
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -122,7 +170,7 @@ function RestoreBranchHarness(props: {
     runIsLive: false,
     pendingBackgroundTasks: [{ taskId: "background-command", kind: "command" }] as never,
     turnItems: [],
-    projection: null,
+    projection: props.projection ?? null,
     activePendingApproval: null as never,
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },

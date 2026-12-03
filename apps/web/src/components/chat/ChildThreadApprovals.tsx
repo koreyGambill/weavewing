@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -11,7 +12,7 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalCard } from "./ApprovalCard";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+function ChildApproval({ entry, title }: { entry: ChildThreadApproval; title: string }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
@@ -22,7 +23,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       <ApprovalCard
         approval={approval}
         status={entry.status}
-        source={entry.title}
+        source={title}
         disabled={!canRespond}
         isResponding={responding}
         onRespond={async (decision, feedback) => {
@@ -57,7 +58,13 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   );
 }
 
-export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
+export function ChildThreadApprovals({
+  threadRef,
+  titles,
+}: {
+  threadRef: ScopedThreadRef | null;
+  titles: ReadonlyMap<string, string>;
+}) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   if (approvals.length === 0) return null;
   return (
@@ -70,6 +77,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
             entry.approval.requestId,
           ])}
           entry={entry}
+          title={titles.get(scopedThreadKey(entry.thread)) ?? entry.title}
         />
       ))}
     </div>

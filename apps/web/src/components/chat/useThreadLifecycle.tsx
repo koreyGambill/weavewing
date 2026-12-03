@@ -510,12 +510,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       return;
     }
     if (revealWorkspaceThread(workspaceThreadRef, threadRef)) return;
-    const agent = input.projection?.subagents.find((candidate) =>
-      threadEnvironmentId === environmentId
-        ? candidate.childThreadId === threadId
-        : candidate.remoteChild?.environmentId === threadEnvironmentId &&
-          candidate.remoteChild.threadId === threadId,
-    );
+    const agent = findSubagent(input.projection, environmentId, threadRef);
     if (
       relation === "subagent" ||
       agent ||
@@ -540,8 +535,21 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
   const childThreadInputs = useChildThreadInputs(activeThreadRef);
+  const childApprovalTitles = new Map<string, string>();
+  for (const child of childThreadInputs) {
+    if ((!child.hasPendingApprovals && !child.discussingApproval) || !child.title.endsWith("...")) {
+      continue;
+    }
+    const childRef = scopeThreadRef(child.environmentId, child.id);
+    const task = findSubagent(input.projection, environmentId, childRef);
+    const title = task?.title?.trim() || task?.remoteChild?.title?.trim();
+    if (title?.startsWith(child.title.slice(0, -3)) && title.length > child.title.length) {
+      childApprovalTitles.set(scopedThreadKey(childRef), title);
+    }
+  }
   const childInputNow = childInputNowItem({
     childThreadInputs,
+    childApprovalTitles,
     parentAwaitingUser: Boolean(
       activePendingApproval || activePendingUserInput || activeThreadShell?.hasPendingUserInput,
     ),
@@ -771,6 +779,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     attentionNow: runStop?.state === "unresponsive" ? runStopNow : childInputNow,
     workNow: runStop?.state === "stopping" ? runStopNow : backgroundWorkNow,
     childInputNow,
+    childApprovalTitles,
     goalNow,
     handleSwitchCheckoutToThread,
     handleSwitchCheckoutToThreadStable,
@@ -782,4 +791,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     showBranchMismatchBanner,
     threadStatusLine,
   };
+}
+
+function findSubagent(
+  projection: ThreadLifecycleInput["projection"],
+  environmentId: EnvironmentId,
+  thread: ScopedThreadRef,
+) {
+  return projection?.subagents.find((candidate) =>
+    thread.environmentId === environmentId
+      ? candidate.childThreadId === thread.threadId
+      : candidate.remoteChild?.environmentId === thread.environmentId &&
+        candidate.remoteChild.threadId === thread.threadId,
+  );
 }
