@@ -1528,6 +1528,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       status: Schema.Literals(["pending", "injected", "inline"]),
       itemIds: Schema.Array(TurnItemId),
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      /** Delivered envelope text owned by this record; companion records settled in the same batch store "". */
+      envelopeText: Schema.optional(Schema.String),
     }),
   ),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),

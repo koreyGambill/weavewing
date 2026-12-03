@@ -43,18 +43,16 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
     ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
   }) {
     const delivered = new Map<string, OrchestrationV2HistoricalMessage>();
-    const switchEnvelopes: Array<string> = [];
-    const nonSwitchCoverages: Array<string> = [];
+    const envelopes: Array<string> = [];
     for (const handoff of input.settledHandoffs) {
-      if (handoff.delivery === undefined || handoff.delivery.status === "pending") continue;
+      const delivery = handoff.delivery;
+      if (delivery === undefined || delivery.status === "pending") continue;
       const itemIds = new Set<string>(deliveredItemIds(handoff));
-      if (handoff.history?.carry !== undefined) {
-        // The canonical switch record stores the delivered envelope once; folded companions clear summaryText.
-        if (handoff.summaryText.trim().length > 0) {
-          switchEnvelopes.push(handoff.summaryText);
-        }
+      if (delivery.envelopeText !== undefined) {
+        if (delivery.envelopeText.length > 0) envelopes.push(delivery.envelopeText);
       } else if (itemIds.size > 0) {
-        nonSwitchCoverages.push(handoff.history?.coverage ?? "");
+        // Legacy records without `delivery.envelopeText` fall back to their coverage header.
+        envelopes.push(handoff.history?.coverage ?? "");
       }
       if (itemIds.size === 0) continue;
       const messages =
@@ -63,13 +61,6 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
         if (itemIds.has(message.itemId)) delivered.set(message.itemId, message);
       }
     }
-    const envelopes = [
-      ...switchEnvelopes,
-      ...nonSwitchCoverages.filter(
-        (coverage) =>
-          coverage.length > 0 && !switchEnvelopes.some((envelope) => envelope.includes(coverage)),
-      ),
-    ];
     return envelopes.length === 0 && delivered.size === 0
       ? 0
       : historyCost([...delivered.values()], envelopes.join("\n"));
@@ -353,6 +344,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             ]),
           ]
         : omittedOf(selected, index);
+    const envelopeOwnerIndex = canonicalSwitchIndex ?? pending.length - 1;
     const persist = (status: "pending" | "injected" | "inline", selected: Selected) => {
       const selectedItemIds = new Set(selected.messages.map((message) => message.itemId));
       return Effect.forEach(
@@ -364,12 +356,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           );
           return input.persist({
             ...handoff,
+            ...(selected.summarized && handoff.history?.carry !== undefined
+              ? { summaryText: index === canonicalSwitchIndex ? selected.context : "" }
+              : {}),
             ...(handoff.history?.carry === undefined
               ? {}
-              : {
-                  summaryText: index === canonicalSwitchIndex ? selected.context : "",
-                  history: { ...handoff.history, carry },
-                }),
+              : { history: { ...handoff.history, carry } }),
             ...(nativeThreadId === undefined
               ? {}
               : {
@@ -377,6 +369,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                     nativeThreadId,
                     status,
                     omittedItemIds: persistedOmittedItemIds(selected, index),
+                    envelopeText: index === envelopeOwnerIndex ? selected.context : "",
                     // `deliveredItemIds` derives these from the sources a record names.
                     itemIds:
                       handoff.history?.messages === undefined &&

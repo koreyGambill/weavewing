@@ -1456,8 +1456,8 @@ describe("handoff delivery", () => {
         const settledSecond = settledById.get(second.id)!;
         assert.deepEqual(deliveredItemIds(settledFirst), []);
         assert.deepEqual(deliveredItemIds(settledSecond), []);
-        assert.equal(settledFirst.summaryText, "");
-        assert.include(settledSecond.summaryText, "omitted 2 items");
+        assert.equal(settledFirst.delivery?.envelopeText, "");
+        assert.include(settledSecond.delivery?.envelopeText ?? "", "omitted 2 items");
         assert.lengthOf(reported, 1);
         assert.deepInclude(reported[0], {
           mode: "summary",
@@ -1471,7 +1471,7 @@ describe("handoff delivery", () => {
             ContextHandoffService.readHandoffSources(storeOf(hugeItems), null, sources),
         });
         assert.isAbove(occupancy, 0);
-        assert.equal(occupancy, historyCost([], settledSecond.summaryText));
+        assert.equal(occupancy, historyCost([], settledSecond.delivery!.envelopeText!));
         assert.equal(occupancy, reported[0]!.estimatedTokens);
       }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );
@@ -1559,9 +1559,13 @@ describe("handoff delivery", () => {
           settledHandoffs: [
             {
               ...settledFirst,
-              history: {
-                ...settledFirst.history!,
-                carry: undefined,
+              delivery: {
+                nativeThreadId: settledFirst.delivery!.nativeThreadId,
+                status: settledFirst.delivery!.status,
+                itemIds: settledFirst.delivery!.itemIds,
+                ...(settledFirst.delivery!.omittedItemIds === undefined
+                  ? {}
+                  : { omittedItemIds: settledFirst.delivery!.omittedItemIds }),
               },
             },
           ],
@@ -1629,7 +1633,76 @@ describe("handoff delivery", () => {
             ContextHandoffService.readHandoffSources(storeOf([priorItem, hugeItem]), null, sources),
         });
         assert.isAbove(occupancy, 0);
-        assert.equal(occupancy, historyCost([], settled.summaryText));
+        assert.equal(occupancy, historyCost([], settled.delivery!.envelopeText!));
+        assert.equal(occupancy, reported[0]!.estimatedTokens);
+      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
+
+  it.effect(
+    "does not charge dropped non-switch coverage when a wider switch record covers its items",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const firstSlice = longThread.slice(0, 3);
+        const widerSlice = longThread.slice(0, 6);
+        const nonSwitch = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:overlap-nonswitch"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items: firstSlice,
+          createdAt: now,
+        });
+        const widerSwitch = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:overlap-switch"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 2 },
+          strategy: "full_thread_summary",
+          items: widerSlice,
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const settledById = new Map<string, OrchestrationV2ContextHandoff>();
+        const reported: Array<OrchestrationV2HandoffCarry> = [];
+        const delivery = yield* deliverContextHandoffs({
+          handoffs: [nonSwitch, widerSwitch],
+          providerThread,
+          budget: 64_000,
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(widerSlice), null, sources),
+          alreadyDeliveredItemIds: new Set(),
+          carry: { mode: "summary" },
+          summarize: () => Effect.succeed(null),
+          persist: (value) =>
+            Effect.sync(() => {
+              settledById.set(value.id, value);
+            }),
+          reportCarry: (_handoff, carry) =>
+            Effect.sync(() => {
+              reported.push(carry);
+            }),
+        });
+        yield* delivery.delivered;
+        assert.notInclude(delivery.context, nonSwitch.history!.coverage);
+        assert.include(delivery.context, widerSwitch.history!.coverage);
+        const settledNonSwitch = settledById.get(nonSwitch.id)!;
+        const settledSwitch = settledById.get(widerSwitch.id)!;
+        assert.isAbove(deliveredItemIds(settledNonSwitch).length, 0);
+        const occupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [settledNonSwitch, settledSwitch],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(widerSlice), null, sources),
+        });
         assert.equal(occupancy, reported[0]!.estimatedTokens);
       }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );

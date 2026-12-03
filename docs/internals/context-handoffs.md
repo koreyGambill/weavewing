@@ -110,11 +110,14 @@ imported records deliver as they did before carries existed:
   the next normal turn, and a late summary checks the attempt is still running before injecting or
   updating state. If summary generation fails, returns empty text, or the generated summary does not
   fit the turn's budget, delivery falls back to `selectHistory` (Messages first) and reports
-  `fellBack: true` with its omission counts. On every switch delivery, the canonical switch record
-  stores the delivered envelope (`selected.context`, stripped on the wire) in `summaryText`, any
-  folded companion switch records clear `summaryText`, and zero-item deliveries (summaries and
-  coverage-only fallbacks) mark all source items omitted from verbatim replay so native occupancy
-  counts the combined envelope once across summaries, fallbacks, and mixed batches.
+  `fellBack: true` with its omission counts. On every delivery batch, the canonical owner record
+  stores the delivered envelope (`selected.context`) in `delivery.envelopeText` (stripped on the
+  wire with `delivery`), companion records settled in the same batch store `delivery.envelopeText: ""`,
+  and zero-item deliveries (summaries and coverage-only fallbacks) mark all source items omitted
+  from verbatim replay so native occupancy counts each batch's delivered envelope once across
+  summaries, fallbacks, and overlapping or disjoint mixed batches. On a delivered summary, the
+  canonical switch record also stores the summary envelope in `summaryText` (stripped on the wire)
+  and folded companion switch records clear `summaryText`.
 - `whole` uses `selectHistory`, so when the switch's records would not deliver everything they
   cover, it delivers what Messages first would and the run's row records `fellBack: true`.
   Anything the switch covers counts: items left out for size, items no longer readable, omissions a
