@@ -2037,6 +2037,182 @@ describe("context carry on a provider switch", () => {
   );
 
   it.live(
+    "preserves summary contextCarry when a send changes both provider and access level on a running interrupt-and-restart turn",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("context-carry-restart-runtime-mode");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const summaryCalls = yield* Ref.make(0);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const summaryMarkdown =
+          "## Restart Handoff Summary\n\n- Carry only the summary across a provider + access-level restart.";
+        const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
+          generateNativeHandoffSummary: () =>
+            Ref.update(summaryCalls, (count) => count + 1).pipe(
+              Effect.as({ summary: summaryMarkdown }),
+            ),
+          generateMessageSummary: () =>
+            Ref.update(summaryCalls, (count) => count + 1).pipe(
+              Effect.as({ summary: summaryMarkdown }),
+            ),
+        });
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {
+              1: "VERBATIM-HISTORY-SECRET-TOKEN",
+              2: "Interrupted Codex turn",
+            },
+            capturedTurns,
+            holdRunOrdinal: 2,
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+            heldRunningToolCall: {
+              id: TurnItemId.make("item:restart-carry-tool"),
+              toolName: "shell",
+            },
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 2: "Claude summary answer" },
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("restart-carry:create"),
+            threadId: carryThreadId,
+            projectId,
+            title: "Restart with summary carry and access downgrade",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restart-carry:first"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("restart-carry:first"),
+            text: "First Codex turn",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restart-carry:second"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("restart-carry:second"),
+            text: "Running Codex work",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* Deferred.await(started);
+          // Wait until the running provider-turn event is projected before sending the restart.
+          const runningWait = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          const beforeRestart = yield* orchestrator.getThreadProjection(carryThreadId);
+          if (
+            !beforeRestart.providerTurns.some(
+              (turn) => turn.ordinal === 2 && turn.status === "running",
+            )
+          ) {
+            yield* Fiber.join(runningWait);
+          }
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restart-carry:switch"),
+            threadId: carryThreadId,
+            messageId: MessageId.make("restart-carry:switch"),
+            text: "Switch to Claude with summary carry",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "approval-required",
+            expectedRuntimeMode: "full-access",
+            contextCarry: { mode: "summary" },
+            deliveryIntent: "auto",
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* Deferred.succeed(release, undefined);
+          yield* waitForIdle(carryThreadId);
+          yield* worker.drain();
+
+          const after = yield* orchestrator.getThreadProjection(carryThreadId);
+          assert.equal(after.thread.runtimeMode, "approval-required");
+          assert.equal(after.thread.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+          const restarted = latestRunOf(after);
+          assert.equal(restarted.status, "completed");
+          assert.deepEqual(restarted.contextCarry, { mode: "summary" });
+          const [switchRecord] = after.contextHandoffs.filter(
+            (handoff) => handoff.targetRunId === restarted.id,
+          );
+          assert.deepEqual(switchRecord?.history?.carry, { mode: "summary" });
+          assert.equal(yield* Ref.get(summaryCalls), 1);
+
+          const claudeTurns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.driver === CLAUDE_DRIVER,
+          );
+          assert.lengthOf(claudeTurns, 1);
+          assert.equal(claudeTurns[0]!.runtimeMode, "approval-required");
+          assert.include(claudeTurns[0]!.text, summaryMarkdown);
+          assert.include(claudeTurns[0]!.text, "Switch to Claude with summary carry");
+          assert.notInclude(claudeTurns[0]!.text, "VERBATIM-HISTORY-SECRET-TOKEN");
+        }).pipe(
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "context-carry-restart-runtime-mode",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+              { textGenerationLayer },
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.live(
     "charges overlapping summary switch records once in native occupancy without forcing recovery",
     () =>
       Effect.gen(function* () {

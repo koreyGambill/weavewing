@@ -7612,6 +7612,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
+    readonly contextCarry?: OrchestrationV2Run["contextCarry"];
     readonly forceRestart: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
@@ -8062,6 +8063,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .filter((run) => run.ordinal >= contextBoundary)
                   .map((run) => run.id),
           ),
+          carry: input.contextCarry ?? { mode: "messages" },
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -8147,8 +8149,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+    const { contextCarry: _previousContextCarry, ...targetRunWithoutCarry } = targetRun;
     const restartedRun: OrchestrationV2Run = {
-      ...targetRun,
+      ...targetRunWithoutCarry,
       providerInstanceId: input.modelSelection.instanceId,
       modelSelection: input.modelSelection,
       providerThreadId: restartProviderThread.id,
@@ -8158,6 +8161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       inputMessageIds: [input.messageId],
       status: "starting",
       contextHandoffId: restartHandoff?.id ?? targetRun.contextHandoffId,
+      ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
     };
     const nextAttempt: OrchestrationV2RunAttempt = {
       id: nextAttemptId,
@@ -9402,6 +9406,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
+        ...(command.contextCarry === undefined ? {} : { contextCarry: command.contextCarry }),
         forceRestart: dispatchMode.type === "restart_active",
       });
       return;
@@ -13789,6 +13794,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.idleCompaction === undefined
         ? {}
         : { idleCompaction: queuedMessage.idleCompaction }),
+      ...(queuedRun.contextCarry === undefined ? {} : { contextCarry: queuedRun.contextCarry }),
       forceRestart: false,
     });
   });
