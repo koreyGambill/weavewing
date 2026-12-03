@@ -25,14 +25,17 @@ export function ContextCarryControl(props: {
   // A queued message's edit keeps the carry it was queued with.
   const editingQueued = useQueuedRunEdit(draftKey) !== null;
   if (config?.environment.capabilities.contextCarry !== true || editingQueued) return null;
-  const label = contextCarryLabel(contextCarry);
+  const summaryAvailable = config.environment.capabilities.contextCarrySummary === true;
+  const effectiveCarry =
+    contextCarry?.mode === "summary" && !summaryAvailable ? undefined : contextCarry;
+  const label = contextCarryLabel(effectiveCarry);
   return (
     <View className="items-center pt-1.5">
       <Menu
         title="Context to carry"
-        actions={contextCarryMenuActions(contextCarry)}
+        actions={contextCarryMenuActions(contextCarry, { summaryAvailable })}
         onPressAction={({ nativeEvent }) => {
-          const picked = contextCarryFromMenuAction(nativeEvent.event);
+          const picked = contextCarryFromMenuAction(nativeEvent.event, { summaryAvailable });
           if (picked !== null)
             updateComposerDraftSettings(draftKey, { contextCarry: picked.carry });
         }}

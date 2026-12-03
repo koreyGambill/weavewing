@@ -2656,6 +2656,8 @@ export default function ChatView(props: ChatViewProps) {
     providers: providerStatuses,
   });
   const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
+  const contextCarrySummaryAvailable =
+    serverConfig?.environment.capabilities.contextCarrySummary === true;
   // A send with no choice carries the whole conversation; startThreadTurn names it.
   const pendingContextCarry = pendingHandoff === null ? undefined : composerContextCarry;
   const onContextCarryChange = (carry: OrchestrationV2ContextCarry) =>
@@ -3361,6 +3363,7 @@ export default function ChatView(props: ChatViewProps) {
                 contextCarryAvailable && !queuedRunEdit.isEditing ? (
                   <ContextCarryMenu
                     carry={composerContextCarry}
+                    summaryAvailable={contextCarrySummaryAvailable}
                     onCarryChange={onContextCarryChangeStable}
                   />
                 ) : null

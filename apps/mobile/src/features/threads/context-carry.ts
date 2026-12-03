@@ -33,10 +33,15 @@ const RECENT_ACTION_PREFIX = "recent:";
 
 export function contextCarryMenuActions(
   carry: OrchestrationV2ContextCarry | undefined,
+  options?: { readonly summaryAvailable?: boolean },
 ): MenuAction[] {
-  const mode = carry?.mode ?? "whole";
+  const summaryAvailable = options?.summaryAvailable === true;
+  const mode =
+    carry === undefined || (carry.mode === "summary" && !summaryAvailable) ? "whole" : carry.mode;
   const state = (on: boolean) => (on ? ("on" as const) : ("off" as const));
-  return CONTEXT_CARRY_CHOICES.map((choice) => ({
+  return CONTEXT_CARRY_CHOICES.filter(
+    (choice) => choice.mode !== "summary" || summaryAvailable,
+  ).map((choice) => ({
     id: choice.mode,
     title: choice.label,
     subtitle: choice.detail,
@@ -56,9 +61,11 @@ export function contextCarryMenuActions(
 /** The carry a menu action picks, stored as undefined for whole; null for an unknown action. */
 export function contextCarryFromMenuAction(
   id: string,
+  options?: { readonly summaryAvailable?: boolean },
 ): { readonly carry: OrchestrationV2ContextCarry | undefined } | null {
   if (id === "whole") return { carry: undefined };
   if (id === "messages") return { carry: { mode: id } };
+  if (id === "summary" && options?.summaryAvailable === true) return { carry: { mode: "summary" } };
   const tokens = RECENT_CARRY_TOKEN_PRESETS.find(
     (preset) => id === `${RECENT_ACTION_PREFIX}${preset}`,
   );

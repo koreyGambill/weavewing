@@ -1,7 +1,11 @@
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { subagentResumedSince, subagentStatusVisual } from "./V2LifecycleRow.logic";
+import {
+  handoffCarryCounts,
+  subagentResumedSince,
+  subagentStatusVisual,
+} from "./V2LifecycleRow.logic";
 
 const failedAt = "2026-10-09T12:21:00.000Z";
 const beforeFailure = DateTime.makeUnsafe("2026-10-09T12:05:00.000Z");
@@ -54,5 +58,28 @@ describe("subagentStatusVisual", () => {
       subagentStatusVisual("running", { hasPendingUserInput: false, hasPendingApprovals: false })
         .label,
     ).toBe("Running");
+  });
+});
+
+describe("handoffCarryCounts", () => {
+  it("omits handed-off/left-out split for a delivered summary and includes it on fallback", () => {
+    expect(
+      handoffCarryCounts({ mode: "summary", coveredItems: 214, estimatedTokens: 1_200 }),
+    ).toEqual(["214 items in the conversation", "About 1,200 tokens handed off"]);
+    expect(
+      handoffCarryCounts({
+        mode: "summary",
+        coveredItems: 214,
+        omittedItems: 40,
+        omittedToolItems: 39,
+        estimatedTokens: 120_000,
+        fellBack: true,
+      }),
+    ).toEqual([
+      "214 items in the conversation",
+      "174 handed off, 40 left out",
+      "39 of those left out are tool results",
+      "About 120,000 tokens handed off",
+    ]);
   });
 });

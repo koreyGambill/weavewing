@@ -57,7 +57,12 @@ const CARRY_STATES: ReadonlyArray<
   ["completed", { mode: "messages", ...covered, omittedItems: 34, omittedToolItems: 34 }, false],
   ["completed", { mode: "recent", recentTokens: 32_000, ...covered, omittedItems: 156 }, false],
   ["running", { mode: "summary", ...covered }, false],
-  ["completed", { mode: "summary", ...covered, omittedItems: 0, estimatedTokens: 1_200 }, false],
+  ["completed", { mode: "summary", ...covered, estimatedTokens: 1_200 }, false],
+  [
+    "completed",
+    { mode: "summary", ...covered, omittedItems: 40, omittedToolItems: 40, fellBack: true },
+    true,
+  ],
   [
     "completed",
     { mode: "whole", ...covered, omittedItems: 40, omittedToolItems: 40, fellBack: true },

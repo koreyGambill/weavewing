@@ -559,12 +559,21 @@ export interface ResolveGuestMessageInput extends ThreadCommandInput {
  * shows by default. Servers ignore it when the send switches nothing.
  */
 function sentContextCarry(
-  config: { readonly environment: { readonly capabilities: { readonly contextCarry?: boolean } } },
+  config: {
+    readonly environment: {
+      readonly capabilities: {
+        readonly contextCarry?: boolean;
+        readonly contextCarrySummary?: boolean;
+      };
+    };
+  },
   chosen: OrchestrationV2ContextCarry | undefined,
 ): OrchestrationV2ContextCarry | undefined {
-  return config.environment.capabilities.contextCarry === true
-    ? (chosen ?? { mode: "whole" })
-    : undefined;
+  if (config.environment.capabilities.contextCarry !== true) return undefined;
+  if (chosen?.mode === "summary" && config.environment.capabilities.contextCarrySummary !== true) {
+    return { mode: "whole" };
+  }
+  return chosen ?? { mode: "whole" };
 }
 /** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
 export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (

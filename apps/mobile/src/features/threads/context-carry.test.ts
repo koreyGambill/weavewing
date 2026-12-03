@@ -14,7 +14,7 @@ const codexPick = { instanceId: codex, model: "gpt-5.5" };
 const claudePick = { instanceId: claude, model: "opus" };
 
 describe("context carry choice", () => {
-  it("lists whole, messages and recent with the recent presets", () => {
+  it("lists whole, messages and recent by default, and includes summary when advertised", () => {
     const actions = contextCarryMenuActions(undefined);
     expect(actions.map((action) => [action.id, action.state])).toEqual([
       ["whole", "on"],
@@ -28,15 +28,32 @@ describe("context carry choice", () => {
       "recent:256000",
       "recent:512000",
     ]);
+
+    const withSummary = contextCarryMenuActions({ mode: "summary" }, { summaryAvailable: true });
+    expect(withSummary.map((action) => [action.id, action.state])).toEqual([
+      ["whole", "off"],
+      ["messages", "off"],
+      ["summary", "on"],
+      ["recent", "off"],
+    ]);
+    // Without summaryAvailable, a stale summary choice highlights whole instead.
+    expect(contextCarryMenuActions({ mode: "summary" }).map((a) => [a.id, a.state])).toEqual([
+      ["whole", "on"],
+      ["messages", "off"],
+      ["recent", "off"],
+    ]);
   });
 
-  it("maps each menu action to its carry, with whole stored as no choice", () => {
+  it("maps each menu action to its carry, gating summary on availability", () => {
     expect(contextCarryFromMenuAction("whole")).toEqual({ carry: undefined });
     expect(contextCarryFromMenuAction("messages")).toEqual({ carry: { mode: "messages" } });
     expect(contextCarryFromMenuAction("recent:128000")).toEqual({
       carry: { mode: "recent", tokens: 128_000 },
     });
     expect(contextCarryFromMenuAction("summary")).toBeNull();
+    expect(contextCarryFromMenuAction("summary", { summaryAvailable: true })).toEqual({
+      carry: { mode: "summary" },
+    });
     expect(contextCarryFromMenuAction("recent")).toBeNull();
     expect(contextCarryFromMenuAction("recent:1000")).toBeNull();
     const [, , recent] = contextCarryMenuActions({ mode: "recent", tokens: 128_000 });

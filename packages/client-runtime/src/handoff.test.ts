@@ -513,8 +513,34 @@ describe("handoff carry line shared by web and mobile", () => {
     [
       "a delivered summary",
       "completed",
-      { mode: "summary", ...covered, omittedItems: 0, estimatedTokens: 1_200 },
+      { mode: "summary", ...covered, estimatedTokens: 1_200 },
       "Summary · 214 items · ~1.2k tokens",
+    ],
+    [
+      "a summary that fell back to messages first with omissions",
+      "completed",
+      {
+        mode: "summary",
+        ...covered,
+        omittedItems: 40,
+        omittedToolItems: 39,
+        estimatedTokens: 120_000,
+        fellBack: true,
+      },
+      "Couldn't summarize · carried messages first · 174 of 214 items · left out 39 tool results · left out 1 message · ~120k tokens",
+    ],
+    [
+      "a summary that fell back to messages first with all items fitting",
+      "completed",
+      {
+        mode: "summary",
+        coveredItems: 10,
+        omittedItems: 0,
+        omittedToolItems: 0,
+        estimatedTokens: 2_400,
+        fellBack: true,
+      },
+      "Couldn't summarize · carried messages first · 10 items · ~2.4k tokens",
     ],
     [
       "a whole conversation that fell back to messages first",
@@ -541,15 +567,17 @@ describe("handoff carry line shared by web and mobile", () => {
 });
 
 describe("context carry choice shared by web and mobile", () => {
-  it("offers whole, messages and recent, and names each choice", () => {
+  it("offers whole, messages, summary and recent, and names each choice", () => {
     expect(CONTEXT_CARRY_CHOICES.map((choice) => choice.mode)).toEqual([
       "whole",
       "messages",
+      "summary",
       "recent",
     ]);
-    expect(CONTEXT_CARRY_CHOICES[2].detail).toBe("32k · 64k · 128k · 256k · 512k tokens");
+    expect(CONTEXT_CARRY_CHOICES[3].detail).toBe("32k · 64k · 128k · 256k · 512k tokens");
     expect(contextCarryLabel(undefined)).toBe("Whole conversation");
     expect(contextCarryLabel({ mode: "messages" })).toBe("Messages first");
+    expect(contextCarryLabel({ mode: "summary" })).toBe("Summary");
     expect(contextCarryLabel({ mode: "recent", tokens: 128_000 })).toBe("Last 128k tokens");
   });
 });

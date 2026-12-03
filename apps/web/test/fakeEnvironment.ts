@@ -606,6 +606,7 @@ export function installFakeEnvironment(
     readonly messageBookmarks?: boolean;
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
+    readonly contextCarrySummary?: boolean;
     readonly vcsStatus?: typeof vcsStatusSnapshot;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -630,7 +631,8 @@ export function installFakeEnvironment(
     options?.threadStop ||
     options?.rewindToReply ||
     options?.messageBookmarks ||
-    options?.contextCarry
+    options?.contextCarry ||
+    options?.contextCarrySummary
   ) {
     baseServerConfig = {
       ...baseServerConfig,
@@ -642,6 +644,7 @@ export function installFakeEnvironment(
           ...(options.threadStop ? { threadStop: true } : {}),
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
           ...(options.contextCarry ? { contextCarry: true } : {}),
+          ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
         },
       },
     };

@@ -180,8 +180,8 @@ function resolveEffort(
 export const RECENT_CARRY_TOKEN_PRESETS = [32_000, 64_000, 128_000, 256_000, 512_000] as const;
 
 /**
- * The carries a provider switch offers, in menu order; `recent` opens the token presets. Summary is
- * left out until servers announce that they can write one.
+ * The carries a provider switch offers, in menu order; `recent` opens the token presets. Clients
+ * hide `summary` unless the server advertises `contextCarrySummary`.
  */
 export const CONTEXT_CARRY_CHOICES = [
   {
@@ -193,6 +193,11 @@ export const CONTEXT_CARRY_CHOICES = [
     mode: "messages",
     label: "Messages first",
     detail: "Messages before command output, as much as fits.",
+  },
+  {
+    mode: "summary",
+    label: "Summary",
+    detail: "A concise summary of the conversation so far.",
   },
   {
     mode: "recent",
@@ -247,10 +252,12 @@ export function describeHandoffCarry(
           ...(toolItems > 0 ? [`left out ${countOf(toolItems, "tool result")}`] : []),
           ...(omitted > toolItems ? [`left out ${countOf(omitted - toolItems, "message")}`] : []),
         ];
+  const fallbackLead =
+    carry.mode === "summary"
+      ? "Couldn't summarize"
+      : `${carry.mode === "whole" ? "Whole" : label} didn't fit`;
   return [
-    ...(carry.fellBack === true
-      ? [`${carry.mode === "whole" ? "Whole" : label} didn't fit`, "carried messages first"]
-      : [label]),
+    ...(carry.fellBack === true ? [fallbackLead, "carried messages first"] : [label]),
     ...(omitted === 0 ? [covered] : [`${carry.coveredItems - omitted} of ${covered}`, ...leftOut]),
     ...(carry.estimatedTokens === undefined
       ? []

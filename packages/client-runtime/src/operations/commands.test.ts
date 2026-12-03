@@ -80,6 +80,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly advertiseThreadStop?: boolean;
   readonly advertiseContextCarry?: boolean;
+  readonly advertiseContextCarrySummary?: boolean;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -131,6 +132,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           sideChatContextRefresh: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
           ...(input.advertiseContextCarry === true ? { contextCarry: true } : {}),
+          ...(input.advertiseContextCarrySummary === true ? { contextCarrySummary: true } : {}),
         },
       },
     } as never),
@@ -278,12 +280,14 @@ describe("V2 environment commands", () => {
           advertiseContextCarry: boolean,
           contextCarry: OrchestrationV2ContextCarry | undefined,
           dispatchMode?: "start",
+          advertiseContextCarrySummary = false,
         ) {
           const commands: OrchestrationV2Command[] = [];
           const supervisor = yield* makeSupervisor({
             commands,
             projects: [],
             advertiseContextCarry,
+            advertiseContextCarrySummary,
           });
           yield* startThreadTurn({
             commandId: CommandId.make("carry-command"),
@@ -305,7 +309,9 @@ describe("V2 environment commands", () => {
         });
         const recent = { mode: "recent", tokens: 32_000 } as const;
         expect(yield* send(true, recent)).toEqual(recent);
-        expect(yield* send(true, { mode: "summary" }, "start")).toEqual({ mode: "summary" });
+        expect(yield* send(true, { mode: "summary" }, "start", true)).toEqual({ mode: "summary" });
+        // A Stage-2 server without contextCarrySummary degrades summary cleanly to whole.
+        expect(yield* send(true, { mode: "summary" }, "start", false)).toEqual({ mode: "whole" });
         expect(yield* send(true, { mode: "whole" })).toEqual({ mode: "whole" });
         // A send that shows no chooser carries what the chooser shows by default.
         expect(yield* send(true, undefined)).toEqual({ mode: "whole" });
