@@ -50,6 +50,9 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
       const itemIds = new Set<string>(deliveredItemIds(handoff));
       if (delivery.envelopeText !== undefined) {
         if (delivery.envelopeText.length > 0) envelopes.push(delivery.envelopeText);
+      } else if (handoff.history?.carry !== undefined && itemIds.size === 0) {
+        // Legacy zero-item switch records stored their summary or coverage envelope in `summaryText`.
+        if (handoff.summaryText.trim().length > 0) envelopes.push(handoff.summaryText);
       } else if (itemIds.size > 0) {
         // Legacy records without `delivery.envelopeText` fall back to their coverage header.
         envelopes.push(handoff.history?.coverage ?? "");

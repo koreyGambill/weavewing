@@ -1706,6 +1706,62 @@ describe("handoff delivery", () => {
         assert.equal(occupancy, reported[0]!.estimatedTokens);
       }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
   );
+
+  it.effect(
+    "accounts for legacy zero-item switch records without delivery.envelopeText via summaryText",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const sample = longThread.slice(0, 3);
+        const prepared = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:legacy-summary"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items: sample,
+          carry: { mode: "summary" },
+          createdAt: now,
+        });
+        const legacySummaryEnvelope = `${prepared.history!.coverage}\n\n## Summary\n\n- Legacy persisted summary.`;
+        const legacySummaryRecord: OrchestrationV2ContextHandoff = {
+          ...prepared,
+          summaryText: legacySummaryEnvelope,
+          delivery: {
+            nativeThreadId: providerThread.nativeThreadRef!.nativeId,
+            status: "inline",
+            itemIds: [],
+            omittedItemIds: sample.map((item) => item.id),
+          },
+        };
+        const legacyCoverageOnlyRecord: OrchestrationV2ContextHandoff = {
+          ...prepared,
+          id: ContextHandoffId.make("handoff:legacy-coverage-only"),
+          delivery: {
+            nativeThreadId: providerThread.nativeThreadRef!.nativeId,
+            status: "inline",
+            itemIds: [],
+            omittedItemIds: sample.map((item) => item.id),
+          },
+        };
+        const summaryOccupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [legacySummaryRecord],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
+        });
+        const coverageOccupancy = yield* deliveredHandoffOccupancy({
+          settledHandoffs: [legacyCoverageOnlyRecord],
+          readSources: (sources) =>
+            ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
+        });
+        assert.equal(summaryOccupancy, historyCost([], legacySummaryEnvelope));
+        assert.equal(coverageOccupancy, historyCost([], legacyCoverageOnlyRecord.summaryText));
+      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+  );
 });
 
 it("keeps historical agent provenance first and labels synthetic handoff context", () => {
