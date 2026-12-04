@@ -1,5 +1,6 @@
 import { filedTasksFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export default Effect.gen(function* () {
@@ -24,9 +25,12 @@ export default Effect.gen(function* () {
     )
     .map((row) => row.turn_item_id);
   if (ids.length === 0) return;
+  const idsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)))(
+    ids,
+  );
   yield* sql`
     UPDATE orchestration_v2_projection_turn_items
     SET inline_work_output = 1
-    WHERE turn_item_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+    WHERE turn_item_id IN (SELECT value FROM json_each(${idsJson}))
   `;
 });
