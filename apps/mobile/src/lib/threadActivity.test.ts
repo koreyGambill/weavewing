@@ -1001,7 +1001,11 @@ describe("buildThreadFeed", () => {
       messageId: MessageId.make("message-middle"),
       text: "Needle found in the build config.",
     };
-    const items = [userMessage(), command(), middle, assistantMessage()];
+    const after = {
+      ...command("2026-06-20T00:00:02.750Z"),
+      id: TurnItemId.make("item-command-2"),
+    };
+    const items = [userMessage(), command(), middle, after, assistantMessage()];
     for (const runless of [false, true]) {
       const feed = buildThreadFeed(
         items.map((item, position) =>
@@ -1037,12 +1041,17 @@ describe("buildThreadFeed", () => {
       messageId: MessageId.make("message-middle"),
       text: "The configuration is valid; checking the build next.",
     };
+    const secondCommand = {
+      ...command("2026-06-20T00:00:02.750Z"),
+      id: TurnItemId.make("item-command-2"),
+    };
     const feed = buildThreadFeed([
       projected(userMessage(), 0),
       projected(opening, 1),
       projected(command(), 2),
       projected(middle, 3),
-      projected(assistantMessage(), 4),
+      projected(secondCommand, 4),
+      projected(assistantMessage(), 5),
     ]);
     const latestRun = {
       runId,
@@ -1070,6 +1079,7 @@ describe("buildThreadFeed", () => {
       "message",
       "activity-group",
       "message",
+      "activity-group",
       "message",
     ]);
     const anchor = {
@@ -1102,8 +1112,7 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
-  // regression: #21393 show plans and fold settled progress notes
-  it("folds progress even when a response has no tool calls", () => {
+  it("keeps trailing consecutive assistant messages visible when a response has no tool calls", () => {
     const feed = buildThreadFeed([
       projected(userMessage(), 0),
       projected(
@@ -1121,8 +1130,44 @@ describe("buildThreadFeed", () => {
     const presented = deriveThreadFeedPresentation(feed, null, new Set());
     expect(presented.map((entry) => entry.id)).toEqual([
       "message-user",
-      "run-fold:run-1",
+      "message-opening",
       "message-assistant",
+    ]);
+  });
+
+  it("keeps consecutive trailing assistant messages visible after work while folding earlier commentary", () => {
+    const opening = {
+      ...assistantMessage("2026-06-20T00:00:01.500Z"),
+      id: TurnItemId.make("item-opening"),
+      messageId: MessageId.make("message-opening"),
+      text: "Checking the diff.",
+    };
+    const mainAnswer = {
+      ...assistantMessage("2026-06-20T00:00:02.500Z"),
+      id: TurnItemId.make("item-main-answer"),
+      messageId: MessageId.make("message-main-answer"),
+      text: "Here is the full answer.",
+    };
+    const followUp = {
+      ...assistantMessage("2026-06-20T00:00:03.000Z"),
+      id: TurnItemId.make("item-follow-up"),
+      messageId: MessageId.make("message-follow-up"),
+      text: "Tests also passed.",
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(opening, 1),
+      projected(command(), 2),
+      projected(mainAnswer, 3),
+      projected(followUp, 4),
+    ]);
+
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-main-answer",
+      "message-follow-up",
     ]);
   });
 
@@ -1133,19 +1178,19 @@ describe("buildThreadFeed", () => {
       messageId: MessageId.make("message-steer"),
       inputIntent: "steer" as const,
     };
-    const after = { ...command("2026-06-20T00:00:06.000Z"), id: TurnItemId.make("item-after") };
     const progress = {
-      ...assistantMessage("2026-06-20T00:00:07.000Z"),
+      ...assistantMessage("2026-06-20T00:00:05.000Z"),
       id: TurnItemId.make("item-progress"),
       messageId: MessageId.make("message-progress"),
     };
+    const after = { ...command("2026-06-20T00:00:06.000Z"), id: TurnItemId.make("item-after") };
     const feed = buildThreadFeed(
       [
         userMessage(),
         command(),
         steer,
-        after,
         progress,
+        after,
         assistantMessage("2026-06-20T00:00:09.000Z"),
       ].map((item, position) => projected(item, position)),
     );
@@ -1169,8 +1214,8 @@ describe("buildThreadFeed", () => {
       "run-fold",
       "message-steer",
       "run-fold",
-      "activity-group",
       "message-progress",
+      "activity-group",
       "message-assistant",
     ]);
 

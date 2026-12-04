@@ -1187,11 +1187,99 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
   return ids;
 }
 
+/**
+ * Assistant text entries at the tail of each run (with no work, tool,
+ * reasoning, or steer after them) belong to the run's final answer and stay
+ * outside its settled fold. Computed on the unfiltered feed so hiding tool
+ * calls does not turn pre-tool commentary into a trailing answer.
+ */
+function deriveTrailingAssistantEntryIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  start: number,
+): ReadonlySet<string> {
+  const promptIndexByRunId = new Map<RunId, number>();
+  for (let index = start; index < feed.length; index += 1) {
+    const entry = feed[index]!;
+    if (
+      entry.type !== "message" ||
+      entry.message.role !== "user" ||
+      isSteerMessage(entry.message)
+    ) {
+      continue;
+    }
+    const runId = entry.message.runId;
+    if (runId != null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
+  }
+  const groupsByRunId = new Map<
+    RunId,
+    {
+      entries: ThreadFeedEntry[];
+      terminalEntryIndex: number;
+      steerStartIndices: number[];
+    }
+  >();
+  let runlessKey: RunId | null = null;
+  let responseKey: RunId | null = null;
+  for (let index = start; index < feed.length; index += 1) {
+    const entry = feed[index]!;
+    if (entry.type === "message" && entry.message.role === "user") {
+      const steerGroup =
+        isSteerMessage(entry.message) && entry.message.runId != null
+          ? groupsByRunId.get(entry.message.runId)
+          : undefined;
+      if (steerGroup && steerGroup.entries.length > 0) {
+        if (steerGroup.steerStartIndices.at(-1) === steerGroup.entries.length) {
+          steerGroup.steerStartIndices.pop();
+        }
+        steerGroup.steerStartIndices.push(steerGroup.entries.length);
+      }
+      runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
+      responseKey = entry.message.runId ?? runlessKey;
+      continue;
+    }
+    const ownRunId = feedEntryFoldRunId(entry, runlessKey);
+    if (!ownRunId) continue;
+    const runId =
+      responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
+        ? responseKey
+        : ownRunId;
+    let group = groupsByRunId.get(runId);
+    if (!group) {
+      group = { entries: [], terminalEntryIndex: -1, steerStartIndices: [] };
+      groupsByRunId.set(runId, group);
+    }
+    group.entries.push(entry);
+    if (entry.type === "message") {
+      group.terminalEntryIndex = group.entries.length - 1;
+    }
+  }
+  const trailingIds = new Set<string>();
+  for (const group of groupsByRunId.values()) {
+    if (group.terminalEntryIndex < 0) continue;
+    const trailingSegmentStart =
+      group.steerStartIndices.findLast((startIndex) => startIndex <= group.terminalEntryIndex) ?? 0;
+    for (let index = group.terminalEntryIndex; index >= trailingSegmentStart; index -= 1) {
+      const entry = group.entries[index]!;
+      if (entry.type !== "message") break;
+      if (
+        index !== group.terminalEntryIndex &&
+        entry.message.text.trim() === "" &&
+        entry.message.attachments.length === 0
+      ) {
+        break;
+      }
+      trailingIds.add(entry.id);
+    }
+  }
+  return trailingIds;
+}
+
 function deriveThreadFeedRunFolds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
   runlessWorkActive: boolean,
   feedFailedRunIds: ReadonlySet<RunId>,
+  trailingAssistantIds: ReadonlySet<string>,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
   const retainedAnswerIds = finalAnswerIds(feed);
@@ -1294,6 +1382,7 @@ function deriveThreadFeedRunFolds(
         .filter(
           (entry) =>
             entry.id !== terminalAssistantId &&
+            !trailingAssistantIds.has(entry.id) &&
             !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
             entry.type !== "html-render" &&
             entry.type !== "sent-message" &&
@@ -1771,7 +1860,13 @@ export function deriveThreadFeedPresentation(
   }
   const foldsByAnchorId = zen
     ? new Map<string, ThreadFeedRunFold>()
-    : deriveThreadFeedRunFolds(sourceFeed, latestRun, isWorking && runlessWorkActive, failedRunIds);
+    : deriveThreadFeedRunFolds(
+        sourceFeed,
+        latestRun,
+        isWorking && runlessWorkActive,
+        failedRunIds,
+        deriveTrailingAssistantEntryIds(feed, start),
+      );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
     if (!expandedRunIds.has(fold.runId)) {

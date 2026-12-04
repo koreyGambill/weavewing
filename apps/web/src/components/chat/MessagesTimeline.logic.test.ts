@@ -1173,98 +1173,215 @@ describe("deriveMessagesTimelineRows", () => {
     ["TW", "T0 fold(turn-1)=3s"],
     ["TH", "T0 H1"],
     ["TTWT", "fold(turn-1)=5s T3"],
-    ["TT", "fold(turn-1)=3s T1"],
+    ["TT", "T0 T1"],
     ["TRT", "fold(turn-1)=4s T2"],
     ["WEWT", "fold(turn-1)=5s T3"],
-  ])("folds everything but the last text part of a settled turn in %s", (pattern, expected) => {
-    const runId = RunId.make("turn-1");
-    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
-    const timelineEntries: TimelineEntry[] = [...pattern].map((kind, index): TimelineEntry => {
-      const id = `${kind}${index}`;
-      if (kind === "T" || kind === "E") {
+    ["WTT", "fold(turn-1)=4s T1 T2"],
+    ["TWTT", "fold(turn-1)=5s T2 T3"],
+    ["WRTT", "fold(turn-1)=5s T2 T3"],
+    ["RTT", "fold(turn-1)=4s T1 T2"],
+    ["WTTT", "fold(turn-1)=5s T1 T2 T3"],
+  ])(
+    "folds interim text while keeping trailing assistant answers visible in %s",
+    (pattern, expected) => {
+      const runId = RunId.make("turn-1");
+      const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+      const timelineEntries: TimelineEntry[] = [...pattern].map((kind, index): TimelineEntry => {
+        const id = `${kind}${index}`;
+        if (kind === "T" || kind === "E") {
+          return {
+            id,
+            kind: "message",
+            createdAt: at(index + 1),
+            message: {
+              id: MessageId.make(id),
+              role: "assistant",
+              text: kind === "T" ? `Answer ${index}` : "",
+              runId,
+              createdAt: at(index + 1),
+              updatedAt: at(index + 2),
+              streaming: false,
+            },
+          };
+        }
+        if (kind === "H") {
+          return {
+            id,
+            kind: "html-render",
+            createdAt: at(index + 1),
+            runId,
+            htmlRender: { attachmentId: id, title: id, height: 200 },
+          };
+        }
         return {
           id,
-          kind: "message",
+          kind: "work",
           createdAt: at(index + 1),
-          message: {
-            id: MessageId.make(id),
-            role: "assistant",
-            text: kind === "T" ? `Answer ${index}` : "",
-            runId,
+          entry: {
+            id,
             createdAt: at(index + 1),
-            updatedAt: at(index + 2),
-            streaming: false,
+            runId,
+            label: id,
+            ...(kind === "R"
+              ? { itemType: "reasoning" as const, detail: "Hmm.", tone: "thinking" as const }
+              : { itemType: "command_execution" as const, tone: "tool" as const }),
+            toolLifecycleStatus: "completed" as const,
           },
         };
-      }
-      if (kind === "H") {
-        return {
-          id,
-          kind: "html-render",
-          createdAt: at(index + 1),
+      });
+      const input = {
+        timelineEntries,
+        latestRun: {
           runId,
-          htmlRender: { attachmentId: id, title: id, height: 200 },
-        };
-      }
-      return {
-        id,
-        kind: "work",
-        createdAt: at(index + 1),
-        entry: {
-          id,
-          createdAt: at(index + 1),
-          runId,
-          label: id,
-          ...(kind === "R"
-            ? { itemType: "reasoning" as const, detail: "Hmm.", tone: "thinking" as const }
-            : { itemType: "command_execution" as const, tone: "tool" as const }),
-          toolLifecycleStatus: "completed" as const,
+          status: "completed" as const,
+          startedAt: at(0),
+          completedAt: at(pattern.length + 1),
         },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
       };
-    });
-    const input = {
-      timelineEntries,
-      latestRun: {
+      const rows = deriveMessagesTimelineRows(input);
+      const describeRow = (row: MessagesTimelineRow) =>
+        row.kind === "turn-fold"
+          ? `fold(${row.runId.replace("turn-1", "").replace(/^$/, "turn-1")})=${row.label.replace("Worked for ", "")}`
+          : row.id;
+      expect(rows.map(describeRow).join(" ")).toBe(expected);
+      // Folds tile the turn, so their durations add up to the whole turn.
+      const totalSeconds = rows
+        .filter((row) => row.kind === "turn-fold")
+        .reduce((sum, row) => sum + Number.parseInt(row.label.replace("Worked for ", ""), 10), 0);
+      if (rows.some((row) => row.kind === "turn-fold")) {
+        expect(totalSeconds).toBe(pattern.length + 1);
+      }
+      // Each fold opens alone, and find maps a hidden entry to the fold that holds it.
+      const firstFold = rows.find((row) => row.kind === "turn-fold");
+      if (firstFold?.kind === "turn-fold") {
+        const opened = deriveMessagesTimelineRows({
+          ...input,
+          expandedRunIds: new Set([firstFold.runId]),
+        });
+        expect(opened.filter((row) => row.kind === "turn-fold" && row.expanded)).toHaveLength(1);
+        const foldRunIds = timelineTurnFoldRunIdsByEntryId(input);
+        const lastTextIndex = timelineEntries.findLastIndex(
+          (entry) => entry.kind === "message" && entry.message.text !== "",
+        );
+        let trailingStartIndex = lastTextIndex;
+        while (trailingStartIndex > 0) {
+          const previous = timelineEntries[trailingStartIndex - 1]!;
+          if (previous.kind !== "message" || previous.message.text === "") break;
+          trailingStartIndex -= 1;
+        }
+        for (const [index, entry] of timelineEntries.entries()) {
+          if (entry.kind === "message" && entry.message.text !== "") {
+            expect(foldRunIds.has(entry.id)).toBe(index < trailingStartIndex);
+          }
+        }
+      }
+    },
+  );
+
+  it("keeps consecutive trailing assistant messages visible after a steer and under hideAll", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+    const msg = (
+      id: string,
+      role: "user" | "assistant",
+      second: number,
+      inputIntent?: "steer",
+    ): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
         runId,
-        status: "completed" as const,
-        startedAt: at(0),
-        completedAt: at(pattern.length + 1),
+        createdAt: at(second),
+        updatedAt: at(second + 1),
+        streaming: false,
+        ...(inputIntent ? { inputIntent } : {}),
       },
+    });
+    const work = (
+      id: string,
+      second: number,
+      itemType: "command_execution" | "reasoning",
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        createdAt: at(second),
+        runId,
+        label: id,
+        itemType,
+        tone: itemType === "reasoning" ? "thinking" : "tool",
+        toolLifecycleStatus: "completed",
+      },
+    });
+
+    const steeredEntries: TimelineEntry[] = [
+      msg("user", "user", 0),
+      msg("pre-steer-commentary", "assistant", 1),
+      work("tool-1", 2, "command_execution"),
+      msg("steer", "user", 3, "steer"),
+      work("tool-2", 4, "command_execution"),
+      work("reason-2", 5, "reasoning"),
+      msg("main-answer", "assistant", 6),
+      msg("follow-up", "assistant", 7),
+    ];
+    const steeredRows = deriveMessagesTimelineRows({
+      timelineEntries: steeredEntries,
+      latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(8) },
       isWorking: false,
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-    };
-    const rows = deriveMessagesTimelineRows(input);
-    const describeRow = (row: MessagesTimelineRow) =>
-      row.kind === "turn-fold"
-        ? `fold(${row.runId.replace("turn-1", "").replace(/^$/, "turn-1")})=${row.label.replace("Worked for ", "")}`
-        : row.id;
-    expect(rows.map(describeRow).join(" ")).toBe(expected);
-    // Folds tile the turn, so their durations add up to the whole turn.
-    const totalSeconds = rows
-      .filter((row) => row.kind === "turn-fold")
-      .reduce((sum, row) => sum + Number.parseInt(row.label.replace("Worked for ", ""), 10), 0);
-    if (rows.some((row) => row.kind === "turn-fold")) {
-      expect(totalSeconds).toBe(pattern.length + 1);
-    }
-    // Each fold opens alone, and find maps a hidden entry to the fold that holds it.
-    const firstFold = rows.find((row) => row.kind === "turn-fold");
-    if (firstFold?.kind === "turn-fold") {
-      const opened = deriveMessagesTimelineRows({
-        ...input,
-        expandedRunIds: new Set([firstFold.runId]),
-      });
-      expect(opened.filter((row) => row.kind === "turn-fold" && row.expanded)).toHaveLength(1);
-      const foldRunIds = timelineTurnFoldRunIdsByEntryId(input);
-      const lastText = timelineEntries.findLast(
-        (entry) => entry.kind === "message" && entry.message.text !== "",
-      );
-      for (const entry of timelineEntries) {
-        if (entry.kind === "message" && entry.message.text !== "") {
-          expect(foldRunIds.has(entry.id)).toBe(entry !== lastText);
-        }
-      }
-    }
+    });
+    expect(steeredRows.map((row) => row.id)).toEqual([
+      "user",
+      "turn-fold:turn-1",
+      "steer",
+      "turn-fold:turn-1:steer:steer",
+      "main-answer",
+      "follow-up",
+    ]);
+
+    const hideAllWithWorkBefore = deriveMessagesTimelineRows({
+      timelineEntries: [
+        msg("user", "user", 0),
+        msg("interim", "assistant", 1),
+        work("tool-1", 2, "command_execution"),
+        msg("final", "assistant", 3),
+      ],
+      latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(4) },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "hideAll",
+    });
+    expect(hideAllWithWorkBefore.map((row) => row.id)).toEqual([
+      "user",
+      "turn-fold:turn-1",
+      "final",
+    ]);
+
+    const hideAllTrailingPair = deriveMessagesTimelineRows({
+      timelineEntries: [
+        msg("user", "user", 0),
+        work("tool-1", 1, "command_execution"),
+        msg("main-answer", "assistant", 2),
+        msg("follow-up", "assistant", 3),
+      ],
+      latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(4) },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "hideAll",
+    });
+    expect(hideAllTrailingPair.map((row) => row.id)).toEqual(["user", "main-answer", "follow-up"]);
   });
 
   it("folds the first assistant message and settled work before the answer", () => {

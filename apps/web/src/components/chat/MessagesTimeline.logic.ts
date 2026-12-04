@@ -1117,9 +1117,89 @@ function itemizedFailedRunIds(
   );
 }
 
+/**
+ * Assistant text entries at the tail of each turn (with no work, tool,
+ * reasoning, or steer after them) belong to the turn's final answer and stay
+ * outside its settled fold. Computed on unfiltered entries so hiding tool calls
+ * does not turn pre-tool commentary into a trailing answer.
+ */
+function deriveTrailingAssistantEntryIds(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  terminalAssistantMessageIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const promptIndexByRunId = new Map<RunId, number>();
+  for (const [index, entry] of timelineEntries.entries()) {
+    if (timelineEntryStartsResponse(entry)) {
+      const runId = responseBoundaryRunId(entry);
+      if (runId !== null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
+    }
+  }
+  const groupsByRunId = new Map<
+    RunId,
+    {
+      entries: Array<TimelineEntry>;
+      terminalEntryIndex: number;
+      steerStartIndices: Array<number>;
+    }
+  >();
+  let runlessKey: RunId | null = null;
+  let responseKey: RunId | null = null;
+  for (const [index, entry] of timelineEntries.entries()) {
+    if (timelineEntryStartsResponse(entry)) {
+      const boundaryRunId = responseBoundaryRunId(entry);
+      runlessKey = boundaryRunId == null ? RunId.make(`runless:${entry.id}`) : null;
+      responseKey = boundaryRunId ?? runlessKey;
+      continue;
+    }
+    if (entry.kind === "message" && timelineEntryIsSteer(entry)) {
+      const steerRunId = entry.message.runId ?? responseKey;
+      const group = steerRunId === null ? undefined : groupsByRunId.get(steerRunId);
+      if (group !== undefined && group.entries.length > 0) {
+        if (group.steerStartIndices.at(-1) === group.entries.length) {
+          group.steerStartIndices.pop();
+        }
+        group.steerStartIndices.push(group.entries.length);
+      }
+      continue;
+    }
+    const ownRunId = timelineEntryFoldRunId(entry, runlessKey);
+    if (!ownRunId) {
+      continue;
+    }
+    const runId =
+      responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
+        ? responseKey
+        : ownRunId;
+    let group = groupsByRunId.get(runId);
+    if (!group) {
+      group = { entries: [], terminalEntryIndex: -1, steerStartIndices: [] };
+      groupsByRunId.set(runId, group);
+    }
+    group.entries.push(entry);
+    if (entry.kind === "message" && terminalAssistantMessageIds.has(entry.message.id)) {
+      group.terminalEntryIndex = group.entries.length - 1;
+    }
+  }
+
+  const trailingIds = new Set<string>();
+  for (const group of groupsByRunId.values()) {
+    if (group.terminalEntryIndex < 0) continue;
+    const trailingSegmentStart =
+      group.steerStartIndices.findLast((startIndex) => startIndex <= group.terminalEntryIndex) ?? 0;
+    for (let index = group.terminalEntryIndex; index >= trailingSegmentStart; index -= 1) {
+      const entry = group.entries[index]!;
+      if (entry.kind !== "message") break;
+      if (index !== group.terminalEntryIndex && !timelineEntryIsTextPart(entry)) break;
+      trailingIds.add(entry.id);
+    }
+  }
+  return trailingIds;
+}
+
 function deriveTurnFolds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   terminalAssistantMessageIds: ReadonlySet<string>;
+  trailingAssistantEntryIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
@@ -1242,7 +1322,7 @@ function deriveTurnFolds(input: {
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
     for (const [index, entry] of group.entries.entries()) {
-      if (entry.id === group.terminalEntry?.id) {
+      if (entry.id === group.terminalEntry?.id || input.trailingAssistantEntryIds.has(entry.id)) {
         continue;
       }
       const isCompaction = timelineEntryIsCompaction(entry);
@@ -1667,9 +1747,14 @@ function deriveTimelineTurnFolds(
     unsettledRunId,
     isWorking: input.isWorking,
   });
+  const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   return deriveTurnFolds({
     timelineEntries,
-    terminalAssistantMessageIds: deriveTerminalAssistantMessageIds(timelineEntries),
+    terminalAssistantMessageIds,
+    trailingAssistantEntryIds: deriveTrailingAssistantEntryIds(
+      input.timelineEntries,
+      terminalAssistantMessageIds,
+    ),
     latestRun: input.latestRun ?? null,
     unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
@@ -1760,6 +1845,10 @@ export function deriveMessagesTimelineRows(input: {
       : deriveTurnFolds({
           timelineEntries: timelineEntries,
           terminalAssistantMessageIds,
+          trailingAssistantEntryIds: deriveTrailingAssistantEntryIds(
+            input.timelineEntries,
+            terminalAssistantMessageIds,
+          ),
           latestRun: input.latestRun ?? null,
           unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
           runlessWorkActive,
