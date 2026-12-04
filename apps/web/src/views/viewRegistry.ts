@@ -23,9 +23,11 @@ import {
 import { InboxGlobalView, InboxUnreadCount } from "./InboxGlobalView";
 import { StatusAlertCount, StatusView } from "./StatusView";
 import { throughputSummary } from "../state/throughput";
+import { workMapSnapshot } from "../state/workMap";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
+import { WorkMapView } from "./WorkMapView";
 import { AutomationsView } from "../components/automations/AutomationsView";
 import { EvidenceView } from "../components/evidence/EvidenceView";
 import { GlobalViewBody } from "./GlobalViewBody";
@@ -256,6 +258,19 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     page: "/view/$viewId",
     permission: (environmentId) => throughputSummary.permissionAtom(environmentId),
     render: ({ target, layout, width }) => createElement(ThroughputView, { target, layout, width }),
+  },
+  "work-map": {
+    id: "work-map",
+    title: VIEW_TITLES["work-map"],
+    icon: VIEW_ICONS["work-map"],
+    about:
+      "Every piece of work in flight across connected environments, derived deterministically from Xwing environments, Git state, commands, and active or finished delegates.",
+    scope: "global",
+    compactBelowPx: 520,
+    minWidthPx: 280,
+    page: "/view/$viewId",
+    permission: (environmentId) => workMapSnapshot.permissionAtom(environmentId),
+    render: ({ width }) => createElement(WorkMapView, { width }),
   },
   "pull-requests": {
     id: "pull-requests",

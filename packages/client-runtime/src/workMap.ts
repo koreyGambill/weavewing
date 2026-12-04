@@ -3,6 +3,9 @@ import {
   type EnvironmentId,
   type EvidenceLandingSummary,
   type ThreadId,
+  type WorkMapEnvironmentSnapshot,
+  type WorkMapServerLane,
+  type WorkMapServerPiece,
 } from "@t3tools/contracts";
 
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -336,7 +339,7 @@ function silentSinceMs(thread: WorkMapThread, input: WorkMapInput): number | nul
   return silent.length === 0 ? null : Math.min(...silent);
 }
 
-function formatWorkMapDuration(ms: number): string {
+export function formatWorkMapDuration(ms: number): string {
   const minutes = Math.max(0, Math.round(ms / MINUTE));
   if (minutes < 1) return "under 1 m";
   if (minutes < 90) return `${minutes} m`;
@@ -933,4 +936,371 @@ function headline(
       break;
   }
   return unreachableClause === "" ? sentence : `${sentence} ${unreachableClause}.`;
+}
+
+export interface WorkMapSnapshotEnvironmentInput {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connected: boolean;
+  readonly lastSeenAt?: string | null;
+  readonly snapshot: WorkMapEnvironmentSnapshot | null;
+  readonly failed?: boolean;
+  readonly loading?: boolean;
+}
+
+export interface WorkMapMergedPiece extends WorkMapServerPiece {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly laneKey: string;
+  readonly laneLeadRef: WorkMapThreadRef;
+  readonly primaryThreadRef: WorkMapThreadRef;
+}
+
+export interface WorkMapMergedLane {
+  readonly key: string;
+  readonly lead: WorkMapThreadRef;
+  readonly title: string;
+  readonly environmentId: EnvironmentId;
+  readonly state: WorkMapLaneState;
+  readonly sinceMs: number | null;
+  readonly items: ReadonlyArray<WorkMapMergedPiece>;
+}
+
+export interface WorkMapMergedDegraded {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly detail: string;
+}
+
+export interface MergedWorkMap {
+  readonly pieces: ReadonlyArray<WorkMapMergedPiece>;
+  readonly lanes: ReadonlyArray<WorkMapMergedLane>;
+  readonly stageCounts: Readonly<Record<WorkMapStage, number>>;
+  readonly blocked: ReadonlyArray<WorkMapMergedPiece>;
+  readonly waitingOnYou: ReadonlyArray<WorkMapWaitingThread>;
+  readonly idleTrees: ReadonlyArray<WorkMapMergedLane>;
+  readonly unreachable: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly lastSeenAt: string | null;
+  }>;
+  readonly degraded: ReadonlyArray<WorkMapMergedDegraded>;
+  readonly loading: boolean;
+  readonly headline: string;
+}
+
+/**
+ * Merges deterministic per-server `WorkMapEnvironmentSnapshot`s across all connected machines
+ * together with live client thread shells (for `waitingOnYou` and disconnected `lastSeenAt`).
+ */
+export function mergeWorkMapSnapshots(input: {
+  readonly now: number;
+  readonly environments: ReadonlyArray<WorkMapSnapshotEnvironmentInput>;
+  readonly threads: ReadonlyArray<WorkMapThread>;
+}): MergedWorkMap {
+  const connectedEnvs = new Set(
+    input.environments.filter((env) => env.connected).map((env) => env.environmentId),
+  );
+  const envLabelById = new Map(
+    input.environments.map((env) => [env.environmentId, env.label] as const),
+  );
+
+  const pieces: WorkMapMergedPiece[] = [];
+  const lanesByKey = new Map<
+    string,
+    {
+      lead: WorkMapThreadRef;
+      title: string;
+      environmentId: EnvironmentId;
+      state: WorkMapLaneState;
+      sinceMs: number | null;
+      authoritative: boolean;
+      items: WorkMapMergedPiece[];
+    }
+  >();
+  const degraded: WorkMapMergedDegraded[] = [];
+  const unreachable: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly lastSeenAt: string | null;
+  }> = [];
+
+  let loading = false;
+
+  const upsertLane = (
+    laneKey: string,
+    lead: WorkMapThreadRef,
+    title: string,
+    state: WorkMapLaneState,
+    sinceMs: number | null,
+    authoritative: boolean,
+  ) => {
+    const existing = lanesByKey.get(laneKey);
+    if (!existing) {
+      lanesByKey.set(laneKey, {
+        lead,
+        title,
+        environmentId: lead.environmentId,
+        state,
+        sinceMs,
+        authoritative,
+        items: [],
+      });
+      return lanesByKey.get(laneKey)!;
+    }
+    // Always prefer the lead's owning environment's live state regardless of environment order.
+    if (
+      (authoritative && !existing.authoritative) ||
+      (authoritative === existing.authoritative &&
+        existing.state === "unknown" &&
+        state !== "unknown")
+    ) {
+      existing.title = title;
+      existing.state = state;
+      existing.sinceMs = sinceMs;
+      existing.authoritative = authoritative;
+    }
+    return existing;
+  };
+
+  for (const env of input.environments) {
+    if (!env.connected) {
+      const newestThread = input.threads
+        .filter((thread) => thread.environmentId === env.environmentId)
+        .map((thread) => thread.updatedAt)
+        .sort()
+        .at(-1);
+      unreachable.push({
+        environmentId: env.environmentId,
+        label: env.label,
+        lastSeenAt: env.lastSeenAt ?? newestThread ?? null,
+      });
+      continue;
+    }
+
+    if (env.loading) loading = true;
+    if (env.failed) {
+      degraded.push({
+        environmentId: env.environmentId,
+        environmentLabel: env.label,
+        detail: `Could not load work map from ${env.label}.`,
+      });
+    }
+
+    const snap = env.snapshot;
+    if (!snap) continue;
+
+    for (const reason of snap.degraded) {
+      degraded.push({
+        environmentId: env.environmentId,
+        environmentLabel: env.label,
+        detail: `${env.label} · ${reason.detail}`,
+      });
+    }
+
+    const serverLaneByLead = new Map<string, WorkMapServerLane>();
+    for (const lane of snap.lanes) {
+      const authoritative = !lane.delegatedFrom;
+      const leadRef: WorkMapThreadRef = lane.delegatedFrom
+        ? {
+            environmentId: lane.delegatedFrom.environmentId,
+            threadId: lane.delegatedFrom.threadId,
+          }
+        : { environmentId: env.environmentId, threadId: lane.leadThreadId };
+      const laneKey = threadKey(leadRef);
+      serverLaneByLead.set(laneKey, lane);
+      upsertLane(
+        laneKey,
+        leadRef,
+        lane.delegatedFrom?.title ?? lane.title,
+        lane.state,
+        lane.sinceMs,
+        authoritative,
+      );
+    }
+
+    for (const piece of snap.pieces) {
+      const laneLeadRef: WorkMapThreadRef = {
+        environmentId: piece.laneLead.environmentId ?? env.environmentId,
+        threadId: piece.laneLead.threadId,
+      };
+      const laneKey = threadKey(laneLeadRef);
+      const primaryParticipant =
+        piece.participants.find((p) => p.role === "implementation") ??
+        piece.participants.find((p) => p.role === "review") ??
+        piece.participants[0];
+      const primaryThreadRef: WorkMapThreadRef = primaryParticipant
+        ? { environmentId: env.environmentId, threadId: primaryParticipant.threadId }
+        : laneLeadRef;
+
+      const mergedPiece: WorkMapMergedPiece = {
+        ...piece,
+        key: `${env.environmentId}:${piece.key}`,
+        environmentId: env.environmentId,
+        environmentLabel: env.label,
+        laneKey,
+        laneLeadRef,
+        primaryThreadRef,
+      };
+      pieces.push(mergedPiece);
+      const serverLane = serverLaneByLead.get(laneKey);
+      const lane = upsertLane(
+        laneKey,
+        laneLeadRef,
+        piece.laneLead.title,
+        serverLane?.state ?? "idle",
+        serverLane?.sinceMs ?? null,
+        serverLane !== undefined && !serverLane.delegatedFrom,
+      );
+      lane.items.push(mergedPiece);
+    }
+  }
+
+  pieces.sort(
+    (a, b) =>
+      Number(b.blocked) - Number(a.blocked) ||
+      (parse(b.updatedAt) ?? 0) - (parse(a.updatedAt) ?? 0) ||
+      a.key.localeCompare(b.key),
+  );
+
+  const stageCounts = Object.fromEntries(WORK_MAP_STAGES.map((stage) => [stage, 0])) as Record<
+    WorkMapStage,
+    number
+  >;
+  for (const piece of pieces) stageCounts[piece.stage] += 1;
+
+  const blocked = pieces
+    .filter((piece) => piece.blocked)
+    .sort((a, b) => (a.sinceMs ?? input.now) - (b.sinceMs ?? input.now));
+
+  // Compute live `waitingOnYou` from connected client shells, crediting blocked pieces held.
+  const heldByThread = new Map<string, number>();
+  for (const piece of pieces) {
+    if (piece.waitsOn !== "you" || !piece.blocked) continue;
+    for (const participant of piece.participants) {
+      if (participant.waitingOnUserCount > 0) {
+        const key = threadKey({
+          environmentId: piece.environmentId,
+          threadId: participant.threadId,
+        });
+        heldByThread.set(key, (heldByThread.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const waitingOnYou: WorkMapWaitingThread[] = input.threads
+    .filter(
+      (thread) =>
+        connectedEnvs.has(thread.environmentId) &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null &&
+        !thread.lineage.sideChat,
+    )
+    .flatMap((thread) => {
+      const count = userWaitCount(thread);
+      if (count === 0) return [];
+      const key = threadKey(refOf(thread));
+      return [
+        {
+          key,
+          ref: refOf(thread),
+          title: thread.title,
+          count,
+          sinceMs: Math.min(userWaitSince(thread), input.now),
+          holds: userBlockCount(thread) > 0 ? (heldByThread.get(key) ?? 0) : 0,
+        },
+      ];
+    })
+    .sort((a, b) => b.holds - a.holds || a.sinceMs - b.sinceMs || b.count - a.count);
+
+  const lanes: WorkMapMergedLane[] = [...lanesByKey.entries()].map(([key, lane]) => ({
+    key,
+    lead: lane.lead,
+    title: lane.title,
+    environmentId: lane.environmentId,
+    state: lane.state,
+    sinceMs: lane.sinceMs,
+    items: lane.items,
+  }));
+
+  const idleTrees = lanes.filter((lane) => lane.state === "idle_tree");
+
+  // Compute headline sentence.
+  const unreachableClause = unreachable
+    .map(
+      (env) =>
+        `${env.label} is unreachable${
+          env.lastSeenAt == null
+            ? ""
+            : `, last seen ${formatWorkMapDuration(input.now - (parse(env.lastSeenAt) ?? input.now))} ago`
+        }`,
+    )
+    .join("; ");
+
+  const blockedHoursFor = (resource: string) =>
+    blocked
+      .filter((piece) => piece.waitsOn === resource)
+      .reduce(
+        (sum, piece) => sum + Math.max(0, input.now - (piece.sinceMs ?? input.now)) / HOUR,
+        0,
+      );
+
+  const youHours = blockedHoursFor("you");
+  const landingHours = blockedHoursFor("landing");
+  const reviewHours = blockedHoursFor("reviewers");
+  const openItems = waitingOnYou.reduce((sum, entry) => sum + entry.count, 0);
+
+  let coreHeadline: string;
+  if (
+    blocked.length > 0 &&
+    landingHours >= youHours &&
+    landingHours >= reviewHours &&
+    landingHours > 0
+  ) {
+    const landingBlocked = blocked.filter((p) => p.waitsOn === "landing");
+    const oldest = Math.max(0, ...landingBlocked.map((p) => input.now - (p.sinceMs ?? input.now)));
+    coreHeadline = `Landing is the bottleneck: ${plural(landingBlocked.length, "ready piece has", "ready pieces have")} waited ${landingHours.toFixed(1)} h, the oldest ${formatWorkMapDuration(oldest)}.`;
+  } else if (blocked.length > 0 && youHours > 0) {
+    const youBlocked = blocked.filter((p) => p.waitsOn === "you");
+    coreHeadline = `You are the bottleneck: ${plural(openItems, "item waits", "items wait")} on you, holding ${plural(youBlocked.length, "piece", "pieces")} for ${youHours.toFixed(1)} h.`;
+  } else if (blocked.length > 0 && reviewHours > 0) {
+    const revBlocked = blocked.filter((p) => p.waitsOn === "reviewers");
+    coreHeadline = `Reviewers are the bottleneck: ${plural(revBlocked.length, "piece has", "pieces have")} waited ${reviewHours.toFixed(1)} h for review.`;
+  } else {
+    const inFlight = pieces.filter((piece) => piece.stage !== "landed" && piece.state !== "done");
+    const readyCount = stageCounts.ready_to_land;
+    const landedCount = stageCounts.landed;
+    if (inFlight.length === 0 && landedCount === 0 && waitingOnYou.length === 0) {
+      coreHeadline = "No work in flight.";
+    } else if (inFlight.length === 0) {
+      const parts: string[] = [];
+      if (landedCount > 0) parts.push(`${plural(landedCount, "piece", "pieces")} landed recently`);
+      if (openItems > 0) parts.push(`${plural(openItems, "item", "items")} waiting on you`);
+      coreHeadline = `${parts.join(" · ")}.`;
+    } else {
+      const extra: string[] = [];
+      if (readyCount > 0) extra.push(`${readyCount} ready to land`);
+      if (landedCount > 0) extra.push(`${landedCount} landed`);
+      const envCount = new Set(inFlight.map((p) => envLabelById.get(p.environmentId))).size;
+      coreHeadline = `Nothing is blocked: ${plural(inFlight.length, "piece", "pieces")} in flight${
+        envCount > 1 ? ` across ${envCount} environments` : ""
+      }${extra.length > 0 ? ` (${extra.join(", ")})` : ""}.`;
+    }
+  }
+
+  const headline =
+    unreachableClause === "" ? coreHeadline : `${coreHeadline} ${unreachableClause}.`;
+
+  return {
+    pieces,
+    lanes,
+    stageCounts,
+    blocked,
+    waitingOnYou,
+    idleTrees,
+    unreachable,
+    degraded,
+    loading,
+    headline,
+  };
 }

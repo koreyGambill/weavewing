@@ -227,6 +227,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as Throughput from "./throughput/Throughput.ts";
+import * as WorkMapService from "./workMap/WorkMapService.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -817,6 +818,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   // Reads projects and Git from the layers below; Sparkwing through its own process runner.
   Throughput.layer.pipe(Layer.provide(ProcessRunner.layer)),
+  WorkMapService.layer.pipe(Layer.provide(layerXwingEnvironments)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),

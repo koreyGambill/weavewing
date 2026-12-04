@@ -13,6 +13,7 @@ import {
   ListChecksIcon,
   MessageCircleQuestionIcon,
   UserRoundIcon,
+  WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -34,4 +35,5 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   calendar: CalendarIcon,
   status: ActivityIcon,
   throughput: GaugeIcon,
+  "work-map": WorkflowIcon,
 };

@@ -29,6 +29,7 @@ import { getClientSettings } from "../hooks/useSettings";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
+import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { cn } from "../lib/utils";
@@ -301,6 +302,14 @@ export function ThreadLinks({
         })
       : null,
   );
+  const threadWorkMap = useEnvironmentQuery(
+    canRead
+      ? workMapSnapshot({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : null,
+  );
   const project = useProject(
     shell ? { environmentId: threadRef.environmentId, projectId: shell.projectId } : null,
   );
@@ -357,6 +366,57 @@ export function ThreadLinks({
         filter,
       ),
   );
+  const directPrKeys = new Set(
+    (shell?.pullRequests ?? []).flatMap((pr) => [
+      pr.url,
+      `${pr.host.toLowerCase()}/${pr.repository.toLowerCase()}#${pr.number}`,
+    ]),
+  );
+  const touchedEnvironmentPullRequests = (() => {
+    const seen = new Set<string>(directPrKeys);
+    const items: Array<{
+      readonly url: string;
+      readonly name: string;
+      readonly title?: string;
+      readonly state?: string;
+      readonly environmentLabel: string;
+    }> = [];
+    for (const piece of threadWorkMap.data?.pieces ?? []) {
+      const envLabel = [
+        piece.xwingNumber !== undefined ? `#${piece.xwingNumber}` : null,
+        piece.repositoryName,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      for (const pr of piece.pullRequests) {
+        if (!/^https?:\/\//iu.test(pr.url)) continue;
+        const canonical =
+          pr.host && pr.repository && pr.number !== undefined
+            ? `${pr.host.toLowerCase()}/${pr.repository.toLowerCase()}#${pr.number}`
+            : pr.url;
+        if (seen.has(pr.url) || seen.has(canonical)) continue;
+        seen.add(pr.url);
+        seen.add(canonical);
+        const name =
+          pr.repository && pr.number !== undefined
+            ? `${pr.repository}#${pr.number}`
+            : pr.url.replace(/^https?:\/\/[^/]+\//u, "");
+        if (
+          (service === "all" || service === "Pull request") &&
+          matchesToolFilter([name, pr.url, pr.title, pr.state, envLabel], filter)
+        ) {
+          items.push({
+            url: pr.url,
+            name,
+            ...(pr.title ? { title: pr.title } : {}),
+            ...(pr.state ? { state: pr.state } : {}),
+            environmentLabel: envLabel,
+          });
+        }
+      }
+    }
+    return items;
+  })();
   const allMarks = marks.data ?? [];
   const rows = visibleMarks(allMarks, {
     filter,
@@ -365,7 +425,12 @@ export function ThreadLinks({
     hour24: preferences.hour24,
   });
   const services = [...new Set(allMarks.map((mark) => mark.service))].toSorted();
-  const nothing = !tickets.length && !pullRequests.length && !rows.length && !files.length;
+  const nothing =
+    !tickets.length &&
+    !pullRequests.length &&
+    !touchedEnvironmentPullRequests.length &&
+    !rows.length &&
+    !files.length;
   const filtered = filter.trim() !== "" || service !== "all";
   const copyLabel = filtered ? "Copy shown links" : "Copy all links";
   const markLine = (mark: (typeof rows)[number]) =>
@@ -386,10 +451,16 @@ export function ThreadLinks({
           ...(state?.label ? { label: state.label } : {}),
           ...(state?.url ? { url: state.url } : {}),
         })),
-        pullRequests: pullRequests.map((pullRequest) => ({
-          url: pullRequest.url,
-          ...(pullRequest.snapshot?.title ? { title: pullRequest.snapshot.title } : {}),
-        })),
+        pullRequests: [
+          ...pullRequests.map((pullRequest) => ({
+            url: pullRequest.url,
+            ...(pullRequest.snapshot?.title ? { title: pullRequest.snapshot.title } : {}),
+          })),
+          ...touchedEnvironmentPullRequests.map((pullRequest) => ({
+            url: pullRequest.url,
+            ...(pullRequest.title ? { title: pullRequest.title } : {}),
+          })),
+        ],
         marks: [...rows.map(markLine), ...files.map(fileLinkCopyText)],
       }),
       "all",
@@ -404,6 +475,7 @@ export function ThreadLinks({
               onClick={() => {
                 marks.refresh();
                 workspace.refresh();
+                threadWorkMap.refresh();
               }}
             >
               <RefreshCwIcon />
@@ -571,7 +643,7 @@ export function ThreadLinks({
           ))}
         </section>
       ) : null}
-      {pullRequests.length ? (
+      {pullRequests.length || touchedEnvironmentPullRequests.length ? (
         <section className="space-y-1">
           <SectionHeading>Pull requests</SectionHeading>
           {pullRequests.map((pullRequest) => {
@@ -639,6 +711,54 @@ export function ThreadLinks({
               </div>
             );
           })}
+          {touchedEnvironmentPullRequests.map((pullRequest) => (
+            <div key={pullRequest.url} className={cn(rowClass, "flex-col items-stretch")}>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <a
+                  href={pullRequest.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-w-0 truncate font-medium text-primary hover:underline"
+                >
+                  {pullRequest.name}
+                </a>
+                {pullRequest.state ? (
+                  <Badge
+                    size="sm"
+                    variant={
+                      pullRequest.state === "merged"
+                        ? "success"
+                        : pullRequest.state === "open"
+                          ? "info"
+                          : "secondary"
+                    }
+                  >
+                    {pullRequest.state}
+                  </Badge>
+                ) : null}
+                {pullRequest.environmentLabel ? (
+                  <Badge size="sm" variant="outline">
+                    {pullRequest.environmentLabel}
+                  </Badge>
+                ) : null}
+                <span className="flex-1" />
+                <RowActions
+                  label={pullRequest.name}
+                  copyLabel="Copy link"
+                  copied={isCopied(pullRequest.url)}
+                  onCopy={() => copy(pullRequest.url)}
+                >
+                  <MenuItem onClick={() => copy(pullRequest.url)}>Copy link</MenuItem>
+                  <MenuItem render={<a href={pullRequest.url} target="_blank" rel="noreferrer" />}>
+                    Open pull request
+                  </MenuItem>
+                </RowActions>
+              </div>
+              {pullRequest.title ? (
+                <p className="break-words leading-5 text-muted-foreground">{pullRequest.title}</p>
+              ) : null}
+            </div>
+          ))}
         </section>
       ) : null}
       {rows.length ? (

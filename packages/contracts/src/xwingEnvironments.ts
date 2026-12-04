@@ -41,6 +41,39 @@ export const XwingRepositorySummary = Schema.Struct({
 });
 export type XwingRepositorySummary = typeof XwingRepositorySummary.Type;
 
+export const XwingEnvironmentAnnotation = Schema.Struct({
+  value: Schema.String,
+  title: Schema.optional(Schema.String),
+  createdAt: Schema.String,
+});
+export type XwingEnvironmentAnnotation = typeof XwingEnvironmentAnnotation.Type;
+
+export const XwingEnvironmentCatalogHold = Schema.Struct({
+  sessionId: XwingEnvironmentId,
+  owner: Schema.String,
+  key: Schema.String,
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type XwingEnvironmentCatalogHold = typeof XwingEnvironmentCatalogHold.Type;
+
+export const XwingEnvironmentEvent = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  type: Schema.String,
+  repository: Schema.optional(Schema.String),
+  details: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  agent: Schema.optional(
+    Schema.Struct({
+      harness: Schema.String,
+      session: Schema.optional(Schema.String),
+    }),
+  ),
+});
+export type XwingEnvironmentEvent = typeof XwingEnvironmentEvent.Type;
+
 /** One entry of Xwing's environment catalog; it carries no Git state or health. */
 export const XwingEnvironmentSummary = Schema.Struct({
   id: XwingEnvironmentId,
@@ -54,6 +87,10 @@ export const XwingEnvironmentSummary = Schema.Struct({
   updatedAt: Schema.String,
   archivedAt: Schema.optional(Schema.String),
   repositories: Schema.Array(XwingRepositorySummary),
+  tickets: Schema.optional(Schema.Array(XwingEnvironmentAnnotation)),
+  pullRequests: Schema.optional(Schema.Array(XwingEnvironmentAnnotation)),
+  holds: Schema.optional(Schema.Array(XwingEnvironmentCatalogHold)),
+  pinned: Schema.optional(Schema.Boolean),
 });
 export type XwingEnvironmentSummary = typeof XwingEnvironmentSummary.Type;
 
@@ -63,6 +100,8 @@ export const XwingRepositoryDetail = Schema.Struct({
   path: Schema.String,
   branch: Schema.String,
   base: Schema.String,
+  remoteBase: Schema.optional(Schema.String),
+  baseRevision: Schema.optional(Schema.String),
   headRevision: Schema.optional(Schema.String),
   ahead: Schema.Number,
   behind: Schema.Number,
@@ -108,6 +147,8 @@ export const XwingEnvironmentDetail = Schema.Struct({
   number: Schema.optional(Schema.Number),
   name: Schema.String,
   ticket: Schema.optional(Schema.String),
+  tickets: Schema.optional(Schema.Array(XwingEnvironmentAnnotation)),
+  pullRequests: Schema.optional(Schema.Array(XwingEnvironmentAnnotation)),
   rootPath: Schema.String,
   status: Schema.optional(Schema.String),
   createdAt: Schema.String,

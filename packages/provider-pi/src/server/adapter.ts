@@ -526,7 +526,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
+            environment: {
+              ...options.environment,
+              T3CODE_THREAD_ID: input.threadId,
+              XWING_AGENT_HARNESS: "weavewing",
+              XWING_AGENT_SESSION: input.threadId,
+            },
             mcpSession,
             extensionPath,
             sessionPath,

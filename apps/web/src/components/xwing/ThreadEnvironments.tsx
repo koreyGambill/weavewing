@@ -9,7 +9,9 @@ import {
   type XwingEnvironmentSummary,
   type OrchestrationV2DevelopmentEnvironmentUsage,
 } from "@t3tools/contracts";
-import { Boxes, ChevronRightIcon } from "lucide-react";
+import { Boxes, ChevronRightIcon, PinIcon } from "lucide-react";
+
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -175,6 +177,12 @@ function ThreadEnvironmentRow({
       <span className="flex min-w-0 items-center gap-1.5">
         <Boxes className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{xwingEnvironmentLabel(environment)}</span>
+        {environment.pinned ? (
+          <Badge size="sm" variant="outline">
+            <PinIcon className="size-3" />
+            pinned
+          </Badge>
+        ) : null}
         {usage.every((row) => !row.current) ? (
           <Badge size="sm" variant="outline">
             history
@@ -205,6 +213,34 @@ function ThreadEnvironmentRow({
             </span>
           );
         })}
+        {(() => {
+          const tickets = [...(environment.tickets ?? []), ...(detail.data?.tickets ?? [])].filter(
+            (ticket, index, rows) =>
+              rows.findIndex((other) => other.value === ticket.value) === index,
+          );
+          const pullRequests = [
+            ...(environment.pullRequests ?? []),
+            ...(detail.data?.pullRequests ?? []),
+          ].filter(
+            (pr, index, rows) => rows.findIndex((other) => other.value === pr.value) === index,
+          );
+          if (tickets.length === 0 && pullRequests.length === 0) return null;
+          return (
+            <span className="flex flex-wrap items-center gap-1 pt-0.5">
+              {tickets.map((ticket) => (
+                <Badge key={ticket.value} size="sm" variant="outline">
+                  {ticket.value}
+                </Badge>
+              ))}
+              {pullRequests.map((pr) => (
+                <Badge key={pr.value} size="sm" variant="secondary">
+                  <PullRequestGlyph.pullRequest className="size-3" />
+                  {pr.title ?? pr.value.replace(/^https?:\/\/[^/]+\//u, "")}
+                </Badge>
+              ))}
+            </span>
+          );
+        })()}
         {running.length > 0 ? (
           <span className="truncate">Running: {running.map((run) => run.name).join(", ")}</span>
         ) : null}

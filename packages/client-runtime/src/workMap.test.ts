@@ -1,9 +1,17 @@
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  XwingEnvironmentId,
+  type WorkMapEnvironmentSnapshot,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   deriveWorkMap,
+  mergeWorkMapSnapshots,
   type WorkMapInput,
   type WorkMapLanding,
   type WorkMapThread,
@@ -702,5 +710,178 @@ describe("deriveWorkMap edge cases", () => {
       threads: [thread({ id: "lone", branch: "lone", status: "running", updatedMin: 3 })],
     });
     expect(item(map, "lone")).toMatchObject({ state: "unknown", lastSeenAt: ago(3) });
+  });
+});
+
+describe("mergeWorkMapSnapshots", () => {
+  it("merges per-server deterministic snapshots across environments and joins remote lanes", () => {
+    const pcSnapshot: WorkMapEnvironmentSnapshot = {
+      generatedAt: NOW,
+      xwingAvailable: true,
+      lanes: [
+        {
+          leadThreadId: ThreadId.make("lead-pc"),
+          title: "Release lead",
+          projectId: ProjectId.make("project-1"),
+          state: "working",
+          sinceMs: NOW - 20 * 60_000,
+          updatedAt: ago(1),
+          activeChildCount: 1,
+          finishedChildCount: 2,
+        },
+      ],
+      pieces: [
+        {
+          key: "xwing:aaaa111122223333:/code/weavewing:t3/ready-a",
+          laneLead: { threadId: ThreadId.make("lead-pc"), title: "Release lead" },
+          kind: "xwing",
+          xwingEnvironmentId: XwingEnvironmentId.make("aaaa111122223333"),
+          xwingNumber: 2250,
+          xwingName: "ready-a",
+          pinned: true,
+          projectId: ProjectId.make("project-1"),
+          repositoryName: "weavewing",
+          repositorySource: "/code/weavewing",
+          branch: "t3/ready-a",
+          title: "Ready piece",
+          stage: "ready_to_land",
+          state: "blocked",
+          waitsOn: "landing",
+          blocked: true,
+          sinceMs: NOW - 240 * 60_000,
+          reason: "waited 4.0 h to land",
+          participants: [
+            {
+              threadId: ThreadId.make("impl-a"),
+              title: "Impl A",
+              role: "implementation",
+              status: "completed",
+              startedAt: ago(300),
+              completedAt: ago(250),
+              updatedAt: ago(240),
+              waitingOnUserCount: 0,
+              waitingOnUserSince: null,
+            },
+          ],
+          git: {
+            branch: "t3/ready-a",
+            ahead: 2,
+            behind: 0,
+            dirty: false,
+            pinned: true,
+          },
+          gate: {
+            status: "passed",
+            command: "xwing app test",
+            source: "xwing_event",
+            at: ago(240),
+            fresh: true,
+            exitCode: 0,
+          },
+          review: {
+            status: "completed",
+            at: ago(245),
+            fresh: true,
+            threadId: ThreadId.make("rev-a"),
+          },
+          pullRequests: [
+            {
+              url: "https://github.com/org/weavewing/pull/99",
+              repository: "org/weavewing",
+              number: 99,
+              source: "xwing_manifest",
+            },
+          ],
+          tickets: [{ value: "BW-42", source: "xwing_manifest" }],
+          updatedAt: ago(240),
+        },
+      ],
+      degraded: [],
+    };
+
+    const merged = mergeWorkMapSnapshots({
+      now: NOW,
+      environments: [
+        { environmentId: PC, label: "PC", connected: true, snapshot: pcSnapshot },
+        { environmentId: MAC, label: "Mac", connected: false, snapshot: null, lastSeenAt: ago(90) },
+      ],
+      threads: [
+        thread({ id: "lead-pc", status: "running", questions: 1, updatedMin: 10 }),
+        thread({ id: "mac-chat", env: MAC, status: "waiting", questions: 2, updatedMin: 90 }),
+      ],
+    });
+
+    expect(merged.pieces).toHaveLength(1);
+    expect(merged.stageCounts.ready_to_land).toBe(1);
+    expect(merged.blocked).toHaveLength(1);
+    expect(merged.unreachable).toEqual([{ environmentId: MAC, label: "Mac", lastSeenAt: ago(90) }]);
+    expect(merged.waitingOnYou.map((entry) => entry.title)).toEqual(["lead-pc"]);
+    expect(merged.headline).toContain("Landing is the bottleneck: 1 ready piece has waited 4.0 h");
+    expect(merged.headline).toContain("Mac is unreachable, last seen 1.5 h ago");
+  });
+
+  it("preserves the lead owner's lane state regardless of environment order", () => {
+    const ownerSnapshot: WorkMapEnvironmentSnapshot = {
+      generatedAt: NOW,
+      xwingAvailable: true,
+      lanes: [
+        {
+          leadThreadId: ThreadId.make("lead-1"),
+          title: "Owner lead",
+          projectId: ProjectId.make("p1"),
+          state: "waits_on_you",
+          sinceMs: NOW - 15 * 60_000,
+          updatedAt: ago(15),
+          activeChildCount: 1,
+          finishedChildCount: 0,
+        },
+      ],
+      pieces: [],
+      degraded: [],
+    };
+    const remoteChildSnapshot: WorkMapEnvironmentSnapshot = {
+      generatedAt: NOW,
+      xwingAvailable: true,
+      lanes: [
+        {
+          leadThreadId: ThreadId.make("remote-child"),
+          delegatedFrom: {
+            environmentId: PC,
+            threadId: ThreadId.make("lead-1"),
+            title: "Owner lead",
+          },
+          title: "Remote child",
+          projectId: ProjectId.make("p1"),
+          state: "working",
+          sinceMs: NOW - 5 * 60_000,
+          updatedAt: ago(5),
+          activeChildCount: 0,
+          finishedChildCount: 0,
+        },
+      ],
+      pieces: [],
+      degraded: [],
+    };
+
+    const remoteFirst = mergeWorkMapSnapshots({
+      now: NOW,
+      environments: [
+        { environmentId: MAC, label: "Mac", connected: true, snapshot: remoteChildSnapshot },
+        { environmentId: PC, label: "PC", connected: true, snapshot: ownerSnapshot },
+      ],
+      threads: [],
+    });
+    const ownerFirst = mergeWorkMapSnapshots({
+      now: NOW,
+      environments: [
+        { environmentId: PC, label: "PC", connected: true, snapshot: ownerSnapshot },
+        { environmentId: MAC, label: "Mac", connected: true, snapshot: remoteChildSnapshot },
+      ],
+      threads: [],
+    });
+
+    expect(remoteFirst.lanes).toHaveLength(1);
+    expect(remoteFirst.lanes[0]?.state).toBe("waits_on_you");
+    expect(ownerFirst.lanes[0]?.state).toBe("waits_on_you");
   });
 });

@@ -113,7 +113,7 @@ The thread's five views open in the side panel on the right:
 - **Details**: workspace, branch, scripts and automations, then its environments, then
   context and token use with file reads.
 
-Inbox, Evidence, Automations, Calendar, Status and Throughput span threads and open in
+Inbox, Evidence, Automations, Calendar, Status, Throughput and Work map span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -161,7 +161,7 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
-Calendar, Status, Throughput and Pull requests also open as full pages beside the thread list.
+Calendar, Status, Throughput, Work map and Pull requests also open as full pages beside the thread list.
 **Maximize side panel** expands any view below the title bar. Calendar and
 Status also have an **Open as page** button. The command palette offers
 **Open Calendar as a page** and **Open Status as a page**, and **Open pull requests**
@@ -268,6 +268,17 @@ standard access have it; a pairing link limited to reading threads or to an agen
 access level does not. On such a connection Throughput is left out of the strip, the
 view menu and the command palette, a restored panel opens Details instead, and a
 restored tile says the view is not available.
+
+### Work map
+
+**Work map** tracks every piece of work in flight across connected environments by its
+Xwing environment, repository, and branch (with a fallback to native Git worktrees and
+feature branches when Xwing is not installed). Stages (**Briefed**, **Implementing**,
+**In review**, **Fixing**, **Ready to land**, **Batch and verify**, and **Landed**) are
+derived deterministically on each server from Xwing state and events, Git status, command
+executions, and active or finished delegates, and refresh every 30 seconds while visible.
+Pull requests and tickets attached to touched Xwing environments also appear on each
+piece and in a thread's **Links** view.
 
 Links and Artifacts have filter boxes, and each row can copy its link,
 ticket ID or thread link. Links also filters by service, sorts, and copies every

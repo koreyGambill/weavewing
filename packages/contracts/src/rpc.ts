@@ -479,6 +479,7 @@ import {
   ResourceTelemetrySnapshot,
 } from "./resourceTelemetry.ts";
 import { ThroughputSummary, ThroughputSummaryInput } from "./throughput.ts";
+import { WorkMapEnvironmentSnapshot, WorkMapSnapshotInput } from "./workMap.ts";
 import {
   UsageLimitSourceError,
   ProviderConsumeResetCreditInput,
@@ -792,6 +793,7 @@ export const WS_METHODS = {
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
   throughputSummary: "throughput.summary",
+  workMapSnapshot: "workMap.snapshot",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1267,6 +1269,12 @@ const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, 
 const WsThroughputSummaryRpc = Rpc.make(WS_METHODS.throughputSummary, {
   payload: ThroughputSummaryInput,
   success: ThroughputSummary,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsWorkMapSnapshotRpc = Rpc.make(WS_METHODS.workMapSnapshot, {
+  payload: WorkMapSnapshotInput,
+  success: WorkMapEnvironmentSnapshot,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2968,6 +2976,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
   WsThroughputSummaryRpc,
+  WsWorkMapSnapshotRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

@@ -188,7 +188,9 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
                   : provider.driver === "claudeAgent"
                     ? "claude-code"
                     : null;
-              return nativeId && harness ? [key(harness, nativeId)] : [];
+              if (nativeId && harness) return [key(harness, nativeId)];
+              // Non-Claude/non-Codex providers stamp `XWING_AGENT_HARNESS=weavewing` + `XWING_AGENT_SESSION=<threadId>`.
+              return harness === null ? [key("weavewing", id)] : [];
             }),
           ),
         );

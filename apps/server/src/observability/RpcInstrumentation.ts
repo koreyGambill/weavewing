@@ -312,6 +312,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.notificationsUpdate]: "notifications",
   [WS_METHODS.notificationsMarkAllRead]: "notifications",
   [WS_METHODS.throughputSummary]: "throughput",
+  [WS_METHODS.workMapSnapshot]: "workMap",
   [WS_METHODS.evidenceList]: "evidence",
   [WS_METHODS.evidenceGet]: "evidence",
   [WS_METHODS.evidenceThread]: "evidence",

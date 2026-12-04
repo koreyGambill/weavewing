@@ -461,4 +461,99 @@ it.layer(NodeServices.layer)("XwingEnvironments", (it) => {
       expect(error).toBeInstanceOf(XwingUnavailableError);
     }),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "decodes optional tickets, pull_requests, holds, and pinned fields on catalog entries and reads events.jsonl",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const envRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-xwing-env-" });
+        const stateDir = path.join(envRoot, ".xwing-state");
+        yield* fileSystem.makeDirectory(stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(stateDir, "events.jsonl"),
+          [
+            JSON.stringify({
+              id: "ev-1",
+              at: "2026-12-03T18:00:00Z",
+              type: "app.command",
+              repository: "weavewing",
+              details: { verb: "test", head_revision: "abc123", dirty: "false", exit_code: "0" },
+              agent: { harness: "weavewing", session: "thread-1" },
+            }),
+            "not valid json",
+            JSON.stringify({
+              id: "ev-2",
+              at: "2026-12-03T18:05:00Z",
+              type: "land",
+              repository: "weavewing",
+              details: { merged: "true", candidate_commit: "abc123" },
+            }),
+          ].join("\n"),
+        );
+
+        const catalogLine = JSON.stringify({
+          kind: "environment",
+          id: ID,
+          number: 42,
+          name: "enriched",
+          status: "active",
+          path: envRoot,
+          created_at: "2026-12-03T17:00:00Z",
+          updated_at: "2026-12-03T18:05:00Z",
+          repositories: [],
+          tickets: [{ value: "BW-7", title: "Track pieces", created_at: "2026-12-03T17:00:00Z" }],
+          pull_requests: [
+            {
+              value: "https://github.com/org/weavewing/pull/7",
+              title: "PR 7",
+              created_at: "2026-12-03T17:30:00Z",
+            },
+          ],
+          holds: [
+            {
+              session_id: ID,
+              owner: "user",
+              key: "pin",
+              label: "Pinned",
+              created_at: "2026-12-03T17:00:00Z",
+              updated_at: "2026-12-03T17:00:00Z",
+            },
+          ],
+          pinned: true,
+        });
+
+        const { service } = yield* withFakeXwing({ "env-list.out": `${catalogLine}\n` });
+        const list = yield* service.list();
+        expect(list).toHaveLength(1);
+        expect(list[0]).toMatchObject({
+          id: ID,
+          number: 42,
+          pinned: true,
+          tickets: [{ value: "BW-7", title: "Track pieces", createdAt: "2026-12-03T17:00:00Z" }],
+          pullRequests: [
+            {
+              value: "https://github.com/org/weavewing/pull/7",
+              title: "PR 7",
+              createdAt: "2026-12-03T17:30:00Z",
+            },
+          ],
+          holds: [{ owner: "user", key: "pin" }],
+        });
+
+        const events = yield* service.readEvents!(envRoot);
+        expect(events).toHaveLength(2);
+        expect(events[0]).toMatchObject({
+          type: "app.command",
+          agent: { harness: "weavewing", session: "thread-1" },
+        });
+        expect(events[1]).toMatchObject({ type: "land" });
+        expect(XwingEnvironments.WITHOUT_AGENT_IDENTITY).toMatchObject({
+          XWING_AGENT_HARNESS: "",
+          XWING_AGENT_SESSION: "",
+          AI_AGENT_SESSION_ID: "",
+        });
+      }),
+  );
 });
