@@ -38,14 +38,16 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { ThreadTimeline } from "./ThreadTimeline";
 import { ContextArchiveRow } from "./ContextArchiveRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { makeStreamingTimelineFixture } from "../../test-fixtures";
+import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
+import { revealTaskInChat } from "../questions/questionReveal";
 import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -2192,6 +2194,47 @@ describe("MessagesTimeline sent references", () => {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
   });
+});
+
+it("opens Checklist for a task with no filing row even when chat work is folded", async () => {
+  setup();
+  environmentQuery.data = null;
+  const props = baseProps();
+  const threadRef = parseScopedThreadKey(props.routeThreadKey)!;
+  const openChecklist = vi.fn();
+  using _shell = vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(
+    Atom.make(
+      makeThreadFixture({
+        id: threadRef.threadId,
+        waiting: [
+          { kind: "task", ref: "T1", key: "checklist-only", title: "Verify build", state: "open" },
+        ],
+      }),
+    ),
+  );
+  await using _screen = await renderElement(
+    <ThreadTimeline
+      {...props}
+      threadDetailRef={threadRef}
+      entriesInput={{ optimisticMessages: [], waitingCards: true }}
+      draftEntries={[
+        work("folded-work", {
+          label: "Unrelated work",
+          projectedItem: {
+            item: { deferredWork: { cursor: "folded", itemCount: 151, lastOrdinal: 151 } },
+          },
+        }),
+      ]}
+      questionDismissals={[]}
+      historyComplete
+      activeThreadKey={props.routeThreadKey}
+      syncing={false}
+      detailLoading={false}
+    />,
+  );
+
+  revealTaskInChat(props.routeThreadKey, "T1", openChecklist);
+  expect(openChecklist).toHaveBeenCalledOnce();
 });
 
 describe("MessagesTimeline Next reference", () => {

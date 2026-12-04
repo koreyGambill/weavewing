@@ -129,6 +129,7 @@ import Migration0116 from "./Migrations/116_EvidencePrompts.ts";
 import Migration0117 from "./Migrations/117_EvidenceQaRefs.ts";
 import Migration0118 from "./Migrations/118_TurnItemSearchMessageIndex.ts";
 import Migration0119 from "./Migrations/119_MessageBookmarkReminders.ts";
+import Migration0120 from "./Migrations/120_TaskCardInlineWorkOutput.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -251,6 +252,7 @@ const migrationEntries = [
   [117, "EvidenceQaRefs", Migration0117, false],
   [118, "TurnItemSearchMessageIndex", Migration0118, false],
   [119, "MessageBookmarkReminders", Migration0119, false],
+  [120, "TaskCardInlineWorkOutput", Migration0120, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

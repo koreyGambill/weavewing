@@ -112,6 +112,7 @@ import { currentUserMessage, type CurrentUserMessageOptions } from "./currentUse
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { filedTasksFromToolItem } from "@t3tools/shared/toolOutput";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
@@ -3308,7 +3309,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${event.payload.status},
                 ${updatedAt},
                 ${payloadJson},
-                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
+                ${
+                  event.payload.type === "dynamic_tool" &&
+                  (isInlineWorkOutput(payloadJson) ||
+                    (event.payload.status === "completed" &&
+                      filedTasksFromToolItem(event.payload).length > 0))
+                    ? 1
+                    : 0
+                }
               )
               ON CONFLICT(turn_item_id)
               DO UPDATE SET

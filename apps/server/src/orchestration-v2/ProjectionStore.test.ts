@@ -4976,6 +4976,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         { toolName: "view_image", viewedImagePath: "/repo/screenshot.png" },
         { toolName: "mcp__docs__chart", output: { [MCP_APP_OUTPUT_KEY]: { uri: "ui://chart" } } },
         { toolName: "mcp__t3-code__send_to_user" },
+        { toolName: "mcp__t3-code__list_update", output: { filedTasks: ["T1"] } },
+        { toolName: "list_rewrite", output: { filedTasks: ["T2"] } },
         // OpenCode Code Mode reports a nested send_to_user call as one `execute` item.
         { toolName: "execute", output: JSON.stringify({ sentMessage: "Draft" }) },
       ]) {
@@ -4990,10 +4992,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           userTurnLimit: 10,
           deferWork: true,
         });
-        assert.isUndefined(
-          window.projection.visibleTurnItems.find((row) => row.item.ordinal === 2)?.item
-            .deferredWork,
-        );
+        const inlineItem = window.projection.visibleTurnItems.find((row) => row.item.ordinal === 2);
+        assert.isDefined(inlineItem);
+        assert.isUndefined(inlineItem?.item.deferredWork);
         assert.strictEqual(
           window.projection.visibleTurnItems.find((row) => row.item.deferredWork)?.item.ordinal,
           3,
@@ -5005,7 +5006,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           position: 1000,
         });
         const page = yield* historyPage(threadId, newestCursor, undefined, false, "deferred");
-        assert.isUndefined(page.items.find((row) => row.item.ordinal === 2)?.item.deferredWork);
+        const pagedItem = page.items.find((row) => row.item.ordinal === 2);
+        assert.isDefined(pagedItem);
+        assert.isUndefined(pagedItem?.item.deferredWork);
         // A page that reads the full index, as a jump to an entry does, looks for inline output
         // only in its own runs.
         const pageRead = traceSqlStatements();
