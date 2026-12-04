@@ -550,6 +550,18 @@ export function migrateSidebarRowItems(
   return { ...settings, [key]: { ...migrated, ...placements } };
 }
 
+export const FollowUpBehavior = Schema.Literals(["auto", "queue", "steer"]);
+export type FollowUpBehavior = typeof FollowUpBehavior.Type;
+
+export const ProviderFollowUpBehavior = Schema.Literals(["queue", "steer"]);
+export type ProviderFollowUpBehavior = typeof ProviderFollowUpBehavior.Type;
+
+export const FollowUpBehaviorByProvider = Schema.Record(
+  ProviderInstanceId,
+  ProviderFollowUpBehavior,
+);
+export type FollowUpBehaviorByProvider = typeof FollowUpBehaviorByProvider.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -680,8 +692,11 @@ export const ClientSettingsSchema = Schema.Struct({
   sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("enter")),
   ),
-  followUpBehavior: Schema.Literals(["queue", "steer"]).pipe(
-    Schema.withDecodingDefault(Effect.succeed("steer")),
+  followUpBehavior: FollowUpBehavior.pipe(
+    Schema.withDecodingDefault(Effect.succeed("auto" as const)),
+  ),
+  followUpBehaviorByProvider: FollowUpBehaviorByProvider.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
   ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2584,7 +2599,8 @@ export const ClientSettingsPatch = Schema.Struct({
   pullRequestLinksOpenInApp: Schema.optionalKey(Schema.Boolean),
   composerRichTextEnabled: Schema.optionalKey(Schema.Boolean),
   sendShortcut: Schema.optionalKey(Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"])),
-  followUpBehavior: Schema.optionalKey(Schema.Literals(["queue", "steer"])),
+  followUpBehavior: Schema.optionalKey(FollowUpBehavior),
+  followUpBehaviorByProvider: Schema.optionalKey(FollowUpBehaviorByProvider),
   proactivePanelsEnabled: Schema.optionalKey(Schema.Boolean),
   showSkillsInSlashMenu: Schema.optionalKey(Schema.Boolean),
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),

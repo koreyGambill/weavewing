@@ -810,3 +810,19 @@ describe("Tools settings wire format", () => {
     expect(() => decodeServerSettings({ mcpServers: { "t3-code": server } })).toThrow();
   });
 });
+
+it("defaults follow-up behavior to auto and round-trips per-provider overrides", () => {
+  expect(decodeClientSettings({})).toMatchObject({
+    followUpBehavior: "auto",
+    followUpBehaviorByProvider: {},
+  });
+  const patch = {
+    followUpBehavior: "queue" as const,
+    followUpBehaviorByProvider: {
+      [ProviderInstanceId.make("antigravity")]: "steer" as const,
+      [ProviderInstanceId.make("claudeAgent")]: "queue" as const,
+    },
+  };
+  expect(decodeClientSettingsPatch(patch)).toEqual(patch);
+  expect(encodeClientSettings(decodeClientSettings(patch))).toMatchObject(patch);
+});

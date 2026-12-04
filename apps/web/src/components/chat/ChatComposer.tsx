@@ -419,6 +419,7 @@ export interface ChatComposerProps {
   sendDisabledReason: string | null;
   isPreparingWorktree: boolean;
   canSteer: boolean;
+  followUpBehavior: "queue" | "steer";
   /** Replaces the prompt when a send would wait for the run to switch providers. */
   waitPlaceholder: string | null;
   bannerItems: readonly ComposerBannerStackItem[];
@@ -552,6 +553,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sendDisabledReason: externalSendDisabledReason,
     isPreparingWorktree,
     canSteer,
+    followUpBehavior: resolvedFollowUpBehavior,
     waitPlaceholder,
     environmentUnavailable,
     activePendingApproval: incomingPendingApproval,
@@ -1254,7 +1256,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (approval) => !heldRequestIds.has(approval.requestId),
   )
     ? "steer"
-    : settings.followUpBehavior;
+    : resolvedFollowUpBehavior;
   const composerSuggestionsVisible = composerMenuOpen;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
   const activePendingUserInput = pendingUserInputs[0] ?? null;

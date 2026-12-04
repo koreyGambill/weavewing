@@ -103,7 +103,7 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { MOBILE_TYPOGRAPHY } from "../../lib/typography";
 import { Menu } from "../../components/ui/Menu";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
@@ -287,7 +287,7 @@ export interface ThreadComposerProps {
     readonly saving: boolean;
     readonly onRemoveExistingAttachment: (attachmentId: string) => void;
   } | null;
-  readonly followUpBehavior: FollowUpBehavior;
+  readonly followUpBehavior: ProviderFollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  resolveComposerDispatchMode,
+  resolveFollowUpBehavior,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
@@ -10,7 +13,10 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
-import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  resolveActiveThreadRun,
+  threadSupportsActiveSteering,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
@@ -292,9 +298,12 @@ function InlineSideChatConversation(props: {
   const queueWorkflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(childRef));
   const outboxByThreadKey = useAtomValue(threadOutboxManager.queuedMessagesByThreadKeyAtom);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
+  const followUpDefaultBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : DEFAULT_FOLLOW_UP_BEHAVIOR;
+  const followUpBehaviorByProvider = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.followUpBehaviorByProvider
+    : undefined;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useEnvironmentServerConfig(environmentId);
 
@@ -338,6 +347,18 @@ function InlineSideChatConversation(props: {
     activeRun !== null ||
     queueWorkflow?.activeRun != null;
   const canSteerActiveTurn = queueWorkflow?.canPromoteToSteer === true;
+  const activeFollowUpProviderInstanceId =
+    activeRun?.modelSelection.instanceId ?? child.modelSelection.instanceId;
+  const followUpBehavior = resolveFollowUpBehavior({
+    defaultBehavior: followUpDefaultBehavior,
+    byProvider: followUpBehaviorByProvider,
+    providerInstanceId: activeFollowUpProviderInstanceId,
+    supportsActiveSteering:
+      threadSupportsActiveSteering(detail) ??
+      serverConfig?.providers?.find(
+        (provider) => provider.instanceId === activeFollowUpProviderInstanceId,
+      )?.supportsActiveSteering,
+  });
   const working =
     resolveThreadListV2GlyphWorking(child, resolveThreadListV2Status(child)) ||
     (activeRun !== null &&

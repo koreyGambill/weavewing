@@ -18,7 +18,7 @@ import { migrateSidebarRowItems, ToolCallVisibility } from "@t3tools/contracts/s
 import { SidebarGroupBy, SidebarThreadOrder } from "@t3tools/client-runtime/state/sidebar-grouping";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
-import type { FollowUpBehavior } from "../lib/followUpBehavior";
+import type { FollowUpBehavior, ProviderFollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
@@ -125,6 +125,7 @@ export interface Preferences {
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
+  readonly followUpBehaviorByProvider?: Readonly<Record<string, ProviderFollowUpBehavior>>;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
@@ -224,6 +225,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     dismissedDatabaseStorageNotices?: readonly string[];
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
+    followUpBehaviorByProvider?: Readonly<Record<string, ProviderFollowUpBehavior>>;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
     projectGroupingEnabled?: boolean;
@@ -338,8 +340,25 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;
   }
-  if (parsed.followUpBehavior === "queue" || parsed.followUpBehavior === "steer") {
+  if (
+    parsed.followUpBehavior === "auto" ||
+    parsed.followUpBehavior === "queue" ||
+    parsed.followUpBehavior === "steer"
+  ) {
     preferences.followUpBehavior = parsed.followUpBehavior;
+  }
+  if (
+    typeof parsed.followUpBehaviorByProvider === "object" &&
+    parsed.followUpBehaviorByProvider !== null &&
+    !Array.isArray(parsed.followUpBehaviorByProvider)
+  ) {
+    const byProvider: Record<string, ProviderFollowUpBehavior> = {};
+    for (const [instanceId, value] of Object.entries(parsed.followUpBehaviorByProvider)) {
+      if (value === "queue" || value === "steer") {
+        byProvider[instanceId] = value;
+      }
+    }
+    preferences.followUpBehaviorByProvider = byProvider;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
   if (Array.isArray(parsed.microphones)) {

@@ -1,5 +1,5 @@
-import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { FollowUpBehavior, ProviderFollowUpBehavior } from "@t3tools/contracts/settings";
 
-export type FollowUpBehavior = Extract<ActiveTurnComposerAction, "queue" | "steer">;
+export type { FollowUpBehavior, ProviderFollowUpBehavior };
 
-export const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = "steer";
+export const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = "auto";

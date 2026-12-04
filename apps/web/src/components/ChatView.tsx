@@ -117,12 +117,16 @@ import {
   resolveLatestForkableAssistantItem,
   getUserQueuedThreadRuns,
   threadSteersDuringCompaction,
+  threadSupportsActiveSteering,
   threadAnswerToolSession,
   threadSupportsProviderHandoff,
   resolveActiveThreadRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { providerSwitchWaitPlaceholder } from "@t3tools/client-runtime/state/thread-requests";
-import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  compactionBlocksSteering,
+  resolveFollowUpBehavior,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   resolvePendingContextCarry,
   resolvePendingHandoff,
@@ -1609,6 +1613,25 @@ export default function ChatView(props: ChatViewProps) {
     steersDuringCompaction: threadSteersDuringCompaction(serverProjection),
     run: serverProjection?.runs.find((run) => run.id === activeRuntime?.activeRunId),
     messages: serverProjection?.messages,
+  });
+  const activeRunForFollowUp =
+    serverProjection?.runs.find((run) => run.id === activeRuntime?.activeRunId) ??
+    (serverProjection ? resolveActiveThreadRun(serverProjection) : null);
+  const activeFollowUpProviderInstanceId =
+    activeRunForFollowUp?.modelSelection.instanceId ??
+    activeThread?.modelSelection.instanceId ??
+    null;
+  const resolvedFollowUpBehavior = resolveFollowUpBehavior({
+    defaultBehavior: settings.followUpBehavior,
+    byProvider: settings.followUpBehaviorByProvider,
+    providerInstanceId: activeFollowUpProviderInstanceId,
+    supportsActiveSteering:
+      threadSupportsActiveSteering(serverProjection) ??
+      (activeFollowUpProviderInstanceId !== null
+        ? providerStatuses.find(
+            (provider) => provider.instanceId === activeFollowUpProviderInstanceId,
+          )?.supportsActiveSteering
+        : undefined),
   });
   const isWorking = deriveTimelineWorking({
     phase,
@@ -4185,6 +4208,7 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               phase={phase}
                               canSteer={!compactionBlocksSteer && sendWaitPlaceholder === null}
+                              followUpBehavior={resolvedFollowUpBehavior}
                               waitPlaceholder={sendWaitPlaceholder}
                               canInterrupt={canInterruptRunningThread}
                               isSendBusy={

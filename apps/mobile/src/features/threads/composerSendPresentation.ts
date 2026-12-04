@@ -3,7 +3,7 @@ import {
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
-import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
 
 export interface ComposerSendPresentation {
   readonly label: string;
@@ -41,7 +41,7 @@ export function resolveComposerSendPresentation(input: {
   readonly running: boolean;
   readonly canSteer: boolean;
   readonly startsOwnTurn?: boolean;
-  readonly followUpBehavior: FollowUpBehavior;
+  readonly followUpBehavior: ProviderFollowUpBehavior;
   readonly deliveryDeferred: boolean;
 }): ComposerSendPresentation {
   if (input.editingQueuedMessage) {

@@ -97,7 +97,7 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
-import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
@@ -326,7 +326,7 @@ export interface ThreadDetailScreenProps {
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
-  readonly followUpBehavior: FollowUpBehavior;
+  readonly followUpBehavior: ProviderFollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   /** Replaces the prompt when a send would wait for the run to switch providers. */
   readonly sendWaitPlaceholder: string | null;

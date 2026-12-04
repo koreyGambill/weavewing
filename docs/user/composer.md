@@ -62,9 +62,12 @@ See [images and videos](#images-and-videos-in-messages) for previewing and savin
 
 ## Send while the agent is working
 
-On web and desktop, choose **Settings → Chat → Follow-up behavior** to queue
-new messages for a later turn or steer the running turn immediately. The setting
-applies to this client; already queued messages keep their place. Queued messages
+On web and desktop, choose **Settings → Chat → Follow-up behavior** to choose how
+new messages behave while a turn is running: **Auto** (default) steers providers that
+support mid-turn steering without interrupting and queues providers where steering
+would interrupt and restart the turn; **Queue** waits for a later turn; **Steer**
+sends immediately. You can also override the behavior per provider in the same section.
+The setting applies to this client; already queued messages keep their place. Queued messages
 are saved on the server and can be edited or removed before they send.
 A message sent with another provider selected is queued even when your default is Steer,
 and starts on that provider after the current turn ends. Sending it answers no pending

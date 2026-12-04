@@ -830,7 +830,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "follow-up-behavior",
     title: "Follow-up behavior",
     to: "/settings/chat",
-    searchTerms: ["queue steer running turn send default behavior composer"],
+    searchTerms: [
+      "auto queue steer running turn send default behavior composer provider interrupt",
+    ],
   },
   {
     id: "provider-update-checks",

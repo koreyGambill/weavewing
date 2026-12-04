@@ -8,6 +8,7 @@ import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thre
 import {
   resolveActiveThreadRun,
   threadSteersDuringCompaction,
+  threadSupportsActiveSteering,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { providerSwitchWaitPlaceholder } from "@t3tools/client-runtime/state/thread-requests";
 import { resolvePendingContextCarry, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -106,6 +107,7 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
+  resolveFollowUpBehavior,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
@@ -350,9 +352,12 @@ export function useThreadComposerState(input: {
   })();
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
+  const followUpDefaultBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : DEFAULT_FOLLOW_UP_BEHAVIOR;
+  const followUpBehaviorByProvider = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.followUpBehaviorByProvider
+    : undefined;
   const queueWorkflow = useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_QUEUE_WORKFLOW_ATOM
@@ -464,6 +469,22 @@ export function useThreadComposerState(input: {
     messages: selectedThreadMessages,
   });
   const canSteerActiveTurn = queueWorkflow?.canPromoteToSteer === true && !compactionBlocksSteer;
+  const activeFollowUpProviderInstanceId =
+    queueWorkflow?.activeRun?.modelSelection.instanceId ??
+    selectedThread?.modelSelection.instanceId ??
+    null;
+  const followUpBehavior = resolveFollowUpBehavior({
+    defaultBehavior: followUpDefaultBehavior,
+    byProvider: followUpBehaviorByProvider,
+    providerInstanceId: activeFollowUpProviderInstanceId,
+    supportsActiveSteering:
+      threadSupportsActiveSteering(selectedThreadProjection?.projection) ??
+      (activeFollowUpProviderInstanceId !== null
+        ? serverConfig?.providers?.find(
+            (provider) => provider.instanceId === activeFollowUpProviderInstanceId,
+          )?.supportsActiveSteering
+        : undefined),
+  });
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;

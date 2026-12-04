@@ -14,10 +14,16 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import {
+  collectFollowUpProviders,
+  resolveFollowUpBehavior,
+} from "@t3tools/client-runtime/state/composer-dispatch";
+import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
+  type FollowUpBehavior,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  type ProviderFollowUpBehavior,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
@@ -535,7 +541,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? ["Rich text composer"]
       : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? ["Send shortcut"] : []),
-    ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
+    ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ||
+    Object.keys(settings.followUpBehaviorByProvider).length > 0
       ? ["Follow-up behavior"]
       : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
@@ -671,6 +678,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+      followUpBehaviorByProvider: DEFAULT_UNIFIED_SETTINGS.followUpBehaviorByProvider,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
@@ -1176,6 +1184,22 @@ export function ChatSettingsPanel() {
   ] as const;
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const providersByEnvironment = useEnvironmentProviders();
+  const followUpProviders = collectFollowUpProviders({
+    providers: Array.from(providersByEnvironment.values()).flat(),
+    overrides: settings.followUpBehaviorByProvider,
+  });
+  const followUpBehaviorLabel = (value: FollowUpBehavior) =>
+    value === "auto" ? "Auto" : value === "queue" ? "Queue" : "Steer";
+  const setProviderFollowUpBehavior = (
+    instanceId: ProviderInstanceId,
+    value: "default" | ProviderFollowUpBehavior,
+  ) => {
+    const next = { ...settings.followUpBehaviorByProvider };
+    if (value === "default") delete next[instanceId];
+    else next[instanceId] = value;
+    updateSettings({ followUpBehaviorByProvider: next });
+  };
 
   return (
     <SettingsPageContainer>
@@ -1285,7 +1309,7 @@ export function ChatSettingsPanel() {
         <SettingsRow
           {...searchableSetting("follow-up-behavior")}
           description={
-            "Queue follow-ups while the agent runs or steer the current run. " +
+            "Auto steers providers that support mid-turn steering without interrupting, and queues providers where steering would interrupt and restart. " +
             (settings.sendShortcut === "mod-enter-multiline"
               ? `Press ${modifierLabel} + Enter for single-line prompts or ${modifierLabel} + Shift + Enter for multiline prompts to do the opposite for one message.`
               : `Press ${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter to do the opposite for one message.`)
@@ -1306,23 +1330,77 @@ export function ChatSettingsPanel() {
             <Select
               value={settings.followUpBehavior}
               onValueChange={(value) => {
-                if (value === "queue" || value === "steer") {
+                if (value === "auto" || value === "queue" || value === "steer") {
                   updateSettings({ followUpBehavior: value });
                 }
               }}
             >
               <SelectTrigger size="sm" className="w-auto min-w-0" aria-label="Follow-up behavior">
-                <SelectValue>
-                  {settings.followUpBehavior === "queue" ? "Queue" : "Steer"}
-                </SelectValue>
+                <SelectValue>{followUpBehaviorLabel(settings.followUpBehavior)}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="auto">Auto</SelectItem>
                 <SelectItem value="queue">Queue</SelectItem>
                 <SelectItem value="steer">Steer</SelectItem>
               </SelectPopup>
             </Select>
           }
         />
+        {followUpProviders.map((provider) => {
+          const override = settings.followUpBehaviorByProvider[provider.instanceId];
+          const effectiveDefault = resolveFollowUpBehavior({
+            defaultBehavior: settings.followUpBehavior,
+            supportsActiveSteering: provider.supportsActiveSteering,
+          });
+          const defaultOptionLabel = `Default (${effectiveDefault === "queue" ? "Queue" : "Steer"})`;
+          const selectedValue = override ?? "default";
+          const selectedLabel =
+            override === "queue" ? "Queue" : override === "steer" ? "Steer" : defaultOptionLabel;
+          return (
+            <SettingsRow
+              key={provider.instanceId}
+              title={provider.displayName}
+              description={
+                provider.supportsActiveSteering === false
+                  ? "Steering interrupts and restarts the running turn."
+                  : provider.supportsActiveSteering === true
+                    ? "Supports steering without interrupting."
+                    : undefined
+              }
+              resetAction={
+                override !== undefined ? (
+                  <SettingResetButton
+                    label={`${provider.displayName} follow-up behavior`}
+                    onClick={() => setProviderFollowUpBehavior(provider.instanceId, "default")}
+                  />
+                ) : null
+              }
+              control={
+                <Select
+                  value={selectedValue}
+                  onValueChange={(value) => {
+                    if (value === "default" || value === "queue" || value === "steer") {
+                      setProviderFollowUpBehavior(provider.instanceId, value);
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-auto min-w-0"
+                    aria-label={`${provider.displayName} follow-up behavior`}
+                  >
+                    <SelectValue>{selectedLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem value="default">{defaultOptionLabel}</SelectItem>
+                    <SelectItem value="queue">Queue</SelectItem>
+                    <SelectItem value="steer">Steer</SelectItem>
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          );
+        })}
       </SettingsSection>
 
       <SettingsSection id="activity" title="Activity">

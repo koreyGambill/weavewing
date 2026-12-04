@@ -236,6 +236,7 @@ export const ServerProvider = Schema.Struct({
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsTrackedAnswers: Schema.optionalKey(Schema.Boolean),
+  supportsActiveSteering: Schema.optionalKey(Schema.Boolean),
   setup: Schema.optional(
     Schema.Struct({
       canAuthenticate: Schema.Boolean,

@@ -216,6 +216,19 @@ export function threadSteersDuringCompaction(projection: Projection | null | und
   );
 }
 
+export function threadSupportsActiveSteering(
+  projection: Projection | null | undefined,
+): boolean | undefined {
+  if (
+    projection == null ||
+    !Array.isArray(projection.providerThreads) ||
+    !Array.isArray(projection.providerSessions)
+  ) {
+    return undefined;
+  }
+  return resolveThreadProviderSession(projection)?.capabilities.turns.supportsActiveSteering;
+}
+
 export function threadSupportsProviderHandoff(projection: Projection | null | undefined): boolean {
   if (projection == null) return false;
   const session = resolveThreadProviderSession(projection);

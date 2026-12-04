@@ -75,10 +75,15 @@ function codexThread(name: string, turns = 1) {
   return { ...thread, providerThreads: [providerThread] };
 }
 
-async function renderThread(threadId: string, container?: HTMLElement) {
+async function renderThread(
+  threadId: string,
+  container?: HTMLElement,
+  settingsOverrides?: Partial<typeof DEFAULT_CLIENT_SETTINGS>,
+) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...settingsOverrides,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
@@ -189,7 +194,7 @@ it("says a send for another provider queues until the running turn ends", async 
     contextCarry: true,
     providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
   });
-  const { app } = await renderThread(thread.id);
+  const { app } = await renderThread(thread.id, undefined, { followUpBehavior: "steer" });
   await using _app = app;
   await expect.element(page.getByText("Message for Claude, sent when this run ends")).toBeVisible();
   await userEvent.type(page.getByTestId("composer-editor"), "After this run");

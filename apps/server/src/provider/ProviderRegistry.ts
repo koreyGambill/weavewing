@@ -391,20 +391,21 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
 
 // Rebuilt instances have new PubSubs; capture their fresh closures instead of a closed source.
 const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => {
-  const withTracking = (snapshot: ServerProvider) =>
+  const withCapabilities = (snapshot: ServerProvider) =>
     instance.orchestrationAdapter.getCapabilities().pipe(
       Effect.map((capabilities) => ({
         ...snapshot,
         supportsTrackedAnswers: capabilities.tools.supportsMcpTools,
+        supportsActiveSteering: capabilities.turns.supportsActiveSteering,
       })),
       Effect.orElseSucceed(() => snapshot),
     );
   return {
     instanceId: instance.instanceId,
     driverKind: instance.driverKind,
-    getSnapshot: instance.snapshot.getSnapshot.pipe(Effect.flatMap(withTracking)),
-    refresh: instance.snapshot.refresh.pipe(Effect.flatMap(withTracking)),
-    streamChanges: instance.snapshot.streamChanges.pipe(Stream.mapEffect(withTracking)),
+    getSnapshot: instance.snapshot.getSnapshot.pipe(Effect.flatMap(withCapabilities)),
+    refresh: instance.snapshot.refresh.pipe(Effect.flatMap(withCapabilities)),
+    streamChanges: instance.snapshot.streamChanges.pipe(Stream.mapEffect(withCapabilities)),
   };
 };
 
