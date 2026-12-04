@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const candidates = yield* sql<{
@@ -25,9 +27,7 @@ export default Effect.gen(function* () {
     )
     .map((row) => row.turn_item_id);
   if (ids.length === 0) return;
-  const idsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)))(
-    ids,
-  );
+  const idsJson = yield* encodeIds(ids);
   yield* sql`
     UPDATE orchestration_v2_projection_turn_items
     SET inline_work_output = 1
