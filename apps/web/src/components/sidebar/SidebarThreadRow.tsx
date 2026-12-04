@@ -639,6 +639,8 @@ type SidebarThreadRowProps = {
   jumpLabel: string | null;
   /** The row's jump number, shown at all times when the user turns thread numbers on. */
   positionLabel: string | null;
+  /** True while thread numbers are visible, so unnumbered rows share the same left gutter. */
+  showPositionGutter?: boolean | undefined;
   /** Dense rows only; other variants place the project icon on their own. */
   showProjectIcon?: boolean | undefined;
   onThisComputer: boolean | null;
@@ -1447,6 +1449,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   if (variant !== "card") {
     const multiline = detailsLine !== null;
     const inFolder = variant === "folder" || variant === "dense";
+    const hasPositionGutter =
+      (inFolder && variant !== "dense") ||
+      props.showPositionGutter === true ||
+      props.positionLabel !== null;
     return (
       <li
         data-thread-item={threadKey}
@@ -1478,8 +1484,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   multiline || wrapTitle
                     ? "flex flex-col justify-center px-2.5 py-1.5"
                     : "flex h-9 items-center gap-2.5 px-2.5",
-                  // Lines titles up with the folder name, past its chevron and icon.
-                  inFolder && variant !== "dense" && "ps-9",
+                  // Indents folder threads under their project header and holds 1-9 jump
+                  // numbers in the same gutter so numbered and unnumbered rows line up.
+                  hasPositionGutter && "ps-6",
                 )}
                 onClick={handleClick}
                 {...intentPrefetch}
@@ -1503,7 +1510,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <span
                   aria-hidden
                   data-thread-position
-                  className="shrink-0 font-medium text-muted-foreground text-xs tabular-nums"
+                  className={cn(
+                    "pointer-events-none absolute start-0 flex w-6 items-center justify-center font-medium text-muted-foreground text-xs tabular-nums",
+                    multiline || wrapTitle ? "top-1.5 h-6" : "inset-y-0",
+                  )}
                 >
                   {props.positionLabel}
                 </span>

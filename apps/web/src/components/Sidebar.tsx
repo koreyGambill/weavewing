@@ -4633,6 +4633,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             positionLabel={
                               threadNumbers ? (positionLabelByKey.get(threadKey) ?? null) : null
                             }
+                            showPositionGutter={threadNumbers}
                             showProjectIcon={denseProjectIcons}
                             onThisComputer={computerLocalityById.get(thread.environmentId) ?? null}
                             environmentLabel={

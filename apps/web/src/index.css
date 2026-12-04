@@ -2727,7 +2727,6 @@ code {
 
 .thread-glyph-working {
   overflow: visible;
-  margin-inline: 5px;
 }
 .thread-glyph-ember {
   --thread-glyph-orbit-duration: 2.4s;
