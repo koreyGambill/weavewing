@@ -1169,6 +1169,31 @@ describe("buildThreadFeed", () => {
       "message-main-answer",
       "message-follow-up",
     ]);
+
+    const commentary1 = {
+      ...assistantMessage("2026-06-20T00:00:01.500Z"),
+      id: TurnItemId.make("item-commentary-1"),
+      messageId: MessageId.make("message-commentary-1"),
+      text: "First note.",
+    };
+    const commentary2 = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-commentary-2"),
+      messageId: MessageId.make("message-commentary-2"),
+      text: "Second note before tool.",
+    };
+    const trailingWorkFeed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(commentary1, 1),
+      projected(commentary2, 2),
+      projected(command("2026-06-20T00:00:03.000Z"), 3),
+    ]);
+    const trailingWorkPresented = deriveThreadFeedPresentation(trailingWorkFeed, null, new Set());
+    expect(trailingWorkPresented.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-commentary-2",
+    ]);
   });
 
   it("splits a settled turn's work fold at a steer", () => {

@@ -1255,7 +1255,10 @@ function deriveTrailingAssistantEntryIds(
   }
   const trailingIds = new Set<string>();
   for (const group of groupsByRunId.values()) {
-    if (group.terminalEntryIndex < 0) continue;
+    // Only exempt extra trailing replies when no work or tool-backed card follows the last reply.
+    if (group.terminalEntryIndex < 0 || group.terminalEntryIndex !== group.entries.length - 1) {
+      continue;
+    }
     const trailingSegmentStart =
       group.steerStartIndices.findLast((startIndex) => startIndex <= group.terminalEntryIndex) ?? 0;
     for (let index = group.terminalEntryIndex; index >= trailingSegmentStart; index -= 1) {

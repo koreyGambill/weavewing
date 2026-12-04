@@ -1117,6 +1117,18 @@ function itemizedFailedRunIds(
   );
 }
 
+function timelineEntryIsToolBackedCard(entry: TimelineEntry): boolean {
+  return (
+    entry.kind === "html-render" ||
+    entry.kind === "mcp-app" ||
+    entry.kind === "sent-message" ||
+    entry.kind === "thread-questions" ||
+    entry.kind === "thread-tasks" ||
+    entry.kind === "thread-answer" ||
+    entry.kind === "thread-evidence"
+  );
+}
+
 /**
  * Assistant text entries at the tail of each turn (with no work, tool,
  * reasoning, or steer after them) belong to the turn's final answer and stay
@@ -1162,7 +1174,9 @@ function deriveTrailingAssistantEntryIds(
       }
       continue;
     }
-    const ownRunId = timelineEntryFoldRunId(entry, runlessKey);
+    const ownRunId =
+      timelineEntryFoldRunId(entry, runlessKey) ??
+      (timelineEntryIsToolBackedCard(entry) ? (timelineEntryRunId(entry) ?? runlessKey) : null);
     if (!ownRunId) {
       continue;
     }
@@ -1183,7 +1197,10 @@ function deriveTrailingAssistantEntryIds(
 
   const trailingIds = new Set<string>();
   for (const group of groupsByRunId.values()) {
-    if (group.terminalEntryIndex < 0) continue;
+    // Only exempt extra trailing replies when no work or tool-backed card follows the last reply.
+    if (group.terminalEntryIndex < 0 || group.terminalEntryIndex !== group.entries.length - 1) {
+      continue;
+    }
     const trailingSegmentStart =
       group.steerStartIndices.findLast((startIndex) => startIndex <= group.terminalEntryIndex) ?? 0;
     for (let index = group.terminalEntryIndex; index >= trailingSegmentStart; index -= 1) {

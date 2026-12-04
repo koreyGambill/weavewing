@@ -1181,6 +1181,8 @@ describe("deriveMessagesTimelineRows", () => {
     ["WRTT", "fold(turn-1)=5s T2 T3"],
     ["RTT", "fold(turn-1)=4s T1 T2"],
     ["WTTT", "fold(turn-1)=5s T1 T2 T3"],
+    ["THTT", "fold(turn-1)=5s H1 T2 T3"],
+    ["TTW", "fold(turn-1)=3s T1 fold(:part:W2)=1s"],
   ])(
     "folds interim text while keeping trailing assistant answers visible in %s",
     (pattern, expected) => {
@@ -1267,10 +1269,12 @@ describe("deriveMessagesTimelineRows", () => {
           (entry) => entry.kind === "message" && entry.message.text !== "",
         );
         let trailingStartIndex = lastTextIndex;
-        while (trailingStartIndex > 0) {
-          const previous = timelineEntries[trailingStartIndex - 1]!;
-          if (previous.kind !== "message" || previous.message.text === "") break;
-          trailingStartIndex -= 1;
+        if (lastTextIndex === timelineEntries.length - 1) {
+          while (trailingStartIndex > 0) {
+            const previous = timelineEntries[trailingStartIndex - 1]!;
+            if (previous.kind !== "message" || previous.message.text === "") break;
+            trailingStartIndex -= 1;
+          }
         }
         for (const [index, entry] of timelineEntries.entries()) {
           if (entry.kind === "message" && entry.message.text !== "") {
@@ -1280,6 +1284,53 @@ describe("deriveMessagesTimelineRows", () => {
       }
     },
   );
+
+  it("folds commentary before a thread-questions card while keeping two trailing replies visible", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+    const msg = (id: string, role: "user" | "assistant", second: number): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second + 1),
+        streaming: false,
+      },
+    });
+    const questionsCard: TimelineEntry = {
+      id: "questions-1",
+      kind: "thread-questions",
+      createdAt: at(2),
+      runId,
+      questionIds: ["q-1"],
+    };
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        msg("user", "user", 0),
+        msg("commentary", "assistant", 1),
+        questionsCard,
+        msg("answer-1", "assistant", 3),
+        msg("answer-2", "assistant", 4),
+      ],
+      latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(5) },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.map((row) => row.id)).toEqual([
+      "user",
+      "turn-fold:turn-1",
+      "questions-1",
+      "answer-1",
+      "answer-2",
+    ]);
+  });
 
   it("keeps consecutive trailing assistant messages visible after a steer and under hideAll", () => {
     const runId = RunId.make("turn-1");
